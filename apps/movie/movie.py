@@ -34,7 +34,7 @@ except ImportError:
 
 APP = "just a... MOVIEeditor"
 ORG = "justamovieeditor"
-VERSION = "1.11-00"
+VERSION = "1.12-00"
 
 
 # ===================================================================== font grouping
@@ -1092,6 +1092,111 @@ def project_duration(proj):
         for c in t['clips']:
             end = max(end, c['start'] + c['dur'])
     return end
+
+
+# ===================================================================== QuickMovie wizard
+# A theme maps media + a title into a finished timeline in one step (MoviePlus "QuickMovie").
+# Each theme controls: the between-clip transition (type + dur), the title-style preset for
+# the intro/outro cards, the per-image duration, whether photos get Ken Burns, and the
+# outro card's text. Kept as a pure table + pure builder so build_quickmovie() is testable
+# without Qt/ffmpeg. Transition / title / Ken Burns all reuse the existing clip mechanisms.
+QUICKMOVIE_THEMES = [
+    # key, label, 1-line description, spec
+    ('simple', 'Simple', 'Clean crossfades, bold title.',
+     {'transition': 'fade', 'tdur': 1.0, 'title_style': 'bold_white', 'img_dur': 4.0,
+      'kenburns': False, 'outro': 'The End'}),
+    ('bold', 'Bold', 'Fast cuts, zoom wipes, pop titles, Ken Burns.',
+     {'transition': 'circleopen', 'tdur': 0.5, 'title_style': 'outline_pop', 'img_dur': 2.5,
+      'kenburns': True, 'outro': 'The End'}),
+    ('elegant', 'Elegant', 'Slow dissolves, cinematic titles, long Ken Burns.',
+     {'transition': 'fade', 'tdur': 2.0, 'title_style': 'cinematic', 'img_dur': 6.0,
+      'kenburns': True, 'outro': '~ Fin ~'}),
+    ('slideshow', 'Slideshow', 'Each photo ~3s, gentle fades, Ken Burns.',
+     {'transition': 'fade', 'tdur': 1.0, 'title_style': 'bold_white', 'img_dur': 3.0,
+      'kenburns': True, 'outro': 'The End'}),
+]
+QUICKMOVIE_SPEC = {k: s for k, _l, _d, s in QUICKMOVIE_THEMES}
+
+
+def _qm_title_clip(text, style, dur=DEFAULT_TITLE_DUR):
+    """A themed text clip for the intro/outro card (title-style preset + content)."""
+    c = new_clip(None, 'text')
+    c['dur'] = c['src_dur'] = float(dur)
+    c['name'] = 'Title'
+    apply_title_style(c['text'], style)
+    c['text']['content'] = text
+    return c
+
+
+def build_quickmovie(media_list, title, theme, proj=None):
+    """Assemble a finished timeline from media + a title under a theme. PURE / GUI-free.
+
+    media_list: list of {'path':str, 'kind':'image'|'video'|'audio', 'dur':float}.
+    title:      intro-card text (outro uses the theme's outro, falling back to the title).
+    theme:      a QUICKMOVIE_THEMES key.
+    proj:       an existing project to replace the base/audio clips of, or None for a new one.
+
+    Builds on the base video track (V1): intro title -> each media clip in order, end-to-end,
+    each (after the first) carrying the theme's transition-into; images get the theme's
+    duration + Ken Burns (if the theme enables it); videos use their own duration (capped at
+    a sane max). An outro title closes it. A single audio item (if present) becomes a music
+    bed on the audio track (A1) spanning the whole movie. Returns the project dict."""
+    spec = QUICKMOVIE_SPEC.get(theme) or QUICKMOVIE_SPEC['simple']
+    proj = proj or default_project()
+    base_ti = next((i for i, t in enumerate(proj['tracks'])
+                    if t['kind'] == 'video' and t['id'] == 'V1'), None)
+    if base_ti is None:
+        base_ti = next((i for i, t in enumerate(proj['tracks']) if t['kind'] == 'video'), None)
+    if base_ti is None:
+        proj['tracks'].append({'id': 'V1', 'kind': 'video', 'name': 'Video', 'clips': []})
+        base_ti = len(proj['tracks']) - 1
+    audio_ti = next((i for i, t in enumerate(proj['tracks']) if t['kind'] == 'audio'), None)
+    if audio_ti is None:
+        proj['tracks'].append({'id': 'A1', 'kind': 'audio', 'name': 'Audio', 'clips': []})
+        audio_ti = len(proj['tracks']) - 1
+
+    seq = []            # the base-track clips, laid end-to-end below
+    seq.append(_qm_title_clip(title or 'My Movie', spec['title_style']))
+    media = [m for m in (media_list or []) if m.get('kind') in ('image', 'video')]
+    for m in media:
+        kind = m['kind']
+        if kind == 'image':
+            c = new_clip(m['path'], 'image', {'duration': spec['img_dur']})
+            c['dur'] = c['src_dur'] = float(spec['img_dur'])
+            if spec['kenburns']:
+                c['kenburns'] = {'zoom': 1.3, 'pan': 'in'}
+        else:   # video — use its own length, capped so one long clip can't dominate
+            raw = float(m.get('dur') or 0) or DEFAULT_IMAGE_DUR
+            dur = min(raw, 30.0)
+            c = new_clip(m['path'], 'video', {'duration': dur})
+            c['dur'] = float(dur); c['src_dur'] = float(raw)
+        seq.append(c)
+    seq.append(_qm_title_clip(spec['outro'] or title or 'The End', spec['title_style']))
+
+    # every clip after the first gets the theme's transition INTO it (matches set_transition)
+    for c in seq[1:]:
+        c['transition'] = {'type': spec['transition'], 'dur': float(spec['tdur'])}
+
+    # lay end-to-end (no overlap modelled: the render applies a transition only when a clip
+    # butts directly against the previous one, start == prev.start + prev.dur)
+    t = 0.0
+    for c in seq:
+        c['start'] = round(t, 3)
+        t += c['dur']
+    proj['tracks'][base_ti]['clips'] = seq
+
+    # a single picked audio file -> a music bed spanning the movie on the audio track
+    audio = next((m for m in (media_list or []) if m.get('kind') == 'audio'), None)
+    if audio:
+        total = round(t, 3)
+        a = new_clip(audio['path'], 'audio', {'duration': total})
+        a['start'] = 0.0
+        a['dur'] = total
+        a['src_dur'] = float(audio.get('dur') or total) or total
+        a['fade_out'] = min(2.0, total / 4.0)
+        proj['tracks'][audio_ti]['clips'] = [a]
+
+    return proj
 
 
 # ===================================================================== timeline edit ops
@@ -3252,6 +3357,8 @@ class Main(QMainWindow):
         self._act(fm, 'Save', self.save_project, QKeySequence.Save)
         self._act(fm, 'Save As…', self.save_project_as, QKeySequence('Ctrl+Shift+S'))
         fm.addSeparator()
+        self._act(fm, 'QuickMovie…', self.quickmovie_wizard)
+        fm.addSeparator()
         self._act(fm, 'Import media…', self.import_media, QKeySequence('Ctrl+I'))
         self._act(fm, 'Export movie…', self.export_movie, QKeySequence('Ctrl+E'))
         self._act(fm, 'Save frame as image…', self.save_frame, QKeySequence('Ctrl+Shift+F'))
@@ -3352,6 +3459,68 @@ class Main(QMainWindow):
             it.setData(Qt.UserRole, {'src': p, 'kind': kind, 'info': info})
             self.media.addItem(it)
         self.statusBar().showMessage('Media imported.', 3000)
+
+    def quickmovie_wizard(self):
+        """Pick media + a title + a theme, then auto-build a finished timeline
+        (replacing the current project after a confirm, with an undo snapshot)."""
+        dlg = QDialog(self); dlg.setWindowTitle('QuickMovie'); dlg.setMinimumWidth(460)
+        v = QVBoxLayout(dlg)
+        v.addWidget(QLabel('Auto-assemble photos, videos and (optionally) a music track\n'
+                           'into a finished, themed movie.'))
+        form = QFormLayout(); v.addLayout(form)
+        picked = []   # list of {'path','kind','dur'}
+        files_lbl = QLabel('No media chosen yet.'); files_lbl.setWordWrap(True)
+
+        def choose():
+            pats = ('Media (*.mp4 *.mov *.avi *.mkv *.webm *.wmv *.m4v *.mpg *.mpeg *.png *.jpg '
+                    '*.jpeg *.bmp *.gif *.webp *.mp3 *.wav *.aac *.m4a *.ogg *.flac);;All files (*)')
+            start = self.settings.value('last_import', os.path.expanduser('~'))
+            paths, _ = QFileDialog.getOpenFileNames(dlg, 'Choose media for QuickMovie', start, pats)
+            if not paths:
+                return
+            self.settings.setValue('last_import', os.path.dirname(paths[0]))
+            picked.clear()
+            for p in paths:
+                k = kind_for_path(p)
+                if not k:
+                    continue
+                picked.append({'path': p, 'kind': k, 'dur': ffprobe_info(p)['duration']})
+            n_img = sum(1 for m in picked if m['kind'] == 'image')
+            n_vid = sum(1 for m in picked if m['kind'] == 'video')
+            n_aud = sum(1 for m in picked if m['kind'] == 'audio')
+            files_lbl.setText(f'{n_img} image(s), {n_vid} video(s), {n_aud} audio — '
+                              + ', '.join(os.path.basename(m['path']) for m in picked[:6])
+                              + ('…' if len(picked) > 6 else ''))
+
+        pick_btn = QPushButton('Choose media files…'); pick_btn.clicked.connect(choose)
+        form.addRow(pick_btn, files_lbl)
+        title_ed = QLineEdit('My Movie'); form.addRow('Title', title_ed)
+        theme_cb = QComboBox()
+        for k, label, desc, _s in QUICKMOVIE_THEMES:
+            theme_cb.addItem(f'{label} — {desc}', k)
+        form.addRow('Theme', theme_cb)
+
+        bb = QHBoxLayout(); v.addLayout(bb); bb.addStretch(1)
+        cancel = QPushButton('Cancel'); cancel.clicked.connect(dlg.reject)
+        build = QPushButton('Build'); build.setDefault(True); build.clicked.connect(dlg.accept)
+        bb.addWidget(cancel); bb.addWidget(build)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        media = [m for m in picked if m['kind'] in ('image', 'video')]
+        if not media:
+            QMessageBox.information(self, 'QuickMovie', 'Choose at least one image or video first.')
+            return
+        if any(t['clips'] for t in self.proj['tracks']):
+            if QMessageBox.question(self, 'QuickMovie',
+                                    'This replaces the current project with the generated movie.\n'
+                                    'Continue? (Undo will restore it.)') != QMessageBox.Yes:
+                return
+        self.push_undo()
+        self.proj = build_quickmovie(picked, title_ed.text().strip(), theme_cb.currentData())
+        self.proj['version'] = VERSION
+        self.timeline.sel = None
+        self._clips_changed(); self._refresh_title()
+        self.statusBar().showMessage('QuickMovie built.', 4000)
 
     def add_title(self):
         c = new_clip(None, 'text')
