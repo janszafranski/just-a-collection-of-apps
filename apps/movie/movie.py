@@ -34,7 +34,7 @@ except ImportError:
 
 APP = "just a... MOVIEeditor"
 ORG = "justamovieeditor"
-VERSION = "1.12-00"
+VERSION = "1.13-00"
 
 
 # ===================================================================== font grouping
@@ -1222,6 +1222,37 @@ def ripple_delete(track_clips, clip_id):
     return out
 
 
+def reorder_base_clips(proj, from_idx, to_idx):
+    """Move the base video track (V1, else first video track) clip at from_idx to
+    to_idx, then re-sequence ALL base clips end-to-end (start = sum of earlier durs)
+    so they stay contiguous in the new order. Mutates the clips in place (keeps the
+    same dicts/ids) and returns the base track's clip list. Out-of-range indices (or
+    from_idx == to_idx) are a no-op. Only the base track is touched — other tracks
+    keep their absolute start times. Total duration of the base track is preserved."""
+    track = None
+    for t in proj['tracks']:
+        if t['id'] == 'V1':
+            track = t; break
+    if track is None:
+        track = next((t for t in proj['tracks'] if t['kind'] == 'video'), None)
+    if track is None:
+        return []
+    clips = sorted(track['clips'], key=lambda c: c['start'])
+    n = len(clips)
+    if not (0 <= from_idx < n) or not (0 <= to_idx < n) or from_idx == to_idx:
+        # still normalise order (keeps the stored list sorted) but change nothing else
+        track['clips'] = clips
+        return clips
+    c = clips.pop(from_idx)
+    clips.insert(to_idx, c)
+    t = 0.0
+    for cc in clips:
+        cc['start'] = round(t, 4)
+        t += float(cc['dur'])
+    track['clips'] = clips
+    return clips
+
+
 def ripple_shift(track_clips, from_time, delta):
     """Shift every clip whose start is at/after from_time by delta (seconds). Used to
     open (delta>0) or close (delta<0) space on a track. Returns a new list."""
@@ -2258,6 +2289,149 @@ class Timeline(QWidget):
             self.main.delete_clip(self.sel[0], self.sel[1])
         elif ev.key() == Qt.Key_S and self.sel:
             self.main.split_clip(self.sel[0], self.sel[1])
+        else:
+            super().keyPressEvent(ev)
+
+
+# ===================================================================== storyboard view
+class StoryboardCard(QWidget):
+    """One card in the storyboard: a still thumbnail, the clip's title/filename and its
+    duration, plus Move-left / Move-right / Delete buttons. A click selects, a
+    double-click opens the clip properties dialog. Purely a VIEW onto main.proj."""
+    THUMB_W, THUMB_H = 160, 90
+
+    def __init__(self, view, ti, clip, idx, count):
+        super().__init__()
+        self.view = view; self.main = view.main
+        self.ti = ti; self.clip = clip; self.idx = idx; self.cid = clip['id']
+        self.setFixedWidth(self.THUMB_W + 20)
+        self.setCursor(Qt.PointingHandCursor)
+        v = QVBoxLayout(self); v.setContentsMargins(6, 6, 6, 6); v.setSpacing(4)
+        self.thumb = QLabel(); self.thumb.setAlignment(Qt.AlignCenter)
+        self.thumb.setFixedSize(self.THUMB_W, self.THUMB_H)
+        self.thumb.setStyleSheet('background:#000; border-radius:3px;')
+        pm = self.main.storyboard_thumb(clip, self.THUMB_W, self.THUMB_H)
+        if pm is not None:
+            self.thumb.setPixmap(pm)
+        else:
+            self.thumb.setText('(no preview)'); self.thumb.setStyleSheet('background:#111; color:#667;')
+        v.addWidget(self.thumb, 0, Qt.AlignHCenter)
+        name = QLabel(storyboard_title(clip)); name.setWordWrap(True)
+        name.setStyleSheet('color:#e6ebf2; font-weight:bold;'); name.setFixedHeight(32)
+        v.addWidget(name)
+        dur = QLabel(f"#{idx + 1} · {clip['dur']:.1f}s"); dur.setStyleSheet('color:#8891a0;')
+        v.addWidget(dur)
+        row = QHBoxLayout(); row.setSpacing(2)
+        lb = QToolButton(); lb.setText('◀'); lb.setToolTip('Move earlier')
+        lb.setEnabled(idx > 0); lb.clicked.connect(lambda: self.view.move_card(idx, idx - 1))
+        rb = QToolButton(); rb.setText('▶'); rb.setToolTip('Move later')
+        rb.setEnabled(idx < count - 1); rb.clicked.connect(lambda: self.view.move_card(idx, idx + 1))
+        db = QToolButton(); db.setText('🗑'); db.setToolTip('Delete clip')
+        db.clicked.connect(lambda: self.view.delete_card(ti, self.cid))
+        row.addWidget(lb); row.addWidget(rb); row.addStretch(1); row.addWidget(db)
+        v.addLayout(row)
+        self._refresh_border()
+
+    def _refresh_border(self):
+        selected = (self.main.timeline.sel == (self.ti, self.cid))
+        self.setStyleSheet('StoryboardCard{background:%s; border:2px solid %s; border-radius:5px;}'
+                           % ('#2c3a4e' if selected else '#23272e',
+                              '#4a9eff' if selected else '#31363f'))
+
+    def mousePressEvent(self, ev):
+        self.view.select_card(self.ti, self.cid)
+        super().mousePressEvent(ev)
+
+    def mouseDoubleClickEvent(self, ev):
+        self.main.edit_clip(self.ti, self.cid)
+        super().mouseDoubleClickEvent(ev)
+
+
+def storyboard_title(clip):
+    """Human label for a storyboard card: title text for titles, name for colour/shape,
+    else the clip's name/basename."""
+    if clip['kind'] == 'text' and clip.get('text'):
+        return (clip['text'].get('content') or 'Title').strip() or 'Title'
+    if clip['kind'] == 'color':
+        return clip.get('name') or 'Colour'
+    return clip.get('name') or (os.path.basename(clip['src']) if clip.get('src') else 'Clip')
+
+
+class StoryboardView(QScrollArea):
+    """A simplified, scrubbing-free view of the BASE video track (V1) as a left-to-right
+    row of cards — thumbnail + title + duration — for quick re-arranging. Reads the same
+    main.proj the Timeline does; it's a different VIEW, not a separate model. Overlay /
+    audio tracks are intentionally not shown (standard for a storyboard)."""
+    def __init__(self, main):
+        super().__init__()
+        self.main = main
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self._inner = QWidget()
+        self._inner.setStyleSheet('background:#1c1f24;')
+        self._lay = QHBoxLayout(self._inner)
+        self._lay.setContentsMargins(10, 10, 10, 10); self._lay.setSpacing(10)
+        self._lay.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.setWidget(self._inner)
+        self.cards = []
+        self.rebuild()
+
+    def _base_ti(self):
+        for i, t in enumerate(self.main.proj['tracks']):
+            if t['id'] == 'V1':
+                return i
+        for i, t in enumerate(self.main.proj['tracks']):
+            if t['kind'] == 'video':
+                return i
+        return None
+
+    def rebuild(self):
+        """Rebuild the cards from scratch to match the current project (base track)."""
+        while self._lay.count():
+            it = self._lay.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.setParent(None); w.deleteLater()
+        self.cards = []
+        ti = self._base_ti()
+        if ti is None:
+            return
+        clips = sorted(self.main.proj['tracks'][ti]['clips'], key=lambda c: c['start'])
+        if not clips:
+            hint = QLabel('No clips on the base video track yet.\nAdd media, then switch here to storyboard them.')
+            hint.setStyleSheet('color:#8891a0;'); hint.setAlignment(Qt.AlignCenter)
+            self._lay.addWidget(hint); return
+        for i, c in enumerate(clips):
+            card = StoryboardCard(self, ti, c, i, len(clips))
+            self.cards.append(card); self._lay.addWidget(card)
+
+    def refresh_selection(self):
+        for card in self.cards:
+            card._refresh_border()
+
+    def select_card(self, ti, cid):
+        self.main.timeline.sel = (ti, cid)
+        self.main.timeline.selectionChanged.emit()
+        self.refresh_selection()
+
+    def move_card(self, from_idx, to_idx):
+        ti = self._base_ti()
+        if ti is None:
+            return
+        reorder_base_clips(self.main.proj, from_idx, to_idx)
+        self.main._clips_changed(); self.main.push_undo()
+        self.rebuild()
+
+    def delete_card(self, ti, cid):
+        self.main.delete_clip(ti, cid)   # leave-gap delete; rebuild via _clips_changed hook
+        self.rebuild()
+
+    def keyPressEvent(self, ev):
+        sel = self.main.timeline.sel
+        if ev.key() in (Qt.Key_Delete, Qt.Key_Backspace) and sel:
+            self.main.delete_clip(sel[0], sel[1]); self.rebuild()
         else:
             super().keyPressEvent(ev)
 
@@ -3335,19 +3509,28 @@ class Main(QMainWindow):
         split = QPushButton('Split at playhead'); split.clicked.connect(self.split_at_playhead)
         dele = QPushButton('Delete clip'); dele.clicked.connect(self.delete_selected)
         props = QPushButton('Properties…'); props.clicked.connect(self.edit_selected)
+        self.sb_btn = QToolButton(); self.sb_btn.setText('Storyboard'); self.sb_btn.setCheckable(True)
+        self.sb_btn.setToolTip('Toggle Storyboard view of the base video track')
+        self.sb_btn.toggled.connect(self.set_storyboard)
         bar.addWidget(zin); bar.addWidget(zout); bar.addSpacing(10)
-        bar.addWidget(split); bar.addWidget(dele); bar.addWidget(props); bar.addStretch(1)
+        bar.addWidget(split); bar.addWidget(dele); bar.addWidget(props); bar.addSpacing(10)
+        bar.addWidget(self.sb_btn); bar.addStretch(1)
         self.dur_lbl = QLabel('Movie length 0:00'); bar.addWidget(self.dur_lbl)
         v.addLayout(bar)
         self.timeline = Timeline(self)
         self.scroll = QScrollArea(); self.scroll.setWidget(self.timeline); self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        v.addWidget(self.scroll, 1)
+        # swap the Timeline <-> StoryboardView in the same spot (Timeline is default)
+        self.storyboard = StoryboardView(self)
+        self.view_stack = QStackedWidget()
+        self.view_stack.addWidget(self.scroll)      # index 0 = timeline
+        self.view_stack.addWidget(self.storyboard)  # index 1 = storyboard
+        v.addWidget(self.view_stack, 1)
         dock.setWidget(wrap)
         self.addDockWidget(Qt.BottomDockWidgetArea, dock)
         self.timeline.playheadMoved.connect(self._playhead_moved)
         self.timeline.clipsChanged.connect(self._clips_changed)
-        self.timeline.selectionChanged.connect(lambda: None)
+        self.timeline.selectionChanged.connect(self._selection_changed)
 
     def _build_actions(self):
         mb = self.menuBar()
@@ -3376,6 +3559,10 @@ class Main(QMainWindow):
         self.ripple_insert_act = self._act(em, 'Ripple insert (push later clips)', None)
         self.ripple_insert_act.setCheckable(True)
         self._act(em, 'Clip properties…', self.edit_selected)
+
+        vm = mb.addMenu('&View')
+        self.storyboard_act = self._act(vm, 'Storyboard', self.set_storyboard, QKeySequence('Ctrl+B'))
+        self.storyboard_act.setCheckable(True)
 
         tm = mb.addMenu('&Timeline')
         self._act(tm, 'Add title…', self.add_title)
@@ -3956,6 +4143,8 @@ class Main(QMainWindow):
         d = project_duration(self.proj)
         self.dur_lbl.setText(f'Movie length {int(d)//60}:{int(d)%60:02d}')
         self.refresh_still()
+        if getattr(self, 'storyboard', None) is not None and self.view_stack.currentIndex() == 1:
+            self.storyboard.rebuild()
         QTimer.singleShot(0, self._gen_waves)
 
     def _gen_waves(self):
@@ -3982,6 +4171,25 @@ class Main(QMainWindow):
                     self.waves[c['src']] = False
         if made:
             self.timeline.update()
+
+    def _selection_changed(self):
+        if getattr(self, 'storyboard', None) is not None:
+            self.storyboard.refresh_selection()
+
+    def set_storyboard(self, on):
+        """Swap the central dock area between the Timeline (default) and the
+        StoryboardView. Keeps the menu action and toolbar button in sync."""
+        on = bool(on)
+        for w in (self.storyboard_act, self.sb_btn):
+            if w.isChecked() != on:
+                w.blockSignals(True); w.setChecked(on); w.blockSignals(False)
+        if on:
+            self.storyboard.rebuild()
+            self.view_stack.setCurrentIndex(1)
+        else:
+            # back to the timeline — reflect any reorder done in the storyboard
+            self.timeline.updateGeometry(); self.timeline.update()
+            self.view_stack.setCurrentIndex(0)
 
     def zoom(self, factor):
         self.timeline.pps = max(8, min(400, self.timeline.pps * factor))
@@ -4048,6 +4256,25 @@ class Main(QMainWindow):
             self.statusBar().showMessage(f'Saved frame to {path}', 6000)
         else:
             QMessageBox.warning(self, 'Save frame', 'Could not save the image to:\n' + path)
+
+    def storyboard_thumb(self, clip, W, H):
+        """A still thumbnail for a storyboard card. Colour/shape clips render via
+        render_cg_frame, titles paint their text on black, video/image reuse
+        _frame_pixmap. Returns a QPixmap or None (no media / ffmpeg)."""
+        try:
+            if clip['kind'] == 'color':
+                img = render_cg_frame(cg_descriptor(clip), W, H)
+                return QPixmap.fromImage(img)
+            if clip['kind'] == 'text':
+                img = QImage(W, H, QImage.Format_RGB32); img.fill(QColor('#000'))
+                p = QPainter(img)
+                if clip.get('text'):
+                    self._paint_title(p, clip['text'], W, H)
+                p.end()
+                return QPixmap.fromImage(img)
+            return self._frame_pixmap(clip, 0, W, H)
+        except Exception:
+            return None
 
     def _frame_pixmap(self, clip, offset, W, H):
         if clip['kind'] == 'image':
