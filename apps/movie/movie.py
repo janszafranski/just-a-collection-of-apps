@@ -18,7 +18,7 @@ try:
         QSpinBox, QDoubleSpinBox, QDialogButtonBox, QColorDialog, QMenu, QSlider,
         QStyle, QProgressDialog, QCheckBox, QTextEdit, QSizePolicy,
         QAbstractItemView, QToolButton, QGroupBox, QStackedWidget,
-        QTableWidget, QTableWidgetItem, QHeaderView, QFrame)
+        QTableWidget, QTableWidgetItem, QHeaderView, QFrame, QSplitter)
     from PySide6.QtGui import (
         QAction, QIcon, QColor, QPainter, QPen, QBrush, QPixmap, QImage, QFont,
         QKeySequence, QActionGroup, QLinearGradient, QRadialGradient, QFontMetrics, QPolygonF,
@@ -35,7 +35,7 @@ except ImportError:
 
 APP = "just a... MOVIEeditor"
 ORG = "justamovieeditor"
-VERSION = "1.16-00"
+VERSION = "1.16-01"
 
 
 # ===================================================================== font grouping
@@ -4573,7 +4573,9 @@ class Main(QMainWindow):
         row.addWidget(self.play_btn); row.addWidget(self.pause_btn); row.addWidget(self.stop_btn)
         row.addStretch(1); row.addWidget(self.time_lbl)
         v.addLayout(row)
-        self.setCentralWidget(central)
+        # Keep a reference; the central widget is a vertical splitter built in
+        # _build_timeline so the preview ⟷ timeline divide is always drag-resizable.
+        self.preview_pane = central
         self.player.positionChanged.connect(self._on_pos)
         self.player.durationChanged.connect(self._on_duration)
         QTimer.singleShot(50, self.refresh_still)
@@ -4631,9 +4633,21 @@ class Main(QMainWindow):
         self.view_stack.addWidget(self.scroll)      # index 0 = timeline
         self.view_stack.addWidget(self.storyboard)  # index 1 = storyboard
         v.addWidget(self.view_stack, 1)
-        self.timeline_dock = self._dock('Timeline', wrap,
-                                        Qt.BottomDockWidgetArea | Qt.TopDockWidgetArea)
-        self.addDockWidget(Qt.BottomDockWidgetArea, self.timeline_dock)
+        # The preview (top) and the timeline (bottom) live in a vertical splitter that
+        # IS the central widget, so the divide between them is always draggable with an
+        # obvious, grabbable handle — the MoviePlus "sizeable top/bottom" behaviour.
+        self.split = QSplitter(Qt.Vertical)
+        self.split.setChildrenCollapsible(False)
+        self.split.setHandleWidth(7)
+        self.split.setStyleSheet(
+            'QSplitter::handle{background:#2a2e37;border-top:1px solid #11141a;'
+            'border-bottom:1px solid #11141a;}'
+            'QSplitter::handle:hover{background:#3a7bd5;}')
+        self.split.addWidget(self.preview_pane)
+        self.split.addWidget(wrap)
+        self.split.setStretchFactor(0, 3)
+        self.split.setStretchFactor(1, 2)
+        self.setCentralWidget(self.split)
         self.timeline.playheadMoved.connect(self._playhead_moved)
         self.timeline.clipsChanged.connect(self._clips_changed)
         self.timeline.selectionChanged.connect(self._selection_changed)
@@ -4845,7 +4859,8 @@ class Main(QMainWindow):
         try:
             self.resizeDocks([self.media_dock], [230], Qt.Horizontal)
             self.resizeDocks([self.prop_dock], [270], Qt.Horizontal)
-            self.resizeDocks([self.timeline_dock], [320], Qt.Vertical)
+            # preview ⟷ timeline ~55/45 via the central splitter (user-draggable)
+            self.split.setSizes([430, 330])
         except Exception:
             pass
 
