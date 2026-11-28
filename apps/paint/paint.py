@@ -10,12 +10,14 @@ try:
                                    QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QComboBox,
                                    QSlider, QCheckBox, QFormLayout, QDialogButtonBox,
                                    QDockWidget, QListWidget, QListWidgetItem,
-                                   QGroupBox, QDoubleSpinBox)
+                                   QGroupBox, QDoubleSpinBox, QToolButton, QGridLayout,
+                                   QScrollArea, QFrame)
     from PySide6.QtGui import (QImage, QPainter, QPen, QColor, QBrush, QPixmap, QAction, QIcon,
                                QKeySequence, QCursor, QFont, QPainterPath, QActionGroup,
                                QLinearGradient, QRadialGradient, QConicalGradient, QPolygonF,
-                               QTransform)
-    from PySide6.QtCore import Qt, QPoint, QPointF, QRect, QRectF, QSize, QSettings
+                               QTransform, QPalette)
+    from PySide6.QtCore import (Qt, QPoint, QPointF, QRect, QRectF, QSize, QSettings,
+                                QObject, QTimer, QEvent, QVariantAnimation, QEasingCurve, Signal)
 except ImportError:
     sys.stderr.write("just a... PAINTcanvas needs PySide6 (use your distro package, not pip):\n"
                      "    sudo pacman -S --needed pyside6\n")
@@ -23,7 +25,7 @@ except ImportError:
 
 APP = "just a... PAINTcanvas"
 ORG = "justapaint"
-VERSION = "1.29-00"
+VERSION = "1.30-00"
 
 
 # ===================================================================== font grouping
@@ -3008,6 +3010,7 @@ class Canvas(QWidget):
         # rect x,y,w,h), sx/sy scale, angle deg, skew (kx,ky), plus drag bookkeeping.
         self.tf = None
         self.undo, self.redo = [], []
+        self.undo_labels = []           # parallel to self.undo: a human label per history step
         self.setCursor(Qt.CrossCursor)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)     # so the Polygon tool can get Enter/Escape
@@ -3514,16 +3517,28 @@ class Canvas(QWidget):
 
     # ---- history (tagged: 'layer' = active layer only, 'full' = whole stack) ----
     def _cap(self):
-        if len(self.undo) > self.HIST: self.undo.pop(0)
+        if len(self.undo) > self.HIST:
+            self.undo.pop(0)
+            if self.undo_labels: self.undo_labels.pop(0)
 
-    def snapshot(self):
-        self.undo.append(('layer', self.active, self.img.copy())); self._cap(); self.redo.clear(); self.win.update_title()
+    def _hist_changed(self):
+        self.win.update_title()
+        if hasattr(self.win, '_refresh_history'):
+            self.win._refresh_history()
+        if hasattr(self.win, '_refresh_navigator'):
+            self.win._refresh_navigator()
 
-    def snapshot_full(self):
-        self.undo.append(('full', self._copy_layers(), self.active)); self._cap(); self.redo.clear(); self.win.update_title()
+    def snapshot(self, label='Edit'):
+        self.undo.append(('layer', self.active, self.img.copy())); self.undo_labels.append(label)
+        self._cap(); self.redo.clear(); self._hist_changed()
 
-    def push_undo_layer(self, idx, img):
-        self.undo.append(('layer', idx, img)); self._cap(); self.redo.clear(); self.win.update_title()
+    def snapshot_full(self, label='Edit'):
+        self.undo.append(('full', self._copy_layers(), self.active)); self.undo_labels.append(label)
+        self._cap(); self.redo.clear(); self._hist_changed()
+
+    def push_undo_layer(self, idx, img, label='Edit'):
+        self.undo.append(('layer', idx, img)); self.undo_labels.append(label)
+        self._cap(); self.redo.clear(); self._hist_changed()
 
     def _state_like(self, entry):
         if entry[0] == 'layer':
@@ -3542,16 +3557,18 @@ class Canvas(QWidget):
     def do_undo(self):
         if not self.undo: return
         self.redo.append(self._state_like(self.undo[-1]))
-        self._restore(self.undo.pop()); self.win.refresh_layers(); self._fit()
+        if self.undo_labels: self.undo_labels.pop()
+        self._restore(self.undo.pop()); self.win.refresh_layers(); self._fit(); self._hist_changed()
 
     def do_redo(self):
         if not self.redo: return
-        self.undo.append(self._state_like(self.redo[-1]))
-        self._restore(self.redo.pop()); self.win.refresh_layers(); self._fit()
+        self.undo.append(self._state_like(self.redo[-1])); self.undo_labels.append('Redo')
+        self._restore(self.redo.pop()); self.win.refresh_layers(); self._fit(); self._hist_changed()
 
     # ---- view ----
     def set_zoom(self, z):
         self.zoom = max(0.1, min(16.0, z)); self._fit()
+        if hasattr(self.win, '_refresh_navigator'): self.win._refresh_navigator()
 
     def paintEvent(self, e):
         p = QPainter(self)
@@ -6719,6 +6736,198 @@ class OptimiseDialog(QDialog):
             QMessageBox.warning(self, APP, f"Couldn't save the image.\n{e}")
 
 
+class AutoHidePanels(QObject):
+    """Auto-hide for one side of a QMainWindow's dock area. When UNPINNED the side's docks are
+    HIDDEN so the canvas reclaims the width — with NO visible strip or bar. Moving the pointer to
+    that window edge reveals the panels; they then STAY open until the next click (a click on a
+    panel control runs it then collapses; a click anywhere else collapses). The 📌 pin keeps them
+    docked. REFLOW (hide + width-animate), not overlay, so the tabified group is preserved."""
+
+    ANIM_MS = 160          # slide duration
+    EDGE_PX = 4            # how near the window edge the pointer must get to reveal
+    POLL_MS = 70           # edge-watch poll interval while collapsed
+
+    def __init__(self, win, docks, edge, name, on_state=None):
+        super().__init__(win)
+        self.win = win; self.docks = [d for d in docks if d is not None]
+        self.edge = edge; self.name = name; self.on_state = on_state
+        self.left = (edge == Qt.LeftDockWidgetArea)
+        self.pinned = True; self.revealed = False
+        self._target_w = None
+        self._anim = None
+        # Edge watcher: while collapsed, poll the cursor; touching the edge reveals the panels.
+        self._edge = QTimer(self); self._edge.setInterval(self.POLL_MS)
+        self._edge.timeout.connect(self._watch_edge)
+        # App-wide filter so a revealed flyout collapses on the NEXT click (never on a timer).
+        app = QApplication.instance()
+        if app is not None: app.installEventFilter(self)
+
+    # ---- public state machine -------------------------------------------------
+    def is_pinned(self): return self.pinned
+
+    def set_pinned(self, pinned):
+        pinned = bool(pinned)
+        if pinned == self.pinned and not (pinned and self.revealed):
+            return
+        self.pinned = pinned
+        if pinned:
+            self._edge.stop(); self.revealed = False
+            self._show_docks()
+            if self._target_w: self._set_width(self._target_w)
+        else:
+            if self._visible_docks():
+                self._target_w = max((d.width() for d in self._visible_docks()), default=self._target_w)
+            self.revealed = False
+            self._hide_docks()
+            self._edge.start()
+        self._emit()
+
+    def toggle_pinned(self): self.set_pinned(not self.pinned)
+
+    def reveal(self):
+        """Slide the side's panels into view (unpinned only). Stays open until a click collapses it."""
+        if self.pinned or self.revealed: return
+        self.revealed = True; self._edge.stop()
+        self._show_docks()
+        self._animate_width(0, self._target_w or 260)
+        self._emit()
+
+    def hide_panels(self):
+        if self.pinned or not self.revealed: return
+        self.revealed = False
+        self._animate_width(self._cur_width(), 0, then_hide=True)
+        self._edge.start()
+        self._emit()
+
+    # ---- helpers --------------------------------------------------------------
+    def _emit(self):
+        if self.on_state:
+            try: self.on_state(self)
+            except Exception: pass
+
+    def _visible_docks(self):
+        return [d for d in self.docks if d.isVisible() and not d.isFloating()]
+
+    def _show_docks(self):
+        for d in self.docks:
+            if not d.isFloating(): d.setVisible(True)
+
+    def _hide_docks(self):
+        for d in self.docks:
+            if not d.isFloating(): d.setVisible(False)
+
+    def _cur_width(self):
+        return max((d.width() for d in self._visible_docks()), default=0)
+
+    def _set_width(self, w):
+        v = self._visible_docks()
+        if v:
+            try: self.win.resizeDocks(v, [max(40, int(w))] * len(v), Qt.Horizontal)
+            except Exception: pass
+
+    def _animate_width(self, w0, w1, then_hide=False):
+        v = self._visible_docks()
+        if not v:
+            if then_hide: self._hide_docks()
+            return
+        if self._anim is not None:
+            self._anim.stop(); self._anim = None
+        anim = QVariantAnimation(self)
+        anim.setStartValue(int(w0)); anim.setEndValue(int(w1))
+        anim.setDuration(self.ANIM_MS); anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.valueChanged.connect(lambda val: self._set_width(val))
+        def done():
+            if then_hide: self._hide_docks()
+            self._anim = None
+        anim.finished.connect(done)
+        self._anim = anim; anim.start()
+
+    def _central_band(self):
+        """Global (top, bottom) y of the central widget, so the edge-watch only fires beside the
+        canvas — not up over the menu bar / toolbars."""
+        c = self.win.centralWidget()
+        if c is None: return None
+        y = c.mapToGlobal(QPoint(0, 0)).y()
+        return y, y + c.height()
+
+    def _watch_edge(self):
+        """Reveal when the cursor reaches this side's window edge (collapsed + window active)."""
+        if self.pinned or self.revealed or not self.win.isActiveWindow():
+            return
+        gp = QCursor.pos()
+        g = self.win.geometry()
+        if not g.adjusted(-2, -2, 2, 2).contains(gp):
+            return
+        band = self._central_band()
+        if band and not (band[0] <= gp.y() <= band[1]):
+            return
+        near = abs(gp.x() - g.left()) <= self.EDGE_PX if self.left else abs(gp.x() - g.right()) <= self.EDGE_PX
+        if near:
+            self.reveal()
+
+    def _pointer_inside(self):
+        """True if the cursor is anywhere in the revealed panel column (incl. over a child button)."""
+        from PySide6.QtCore import QRect
+        gp = QCursor.pos()
+        u = None
+        for d in self._visible_docks():
+            try:
+                r = QRect(d.mapToGlobal(QPoint(0, 0)), d.size())
+                u = r if u is None else u.united(r)
+            except Exception: pass
+        return u is not None and u.adjusted(-6, -6, 6, 6).contains(gp)
+
+    # ---- event filter: click-to-close (reveal is handled by the edge watcher) --
+    def eventFilter(self, obj, ev):
+        if self.pinned:
+            return False
+        if self.revealed and ev.type() == QEvent.MouseButtonPress:
+            if self._pointer_inside():
+                QTimer.singleShot(0, self.hide_panels)
+            else:
+                self.hide_panels()
+        return False
+
+
+class _RevealStrip(QFrame):
+    """The thin vertical tab shown flush to a window edge while its side is collapsed. Paints an
+    arrow pointing INTO the window plus the side name rotated vertically; a click reveals the side."""
+    clicked = Signal()
+
+    def __init__(self, parent, left, name):
+        super().__init__(parent)
+        self.left = left; self.name = name
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(f'Show the {name} panels (click to reveal; use the 📌 to pin them open)')
+        self.setAttribute(Qt.WA_StyledBackground, True)
+
+    def paintEvent(self, _):
+        from PySide6.QtGui import QPainter, QColor
+        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        pal = self.palette()
+        p.fillRect(self.rect(), pal.window().color().darker(108))
+        edge = QColor(pal.mid().color())
+        r = self.rect()
+        if self.left: p.fillRect(r.right() - 1, r.top(), 1, r.height(), edge)
+        else: p.fillRect(r.left(), r.top(), 1, r.height(), edge)
+        # Arrow pointing into the window (▶ on the left edge, ◀ on the right edge).
+        p.setPen(pal.text().color())
+        f = QFont(); f.setPixelSize(11); p.setFont(f)
+        arrow = '▸' if self.left else '◂'
+        p.drawText(QRectF(0, 6, r.width(), 16), Qt.AlignCenter, arrow)
+        # Side name rotated 90°, centred down the strip.
+        p.save(); p.translate(r.width() / 2, r.height() / 2)
+        p.rotate(90 if self.left else -90)
+        f2 = QFont(); f2.setPixelSize(10); p.setFont(f2)
+        p.drawText(QRectF(-r.height() / 2, -r.width() / 2, r.height(), r.width()),
+                   Qt.AlignCenter, self.name)
+        p.restore()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton: self.clicked.emit()
+        super().mouseReleaseEvent(e)
+
+
 class Main(QMainWindow):
     TOOLS = [('brush', 'Brush', '🖌'), ('eraser', 'Eraser', '◻'), ('line', 'Line', '╱'),
              ('rect', 'Rectangle', '▭'), ('ellipse', 'Ellipse', '◯'), ('fill', 'Fill', '🪣'),
@@ -6749,15 +6958,17 @@ class Main(QMainWindow):
         sa.setStyleSheet('QScrollArea{background:#20242a;border:none}')
         self.setCentralWidget(sa)
         self._layer_sync = False
-        self.build_menu(); self.build_tools(); self.build_layers_dock()
+        self.build_menu(); self.build_tools(); self.build_studio()
         self.setWindowTitle(APP); self.resize(1180, 820)
         self.status = self.statusBar(); self.pos_lbl = QLabel('  '); self.status.addPermanentWidget(self.pos_lbl)
         self.set_color(self.canvas.color)
-        self.refresh_layers()
+        self.refresh_layers(); self._sync_tool_options(); self._refresh_history(); self._refresh_navigator()
 
     def build_layers_dock(self):
-        dock = QDockWidget('Layers', self); dock.setObjectName('layersdock')
-        dock.setAllowedAreas(Qt.RightDockWidgetArea | Qt.LeftDockWidgetArea)
+        """Build the Layers panel body (layer list + blend/opacity + mask tools) and return
+        the QWidget. build_studio folds it into the tabified right-hand studio group — so the
+        panel content lives here, undisturbed, while the dock plumbing is shared with the
+        other studio panels via _dock()."""
         w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(6, 6, 6, 6); v.setSpacing(6)
         self.blend_cb = QComboBox(); self.blend_cb.addItems([n.capitalize() for n in BLEND_NAMES])
         self.blend_cb.activated.connect(lambda i: self.canvas.set_layer_prop(blend=BLEND_NAMES[i]))
@@ -6806,8 +7017,249 @@ class Main(QMainWindow):
             mbtns.addWidget(b)
         mv.addLayout(mbtns)
         v.addWidget(mbox)
-        dock.setWidget(w); self.addDockWidget(Qt.RightDockWidgetArea, dock)
-        self.layers_dock = dock
+        return w
+
+    # ==================================================================== Studio docks
+    # The right-hand "studio" mirrors the rest of the just a... suite (PAGEdesigner /
+    # WEBcreator / DRAWmaster) and PhotoPlus's docked panels: a tabified stack of panels
+    # on Qt.RightDockWidgetArea — Colour / Tool Options / Adjustments / History /
+    # Navigator / Layers. Every panel is a QDockWidget built via _dock(), so the native
+    # title bar is hidden (no float "diamond"/close) and panels can be re-tabbed by the
+    # tab bar but not floated or closed.
+    def _dock(self, title, widget):
+        d = QDockWidget(title, self)
+        d.setFeatures(QDockWidget.DockWidgetMovable)
+        d.setWidget(widget)
+        d.setTitleBarWidget(QWidget())        # hide Qt's native dock title bar
+        return d
+
+    def _panel(self):
+        """A scrollable panel body with a tidy vertical layout (shared by the studio panels)."""
+        w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(8, 8, 8, 8); v.setSpacing(6)
+        sa = QScrollArea(); sa.setWidgetResizable(True); sa.setFrameShape(QFrame.NoFrame); sa.setWidget(w)
+        return sa, v
+
+    def build_studio(self):
+        self.d_colour  = self._dock('Colour', self._colour_panel())
+        self.d_toolopt = self._dock('Tool Options', self._toolopt_panel())
+        self.d_adjust  = self._dock('Adjustments', self._adjust_panel())
+        self.d_history = self._dock('History', self._history_panel())
+        self.d_nav     = self._dock('Navigator', self._navigator_panel())
+        self.d_layers  = self._dock('Layers', self.build_layers_dock())
+        self.layers_dock = self.d_layers        # kept for older refs / the View menu
+        right = [self.d_colour, self.d_toolopt, self.d_adjust, self.d_history, self.d_nav, self.d_layers]
+        for d in right:
+            self.addDockWidget(Qt.RightDockWidgetArea, d)
+        for d in right[1:]:
+            self.tabifyDockWidget(self.d_colour, d)
+        self.d_layers.raise_()                  # Layers raised by default (familiar to PhotoPlus users)
+        try:
+            self.resizeDocks(right, [250] * len(right), Qt.Horizontal)
+        except Exception:
+            pass
+        self.build_autohide()
+
+    # ---- Colour panel -------------------------------------------------------------
+    def _colour_panel(self):
+        sa, v = self._panel()
+        grid = QGridLayout(); grid.setHorizontalSpacing(8)
+        self.col_fg = QPushButton('Colour'); self.col_fg.setMinimumHeight(44)
+        self.col_fg.setToolTip('The active paint/draw colour — click to change')
+        self.col_fg.clicked.connect(self.pick_color)
+        grid.addWidget(self.col_fg, 0, 0, 1, 2)
+        v.addLayout(grid)
+        v.addWidget(QLabel('Swatches'))
+        sw = QGridLayout(); sw.setSpacing(3)
+        PALETTE = ['#000000', '#404040', '#808080', '#c0c0c0', '#ffffff', '#ff0000',
+                   '#ff8000', '#ffff00', '#00c000', '#00a0ff', '#0040ff', '#8000ff',
+                   '#ff00c0', '#804000', '#1f2a30', '#f0d8b0']
+        for i, hexc in enumerate(PALETTE):
+            b = QToolButton(); b.setFixedSize(22, 22); b.setToolTip(hexc)
+            b.setStyleSheet(f'QToolButton{{background:{hexc};border:1px solid #666}}')
+            b.clicked.connect(lambda _=0, c=hexc: self.set_color(QColor(c)))
+            sw.addWidget(b, i // 8, i % 8)
+        v.addLayout(sw)
+        v.addWidget(QLabel('Recent'))
+        self._recent_row = QGridLayout(); self._recent_row.setSpacing(3)
+        self._recent_cols = []
+        v.addLayout(self._recent_row)
+        v.addStretch(1)
+        return sa
+
+    def _refresh_recent_colours(self):
+        if not hasattr(self, '_recent_row'): return
+        # clear
+        while self._recent_row.count():
+            it = self._recent_row.takeAt(0)
+            if it.widget(): it.widget().deleteLater()
+        for i, c in enumerate(self._recent_cols[:8]):
+            b = QToolButton(); b.setFixedSize(22, 22); b.setToolTip(c.name())
+            b.setStyleSheet(f'QToolButton{{background:{c.name()};border:1px solid #666}}')
+            b.clicked.connect(lambda _=0, col=QColor(c): self.set_color(col))
+            self._recent_row.addWidget(b, 0, i)
+
+    # ---- Tool Options panel -------------------------------------------------------
+    def _toolopt_panel(self):
+        sa, v = self._panel()
+        self._to_name = QLabel('Brush'); self._to_name.setStyleSheet('font-weight:600')
+        v.addWidget(self._to_name)
+        f = QFormLayout()
+        # Size — mirrors the top toolbar's size spin (drives canvas.size both ways).
+        self.to_size = QSpinBox(); self.to_size.setRange(1, 200); self.to_size.setSuffix(' px')
+        self.to_size.setValue(self.canvas.size)
+        self.to_size.valueChanged.connect(self._to_size_changed)
+        f.addRow('Size', self.to_size)
+        # Opacity / Hardness / Flow are presentational brush params stored on the window
+        # (the base brush path is hard-edged; these let the panel feel like PhotoPlus and
+        # are read by future brush work — wired to attributes, noted as partial).
+        self.to_opacity = QSlider(Qt.Horizontal); self.to_opacity.setRange(1, 100)
+        self.to_opacity.setValue(getattr(self, 'brush_opacity', 100))
+        self.to_opacity.valueChanged.connect(lambda x: setattr(self, 'brush_opacity', x))
+        f.addRow('Opacity', self.to_opacity)
+        self.to_hardness = QSlider(Qt.Horizontal); self.to_hardness.setRange(0, 100)
+        self.to_hardness.setValue(getattr(self, 'brush_hardness', 100))
+        self.to_hardness.valueChanged.connect(lambda x: setattr(self, 'brush_hardness', x))
+        f.addRow('Hardness', self.to_hardness)
+        self.to_flow = QSlider(Qt.Horizontal); self.to_flow.setRange(1, 100)
+        self.to_flow.setValue(getattr(self, 'brush_flow', 100))
+        self.to_flow.valueChanged.connect(lambda x: setattr(self, 'brush_flow', x))
+        f.addRow('Flow', self.to_flow)
+        v.addLayout(f)
+        # Wand tolerance / shape-fill quick-mirror for the relevant tools
+        self.to_wand = QSpinBox(); self.to_wand.setRange(0, 255); self.to_wand.setValue(int(self.canvas.wand_tol))
+        self.to_wand.valueChanged.connect(lambda x: setattr(self.canvas, 'wand_tol', x))
+        self._to_wand_row = QFormLayout(); self._to_wand_row.addRow('Wand tolerance', self.to_wand)
+        self._to_wand_host = QWidget(); self._to_wand_host.setLayout(self._to_wand_row)
+        v.addWidget(self._to_wand_host)
+        v.addStretch(1)
+        return sa
+
+    def _to_size_changed(self, val):
+        self.canvas.size = val
+        if hasattr(self, 'size_spin') and self.size_spin.value() != val:
+            self.size_spin.setValue(val)
+
+    def _sync_tool_options(self):
+        """Reflect the current tool + canvas settings into the Tool Options panel."""
+        if not hasattr(self, '_to_name'): return
+        label = dict((t[0], t[1]) for t in self.TOOLS).get(self.canvas.tool, self.canvas.tool.title())
+        self._to_name.setText(label)
+        if self.to_size.value() != self.canvas.size:
+            self.to_size.setValue(self.canvas.size)
+        if self.to_wand.value() != int(self.canvas.wand_tol):
+            self.to_wand.setValue(int(self.canvas.wand_tol))
+        self._to_wand_host.setVisible(self.canvas.tool == 'wand')
+
+    # ---- Adjustments panel --------------------------------------------------------
+    def _adjust_panel(self):
+        sa, v = self._panel()
+        v.addWidget(QLabel('Quick adjustments'))
+        rows = [('Brightness / Contrast', self.dlg_brightness), ('Levels', self.dlg_levels),
+                ('Curves', self.dlg_curves), ('Hue / Saturation', self.dlg_huesat),
+                ('Vibrance', self.dlg_vibrance), ('Colour Temperature', self.dlg_temperature),
+                ('Colour Balance', self.dlg_colorbalance), ('Shadow / Highlight', self.dlg_shadow_highlight),
+                ('PhotoFix Studio…', self.dlg_photofix)]
+        for text, slot in rows:
+            b = QPushButton(text); b.clicked.connect(slot); v.addWidget(b)
+        v.addWidget(QLabel('One-click'))
+        for text, fn in (('Auto Contrast', adj_autocontrast), ('Equalize', adj_equalize),
+                         ('Greyscale', adj_grayscale), ('Invert', adj_invert), ('Sepia', adj_sepia)):
+            b = QPushButton(text); b.clicked.connect(lambda _=0, f=fn: self.canvas.apply_region(f)); v.addWidget(b)
+        v.addStretch(1)
+        return sa
+
+    # ---- History panel ------------------------------------------------------------
+    def _history_panel(self):
+        sa, v = self._panel()
+        self.history_list = QListWidget()
+        self.history_list.setToolTip('Undo history — click a step to jump back to it')
+        self.history_list.itemClicked.connect(self._history_clicked)
+        v.addWidget(self.history_list, 1)
+        return sa
+
+    def _refresh_history(self):
+        if not hasattr(self, 'history_list'): return
+        self.history_list.blockSignals(True)
+        self.history_list.clear()
+        self.history_list.addItem('Open')
+        for lbl in self.canvas.undo_labels:
+            self.history_list.addItem(lbl)
+        self.history_list.setCurrentRow(self.history_list.count() - 1)
+        self.history_list.blockSignals(False)
+
+    def _history_clicked(self, item):
+        """Jump back by replaying undo(s) up to the clicked step. Row 0 = 'Open' (fully
+        undone); each later row is one recorded step. Redo isn't re-applied forward from a
+        click (one-way jump-back), which keeps it simple and safe."""
+        target = self.history_list.row(item)          # 0..len(undo_labels)
+        steps = len(self.canvas.undo) - target
+        for _ in range(max(0, steps)):
+            if not self.canvas.undo: break
+            self.canvas.do_undo()
+
+    # ---- Navigator panel ----------------------------------------------------------
+    def _navigator_panel(self):
+        sa, v = self._panel()
+        self.nav_thumb = QLabel(); self.nav_thumb.setMinimumHeight(140)
+        self.nav_thumb.setAlignment(Qt.AlignCenter)
+        self.nav_thumb.setStyleSheet('border:1px solid #556; background:#2b2f36')
+        v.addWidget(self.nav_thumb)
+        zrow = QHBoxLayout(); zrow.addWidget(QLabel('Zoom'))
+        self.nav_zoom = QSlider(Qt.Horizontal); self.nav_zoom.setRange(10, 400)
+        self.nav_zoom.setValue(int(self.canvas.zoom * 100))
+        self.nav_zoom.valueChanged.connect(lambda x: self.canvas.set_zoom(x / 100.0))
+        zrow.addWidget(self.nav_zoom, 1)
+        self.nav_zoom_lbl = QLabel('100%'); zrow.addWidget(self.nav_zoom_lbl)
+        v.addLayout(zrow)
+        v.addStretch(1)
+        return sa
+
+    def _refresh_navigator(self):
+        if not hasattr(self, 'nav_thumb'): return
+        try:
+            img = self.canvas.composited()
+            pm = QPixmap.fromImage(img).scaled(220, 160, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            self.nav_thumb.setPixmap(pm)
+        except Exception:
+            pass
+        if hasattr(self, 'nav_zoom'):
+            z = int(self.canvas.zoom * 100)
+            if self.nav_zoom.value() != z: self.nav_zoom.setValue(z)
+            self.nav_zoom_lbl.setText(f'{z}%')
+
+    # ---- Auto-hide wiring (right side) --------------------------------------------
+    def build_autohide(self):
+        """Wire the pinnable auto-hide helper to the right studio group, add the pin button
+        and View-menu toggle. Default is PINNED so the panels are docked out of the box and
+        the window looks like its sibling apps; unpinning collapses them to an edge strip."""
+        right_docks = [self.d_colour, self.d_toolopt, self.d_adjust,
+                       self.d_history, self.d_nav, self.d_layers]
+        self.ah_right = AutoHidePanels(self, right_docks, Qt.RightDockWidgetArea, 'right', self._autohide_changed)
+        vm = getattr(self, 'view_menu', None)
+        self.act_pin_right = QAction('Pin &right panels open', self); self.act_pin_right.setCheckable(True)
+        self.act_pin_right.setToolTip('Uncheck to auto-hide the studio panels to a thin strip (small screens)')
+        self.act_pin_right.triggered.connect(lambda: self.ah_right.toggle_pinned())
+        self.act_pin_right.setChecked(True)
+        if vm is not None:
+            vm.addAction(self.act_pin_right)
+        # Little 📌 pin button on a small View toolbar — a discoverable, always-visible control.
+        tb = self.addToolBar('View'); tb.setObjectName('viewtoolbar')
+        tb.addAction(self.act_pin_right)
+        w = tb.widgetForAction(self.act_pin_right)
+        if w:
+            self.act_pin_right.setText('📌'); w.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self._view_toolbar = tb
+        QTimer.singleShot(0, self._apply_autohide_settings)
+
+    def _apply_autohide_settings(self):
+        pinned = self.settings.value('pin_right', True, type=bool)
+        self.act_pin_right.setChecked(pinned)
+        self.ah_right.set_pinned(pinned)
+
+    def _autohide_changed(self, ah):
+        if self.act_pin_right.isChecked() != ah.is_pinned():
+            self.act_pin_right.setChecked(ah.is_pinned())
+        self.settings.setValue('pin_right', ah.is_pinned())
 
     def refresh_layers(self):
         if not hasattr(self, 'layer_list'): return
@@ -6833,6 +7285,7 @@ class Main(QMainWindow):
         self.blend_cb.setCurrentIndex(BLEND_NAMES.index(al.blend) if al.blend in BLEND_NAMES else 0)
         self._refresh_mask_panel(al)
         self._layer_sync = False
+        self._refresh_navigator()
 
     def _refresh_mask_panel(self, al):
         if not hasattr(self, 'mask_thumb'): return
@@ -7110,6 +7563,8 @@ class Main(QMainWindow):
         tex.addAction(self.act('&Wood…', lambda: self._effect_dialog(WoodDialog)))
         tex.addAction(self.act('&Marble…', lambda: self._effect_dialog(MarbleDialog)))
         tex.addAction(self.act('W&eave…', lambda: self._effect_dialog(WeaveDialog)))
+        self.view_menu = m.addMenu('&View')   # populated by build_autohide (pin toggles)
+
         h = m.addMenu('&Help')
         h.addAction(self.act('&Quick Start', self.open_quickstart))
         h.addAction(self.act('&User Guide', self.open_manual))
@@ -7251,6 +7706,7 @@ class Main(QMainWindow):
                 wdg.setVisible(t == 'sponge')
         if t == 'transform':
             self.canvas.setFocus(); self.canvas.tf_begin()
+        self._sync_tool_options()
     def set_pos(self, p): self.pos_lbl.setText(f'{p.x()}, {p.y()}   ')
 
     def _pick_fill_color(self):
@@ -7278,9 +7734,18 @@ class Main(QMainWindow):
             btn.setStyleSheet(f'background:{c.name()};color:{"#fff" if c.lightness() < 140 else "#000"};padding:3px 8px')
 
     def set_color(self, c):
+        c = QColor(c)
         self.canvas.color = QColor(c)
-        self.col_btn.setStyleSheet(f'QPushButton{{background:{QColor(c).name()};color:{"#fff" if QColor(c).lightness()<140 else "#000"};'
-                                   'border:1px solid #888;border-radius:5px;padding:5px 12px;font-weight:600}}')
+        style = (f'background:{c.name()};color:{"#fff" if c.lightness()<140 else "#000"};'
+                 'border:1px solid #888;border-radius:5px;padding:5px 12px;font-weight:600')
+        self.col_btn.setStyleSheet('QPushButton{' + style + '}')
+        if hasattr(self, 'col_fg'):
+            self.col_fg.setStyleSheet('QPushButton{' + style + '}')
+        # keep the Colour panel's "Recent" strip in sync (most-recent first, deduped)
+        if hasattr(self, '_recent_cols'):
+            self._recent_cols = [c] + [x for x in self._recent_cols if x.name() != c.name()]
+            self._recent_cols = self._recent_cols[:8]
+            self._refresh_recent_colours()
 
     def pick_color(self):
         c = QColorDialog.getColor(self.canvas.color, self, 'Colour')
