@@ -21,7 +21,7 @@ try:
         QTableWidget, QTableWidgetItem, QHeaderView)
     from PySide6.QtGui import (
         QAction, QIcon, QColor, QPainter, QPen, QBrush, QPixmap, QImage, QFont,
-        QKeySequence, QActionGroup, QLinearGradient, QFontMetrics, QPolygonF)
+        QKeySequence, QActionGroup, QLinearGradient, QRadialGradient, QFontMetrics, QPolygonF)
     from PySide6.QtCore import (
         Qt, QSize, QRect, QRectF, QPoint, QPointF, QSettings, QTimer, QThread,
         Signal, QUrl, QMarginsF)
@@ -34,7 +34,7 @@ except ImportError:
 
 APP = "just a... MOVIEeditor"
 ORG = "justamovieeditor"
-VERSION = "1.7-00"
+VERSION = "1.8-00"
 
 
 # ===================================================================== font grouping
@@ -471,10 +471,152 @@ BLEND_MODES = ['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten',
                'addition', 'difference', 'hardlight', 'softlight']
 # title animations
 TEXT_ANIMS = [('none', 'None'), ('fade', 'Fade in & out'), ('slideL', 'Slide in from left'),
-              ('slideR', 'Slide in from right'), ('slideU', 'Rise up')]
+              ('slideR', 'Slide in from right'), ('slideU', 'Rise up'),
+              ('typewriter', 'Typewriter (reveal)'), ('zoom', 'Zoom in'),
+              ('bounce', 'Bounce in'), ('pop', 'Pop in')]
+# separate in / out halves: 'none' = no entrance/exit beyond what 'anim' gives.
+# Keys reuse the TEXT_ANIMS vocabulary; _drawtext_vf blends anim_in over the first half
+# and anim_out over the last half when either is set (otherwise it falls back to 'anim').
+TEXT_ANIMS_IN = [('none', 'None'), ('fade', 'Fade in'), ('slideL', 'Slide from left'),
+                 ('slideR', 'Slide from right'), ('slideU', 'Rise up'),
+                 ('typewriter', 'Typewriter'), ('zoom', 'Zoom in'), ('bounce', 'Bounce in'),
+                 ('pop', 'Pop in')]
+TEXT_ANIMS_OUT = [('none', 'None'), ('fade', 'Fade out'), ('slideL', 'Slide out left'),
+                  ('slideR', 'Slide out right'), ('slideU', 'Fly up'), ('zoom', 'Zoom out'),
+                  ('pop', 'Pop out')]
 # rolling / crawling credits (title scroll modes)
 SCROLL_MODES = [('none', 'None (static)'), ('roll', 'Roll (bottom → top credits)'),
                 ('crawl', 'Crawl (right → left)')]
+
+# Named title looks: one click sets font/size/colour/outline/box/alignment on a text
+# dict. Only the listed keys are applied (so a preset won't clobber content/anim/scroll).
+TITLE_STYLES = [
+    ('bold_white', 'Bold White',
+     {'font': 'Noto Sans', 'size': 80, 'color': '#ffffff', 'bg': '#000000', 'bold': True,
+      'italic': False, 'outline': 0, 'box': False, 'x': 'center', 'y': 'center'}),
+    ('lower_third', 'Lower Third',
+     {'font': 'Noto Sans', 'size': 48, 'color': '#ffffff', 'bg': '#000000', 'bold': True,
+      'italic': False, 'outline': 0, 'box': True, 'x': 'left', 'y': 'bottom'}),
+    ('outline_pop', 'Outline Pop',
+     {'font': 'Noto Sans', 'size': 96, 'color': '#ffde00', 'bg': '#000000', 'bold': True,
+      'italic': False, 'outline': 6, 'box': False, 'x': 'center', 'y': 'center'}),
+    ('subtitle', 'Subtitle',
+     {'font': 'Noto Sans', 'size': 40, 'color': '#ffffff', 'bg': '#000000', 'bold': False,
+      'italic': False, 'outline': 2, 'box': False, 'x': 'center', 'y': 'bottom'}),
+    ('cinematic', 'Cinematic',
+     {'font': 'Noto Serif', 'size': 64, 'color': '#f2e9d8', 'bg': '#000000', 'bold': False,
+      'italic': True, 'outline': 0, 'box': False, 'x': 'center', 'y': 'center'}),
+]
+
+
+def apply_title_style(text, key):
+    """Apply the named TITLE_STYLES preset to a text dict (in place) and return it.
+    Unknown key → unchanged. Content / anim / scroll are deliberately left alone."""
+    spec = next((s for k, _l, s in TITLE_STYLES if k == key), None)
+    if spec:
+        text.update(spec)
+    return text
+
+
+# ----------------------------------------------------------------- CG (generated) clips
+# A generated clip is kind == 'color' carrying an optional c['cg'] descriptor. No 'cg'
+# (or cg.type == 'solid') => a plain solid colour, exactly as before (back-compat).
+#   {'type':'solid',    'color':'#rrggbb'}
+#   {'type':'gradient', 'color':'#..', 'color2':'#..', 'angle':deg, 'radial':bool}
+#   {'type':'shape', 'shape':'rect|ellipse|triangle|arrow|star',
+#                    'fill':'#..', 'bg':'#..'|None (None => transparent), 'margin':0..0.45}
+CG_SHAPES = [('rect', 'Rectangle'), ('ellipse', 'Ellipse'), ('triangle', 'Triangle'),
+             ('arrow', 'Arrow'), ('star', 'Star')]
+CG_TYPES = [('solid', 'Solid colour'), ('gradient', 'Gradient'), ('shape', 'Shape')]
+
+
+def render_cg_frame(cg, W, H):
+    """Paint a generated-clip frame (solid / gradient / shape) to a QImage of size W×H.
+    Pure + GUI-free (needs a QApplication/QGuiApplication for QImage, but no widgets).
+    Shapes use an ARGB image so a None/transparent background stays alpha 0 for overlays;
+    solid/gradient fill the whole frame opaque. 'cg' may be a bare '#rrggbb' or None
+    (treated as a solid of that colour / the default)."""
+    W, H = max(1, int(W)), max(1, int(H))
+    if cg is None or isinstance(cg, str):
+        cg = {'type': 'solid', 'color': cg or '#3366cc'}
+    typ = cg.get('type', 'solid')
+    if typ == 'shape':
+        img = QImage(W, H, QImage.Format_ARGB32)
+        bg = cg.get('bg')
+        img.fill(QColor(bg) if bg else QColor(0, 0, 0, 0))
+    else:
+        img = QImage(W, H, QImage.Format_RGB32)
+        img.fill(QColor('#000000'))
+    p = QPainter(img)
+    try:
+        p.setRenderHint(QPainter.Antialiasing, True)
+        if typ == 'gradient':
+            c1 = QColor(cg.get('color', '#3366cc')); c2 = QColor(cg.get('color2', '#101830'))
+            if cg.get('radial'):
+                g = QRadialGradient(W / 2.0, H / 2.0, max(W, H) / 2.0)
+                g.setColorAt(0.0, c1); g.setColorAt(1.0, c2)
+            else:
+                ang = math.radians(float(cg.get('angle', 0)))
+                dx, dy = math.cos(ang), math.sin(ang)
+                # project the frame onto the gradient axis so the ramp spans edge→edge
+                cx, cy = W / 2.0, H / 2.0
+                g = QLinearGradient(cx - dx * (abs(dx) * W + abs(dy) * H) / 2.0,
+                                    cy - dy * (abs(dx) * W + abs(dy) * H) / 2.0,
+                                    cx + dx * (abs(dx) * W + abs(dy) * H) / 2.0,
+                                    cy + dy * (abs(dx) * W + abs(dy) * H) / 2.0)
+                g.setColorAt(0.0, c1); g.setColorAt(1.0, c2)
+            p.fillRect(0, 0, W, H, QBrush(g))
+        elif typ == 'shape':
+            fill = QColor(cg.get('fill', '#ffcc00'))
+            p.setPen(Qt.NoPen); p.setBrush(QBrush(fill))
+            m = max(0.0, min(0.45, float(cg.get('margin', 0.12))))
+            x0, y0 = W * m, H * m
+            w, h = W * (1 - 2 * m), H * (1 - 2 * m)
+            shape = cg.get('shape', 'rect')
+            if shape == 'rect':
+                p.drawRect(QRectF(x0, y0, w, h))
+            elif shape == 'ellipse':
+                p.drawEllipse(QRectF(x0, y0, w, h))
+            elif shape == 'triangle':
+                p.drawPolygon(QPolygonF([QPointF(x0 + w / 2, y0), QPointF(x0 + w, y0 + h),
+                                         QPointF(x0, y0 + h)]))
+            elif shape == 'arrow':
+                cy = y0 + h / 2
+                p.drawPolygon(QPolygonF([
+                    QPointF(x0, cy - h * 0.18), QPointF(x0 + w * 0.6, cy - h * 0.18),
+                    QPointF(x0 + w * 0.6, y0), QPointF(x0 + w, cy),
+                    QPointF(x0 + w * 0.6, y0 + h), QPointF(x0 + w * 0.6, cy + h * 0.18),
+                    QPointF(x0, cy + h * 0.18)]))
+            elif shape == 'star':
+                cx, cy = x0 + w / 2, y0 + h / 2
+                ro, ri = min(w, h) / 2, min(w, h) / 4.6
+                pts = []
+                for i in range(10):
+                    r = ro if i % 2 == 0 else ri
+                    a = -math.pi / 2 + i * math.pi / 5
+                    pts.append(QPointF(cx + r * math.cos(a), cy + r * math.sin(a)))
+                p.drawPolygon(QPolygonF(pts))
+        else:  # solid
+            p.fillRect(0, 0, W, H, QColor(cg.get('color', '#3366cc')))
+    finally:
+        p.end()
+    return img
+
+
+def cg_needs_alpha(clip):
+    """True when a generated clip must be rendered with transparency (a shape with no
+    opaque background) — so the render pipeline feeds it as an RGBA overlay input."""
+    cg = clip.get('cg')
+    return isinstance(cg, dict) and cg.get('type') == 'shape' and not cg.get('bg')
+
+
+def cg_descriptor(clip):
+    """Resolve a 'color' clip to its CG descriptor, honouring the legacy c['color'].
+    Always returns a dict with a 'type'."""
+    cg = clip.get('cg')
+    if isinstance(cg, dict) and cg.get('type'):
+        return cg
+    return {'type': 'solid', 'color': clip.get('color', '#3366cc')}
 
 # ----------------------------------------------------------------- export presets
 # Each preset -> (friendly label, container ext, ffmpeg arg list, optional forced height).
@@ -836,7 +978,8 @@ def new_clip(src, kind, info=None):
         'transform': None,  # {'scale','x','y'} shrink+position a clip on black
         'blend': 'normal',  # overlay blend mode
         'pip': None,  # {'x':.., 'y':.., 'scale':.., optional 'to':{x,y,scale}} picture-in-picture
-        'color': '#3366cc',  # used when kind == 'color'
+        'color': '#3366cc',  # used when kind == 'color' (solid; legacy fallback for 'cg')
+        'cg': None,          # generated-clip descriptor (solid/gradient/shape); see render_cg_frame
         'reverse': False,   # play this clip backwards (buffers the whole clip in ffmpeg)
         'freeze': None,     # {'hold': seconds} — hold the last frame for N extra seconds
         'keyframes': None,  # {prop:[{'t','v','ease'},..]} N-point animation (see kf_expr)
@@ -1031,6 +1174,15 @@ class RenderWorker(QThread):
         return (f"scale={W}:{H}:force_original_aspect_ratio=decrease,"
                 f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1")
 
+    def _cg_png(self, clip, tmp, W, H):
+        """Render a generated-clip (solid/gradient/shape) frame to a PNG in the render
+        tmp dir and return its path, so it can be fed to ffmpeg exactly like an image
+        input. Shapes keep alpha (PNG) for transparent overlays."""
+        img = render_cg_frame(cg_descriptor(clip), W, H)
+        path = os.path.join(tmp, f"cg_{clip['id']}.png")
+        img.save(path, 'PNG')
+        return path
+
     def _video_track(self):
         for t in self.proj['tracks']:
             if t['id'] == 'V1':
@@ -1070,8 +1222,14 @@ class RenderWorker(QThread):
             vf += f",fade=t=out:st={max(0,dur-fo):.3f}:d={fo:.3f}"
         kind = clip['kind']
         if kind == 'color':
-            args = ['-f', 'lavfi', '-t', f'{src_dur:.3f}',
-                    '-i', f"color=c={clip.get('color','#3366cc')}:s={W}x{H}:r={FPS}", '-vf', vf]
+            cg = cg_descriptor(clip)
+            if cg.get('type') == 'solid':   # back-compat: plain colour via lavfi source
+                args = ['-f', 'lavfi', '-t', f'{src_dur:.3f}',
+                        '-i', f"color=c={cg.get('color','#3366cc')}:s={W}x{H}:r={FPS}", '-vf', vf]
+            else:   # gradient / shape → rendered PNG, looped like an image input.
+                # On the base track a transparent shape is flattened onto black by _vf_fit.
+                png = self._cg_png(clip, tmp, W, H)
+                args = ['-loop', '1', '-t', f'{src_dur:.3f}', '-i', png, '-vf', vf]
         elif kind == 'image':
             kb = clip.get('kenburns')
             if kb:
@@ -1133,19 +1291,58 @@ class RenderWorker(QThread):
         font = _font_variant(txt.get('bold'), txt.get('italic'), txt.get('font'))
         xbase = {'left': 'w*0.06', 'center': '(w-text_w)/2', 'right': 'w*0.94-text_w'}.get(txt.get('x'), '(w-text_w)/2')
         ybase = {'top': 'h*0.08', 'center': '(h-text_h)/2', 'bottom': 'h*0.88-text_h'}.get(txt.get('y'), '(h-text_h)/2')
+        # Animation: a title may carry a single legacy 'anim' (drives entrance, + fade also
+        # drives exit) OR a separate 'anim_in' / 'anim_out'. When either split field is
+        # present it supersedes 'anim'. Each contribution animates x / y / fontsize / alpha
+        # over the clip-local time T, inside the entrance [0,AD] or exit [d-AD,d] window.
         anim = txt.get('anim', 'none')
+        anim_in = txt.get('anim_in'); anim_out = txt.get('anim_out')
+        split = bool(anim_in) or bool(anim_out)
+        if not split:
+            anim_in = anim
+            anim_out = anim if anim == 'fade' else 'none'   # legacy fade also faded out
         d = max(0.4, float(dur)); AD = min(0.6, d / 2)
         T = f"(t-{t0:.3f})"
+        TO = f"({d:.3f}-{T})"              # time remaining (0 at clip end)
+        fs = f"{size}"                     # fontsize may become a time expression
         x_expr, y_expr, alpha_expr = xbase, ybase, None
-        if anim == 'fade':
-            alpha_expr = (f"if(lt({T},{AD}),{T}/{AD},"
-                          f"if(gt({T},{d-AD:.3f}),max(0,({d:.3f}-{T})/{AD}),1))")
-        elif anim == 'slideL':
-            x_expr = f"if(lt({T},{AD}),(0-text_w)+(({xbase})+text_w)*({T}/{AD}),{xbase})"
-        elif anim == 'slideR':
-            x_expr = f"if(lt({T},{AD}),w+(({xbase})-w)*({T}/{AD}),{xbase})"
-        elif anim == 'slideU':
-            y_expr = f"if(lt({T},{AD}),h+(({ybase})-h)*({T}/{AD}),{ybase})"
+        # ----- entrance (progress pin = min(1, T/AD)) -----
+        pin = f"min(1,{T}/{AD})"
+        if anim_in == 'fade':
+            alpha_expr = f"min(1,{T}/{AD})"
+        elif anim_in == 'slideL':
+            x_expr = f"if(lt({T},{AD}),(0-text_w)+(({xbase})+text_w)*({pin}),{xbase})"
+        elif anim_in == 'slideR':
+            x_expr = f"if(lt({T},{AD}),w+(({xbase})-w)*({pin}),{xbase})"
+        elif anim_in == 'slideU':
+            y_expr = f"if(lt({T},{AD}),h+(({ybase})-h)*({pin}),{ybase})"
+        elif anim_in == 'typewriter':
+            # left-to-right wipe: the text emerges from behind the frame's left edge
+            x_expr = f"if(lt({T},{AD}),(({xbase})-text_w)+text_w*({pin}),{xbase})"
+        elif anim_in == 'zoom':
+            fs = f"if(lt({T},{AD}),max(1,{size}*({pin})),{size})"
+        elif anim_in == 'bounce':
+            # drop in from above with an eased overshoot settle
+            y_expr = (f"if(lt({T},{AD}),({ybase})-(h*0.4)*(1-({pin}))"
+                      f"*cos(6.2832*({pin})),{ybase})")
+        elif anim_in == 'pop':
+            # overshoot past full size then settle (scale bounce on fontsize)
+            fs = f"if(lt({T},{AD}),max(1,{size}*(1.0+0.6*sin(3.1416*({pin})))*{pin}),{size})"
+        # ----- exit (progress pout = min(1, TO/AD), 1 at start of exit → 0 at end) -----
+        pout = f"min(1,{TO}/{AD})"
+        if anim_out == 'fade':
+            fin = alpha_expr or '1'
+            alpha_expr = f"min({fin},max(0,{pout}))"
+        elif anim_out == 'slideL':
+            x_expr = f"if(gt({T},{d-AD:.3f}),({xbase})-(({xbase})+text_w)*(1-({pout})),{x_expr})"
+        elif anim_out == 'slideR':
+            x_expr = f"if(gt({T},{d-AD:.3f}),({xbase})+(w-({xbase}))*(1-({pout})),{x_expr})"
+        elif anim_out == 'slideU':
+            y_expr = f"if(gt({T},{d-AD:.3f}),({ybase})-(({ybase})+text_h)*(1-({pout})),{y_expr})"
+        elif anim_out == 'zoom':
+            fs = f"if(gt({T},{d-AD:.3f}),max(1,{size}*({pout})),{fs})"
+        elif anim_out == 'pop':
+            fs = f"if(gt({T},{d-AD:.3f}),max(1,{size}*(1.0+0.4*(1-({pout})))*({pout})),{fs})"
         # rolling / crawling credits override the static position with a time ramp.
         # (uses local clip time T so overlay-track titles scroll from their own start)
         scroll = txt.get('scroll', 'none')
@@ -1153,7 +1350,7 @@ class RenderWorker(QThread):
             spd = float(txt.get('scroll_speed', 0) or 0)
             sx, sy = scroll_title_expr(scroll, xbase, ybase, W, H, d, spd)
             x_expr = sx.replace('*t', f'*{T}'); y_expr = sy.replace('*t', f'*{T}')
-        parts = [f"drawtext=fontfile='{_ff_path(font)}'", f"text='{content}'", f"fontsize={size}",
+        parts = [f"drawtext=fontfile='{_ff_path(font)}'", f"text='{content}'", f"fontsize={fs}",
                  f"fontcolor=#{col}", f"x='{x_expr}'", f"y='{y_expr}'"]
         if alpha_expr:
             parts.append(f"alpha='{alpha_expr}'")
@@ -1317,13 +1514,19 @@ class RenderWorker(QThread):
             if c['kind'] == 'image':
                 inputs += ['-loop', '1', '-t', f'{c["dur"]:.3f}', '-itsoffset', f'{s:.3f}', '-i', c['src']]
             elif c['kind'] == 'color':
-                inputs += ['-f', 'lavfi', '-t', f'{c["dur"]:.3f}', '-itsoffset', f'{s:.3f}',
-                           '-i', f"color=c={c.get('color','#3366cc')}:s={ow}x{oh}:r={FPS}"]
+                cg = cg_descriptor(c)
+                if cg.get('type') == 'solid':
+                    inputs += ['-f', 'lavfi', '-t', f'{c["dur"]:.3f}', '-itsoffset', f'{s:.3f}',
+                               '-i', f"color=c={cg.get('color','#3366cc')}:s={ow}x{oh}:r={FPS}"]
+                else:   # gradient / shape overlay → rendered PNG (full project size)
+                    png = self._cg_png(c, tmp, W, H)
+                    inputs += ['-loop', '1', '-t', f'{c["dur"]:.3f}', '-itsoffset', f'{s:.3f}', '-i', png]
             else:
                 inputs += ['-ss', f'{c.get("in",0):.3f}', '-t', f'{c["dur"]*speed:.3f}',
                            '-itsoffset', f'{s:.3f}', '-i', c['src']]
             blend = c.get('blend', 'normal')
-            full = blend != 'normal'   # blend modes composite full-frame
+            cg_alpha = c['kind'] == 'color' and cg_needs_alpha(c)  # transparent shape overlay
+            full = blend != 'normal' or cg_alpha   # blend / transparent-shape composite full-frame
             xkfs, ykfs = clip_kfs(c, 'pip_x'), clip_kfs(c, 'pip_y')
             skfs = clip_kfs(c, 'pip_scale') if not full else []
             sw, sh = (W, H) if full else (ow, oh)
@@ -1361,11 +1564,15 @@ class RenderWorker(QThread):
                     pre += f",fade=t=in:alpha=1:st={s:.3f}:d={fi:.3f}"
                 if fo > 0:
                     pre += f",fade=t=out:alpha=1:st={max(s,e-fo):.3f}:d={fo:.3f}"
+            if cg_alpha and 'yuva420p' not in pre:
+                pre += ",format=yuva420p"   # keep the shape's transparency for overlay
             plbl = f'[p{idx}]'
             fc.append(pre + plbl)
             lbl = f'[o{idx}]'
-            if full:
+            if blend != 'normal':
                 fc.append(f"{cur}{plbl}blend=all_mode={blend}:{enable}{lbl}")
+            elif cg_alpha:   # transparent shape: alpha-aware full-frame overlay at 0,0
+                fc.append(f"{cur}{plbl}overlay=x=0:y=0:{enable}{lbl}")
             else:
                 # position: N-point keyframes (pip_x/pip_y) supersede the 2-point 'to',
                 # which supersedes the constant. x/y keyframe values are 0..1 fractions.
@@ -2261,6 +2468,88 @@ class TrimDialog(QDialog):
                             nb[k] = nB[k]
 
 
+class CgDialog(QDialog):
+    """Edit a generated-clip descriptor (solid / gradient / shape) with a live preview."""
+    def __init__(self, cg, main, parent=None):
+        super().__init__(parent)
+        self.main = main
+        self.cg = dict(cg) if isinstance(cg, dict) else {'type': 'solid', 'color': '#3366cc'}
+        self.setWindowTitle('Shape / Gradient clip'); self.setMinimumWidth(360)
+        outer = QVBoxLayout(self); form = QFormLayout()
+        self.type = QComboBox()
+        for k, lbl in CG_TYPES:
+            self.type.addItem(lbl, k)
+        self.type.setCurrentIndex(max(0, [k for k, _ in CG_TYPES].index(self.cg.get('type', 'solid'))
+                                      if self.cg.get('type', 'solid') in dict(CG_TYPES) else 0))
+        form.addRow('Type', self.type)
+        self.col = self._cbtn(self.cg.get('color', '#3366cc'))
+        form.addRow('Colour / start', self.col)
+        self.col2 = self._cbtn(self.cg.get('color2', '#101830'))
+        form.addRow('Gradient end colour', self.col2)
+        self.angle = QSpinBox(); self.angle.setRange(0, 360); self.angle.setValue(int(self.cg.get('angle', 0)))
+        self.angle.setSuffix('°'); form.addRow('Gradient angle', self.angle)
+        self.radial = QCheckBox('Radial (centre → edge)'); self.radial.setChecked(bool(self.cg.get('radial')))
+        form.addRow('', self.radial)
+        self.shape = QComboBox()
+        for k, lbl in CG_SHAPES:
+            self.shape.addItem(lbl, k)
+        self.shape.setCurrentIndex(max(0, [k for k, _ in CG_SHAPES].index(self.cg.get('shape', 'rect'))
+                                       if self.cg.get('shape', 'rect') in dict(CG_SHAPES) else 0))
+        form.addRow('Shape', self.shape)
+        self.fill = self._cbtn(self.cg.get('fill', '#ffcc00'))
+        form.addRow('Shape fill', self.fill)
+        self.transp = QCheckBox('Transparent background (overlay)')
+        self.transp.setChecked(self.cg.get('bg') in (None, '') and self.cg.get('type') == 'shape'
+                               or self.cg.get('type') != 'shape')
+        self.shape_bg = self._cbtn(self.cg.get('bg') or '#000000')
+        form.addRow('', self.transp); form.addRow('Shape background', self.shape_bg)
+        outer.addLayout(form)
+        self.prev = QLabel(); self.prev.setFixedSize(240, 135); self.prev.setStyleSheet('border:1px solid #445;')
+        outer.addWidget(self.prev, 0, Qt.AlignCenter)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
+        outer.addWidget(bb)
+        for w in (self.type, self.shape, self.angle):
+            (w.currentIndexChanged if hasattr(w, 'currentIndexChanged') else w.valueChanged).connect(self._sync)
+        self.angle.valueChanged.connect(self._sync)
+        self.radial.toggled.connect(self._sync); self.transp.toggled.connect(self._sync)
+        self._sync()
+
+    def _cbtn(self, initial):
+        b = QPushButton(initial); b._color = initial; b.setStyleSheet(f'background:{initial};')
+        def pick():
+            col = QColorDialog.getColor(QColor(b._color), self, 'Pick a colour')
+            if col.isValid():
+                b._color = col.name(); b.setText(col.name()); b.setStyleSheet(f'background:{col.name()};')
+                self._sync()
+        b.clicked.connect(pick); return b
+
+    def _sync(self, *_):
+        typ = self.type.currentData()
+        is_grad, is_shape = typ == 'gradient', typ == 'shape'
+        self.col2.setEnabled(is_grad); self.angle.setEnabled(is_grad and not self.radial.isChecked())
+        self.radial.setEnabled(is_grad)
+        self.shape.setEnabled(is_shape); self.fill.setEnabled(is_shape)
+        self.transp.setEnabled(is_shape); self.shape_bg.setEnabled(is_shape and not self.transp.isChecked())
+        img = render_cg_frame(self.result(), 240, 135)
+        pm = QPixmap(240, 135); pm.fill(QColor('#223'))
+        pr = QPainter(pm); pr.drawImage(0, 0, img); pr.end()
+        self.prev.setPixmap(pm)
+
+    def result(self):
+        typ = self.type.currentData()
+        cg = {'type': typ}
+        if typ == 'gradient':
+            cg.update({'color': self.col._color, 'color2': self.col2._color,
+                       'angle': self.angle.value(), 'radial': self.radial.isChecked()})
+        elif typ == 'shape':
+            cg.update({'shape': self.shape.currentData(), 'fill': self.fill._color,
+                       'bg': None if self.transp.isChecked() else self.shape_bg._color})
+        else:
+            cg['color'] = self.col._color
+        return cg
+
+
 class ClipDialog(QDialog):
     def __init__(self, clip, main, parent=None):
         super().__init__(parent)
@@ -2300,12 +2589,31 @@ class ClipDialog(QDialog):
             self.outline.setSuffix(' px'); form.addRow('Outline', self.outline)
             self.box = QCheckBox('Draw a box behind the text'); self.box.setChecked(bool(t.get('box')))
             form.addRow('', self.box)
+            # one-click style presets
+            self.tstyle = QComboBox(); self.tstyle.addItem('— pick a preset —', None)
+            for k, lbl, _spec in TITLE_STYLES:
+                self.tstyle.addItem(lbl, k)
+            self.tstyle.currentIndexChanged.connect(self._apply_title_style)
+            form.addRow('Style preset', self.tstyle)
             self.tanim = QComboBox()
             for k, lbl in TEXT_ANIMS:
                 self.tanim.addItem(lbl, k)
             ta = t.get('anim', 'none')
             self.tanim.setCurrentIndex(max(0, [k for k, _ in TEXT_ANIMS].index(ta) if ta in dict(TEXT_ANIMS) else 0))
-            form.addRow('Animation', self.tanim)
+            form.addRow('Animation (both)', self.tanim)
+            # optional separate in / out animations (supersede the single one above)
+            self.tanim_in = QComboBox()
+            for k, lbl in TEXT_ANIMS_IN:
+                self.tanim_in.addItem(lbl, k)
+            ai = t.get('anim_in') or 'none'
+            self.tanim_in.setCurrentIndex(max(0, [k for k, _ in TEXT_ANIMS_IN].index(ai) if ai in dict(TEXT_ANIMS_IN) else 0))
+            form.addRow('Animate in', self.tanim_in)
+            self.tanim_out = QComboBox()
+            for k, lbl in TEXT_ANIMS_OUT:
+                self.tanim_out.addItem(lbl, k)
+            ao = t.get('anim_out') or 'none'
+            self.tanim_out.setCurrentIndex(max(0, [k for k, _ in TEXT_ANIMS_OUT].index(ao) if ao in dict(TEXT_ANIMS_OUT) else 0))
+            form.addRow('Animate out', self.tanim_out)
             self.tscroll = QComboBox()
             for k, lbl in SCROLL_MODES:
                 self.tscroll.addItem(lbl, k)
@@ -2328,6 +2636,13 @@ class ClipDialog(QDialog):
         if clip['kind'] == 'color':
             self.ccol = self._color_btn(clip.get('color', '#3366cc'))
             form.addRow('Colour', self.ccol)
+            # generated-clip (shape / gradient) editor; '__unset__' until the user edits it
+            self._cg_pending = '__unset__'
+            self.cg_btn = QPushButton('Shape / gradient…')
+            self.cg_btn.setToolTip('Turn this into a gradient or a QuickShape (overlay).')
+            self.cg_btn.clicked.connect(self._edit_cg)
+            self._cg_refresh_btn()
+            form.addRow('Generated', self.cg_btn)
 
         if clip['kind'] in ('video', 'audio'):
             self.vol = QDoubleSpinBox(); self.vol.setRange(0, 4); self.vol.setSingleStep(0.1)
@@ -2469,6 +2784,32 @@ class ClipDialog(QDialog):
         b.clicked.connect(pick)
         return b
 
+    def _cg_refresh_btn(self):
+        cg = self._cg_pending if self._cg_pending != '__unset__' else self.clip.get('cg')
+        typ = cg.get('type') if isinstance(cg, dict) else 'solid'
+        self.cg_btn.setText(f'Shape / gradient… ({dict(CG_TYPES).get(typ, typ)})')
+
+    def _edit_cg(self):
+        cur = self._cg_pending if self._cg_pending != '__unset__' else cg_descriptor(self.clip)
+        dlg = CgDialog(cur, self.main, self)
+        if dlg.exec() == QDialog.Accepted:
+            self._cg_pending = dlg.result()
+            self._cg_refresh_btn()
+
+    def _apply_title_style(self, _idx):
+        key = self.tstyle.currentData()
+        if not key:
+            return
+        spec = next((s for k, _l, s in TITLE_STYLES if k == key), None)
+        if not spec:
+            return
+        self.font.setCurrentFamily(spec['font']); self.size.setValue(spec['size'])
+        for btn, hexv in ((self.color, spec['color']), (self.bg, spec['bg'])):
+            btn._color = hexv; btn.setText(hexv); btn.setStyleSheet(f'background:{hexv};')
+        self.bold.setChecked(spec['bold']); self.italic.setChecked(spec['italic'])
+        self.outline.setValue(spec['outline']); self.box.setChecked(spec['box'])
+        self.halign.setCurrentText(spec['x']); self.valign.setCurrentText(spec['y'])
+
     def apply(self):
         c = self.clip
         c['dur'] = self.dur.value(); c['start'] = self.start.value()
@@ -2485,7 +2826,13 @@ class ClipDialog(QDialog):
             c['volume'] = self.vol.value(); c['pan'] = self.pan.value(); c['speed'] = self.speed.value()
             c['audio_fx'] = self.afxstack.result()
         if c['kind'] == 'color':
-            c['color'] = self.ccol._color; c['name'] = 'Colour'
+            c['color'] = self.ccol._color
+            if getattr(self, '_cg_pending', '__unset__') != '__unset__':
+                cg = self._cg_pending
+                c['cg'] = cg if (isinstance(cg, dict) and cg.get('type') != 'solid') else None
+                if isinstance(cg, dict) and cg.get('type') == 'solid':
+                    c['color'] = cg.get('color', c['color'])
+            c['name'] = dict(CG_TYPES).get((c.get('cg') or {}).get('type'), 'Colour')
         if c['kind'] in ('video', 'image', 'color'):
             c['effects'] = self.fxstack.result()
             c['effect'] = 'none'   # stack is now the source of truth
@@ -2508,6 +2855,10 @@ class ClipDialog(QDialog):
             t['x'] = self.halign.currentText(); t['y'] = self.valign.currentText(); t['box'] = self.box.isChecked()
             t['bold'] = self.bold.isChecked(); t['italic'] = self.italic.isChecked()
             t['outline'] = self.outline.value(); t['anim'] = self.tanim.currentData()
+            # separate in/out: store only when non-'none' (so legacy 'anim' stays authoritative otherwise)
+            ain, aout = self.tanim_in.currentData(), self.tanim_out.currentData()
+            t['anim_in'] = ain if ain and ain != 'none' else None
+            t['anim_out'] = aout if aout and aout != 'none' else None
             t['scroll'] = self.tscroll.currentData(); t['scroll_speed'] = self.tscroll_speed.value()
             c['name'] = t['content'][:24] or 'Title'
         if c['kind'] in ('video', 'image'):
@@ -2656,6 +3007,7 @@ class Main(QMainWindow):
         tm = mb.addMenu('&Timeline')
         self._act(tm, 'Add title…', self.add_title)
         self._act(tm, 'Add colour clip…', self.add_color_clip)
+        self._act(tm, 'Add shape / gradient…', self.add_cg_clip)
         self._act(tm, 'Record narration…', self.record_narration)
         self._act(tm, 'Add video/audio track', self.add_track)
         tm.addSeparator()
@@ -2755,6 +3107,31 @@ class Main(QMainWindow):
         track = self.proj['tracks'][ti]
         c['start'] = round(max([cc['start'] + cc['dur'] for cc in track['clips']], default=0.0), 2)
         track['clips'].append(c)
+        self.timeline.sel = (ti, c['id'])
+        self._clips_changed(); self.push_undo()
+
+    def add_cg_clip(self):
+        dlg = CgDialog({'type': 'gradient', 'color': '#3366cc', 'color2': '#101830'}, self, self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        cg = dlg.result()
+        c = new_clip(None, 'color'); c['cg'] = cg
+        c['color'] = cg.get('color', c['color'])   # keep a sensible legacy fallback
+        c['name'] = dict(CG_TYPES).get(cg.get('type'), 'Shape')
+        c['dur'] = DEFAULT_TITLE_DUR; c['src_dur'] = DEFAULT_TITLE_DUR
+        # a transparent shape is an overlay; a solid/gradient/opaque shape is a base clip
+        if cg_needs_alpha(c):
+            ti = self._track_index('V2')
+            if ti is None:
+                ti = self._first_video_track()
+            c['start'] = round(self.timeline.playhead, 2)
+        else:
+            ti = self._track_index('V1')
+            if ti is None:
+                ti = self._first_video_track()
+            track = self.proj['tracks'][ti]
+            c['start'] = round(max([cc['start'] + cc['dur'] for cc in track['clips']], default=0.0), 2)
+        self.proj['tracks'][ti]['clips'].append(c)
         self.timeline.sel = (ti, c['id'])
         self._clips_changed(); self.push_undo()
 
@@ -3150,15 +3527,19 @@ class Main(QMainWindow):
         p = QPainter(img)
         t = self.timeline.playhead
         hits = self._clips_at_time(t)
-        base = next((c for ti, c in hits if c['kind'] in ('video', 'image', 'color')), None)
+        # base: first video/image/opaque-colour clip (skip transparent-shape overlays)
+        base = next((c for ti, c in hits if c['kind'] in ('video', 'image')
+                     or (c['kind'] == 'color' and not cg_needs_alpha(c))), None)
         if base is not None and base['kind'] == 'color':
-            p.fillRect(0, 0, W, H, QColor(base.get('color', '#3366cc')))
+            p.drawImage(0, 0, render_cg_frame(cg_descriptor(base), W, H))
         elif base is not None:
             frame = self._frame_pixmap(base, t - base['start'], W, H)
             if frame is not None:
                 p.drawPixmap(0, 0, frame)
         for ti, c in hits:
-            if c['kind'] == 'text':
+            if c['kind'] == 'color' and cg_needs_alpha(c):   # transparent shape overlay
+                p.drawImage(0, 0, render_cg_frame(cg_descriptor(c), W, H))
+            elif c['kind'] == 'text':
                 self._paint_title(p, c['text'], W, H)
         if border:
             p.setPen(QColor('#445')); p.drawRect(0, 0, W - 1, H - 1)
