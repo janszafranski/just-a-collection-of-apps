@@ -25,7 +25,7 @@ except ImportError:
 
 APP = "just a... PAINTcanvas"
 ORG = "justapaint"
-VERSION = "1.31-00"
+VERSION = "1.32-00"
 
 
 # ===================================================================== font grouping
@@ -7969,6 +7969,217 @@ class HistogramWidget(QWidget):
         p.end()
 
 
+class StartupAssistant(QDialog):
+    """PhotoPlus-style Startup Assistant for PAINTcanvas: a launch dialog with a branded
+    header, canvas-size presets for a new image (New image), Open…, recent files from the
+    shared just-a-apps log, and links to the bundled User Guide / Quick Start. Purely
+    additive — the main window stays fully usable if the dialog is dismissed.
+
+    Result is read back through attributes after exec():
+        result_new  = (w, h, bg_is_transparent)  → open a blank canvas of that size
+        result_open = path                        → open that image / .pcanvas file
+    """
+    # (name, width px, height px, dpi-note)  — presets appropriate to an image editor.
+    PRESETS = [
+        ('Print', [
+            ('A4 @300dpi', 2480, 3508, 'A4 · 300dpi'),
+            ('A4 Landscape', 3508, 2480, 'A4 · 300dpi'),
+            ('A5 @300dpi', 1748, 2480, 'A5 · 300dpi'),
+            ('A6 Postcard', 1240, 1748, 'A6 · 300dpi'),
+            ('Photo 6×4″', 1800, 1200, '6×4in · 300dpi'),
+        ]),
+        ('Screen', [
+            ('Full HD', 1920, 1080, '1920×1080'),
+            ('HD 720p', 1280, 720, '1280×720'),
+            ('4K UHD', 3840, 2160, '3840×2160'),
+            ('Web banner', 1200, 628, '1200×628'),
+        ]),
+        ('Social', [
+            ('Instagram square', 1080, 1080, '1080×1080'),
+            ('Instagram story', 1080, 1920, '1080×1920'),
+            ('Facebook cover', 1640, 924, '1640×924'),
+            ('Thumbnail', 800, 800, '800×800'),
+        ]),
+    ]
+
+    def __init__(self, win):
+        super().__init__(win)
+        from PySide6.QtWidgets import (QGridLayout, QToolButton, QScrollArea,
+                                       QStackedWidget, QSpinBox, QComboBox)
+        self.win = win
+        self.result_new = None      # (w, h, transparent_bg)
+        self.result_open = None     # path
+        self.setWindowTitle(f'{APP} — Startup Assistant')
+        self.resize(900, 620)
+        root = QVBoxLayout(self); root.setContentsMargins(0, 0, 0, 0); root.setSpacing(0)
+
+        # ---- branded header (banner image, with a painted gradient fallback) ----
+        root.addWidget(self._header())
+
+        body = QWidget(); root.addWidget(body, 1)
+        inner = QVBoxLayout(body); inner.setContentsMargins(12, 10, 12, 10)
+
+        top = QHBoxLayout(); inner.addLayout(top, 1)
+        self.nav = QListWidget(); self.nav.setFixedWidth(170)
+        self.nav.setIconSize(QSize(28, 28)); self.nav.setSpacing(4)
+        for glyph, text in (('✦', 'New Image'), ('↥', 'Open'), ('☀', 'Learn')):
+            self.nav.addItem(QListWidgetItem(letter_icon(glyph, 26), text))
+        top.addWidget(self.nav)
+        self.stack = QStackedWidget(); top.addWidget(self.stack, 1)
+        self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
+
+        # --- New image: a grid of canvas-size presets + a custom size row ---------
+        area = QScrollArea(); area.setWidgetResizable(True); area.setFrameShape(QFrame.NoFrame)
+        ni = QWidget(); area.setWidget(ni); nl = QVBoxLayout(ni)
+        nl.addWidget(QLabel('<b>Start a new image</b> — choose a canvas size, or set your own.'))
+        for cat, items in self.PRESETS:
+            lab = QLabel(cat); lab.setStyleSheet('font-weight:600;margin-top:10px'); nl.addWidget(lab)
+            grid = QGridLayout(); grid.setSpacing(8); nl.addLayout(grid)
+            for i, (name, w, h, note) in enumerate(items):
+                b = QToolButton(); b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+                b.setIcon(self._preset_icon(w, h)); b.setIconSize(QSize(58, 58))
+                b.setText(f'{name}\n{note}'); b.setFixedSize(128, 112)
+                b.setAutoRaise(True); b.setCursor(Qt.PointingHandCursor)
+                b.clicked.connect(lambda _=0, ww=w, hh=h: self._make(ww, hh))
+                grid.addWidget(b, i // 4, i % 4)
+        cl = QLabel('Custom size'); cl.setStyleSheet('font-weight:600;margin-top:10px'); nl.addWidget(cl)
+        cr = QHBoxLayout(); nl.addLayout(cr)
+        self.cw = QSpinBox(); self.cw.setRange(1, 20000); self.cw.setValue(1000); self.cw.setSuffix(' px')
+        self.ch = QSpinBox(); self.ch.setRange(1, 20000); self.ch.setValue(700); self.ch.setSuffix(' px')
+        self.cdpi = QSpinBox(); self.cdpi.setRange(1, 1200); self.cdpi.setValue(96); self.cdpi.setPrefix('dpi: ')
+        self.cbg = QComboBox(); self.cbg.addItems(['White background', 'Transparent background'])
+        cbtn = QPushButton('Create')
+        cbtn.clicked.connect(lambda: self._make(self.cw.value(), self.ch.value(),
+                                                self.cbg.currentIndex() == 1))
+        cr.addWidget(QLabel('W')); cr.addWidget(self.cw)
+        cr.addWidget(QLabel('H')); cr.addWidget(self.ch)
+        cr.addWidget(self.cdpi); cr.addWidget(self.cbg); cr.addWidget(cbtn); cr.addStretch(1)
+        nl.addStretch(1)
+        self.stack.addWidget(area)
+
+        # --- Open: recent files + Browse ------------------------------------------
+        op = QWidget(); ol = QVBoxLayout(op)
+        ol.addWidget(QLabel('<b>Open an image</b>'))
+        ol.addWidget(QLabel('Recent files:'))
+        self.rlist = QListWidget(); ol.addWidget(self.rlist, 1)
+        for path in self._recent_files():
+            it = QListWidgetItem(letter_icon('🖼', 24),
+                                 f'{os.path.basename(path)}\n{os.path.dirname(path)}')
+            it.setData(Qt.UserRole, path); it.setToolTip(path); self.rlist.addItem(it)
+        if not self.rlist.count():
+            it = QListWidgetItem('No recent images yet.'); it.setFlags(Qt.NoItemFlags)
+            self.rlist.addItem(it)
+        self.rlist.itemDoubleClicked.connect(self._open_recent)
+        bh = QHBoxLayout(); ol.addLayout(bh)
+        bb = QPushButton('Browse…'); bb.clicked.connect(self._browse); bh.addWidget(bb)
+        lb = QPushButton('Open from Library…'); lb.clicked.connect(self._browse_library); bh.addWidget(lb)
+        bh.addStretch(1)
+        self.stack.addWidget(op)
+
+        # --- Learn: links to the bundled guides -----------------------------------
+        lp = QWidget(); ll = QVBoxLayout(lp)
+        ll.addWidget(QLabel('<b>Learn PAINTcanvas</b>'))
+        ll.addWidget(QLabel('Illustrated guides ship with the app — open them any time '
+                            'from the Help menu.'))
+        gb = QPushButton('Quick Start'); gb.clicked.connect(win.open_quickstart); ll.addWidget(gb)
+        ub = QPushButton('User Guide'); ub.clicked.connect(win.open_manual); ll.addWidget(ub)
+        ll.addStretch(1)
+        self.stack.addWidget(lp)
+
+        # ---- footer: show-at-startup toggle + guide shortcut + Close -------------
+        bottom = QHBoxLayout(); inner.addLayout(bottom)
+        qs = QPushButton('Quick Start'); qs.clicked.connect(win.open_quickstart)
+        bottom.addWidget(qs)
+        self.show_cb = QCheckBox('Show this when PAINTcanvas opens')
+        self.show_cb.setChecked(win.settings.value('showStartup', True, type=bool))
+        bottom.addWidget(self.show_cb)
+        bottom.addStretch(1)
+        close = QPushButton('Start with a blank canvas'); close.clicked.connect(self.reject)
+        bottom.addWidget(close)
+
+        self.nav.setCurrentRow(0)
+
+    def _header(self):
+        """Branded header: the shared banner.png if present, else a painted gradient
+        banner reading 'just a… PAINTcanvas' so the dialog stays on-brand without it."""
+        if os.path.isfile(BANNER_IMG):
+            pm = QPixmap(BANNER_IMG)
+            if not pm.isNull():
+                lab = QLabel(); lab.setAlignment(Qt.AlignCenter)
+                lab.setPixmap(pm.scaledToWidth(900, Qt.SmoothTransformation))
+                return lab
+        H = 92
+        pm = QPixmap(900, H); pm.fill(Qt.transparent)
+        p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+        g = QLinearGradient(0, 0, 900, 0)
+        g.setColorAt(0.0, QColor('#2b6cb0')); g.setColorAt(1.0, QColor('#1a365d'))
+        p.fillRect(0, 0, 900, H, QBrush(g))
+        p.setPen(QColor('#cfe0f2')); f = QFont('Noto Sans'); f.setPixelSize(18); p.setFont(f)
+        p.drawText(QRect(28, 0, 844, H), Qt.AlignVCenter | Qt.AlignLeft, 'just a…')
+        p.setPen(QColor('#ffffff')); f2 = QFont('Noto Sans'); f2.setPixelSize(34); f2.setBold(True); p.setFont(f2)
+        p.drawText(QRect(28, 20, 844, H - 20), Qt.AlignVCenter | Qt.AlignLeft, 'PAINTcanvas')
+        p.end()
+        lab = QLabel(); lab.setPixmap(pm); lab.setAlignment(Qt.AlignCenter)
+        return lab
+
+    def _preset_icon(self, w, h):
+        """A tiny paper/canvas thumbnail in the preset's aspect ratio (like PAGEdesigner)."""
+        S = 58; pm = QPixmap(S, S); pm.fill(Qt.transparent)
+        p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+        scale = (S - 12) / max(w, h)
+        ww, hh = w * scale, h * scale
+        x, y = (S - ww) / 2, (S - hh) / 2
+        p.fillRect(QRectF(x + 2, y + 3, ww, hh), QColor(0, 0, 0, 40))
+        p.fillRect(QRectF(x, y, ww, hh), QColor('#ffffff'))
+        p.setPen(QPen(QColor('#9aa4ab'))); p.drawRect(QRectF(x, y, ww, hh))
+        p.end()
+        return QIcon(pm)
+
+    def _recent_files(self):
+        """Recent PAINTcanvas images from the shared just-a-apps recents log (best-effort)."""
+        out = []
+        try:
+            import json
+            log = os.path.join(os.path.expanduser('~/.local/share/justapps'), 'recents.json')
+            if os.path.isfile(log):
+                with open(log) as fh:
+                    data = json.load(fh)
+                for e in data:
+                    if not isinstance(e, dict) or e.get('app') != 'paint':
+                        continue
+                    p = e.get('path')
+                    if isinstance(p, str) and os.path.isfile(p) and p not in out:
+                        out.append(p)
+        except Exception:
+            pass
+        return out[:8]
+
+    def _make(self, w, h, transparent=False):
+        self.result_new = (int(w), int(h), bool(transparent)); self.accept()
+
+    def _open_recent(self, it):
+        p = it.data(Qt.UserRole)
+        if p and os.path.isfile(p):
+            self.result_open = p; self.accept()
+
+    def _browse(self):
+        path, _ = QFileDialog.getOpenFileName(self, 'Open image', _just_dir('pics'),
+                                              'Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp);;All files (*)')
+        if path:
+            self.result_open = path; self.accept()
+
+    def _browse_library(self):
+        path = library_picker(self, 'Open from Library')
+        if path:
+            self.result_open = path; self.accept()
+
+    def done(self, r):
+        self.win.settings.setValue('showStartup', self.show_cb.isChecked())
+        if getattr(self.win, 'startup_dlg', None) is self:
+            self.win.startup_dlg = None
+        super().done(r)
+
+
 class Main(QMainWindow):
     TOOLS = [('brush', 'Brush', '🖌'), ('eraser', 'Eraser', '◻'), ('line', 'Line', '╱'),
              ('rect', 'Rectangle', '▭'), ('ellipse', 'Ellipse', '◯'), ('fill', 'Fill', '🪣'),
@@ -7996,6 +8207,7 @@ class Main(QMainWindow):
         super().__init__()
         self.settings = QSettings(ORG, 'PAINT')
         self.path = None
+        self.startup_dlg = None
         self.canvas = Canvas(self)
         self.load_bundled_fonts()
         from PySide6.QtWidgets import QScrollArea
@@ -8905,6 +9117,8 @@ class Main(QMainWindow):
         self.view_menu = m.addMenu('&View')   # populated by build_autohide (pin toggles)
 
         h = m.addMenu('&Help')
+        h.addAction(self.act('&Welcome Screen…', self.startup))
+        h.addSeparator()
         h.addAction(self.act('&Quick Start', self.open_quickstart))
         h.addAction(self.act('&User Guide', self.open_manual))
         h.addAction(self.act('&About', self.about))
@@ -9389,6 +9603,20 @@ class Main(QMainWindow):
     def update_title(self):
         self.setWindowTitle(f'{os.path.basename(self.path) if self.path else "Untitled"} — {APP}')
 
+    # ---- startup assistant ----
+    def startup(self):
+        """Show the Startup Assistant and route its result. Wired both to launch (when
+        showStartup is on and --no-startup is absent) and to Help ▸ Welcome Screen…, so a
+        dismissed 'don't show' can always be undone from the menu."""
+        dlg = StartupAssistant(self); self.startup_dlg = dlg
+        if dlg.exec():
+            if dlg.result_new:
+                w, h, trans = dlg.result_new
+                self.canvas.new_image(w, h, Qt.transparent if trans else QColor('#ffffff'))
+                self.path = None; self.update_title()
+            elif dlg.result_open:
+                self.open_path(dlg.result_open)
+
     # ---- file ----
     def new(self):
         dlg = QDialog(self); dlg.setWindowTitle('New Image'); v = QVBoxLayout(dlg)
@@ -9804,6 +10032,8 @@ def main():
     if args and os.path.isfile(args[0]):
         img = QImage(args[0])
         if not img.isNull(): w.canvas.load(img); w.path = args[0]; w.update_title(); _justapps_recent('paint', args[0])
+    elif w.settings.value('showStartup', True, type=bool) and '--no-startup' not in sys.argv:
+        QTimer.singleShot(0, w.startup)
     w.show()
     sys.exit(app.exec())
 
