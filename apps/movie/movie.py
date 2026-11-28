@@ -34,7 +34,7 @@ except ImportError:
 
 APP = "just a... MOVIEeditor"
 ORG = "justamovieeditor"
-VERSION = "1.8-00"
+VERSION = "1.9-00"
 
 
 # ===================================================================== font grouping
@@ -528,6 +528,8 @@ def apply_title_style(text, key):
 CG_SHAPES = [('rect', 'Rectangle'), ('ellipse', 'Ellipse'), ('triangle', 'Triangle'),
              ('arrow', 'Arrow'), ('star', 'Star')]
 CG_TYPES = [('solid', 'Solid colour'), ('gradient', 'Gradient'), ('shape', 'Shape')]
+MASK_KINDS = [('shape', 'Shape (rect / ellipse)'), ('gradient', 'Linear gradient wipe'),
+              ('luma', 'Luma (clip brightness)')]
 
 
 def render_cg_frame(cg, W, H):
@@ -598,6 +600,84 @@ def render_cg_frame(cg, W, H):
                 p.drawPolygon(QPolygonF(pts))
         else:  # solid
             p.fillRect(0, 0, W, H, QColor(cg.get('color', '#3366cc')))
+    finally:
+        p.end()
+    return img
+
+
+def render_mask_frame(mask, W, H):
+    """Paint a clip reveal-mask to a greyscale QImage of size W×H: white = revealed
+    (opaque), black = hidden (transparent), with a feathered edge. Pure + GUI-free
+    (needs a QApplication for QImage, no widgets). 'mask' is a dict:
+      shape    — {'kind':'shape','shape':'rect'|'ellipse','x','y','w','h','feather'}
+      gradient — {'kind':'gradient','angle','feather'}  (white→black wipe across the angle)
+    All geometry is in 0..1 fractions of the frame; feather is 0..0.5 (soft-edge width).
+    (A 'luma' mask carries no image — it reuses the clip's own luminance in _overlays.)"""
+    W, H = max(1, int(W)), max(1, int(H))
+    img = QImage(W, H, QImage.Format_RGB32)
+    img.fill(QColor('#000000'))
+    if not isinstance(mask, dict):
+        return img
+    kind = mask.get('kind', 'shape')
+    p = QPainter(img)
+    try:
+        p.setRenderHint(QPainter.Antialiasing, True)
+        feather = max(0.0, min(0.5, float(mask.get('feather', 0.08))))
+        if kind == 'gradient':
+            # white→black ramp across the given angle; feather controls the soft span:
+            # 0 → a hard 50/50 wipe, 0.5 → a full edge-to-edge gradient.
+            ang = math.radians(float(mask.get('angle', 0)))
+            dx, dy = math.cos(ang), math.sin(ang)
+            cx, cy = W / 2.0, H / 2.0
+            span = (abs(dx) * W + abs(dy) * H)
+            g = QLinearGradient(cx - dx * span / 2.0, cy - dy * span / 2.0,
+                                cx + dx * span / 2.0, cy + dy * span / 2.0)
+            soft = max(0.001, min(0.5, feather if feather > 0 else 0.001))
+            g.setColorAt(max(0.0, 0.5 - soft), QColor('#ffffff'))
+            g.setColorAt(min(1.0, 0.5 + soft), QColor('#000000'))
+            p.fillRect(0, 0, W, H, QBrush(g))
+        else:   # shape: a feathered white rect/ellipse on black
+            x = float(mask.get('x', 0.25)); y = float(mask.get('y', 0.25))
+            w = float(mask.get('w', 0.5)); h = float(mask.get('h', 0.5))
+            x0, y0, rw, rh = x * W, y * H, max(1.0, w * W), max(1.0, h * H)
+            cx, cy = x0 + rw / 2.0, y0 + rh / 2.0
+            fpx = feather * min(W, H)   # feather width in pixels
+            shape = mask.get('shape', 'rect')
+            p.setPen(Qt.NoPen)
+            if fpx <= 0.5:
+                p.setBrush(QColor('#ffffff'))
+                (p.drawEllipse if shape == 'ellipse' else p.drawRect)(QRectF(x0, y0, rw, rh))
+            elif shape == 'ellipse':
+                # concentric white→black radial ramp: 1 at the core edge, 0 at +feather.
+                rx, ry = rw / 2.0, rh / 2.0
+                g = QRadialGradient(QPointF(cx, cy), max(rx, ry) + fpx)
+                core = max(0.0, (max(rx, ry) - fpx)) / (max(rx, ry) + fpx)
+                g.setColorAt(0.0, QColor('#ffffff'))
+                g.setColorAt(max(0.0, min(0.999, core)), QColor('#ffffff'))
+                edge = (max(rx, ry)) / (max(rx, ry) + fpx)
+                g.setColorAt(max(core, min(1.0, edge)), QColor(128, 128, 128))
+                g.setColorAt(1.0, QColor('#000000'))
+                # scale the circular gradient to the ellipse aspect
+                p.save(); p.translate(cx, cy)
+                if rx >= ry and ry > 0:
+                    p.scale(1.0, ry / rx)
+                elif ry > rx and rx > 0:
+                    p.scale(rx / ry, 1.0)
+                p.translate(-cx, -cy)
+                p.fillRect(0, 0, W, H, QBrush(g)); p.restore()
+            else:   # rect: solid white core + a feather ramp painted on each edge
+                ix0, iy0 = x0 + fpx, y0 + fpx
+                iw, ih = max(0.0, rw - 2 * fpx), max(0.0, rh - 2 * fpx)
+                p.setBrush(QColor('#ffffff')); p.drawRect(QRectF(ix0, iy0, iw, ih))
+                def ramp(x1, y1, x2, y2, rect):
+                    gg = QLinearGradient(x1, y1, x2, y2)
+                    gg.setColorAt(0.0, QColor('#ffffff')); gg.setColorAt(1.0, QColor(0, 0, 0, 0))
+                    p.fillRect(rect, QBrush(gg))
+                p.setCompositionMode(QPainter.CompositionMode_Lighten)
+                ramp(ix0, 0, ix0, y0, QRectF(ix0, y0, iw, fpx))              # top
+                ramp(ix0, iy0 + ih, ix0, y0 + rh, QRectF(ix0, iy0 + ih, iw, fpx))  # bottom
+                ramp(ix0, 0, x0, 0, QRectF(x0, iy0, fpx, ih))               # left
+                ramp(ix0 + iw, 0, x0 + rw, 0, QRectF(ix0 + iw, iy0, fpx, ih))  # right
     finally:
         p.end()
     return img
@@ -977,6 +1057,7 @@ def new_clip(src, kind, info=None):
         'crop': None,       # {'x','y','w','h'} as fractions 0..1 (w/h = kept size)
         'transform': None,  # {'scale','x','y'} shrink+position a clip on black
         'blend': 'normal',  # overlay blend mode
+        'mask': None,       # reveal mask on overlay clips: {'kind':'shape'/'gradient'/'luma',..}
         'pip': None,  # {'x':.., 'y':.., 'scale':.., optional 'to':{x,y,scale}} picture-in-picture
         'color': '#3366cc',  # used when kind == 'color' (solid; legacy fallback for 'cg')
         'cg': None,          # generated-clip descriptor (solid/gradient/shape); see render_cg_frame
@@ -1180,6 +1261,14 @@ class RenderWorker(QThread):
         input. Shapes keep alpha (PNG) for transparent overlays."""
         img = render_cg_frame(cg_descriptor(clip), W, H)
         path = os.path.join(tmp, f"cg_{clip['id']}.png")
+        img.save(path, 'PNG')
+        return path
+
+    def _mask_png(self, clip, tmp, W, H):
+        """Render a clip's reveal-mask (shape/gradient) to a greyscale PNG in the render
+        tmp dir and return its path, to be fed to ffmpeg as the alpha for alphamerge."""
+        img = render_mask_frame(clip['mask'], W, H)
+        path = os.path.join(tmp, f"mask_{clip['id']}.png")
         img.save(path, 'PNG')
         return path
 
@@ -1497,7 +1586,8 @@ class RenderWorker(QThread):
         inputs = ['-i', base]
         fc = []
         cur = '[0:v]'
-        idx = 1
+        idx = 1       # label sequence (unique [pN]/[oN]); one per composited clip
+        nin = 1       # next ffmpeg input index (0 = base); a masked clip consumes two
         for c in over:
             s, e = c['start'], c['start'] + c['dur']
             enable = f"enable='between(t,{s:.3f},{e:.3f})'"
@@ -1511,6 +1601,7 @@ class RenderWorker(QThread):
             scale = float(pip.get('scale', 1.0))
             ow, oh = max(2, int(W * scale) // 2 * 2), max(2, int(H * scale) // 2 * 2)
             speed = float(c.get('speed', 1.0) or 1.0)
+            cii = nin         # this clip's main video input index
             if c['kind'] == 'image':
                 inputs += ['-loop', '1', '-t', f'{c["dur"]:.3f}', '-itsoffset', f'{s:.3f}', '-i', c['src']]
             elif c['kind'] == 'color':
@@ -1524,6 +1615,16 @@ class RenderWorker(QThread):
             else:
                 inputs += ['-ss', f'{c.get("in",0):.3f}', '-t', f'{c["dur"]*speed:.3f}',
                            '-itsoffset', f'{s:.3f}', '-i', c['src']]
+            nin += 1
+            # reveal mask (shape/gradient PNG, or 'luma' = clip's own luminance). Feed the
+            # mask image as its own input so it can be alphamerged onto the clip's alpha.
+            mask = c.get('mask')
+            mkind = mask.get('kind') if isinstance(mask, dict) else None
+            mii = None
+            if mkind in ('shape', 'gradient'):
+                mpng = self._mask_png(c, tmp, W, H)
+                inputs += ['-loop', '1', '-t', f'{c["dur"]:.3f}', '-itsoffset', f'{s:.3f}', '-i', mpng]
+                mii = nin; nin += 1
             blend = c.get('blend', 'normal')
             cg_alpha = c['kind'] == 'color' and cg_needs_alpha(c)  # transparent shape overlay
             full = blend != 'normal' or cg_alpha   # blend / transparent-shape composite full-frame
@@ -1533,7 +1634,7 @@ class RenderWorker(QThread):
             if skfs:   # animated scale: fit to full frame, then rescale per-frame below
                 sw, sh = W, H
             cpre = (crop_vf(c) + ',') if (c['kind'] in ('video', 'image') and c.get('crop')) else ''
-            pre = f"[{idx}:v]{cpre}scale={sw}:{sh}:force_original_aspect_ratio={'disable' if full else 'decrease'},setsar=1"
+            pre = f"[{cii}:v]{cpre}scale={sw}:{sh}:force_original_aspect_ratio={'disable' if full else 'decrease'},setsar=1"
             if skfs:   # per-frame scale: v is the scale fraction (1.0 = full frame)
                 sexpr = kf_expr(skfs, var='t', t0=s)
                 pre += (f",scale=w='trunc(iw*({sexpr})/2)*2':h='trunc(ih*({sexpr})/2)*2':eval=frame")
@@ -1566,8 +1667,30 @@ class RenderWorker(QThread):
                     pre += f",fade=t=out:alpha=1:st={max(s,e-fo):.3f}:d={fo:.3f}"
             if cg_alpha and 'yuva420p' not in pre:
                 pre += ",format=yuva420p"   # keep the shape's transparency for overlay
+            if mkind and 'yuva420p' not in pre:
+                pre += ",format=yuva420p"   # mask needs an alpha plane to multiply into
             plbl = f'[p{idx}]'
-            fc.append(pre + plbl)
+            if mkind:
+                # Multiply the clip's existing alpha (chroma/opacity/fades) by the reveal
+                # mask, so mask AND chroma both apply. shape/gradient use a PNG input;
+                # 'luma' derives the mask from the clip's own luminance.
+                clbl = f'[c{idx}]'
+                fc.append(pre + clbl)   # clip with its pre-mask alpha
+                if mkind == 'luma':
+                    # the clip's luminance as the mask: extractplanes Y, scale to full
+                    fc.append(f"{clbl}split[cm{idx}][cs{idx}]")
+                    fc.append(f"[cm{idx}]format=gray,extractplanes=y[ml{idx}]")
+                    msrc = f"[ml{idx}]"; cstream = f"[cs{idx}]"
+                else:
+                    fc.append(f"[{mii}:v]scale={W}:{H},format=gray[ml{idx}]")
+                    msrc = f"[ml{idx}]"; cstream = clbl
+                # new alpha = clip alpha × mask; re-merge onto the clip's colour.
+                fc.append(f"{cstream}split[ck{idx}][ca{idx}]")
+                fc.append(f"[ca{idx}]alphaextract[cae{idx}]")
+                fc.append(f"[cae{idx}]{msrc}blend=all_mode=multiply[na{idx}]")
+                fc.append(f"[ck{idx}][na{idx}]alphamerge{plbl}")
+            else:
+                fc.append(pre + plbl)
             lbl = f'[o{idx}]'
             if blend != 'normal':
                 fc.append(f"{cur}{plbl}blend=all_mode={blend}:{enable}{lbl}")
@@ -2550,6 +2673,80 @@ class CgDialog(QDialog):
         return cg
 
 
+class MaskDialog(QDialog):
+    """Edit a clip reveal-mask (shape / gradient / luma) with a live greyscale preview.
+    White = visible, black = hidden; the mask multiplies into the clip's overlay alpha."""
+    def __init__(self, mask, main, parent=None):
+        super().__init__(parent)
+        self.main = main
+        self.m = dict(mask) if isinstance(mask, dict) else {}
+        self.setWindowTitle('Clip mask'); self.setMinimumWidth(340)
+        outer = QVBoxLayout(self); form = QFormLayout()
+        self.kind = QComboBox()
+        for k, lbl in MASK_KINDS:
+            self.kind.addItem(lbl, k)
+        cur = self.m.get('kind', 'shape')
+        self.kind.setCurrentIndex(max(0, [k for k, _ in MASK_KINDS].index(cur)
+                                      if cur in dict(MASK_KINDS) else 0))
+        form.addRow('Mask type', self.kind)
+        self.shape = QComboBox()
+        self.shape.addItem('Rectangle', 'rect'); self.shape.addItem('Ellipse', 'ellipse')
+        self.shape.setCurrentIndex(0 if self.m.get('shape', 'rect') == 'rect' else 1)
+        form.addRow('Shape', self.shape)
+        self.mx = self._sb(self.m.get('x', 0.2), 0, 1); self.my = self._sb(self.m.get('y', 0.2), 0, 1)
+        self.mw = self._sb(self.m.get('w', 0.6), 0.02, 1); self.mh = self._sb(self.m.get('h', 0.6), 0.02, 1)
+        form.addRow('Position x / y', self._pair(self.mx, self.my))
+        form.addRow('Size w / h', self._pair(self.mw, self.mh))
+        self.angle = QSpinBox(); self.angle.setRange(0, 360); self.angle.setValue(int(self.m.get('angle', 0)))
+        self.angle.setSuffix('°'); form.addRow('Gradient angle', self.angle)
+        self.feather = self._sb(self.m.get('feather', 0.08), 0, 0.5)
+        form.addRow('Feather (soft edge)', self.feather)
+        outer.addLayout(form)
+        self.prev = QLabel(); self.prev.setFixedSize(240, 135); self.prev.setStyleSheet('border:1px solid #445;')
+        outer.addWidget(self.prev, 0, Qt.AlignCenter)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
+        outer.addWidget(bb)
+        for w in (self.kind, self.shape):
+            w.currentIndexChanged.connect(self._sync)
+        for w in (self.mx, self.my, self.mw, self.mh, self.feather):
+            w.valueChanged.connect(self._sync)
+        self.angle.valueChanged.connect(self._sync)
+        self._sync()
+
+    def _sb(self, v, lo, hi):
+        b = QDoubleSpinBox(); b.setRange(lo, hi); b.setSingleStep(0.05); b.setDecimals(2); b.setValue(float(v)); return b
+
+    def _pair(self, a, b):
+        w = QWidget(); h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0)
+        h.addWidget(a); h.addWidget(b); return w
+
+    def _sync(self, *_):
+        k = self.kind.currentData()
+        is_shape, is_grad = k == 'shape', k == 'gradient'
+        for w in (self.shape, self.mx, self.my, self.mw, self.mh):
+            w.setEnabled(is_shape)
+        self.angle.setEnabled(is_grad)
+        self.feather.setEnabled(is_shape or is_grad)
+        if k == 'luma':
+            pm = QPixmap(240, 135); pm.fill(QColor('#333'))
+            pr = QPainter(pm); pr.setPen(QColor('#ccc'))
+            pr.drawText(QRectF(0, 0, 240, 135), Qt.AlignCenter, 'Luma mask\n(clip brightness)'); pr.end()
+            self.prev.setPixmap(pm); return
+        img = render_mask_frame(self.result(), 240, 135)
+        self.prev.setPixmap(QPixmap.fromImage(img))
+
+    def result(self):
+        k = self.kind.currentData()
+        m = {'kind': k}
+        if k == 'shape':
+            m.update({'shape': self.shape.currentData(), 'x': self.mx.value(), 'y': self.my.value(),
+                      'w': self.mw.value(), 'h': self.mh.value(), 'feather': self.feather.value()})
+        elif k == 'gradient':
+            m.update({'angle': self.angle.value(), 'feather': self.feather.value()})
+        return m
+
+
 class ClipDialog(QDialog):
     def __init__(self, clip, main, parent=None):
         super().__init__(parent)
@@ -2741,6 +2938,14 @@ class ClipDialog(QDialog):
                 self.blend.addItem(m.capitalize(), m)
             self.blend.setCurrentText(clip.get('blend', 'normal').capitalize())
             form.addRow('Blend mode (overlay)', self.blend)
+            # reveal mask (shape / gradient / luma) — overlay-track clips only.
+            self._mask_pending = '__unset__'
+            self.mask_btn = QPushButton('Mask…')
+            self.mask_btn.setToolTip('Reveal only part of this overlay clip (shape / gradient '
+                                     'wipe / luma), feathered. Composes with chroma & opacity.')
+            self.mask_btn.clicked.connect(self._edit_mask)
+            form.addRow('Reveal mask', self.mask_btn)
+            self._mask_refresh_btn()
 
         # keyframe / envelope animation (N-point) — supersedes the fixed fields above
         self._kf_pending = '__unset__'   # set to a dict/None only when the user edits
@@ -2795,6 +3000,22 @@ class ClipDialog(QDialog):
         if dlg.exec() == QDialog.Accepted:
             self._cg_pending = dlg.result()
             self._cg_refresh_btn()
+
+    def _mask_refresh_btn(self):
+        m = self._mask_pending if self._mask_pending != '__unset__' else self.clip.get('mask')
+        k = m.get('kind') if isinstance(m, dict) else None
+        self.mask_btn.setText(f'Mask… ({dict(MASK_KINDS).get(k, k)})' if k else 'Mask… (none)')
+
+    def _edit_mask(self):
+        cur = self._mask_pending if self._mask_pending != '__unset__' else self.clip.get('mask')
+        dlg = MaskDialog(cur, self.main, self)
+        # a "None" button lets the user clear the mask back to no-mask (byte-identical path)
+        clr = dlg.findChild(QDialogButtonBox)
+        clr.addButton('No mask', QDialogButtonBox.ResetRole).clicked.connect(
+            lambda: (setattr(self, '_mask_pending', None), self._mask_refresh_btn(), dlg.reject()))
+        if dlg.exec() == QDialog.Accepted:
+            self._mask_pending = dlg.result()
+            self._mask_refresh_btn()
 
     def _apply_title_style(self, _idx):
         key = self.tstyle.currentData()
@@ -2874,6 +3095,8 @@ class ClipDialog(QDialog):
                 c['chroma'] = None
             c['opacity'] = self.opacity.value()
             c['blend'] = self.blend.currentData()
+            if getattr(self, '_mask_pending', '__unset__') != '__unset__':
+                c['mask'] = self._mask_pending   # dict (shape/gradient/luma) or None
         if getattr(self, '_kf_pending', '__unset__') != '__unset__':
             c['keyframes'] = self._kf_pending   # dict of N-point envelopes, or None
 
