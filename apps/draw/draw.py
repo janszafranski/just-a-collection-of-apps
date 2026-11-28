@@ -26,7 +26,7 @@ except ImportError:
 
 APP = "just a... DRAWmaster"
 ORG = "justadrawmaster"
-VERSION = "1.17-00"
+VERSION = "1.18-00"
 
 
 # ===================================================================== font grouping
@@ -1132,7 +1132,7 @@ def _obj_layer_img(o, pad=0):
     lp.translate(pad - ox, pad - oy)
     # Draw the body WITHOUT its own effects (shadow/glow/reflect/feather/bevel/agrad) — just the object.
     o2 = {k: v for k, v in o.items()
-          if k not in ('shadow', 'glow', 'reflect', 'feather', 'bevel', 'agrad', 'rot', 'opacity', 'blend')}
+          if k not in ('shadow', 'glow', 'reflect', 'feather', 'bevel', 'extrude3d', 'agrad', 'rot', 'opacity', 'blend')}
     _paint_object_body(lp, o2)
     lp.end()
     return img, ox, oy, w, h
@@ -1311,6 +1311,87 @@ def draw_object_reflect(p, o):
     rp.setCompositionMode(QPainter.CompositionMode_DestinationIn)
     rp.fillRect(QRectF(0, 0, img.width(), img.height()), QBrush(mg)); rp.end()
     p.save(); p.drawImage(QRectF(ox, oy + h + gap, w, h), ref); p.restore()
+
+
+def extrude_offset(depth, angle):
+    """The (dx, dy) screen vector the extrusion recedes along. angle in degrees measured
+    maths-style (0=right, 90=down since screen y is down). Pure/testable."""
+    a = math.radians(angle)
+    return depth * math.cos(a), depth * math.sin(a)
+
+
+def _extrude_side_color(o, light, shift):
+    """A darkened side colour for the swept body: start from the object's fill (or a mid
+    grey), darken it, then modulate by how the lighting angle faces the extrusion side.
+    shift (0..100) is the base darkening amount."""
+    base = o.get('fill') or o.get('stroke') or '#808080'
+    try:
+        c = QColor(base)
+        if not c.isValid(): c = QColor('#808080')
+    except Exception:
+        c = QColor('#808080')
+    k = max(0.0, min(1.0, (100 - shift) / 100.0))   # shift 0 -> keep, 100 -> black
+    # lighting: sides facing the light get a touch brighter, away get darker
+    lx, ly = math.cos(math.radians(light)), math.sin(math.radians(light))
+    lit = 0.85 + 0.30 * max(-1.0, min(1.0, lx * 0.6 + ly * 0.6))
+    f = max(0.05, min(1.0, k * 0.55 * lit))
+    return QColor(int(c.red() * f), int(c.green() * f), int(c.blue() * f), c.alpha() or 255)
+
+
+def extrude_paths(o, ex):
+    """Return the list of (QPainterPath, world-x, world-y) stacked copies that make up the
+    swept 3D body, back-to-front (darkest first). Geometry only (no painting) so it is
+    testable headless. `ex` is the o['extrude3d'] dict. The copies step from the full
+    extrusion offset back toward 0, which reads as a solid swept solid."""
+    sil, sox, soy, sw, sh = obj_silhouette(o)
+    if sil is None: return []
+    depth = max(0.0, float(ex.get('depth', 0)))
+    if depth <= 0: return []
+    dx, dy = extrude_offset(depth, float(ex.get('angle', 135)))
+    steps = max(2, int(round(depth)) + 1)
+    out = []
+    for i in range(steps, 0, -1):
+        f = i / steps
+        out.append((sil, sox + dx * f, soy + dy * f))
+    return out
+
+
+def draw_object_extrude(p, o):
+    """Draw the extruded 3D body BEHIND the object's front face (DrawPlus Instant 3D).
+    Stacks translated copies of the silhouette from the full offset back to 0 so the swept
+    body reads as a solid shaded side, then an optional lighter/darker bevel is left to the
+    front face. The object's normal render paints on top as the front face."""
+    ex = o.get('extrude3d')
+    if not ex: return
+    depth = max(0.0, float(ex.get('depth', 0)))
+    if depth <= 0: return
+    copies = extrude_paths(o, ex)
+    if not copies: return
+    side = _extrude_side_color(o, float(ex.get('light', 135)), float(ex.get('color_shift', 55)))
+    p.save(); p.setPen(Qt.NoPen); p.setBrush(side)
+    for sil, wx, wy in copies:
+        p.save(); p.translate(wx, wy); p.drawPath(sil); p.restore()
+    p.restore()
+
+
+def draw_object_extrude_bevel(p, o):
+    """A bevelled front edge for Instant 3D, drawn on top of the front face: a light inner
+    edge toward the light direction and a dark edge away (reuses the bevel idea). Honours
+    ex['bevel'] px."""
+    ex = o.get('extrude3d')
+    if not ex: return
+    bev = max(0.0, float(ex.get('bevel', 0)))
+    if bev <= 0: return
+    sil, sox, soy, sw, sh = obj_silhouette(o)
+    if sil is None: return
+    ang = math.radians(float(ex.get('light', 135)))
+    dx, dy = math.cos(ang), math.sin(ang)
+    p.save(); p.translate(sox, soy); p.setClipPath(sil); p.setBrush(Qt.NoBrush)
+    pen_w = bev
+    p.setPen(QPen(QColor(255, 255, 255, 150), pen_w)); p.translate(-dx * bev, -dy * bev); p.drawPath(sil)
+    p.translate(2 * dx * bev, 2 * dy * bev)
+    p.setPen(QPen(QColor(0, 0, 0, 130), pen_w)); p.drawPath(sil)
+    p.restore()
 
 
 def draw_object_fx_over(p, o):
@@ -1555,13 +1636,17 @@ def obj_fx_bounds(o):
     visual extent isn't clipped (e.g. when exporting a selection). Conservative; ignores
     rotation of the reflection offset (reflection is unrotated-frame-relative here)."""
     r = obj_bounds(o)
-    rf = o.get('reflect'); fe = o.get('feather')
+    rf = o.get('reflect'); fe = o.get('feather'); ex = o.get('extrude3d')
     if rf:
         gap = float(rf.get('gap', 4))
         r = r.united(QRectF(r.x(), r.y() + gap, r.width(), 2 * r.height() + gap))
     if fe and fe.get('radius', 0) > 0:
         m = int(fe['radius']) + 2
         r = r.adjusted(-m, -m, m, m)
+    if ex and ex.get('depth', 0) > 0:
+        dx, dy = extrude_offset(float(ex['depth']), float(ex.get('angle', 135)))
+        b = float(ex.get('bevel', 0))
+        r = r.united(r.translated(dx, dy)).adjusted(-b, -b, b, b)
     return r
 
 
@@ -1940,6 +2025,7 @@ def _paint_object_body(p, o, selected=False, skip_text=False):
     if skip_text and o.get('type') == 'text' and not o.get('pathpts'):
         draw_object_fx(p, o); return   # keep shadow/glow; the SVG <text> draws the glyphs
     draw_object_reflect(p, o)   # mirrored copy sits behind/below the object
+    draw_object_extrude(p, o)   # Instant 3D swept body sits behind the front face
     draw_object_fx(p, o)
     pen = QPen(QColor(o['stroke']), o.get('sw', 2)) if o.get('stroke') else QPen(Qt.NoPen)
     pen.setJoinStyle(Qt.RoundJoin); pen.setCapStyle(Qt.RoundCap)
@@ -2002,6 +2088,7 @@ def _paint_object_body(p, o, selected=False, skip_text=False):
         else:
             p.drawPolyline(poly) if not o.get('closed') else p.drawPolygon(poly)
         draw_arrowheads(p, o)
+    draw_object_extrude_bevel(p, o)   # Instant 3D bevelled front edge, on top of the face
     draw_object_fx_over(p, o)   # feather / bevel modify the object's own edges, drawn on top
     if selected:
         r = obj_rect(o).adjusted(-3, -3, 3, 3)
@@ -2782,7 +2869,7 @@ class Canvas(QWidget):
                    stroke=o.get('stroke'), sw=o.get('sw', 2),
                    fill=o.get('fill'), layer=self.obj_layer(o))
         for k in ('shadow', 'glow', 'grad', 'rot', 'opacity', 'blend', 'gid', 'dash', 'arrow',
-                  'agrad', 'reflect', 'feather', 'bevel', 'linestyle', 'nib_angle'):
+                  'agrad', 'reflect', 'feather', 'bevel', 'extrude3d', 'linestyle', 'nib_angle'):
             if o.get(k) is not None:
                 new[k] = copy.deepcopy(o[k])
         i = self.objs.index(o); self.objs[i] = new
@@ -2926,7 +3013,7 @@ class Canvas(QWidget):
                        stroke=o.get('stroke', '#1f2a30'), sw=o.get('sw', 2),
                        fill=o.get('fill') if closed else None, layer=self.obj_layer(o))
             for k in ('shadow', 'glow', 'grad', 'rot', 'opacity', 'blend', 'gid', 'dash',
-                      'agrad', 'reflect', 'feather', 'bevel'):
+                      'agrad', 'reflect', 'feather', 'bevel', 'extrude3d'):
                 if o.get(k) is not None:
                     new[k] = copy.deepcopy(o[k])
             i = self.objs.index(o); self.objs[i] = new
@@ -4754,7 +4841,7 @@ class Main(QMainWindow):
         from PySide6.QtWidgets import QCheckBox, QFormLayout, QDialogButtonBox, QGroupBox
         s0 = o.get('shadow') or {}; g0 = o.get('glow') or {}
         r0 = o.get('reflect') or {}; f0 = o.get('feather') or {}; b0 = o.get('bevel') or {}
-        dlg = QDialog(self); dlg.setWindowTitle('Effects — Shadow, Glow, Reflection, Feather & Bevel')
+        dlg = QDialog(self); dlg.setWindowTitle('Effects — Shadow, Glow, Reflection, Feather, Bevel & Instant 3D')
         lay = QVBoxLayout(dlg)
         form = QFormLayout(); lay.addLayout(form)
         s_on = QCheckBox('Enable drop shadow'); s_on.setChecked(bool(o.get('shadow')))
@@ -4800,6 +4887,18 @@ class Main(QMainWindow):
         bf_form = QFormLayout(); bg_box = QGroupBox('Bevel / Emboss'); bg_box.setLayout(bf_form)
         bf_form.addRow('', b_on); bf_form.addRow('Depth:', bdep); bf_form.addRow('Softness:', bsoft)
         bf_form.addRow('Light strength:', blight); bf_form.addRow('Light angle:', bdir); lay.addWidget(bg_box)
+        # Instant 3D (extrude)
+        e0 = o.get('extrude3d') or {}
+        e_on = QCheckBox('Enable Instant 3D (extrude)'); e_on.setChecked(bool(o.get('extrude3d')))
+        edep = QSpinBox(); edep.setRange(0, 60); edep.setSuffix(' px'); edep.setValue(int(e0.get('depth', 24)))
+        eang = QSpinBox(); eang.setRange(0, 360); eang.setSuffix('°'); eang.setValue(int(e0.get('angle', 135)))
+        ebev = QSpinBox(); ebev.setRange(0, 20); ebev.setSuffix(' px'); ebev.setValue(int(e0.get('bevel', 0)))
+        elgt = QSpinBox(); elgt.setRange(0, 360); elgt.setSuffix('°'); elgt.setValue(int(e0.get('light', 135)))
+        eshf = QSpinBox(); eshf.setRange(0, 100); eshf.setSuffix(' %'); eshf.setValue(int(e0.get('color_shift', 55)))
+        ef_form = QFormLayout(); eg_box = QGroupBox('Instant 3D'); eg_box.setLayout(ef_form)
+        ef_form.addRow('', e_on); ef_form.addRow('Depth:', edep); ef_form.addRow('Extrude angle:', eang)
+        ef_form.addRow('Bevel:', ebev); ef_form.addRow('Light angle:', elgt)
+        ef_form.addRow('Side darkness:', eshf); lay.addWidget(eg_box)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); lay.addWidget(bb)
         if not dlg.exec(): return
@@ -4811,7 +4910,9 @@ class Main(QMainWindow):
         o['feather'] = {'radius': frad.value()} if f_on.isChecked() else None
         o['bevel'] = {'depth': bdep.value(), 'soft': bsoft.value(),
                       'light': blight.value(), 'dir': bdir.value()} if b_on.isChecked() else None
-        for k in ('shadow', 'glow', 'reflect', 'feather', 'bevel'):
+        o['extrude3d'] = {'depth': edep.value(), 'angle': eang.value(), 'bevel': ebev.value(),
+                          'light': elgt.value(), 'color_shift': eshf.value()} if e_on.isChecked() else None
+        for k in ('shadow', 'glow', 'reflect', 'feather', 'bevel', 'extrude3d'):
             if not o.get(k): o.pop(k, None)
         self.canvas.update()
 
