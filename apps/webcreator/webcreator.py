@@ -39,7 +39,7 @@ except ImportError:
 APP = "just a... WEBcreator"
 ORG = "justawebcreator"
 EXT = ".webc"
-VERSION = "1.30-00"
+VERSION = "1.31-00"
 
 
 # ===================================================================== font grouping
@@ -3507,6 +3507,31 @@ font:inherit;font-weight:700;font-size:16px;padding:11px 22px;line-height:1;widt
 
 def esc(s): return H.escape(str(s), quote=True)
 
+def sanitise_anchor(name, taken=None):
+    """Turn arbitrary text into a URL-safe HTML id ([a-z0-9_-], lowercase).
+    Spaces/punctuation collapse to a single '-'; uniqued against `taken` (a set
+    of ids already in use) by appending -2, -3… Returns '' for empty input."""
+    s = re.sub(r'[^A-Za-z0-9_-]+', '-', (name or '')).strip('-').lower()
+    if not s: return ''
+    # Avoid clashing with the auto-generated #oN wrapper ids used by the publish `lift`
+    # pass (an anchor literally named "o1" would duplicate the first object's id).
+    if re.fullmatch(r'o[0-9]+', s): s = 'a-' + s
+    if taken and s in taken:
+        base, n = s, 2
+        while f'{base}-{n}' in taken: n += 1
+        s = f'{base}-{n}'
+    return s
+
+def site_anchors(site):
+    """Every object's published anchor id across the whole site, as
+    {object_id: anchor_name}. Used by the link picker to list jump targets."""
+    out = {}
+    for layer in [p['objects'] for p in site.get('pages', [])] + [m['objects'] for m in site.get('masters', [])]:
+        for o in layer:
+            a = sanitise_anchor(o.get('anchor_name') or '')
+            if a: out[o['id']] = a
+    return out
+
 def text_css(o):
     return (f"font-family:{css_font(o.get('font', SANS))};font-size:{o.get('size', 16)}px;color:{o.get('color', '#222')};"
             f"text-align:{o.get('align', 'left')};font-weight:{700 if o.get('bold') else 400};"
@@ -3745,6 +3770,14 @@ def obj_html(o, site, page, img):
         elif L['type'] == 'url': href = L['target']; attrs += ' target="_blank" rel="noopener"'
         elif L['type'] == 'email': href = 'mailto:' + L['target']
         elif L['type'] == 'file': href = img(L['target']) if L['target'] in site.get('assets', {}) else '#'; attrs += ' target="_blank"'
+        elif L['type'] == 'anchor':
+            nm = sanitise_anchor(L.get('name') or '')
+            tgt = L.get('page')
+            if tgt and tgt != 'this' and (not page or tgt != page['id']):
+                pg = next((q for q in site['pages'] if q['id'] == tgt), None)
+                href = (pg['file'] if pg else '') + ('#' + nm if nm else '')
+            else:
+                href = '#' + nm if nm else '#'
         tag, attrs = 'a', f' href="{esc(href)}"' + attrs
     inner = ''
     extra_cls = ''   # appended to the object's class list (used by the picture rollover/popup)
@@ -4697,7 +4730,9 @@ def obj_html(o, site, page, img):
                       'e.textContent=p>0?String(v).padStart(p,"0"):String(v);})();</script>')
         return (f'<div class="obj obj-hitcounter" id="{oid}" style="{st}"{anim_attr(o)}>'
                 f'<span>{pre}{inner_fig}{post}</span>{script}</div>')
-    return f'<{tag} class="obj obj-{t}{extra_cls}" style="{st}"{attrs}{anim_attr(o)}>{inner}</{tag}>'
+    anc = sanitise_anchor(o.get('anchor_name') or '')
+    anc_attr = f' data-anchor="{esc(anc)}"' if anc else ''
+    return f'<{tag} class="obj obj-{t}{extra_cls}" style="{st}"{anc_attr}{attrs}{anim_attr(o)}>{inner}</{tag}>'
 
 def _page_text(page):
     """Plain text of a page's text objects (tags stripped, whitespace tidied)."""
@@ -5092,12 +5127,20 @@ def page_html(site, page, img):
             f'::-webkit-scrollbar-thumb:hover{{filter:brightness(1.1)}}')
     extras_js = '\n'.join(extras_html)
     extras_css = '\n'.join(extras_css)
-    # tidy: move each object's styling into the page's style block, keep the markup plain
-    rules, n = [], [0]
+    # tidy: move each object's styling into the page's style block, keep the markup plain.
+    # An object with a named anchor (data-anchor="…", emitted right after style=) keeps that
+    # name as its id instead of the generated #oN; idmap[N] records the id each object ended
+    # up with so the responsive mobile overrides below key off the same id. Objects with no
+    # anchor are byte-identical to before (the optional group matches nothing).
+    rules, n, idmap = [], [0], {}
     def lift(mm):
-        n[0] += 1; rules.append(f'#o{n[0]}{{{mm.group(3)}}}')
-        return f'<{mm.group(1)} id="o{n[0]}" class="{mm.group(2)}"'
-    body = re.sub(r'<(div|a|nav|form) class="(obj [^"]*)" style="([^"]*)"', lift, body)
+        n[0] += 1
+        anc = sanitise_anchor(mm.group(4) or '') if mm.group(4) else ''
+        oid = anc or f'o{n[0]}'
+        idmap[n[0]] = oid
+        rules.append(f'#{oid}{{{mm.group(3)}}}')
+        return f'<{mm.group(1)} id="{oid}" class="{mm.group(2)}"'
+    body = re.sub(r'<(div|a|nav|form) class="(obj [^"]*)" style="([^"]*)"(?: data-anchor="([^"]*)")?', lift, body)
     body = re.sub(r'<a>(.*?)</a>', r'\1', body, flags=re.S)                      # links that lead nowhere
     body = re.sub(r'<span>(.*?)</span>', r'\1', body, flags=re.S)
     body = body.replace('<img src=', '<img loading="lazy" decoding="async" src=')
@@ -5185,7 +5228,7 @@ def page_html(site, page, img):
                 # Light text that relied on a now-hidden backing shape for contrast —
                 # give it its own dark chip so it stays legible.
                 r += 'background:rgba(0,0,0,.55);padding:12px;border-radius:6px;'
-            mob.append(f'#o{N}{{{r}}}')
+            mob.append(f'#{idmap.get(N, "o" + str(N))}{{{r}}}')
         # The slide-in sidebar is tinted with the site's own background colour (so it reads
         # as part of the site, not a white slab); text/divider colours flip with its luminance.
         side_bg = site.get('bg') or bg or '#ffffff'
@@ -12747,6 +12790,10 @@ class MainWindow(QMainWindow):
             name = self.site.get('assetnames', {}).get(v, 'document')
             return (f'Document: {name}', True) if v in self.site.get('assets', {}) else ('Document that is missing', False)
         if t == 'email': return f'Email: {v}', True
+        if t == 'anchor':
+            nm = L.get('name', ''); pg = L.get('page')
+            where = 'this page' if (not pg or pg == 'this') else ((self.page_by_id(pg) or {}).get('title') or 'a missing page')
+            return f'Anchor “{nm}” on {where}', bool(nm)
         return f'Website: {v}', None
 
     def documents(self):
@@ -12776,14 +12823,32 @@ class MainWindow(QMainWindow):
             if docs.findData(k) < 0: docs.addItem(os.path.basename(path), k)
             docs.setCurrentIndex(docs.findData(k)); rbs['file'].setChecked(True)
         add.clicked.connect(add_file)
-        rows = (('none', 'No link', None), ('page', 'A page in this site', pages), ('url', 'A website', url),
-                ('file', 'A document (PDF, Word…)', docrow), ('email', 'An email address', mail))
+        # Anchor targets: scan every object in the site for a named anchor. Each entry stores
+        # (page_id, anchor_name); a link to one jumps to that object (same- or cross-page).
+        anchors = QComboBox()
+        pg_of = {}
+        for p in self.site['pages']:
+            for o in p['objects']:
+                a = sanitise_anchor(o.get('anchor_name') or '')
+                if a: pg_of[o['id']] = p
+        for p in self.site['pages']:
+            for o in p['objects']:
+                a = sanitise_anchor(o.get('anchor_name') or '')
+                if a: anchors.addItem(f'{a}  —  {p["title"]}', (p['id'], a))
+        if anchors.count() == 0: anchors.addItem('(no anchors yet — set one via “Anchor name…”)', (None, ''))
+        rows = (('none', 'No link', None), ('page', 'A page in this site', pages), ('anchor', 'An anchor (jump target)', anchors),
+                ('url', 'A website', url), ('file', 'A document (PDF, Word…)', docrow), ('email', 'An email address', mail))
         for i, (k, lbl, w) in enumerate(rows):
             rb = QRadioButton(lbl); grp.addButton(rb); rbs[k] = rb; form.addWidget(rb, i, 0)
             if w: form.addWidget(w, i, 1)
         if L.get('type') == 'page': pages.setCurrentIndex(max(0, pages.findData(L.get('target'))))
         if L.get('type') == 'file' and docs.findData(L.get('target')) >= 0: docs.setCurrentIndex(docs.findData(L.get('target')))
+        if L.get('type') == 'anchor':
+            want = (L.get('page'), sanitise_anchor(L.get('name') or ''))
+            i = anchors.findData(want)
+            if i >= 0: anchors.setCurrentIndex(i)
         rbs.get(L.get('type') or 'none', rbs['none']).setChecked(True)
+        anchors.activated.connect(lambda *_: rbs['anchor'].setChecked(True))
         pages.activated.connect(lambda *_: rbs['page'].setChecked(True)); url.textEdited.connect(lambda *_: rbs['url'].setChecked(True))
         mail.textEdited.connect(lambda *_: rbs['email'].setChecked(True)); docs.activated.connect(lambda *_: rbs['file'].setChecked(True))
         if L.get('type') == 'url':
@@ -12792,6 +12857,9 @@ class MainWindow(QMainWindow):
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel); bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); lay.addWidget(bb)
         if not dlg.exec(): return False
         if rbs['page'].isChecked(): return {'type': 'page', 'target': pages.currentData()}
+        if rbs['anchor'].isChecked():
+            pid, nm = anchors.currentData() or (None, '')
+            if nm: return {'type': 'anchor', 'page': ('this' if pid == (self.page() or {}).get('id') else pid), 'name': nm}
         if rbs['url'].isChecked() and url.text().strip():
             u = url.text().strip(); return {'type': 'url', 'target': u if re.match(r'^[a-z]+:', u, re.I) else 'https://' + u}
         if rbs['file'].isChecked() and docs.currentData(): return {'type': 'file', 'target': docs.currentData()}
@@ -12809,6 +12877,31 @@ class MainWindow(QMainWindow):
         for o in objs: o['link'] = link
         self.refresh()
         self.hint(('Link set: ' + self.describe_link(link)[0]) if link else 'Link removed.')
+
+    def anchor_dialog(self):
+        """Set/clear an object's named anchor — a jump target. The published object's
+        wrapper div gets id="{name}", so a link to #{name} (or {page}#{name}) scrolls to it."""
+        from PySide6.QtWidgets import QInputDialog
+        objs = self.sel_objs()
+        if not objs: return
+        o = objs[0]
+        cur = o.get('anchor_name') or ''
+        txt, ok = QInputDialog.getText(self, 'Anchor name',
+                                       'A short name for this jump target (letters, numbers, dashes).\n'
+                                       'Leave blank to remove. Link to it with the Hyperlink dialog.',
+                                       text=cur)
+        if not ok: return
+        self.commit()
+        # Unique the new id against every OTHER object's anchor across the whole site.
+        taken = {sanitise_anchor(x.get('anchor_name') or '')
+                 for lay in [p['objects'] for p in self.site['pages']] + [mm['objects'] for mm in self.site['masters']]
+                 for x in lay if x is not o}
+        taken.discard('')
+        name = sanitise_anchor(txt, taken)
+        if name: o['anchor_name'] = name
+        else: o.pop('anchor_name', None)
+        self.refresh()
+        self.hint(f'Anchor set: #{name}' if name else 'Anchor removed.')
 
     def link_action(self):
         """The Hyperlink toolbar button / Ctrl+K. Links the highlighted words while
@@ -13724,6 +13817,9 @@ class MainWindow(QMainWindow):
                         'Animate on Scroll…' + ('  (' + ANIM_LABELS.get(o.get('anim', ''), '') + ')' if o.get('anim') else ''),
                         self.anim_dialog)
             m.addAction('Transform — Position & Size…', self.transform_dialog)
+            cur_anc = sanitise_anchor(o.get('anchor_name') or '')
+            m.addAction(ticon(['bookmark-new', 'bookmarks'], '⚓'),
+                        'Anchor name…' + (f'  ({cur_anc})' if cur_anc else ''), self.anchor_dialog)
         else:
             m.addAction(self.a['paste']); m.addSeparator(); m.addAction(self.a['pageprops']); m.addAction(self.a['newpage'])
         m.exec(gpos)
