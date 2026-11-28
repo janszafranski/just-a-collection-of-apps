@@ -29,7 +29,7 @@ except ImportError:
 
 APP = "just a... DRAWmaster"
 ORG = "justadrawmaster"
-VERSION = "1.21-00"
+VERSION = "1.21-01"
 
 
 # ===================================================================== font grouping
@@ -6557,8 +6557,13 @@ class Main(QMainWindow):
 
 
 def glyph_icon(glyph, size=22):
+    # Draw the tool glyph in the theme's button-text colour so it stays visible on
+    # BOTH light and dark toolbars (a hard-coded near-white vanished on light themes).
+    from PySide6.QtGui import QPalette
+    app = QApplication.instance()
+    col = app.palette().color(QPalette.ButtonText) if app else QColor('#303030')
     pm = QPixmap(size, size); pm.fill(Qt.transparent)
-    p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing); p.setPen(QColor('#dfe3e8'))
+    p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing); p.setPen(col)
     f = QFont('Noto Sans'); f.setPixelSize(int(size * 0.7)); p.setFont(f); p.drawText(pm.rect(), Qt.AlignCenter, glyph); p.end()
     return QIcon(pm)
 
