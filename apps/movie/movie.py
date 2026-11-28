@@ -34,7 +34,7 @@ except ImportError:
 
 APP = "just a... MOVIEeditor"
 ORG = "justamovieeditor"
-VERSION = "1.6-00"
+VERSION = "1.7-00"
 
 
 # ===================================================================== font grouping
@@ -870,6 +870,99 @@ def project_duration(proj):
     return end
 
 
+# ===================================================================== timeline edit ops
+# Pure, GUI-free helpers for the advanced timeline edits (ripple / roll / chapters).
+# Kept as free functions so they can be unit-tested without Qt or ffmpeg.
+def ripple_delete(track_clips, clip_id):
+    """Remove the clip with clip_id and close the gap: every clip that STARTED at or
+    after the removed clip's start shifts left by its duration. Returns a new list
+    (ordered by start). Unknown id → the list is returned unchanged (new copies)."""
+    target = next((c for c in track_clips if c['id'] == clip_id), None)
+    if target is None:
+        return [dict(c) for c in track_clips]
+    gap = float(target['dur']); cut = float(target['start'])
+    out = []
+    for c in track_clips:
+        if c['id'] == clip_id:
+            continue
+        nc = dict(c)
+        if float(c['start']) >= cut:
+            nc['start'] = max(0.0, round(float(c['start']) - gap, 4))
+        out.append(nc)
+    out.sort(key=lambda c: c['start'])
+    return out
+
+
+def ripple_shift(track_clips, from_time, delta):
+    """Shift every clip whose start is at/after from_time by delta (seconds). Used to
+    open (delta>0) or close (delta<0) space on a track. Returns a new list."""
+    out = []
+    for c in track_clips:
+        nc = dict(c)
+        if float(c['start']) >= from_time - 1e-6:
+            nc['start'] = max(0.0, round(float(c['start']) + delta, 4))
+        out.append(nc)
+    out.sort(key=lambda c: c['start'])
+    return out
+
+
+def roll_edit(clipA, clipB, delta):
+    """Roll the shared boundary between two adjacent clips (A then B) by delta seconds:
+    A grows (dur += delta), B shrinks from its head (in += delta, start += delta,
+    dur -= delta). Positive delta moves the cut later. Clamped so neither clip drops
+    below a 0.1s floor, A can't exceed its source, and B's in can't go < 0.
+    Returns (A', B') as new dicts."""
+    a, b = dict(clipA), dict(clipB)
+    d = float(delta)
+    # A may not exceed its remaining source (video/audio) nor fall below 0.1s
+    a_src = a.get('src_dur')
+    if a['kind'] in ('video', 'audio') and a_src:
+        a_max = max(0.1, float(a_src) - float(a.get('in', 0)))
+        d = min(d, a_max - float(a['dur']))
+    d = max(d, 0.1 - float(a['dur']))           # A can't shrink below 0.1
+    # B may not shrink below 0.1s nor roll its in-point below 0
+    d = min(d, float(b['dur']) - 0.1)           # B can't shrink below 0.1
+    if b['kind'] in ('video', 'audio'):
+        d = max(d, -float(b.get('in', 0)))      # B.in can't go < 0
+    a['dur'] = round(float(a['dur']) + d, 4)
+    b['start'] = round(float(b['start']) + d, 4)
+    b['dur'] = round(float(b['dur']) - d, 4)
+    if b['kind'] in ('video', 'audio'):
+        b['in'] = round(float(b.get('in', 0)) + d, 4)
+    return a, b
+
+
+def _marker_dict(m):
+    """Normalise a marker (legacy float time, or a {'t','chapter','title'} dict)."""
+    if isinstance(m, dict):
+        return m
+    return {'t': float(m), 'chapter': False, 'title': ''}
+
+
+def build_chapters_metadata(markers, total_dur):
+    """Build an ffmetadata (FFMETADATA1) string with a [CHAPTER] block for every marker
+    flagged as a chapter. START = chapter time, END = next chapter start (or total_dur),
+    both in milliseconds with TIMEBASE=1/1000. Non-chapter markers are ignored.
+    Returns '' when there are no chapter markers."""
+    chaps = sorted((_marker_dict(m) for m in markers),
+                   key=lambda m: float(m['t']))
+    chaps = [m for m in chaps if m.get('chapter')]
+    if not chaps:
+        return ''
+    lines = [';FFMETADATA1']
+    for i, m in enumerate(chaps):
+        start = int(round(float(m['t']) * 1000))
+        end = (int(round(float(chaps[i + 1]['t']) * 1000))
+               if i + 1 < len(chaps) else int(round(float(total_dur) * 1000)))
+        if end <= start:
+            end = start + 1
+        title = (m.get('title') or f'Chapter {i + 1}').replace('\n', ' ')
+        # escape ffmetadata specials
+        title = title.replace('\\', '\\\\').replace('=', '\\=').replace(';', '\\;').replace('#', '\\#')
+        lines += ['[CHAPTER]', 'TIMEBASE=1/1000', f'START={start}', f'END={end}', f'title={title}']
+    return '\n'.join(lines) + '\n'
+
+
 def kind_for_path(path):
     ext = os.path.splitext(path)[1].lower()
     if ext in VIDEO_EXT:
@@ -1108,12 +1201,25 @@ class RenderWorker(QThread):
                 # split enc into its video args (up to the first -c:a) and audio args
                 ai = enc.index('-c:a')
                 venc, aenc = enc[:ai], enc[ai:]
+            # chapter metadata from chapter-flagged markers → extra -i + -map_metadata
+            cmeta = build_chapters_metadata(self.proj.get('markers', []), total)
+            chap_in, chap_map = [], []
+            if cmeta:
+                cpath = os.path.join(tmp, 'chapters.txt')
+                with open(cpath, 'w') as fh:
+                    fh.write(cmeta)
+                chap_in = ['-i', cpath]
             if audio:
-                self._run_ff(['-i', composited, '-i', audio, '-map', '0:v:0', '-map', '1:a:0',
+                if cmeta:
+                    chap_map = ['-map_metadata', '2']   # chapters are input #2 (v=0, a=1, meta=2)
+                self._run_ff(['-i', composited, '-i', audio, *chap_in,
+                              '-map', '0:v:0', '-map', '1:a:0', *chap_map,
                               *venc, *aenc,
                               '-t', f'{total:.3f}', *faststart, final])
             else:
-                self._run_ff(['-i', composited, '-an', *venc,
+                if cmeta:
+                    chap_map = ['-map_metadata', '1']   # chapters are input #1 (v=0, meta=1)
+                self._run_ff(['-i', composited, *chap_in, '-an', *chap_map, *venc,
                               '-t', f'{total:.3f}', *faststart, final])
             self.progress.emit(100, 'Done')
             return final
@@ -1453,12 +1559,17 @@ class Timeline(QWidget):
             p.setPen(QColor('#14161a')); p.drawLine(0, r.bottom(), W, r.bottom())
             for c in tr['clips']:
                 self._paint_clip(p, ti, c)
-        # markers
-        for mt in self.proj().get('markers', []):
-            mx = self.x_for(mt)
-            p.setPen(QPen(QColor('#4fc3f7'), 1, Qt.DashLine)); p.drawLine(mx, RULER_H, mx, self.height())
-            p.setBrush(QColor('#4fc3f7')); p.setPen(Qt.NoPen)
+        # markers (chapters drawn gold with their title, plain markers blue)
+        for m in self.proj().get('markers', []):
+            md = _marker_dict(m); mx = self.x_for(md['t'])
+            chap = bool(md.get('chapter'))
+            col = QColor('#ffd166' if chap else '#4fc3f7')
+            p.setPen(QPen(col, 1, Qt.DashLine)); p.drawLine(mx, RULER_H, mx, self.height())
+            p.setBrush(col); p.setPen(Qt.NoPen)
             p.drawPolygon(QPolygonF([QPointF(mx - 4, RULER_H), QPointF(mx + 4, RULER_H), QPointF(mx, RULER_H + 7)]))
+            if chap and md.get('title'):
+                p.setPen(col); fc = QFont(); fc.setPixelSize(9); p.setFont(fc)
+                p.drawText(mx + 5, RULER_H - 1, md['title'])
         # playhead
         px = self.x_for(self.playhead)
         p.setPen(QPen(QColor('#ff5252'), 2)); p.drawLine(px, 0, px, self.height())
@@ -1534,8 +1645,20 @@ class Timeline(QWidget):
                 mode = 'trim_l'
             elif abs(pos.x() - r.right()) <= self.EDGE:
                 mode = 'trim_r'
+            # Alt + edge-drag on a shared boundary = ROLL edit (adjust both neighbours)
+            nb = None
+            if (ev.modifiers() & Qt.AltModifier) and mode in ('trim_l', 'trim_r'):
+                nb = self._roll_neighbour(ti, c, mode)
+                if nb is not None:
+                    mode = 'roll'
             self._drag = {'ti': ti, 'cid': c['id'], 'mode': mode, 'x0': pos.x(),
-                          'start0': c['start'], 'dur0': c['dur'], 'in0': c.get('in', 0)}
+                          'start0': c['start'], 'dur0': c['dur'], 'in0': c.get('in', 0),
+                          'roll_nb': nb}
+            if nb is not None:
+                # remember original geometry of BOTH clips (A=left clip, B=right clip)
+                left, right = (nb, c) if mode == 'roll' and c['start'] >= nb['start'] else (c, nb)
+                self._drag['roll'] = {'A': left['id'], 'B': right['id'],
+                                      'A0': dict(left), 'B0': dict(right)}
             if ev.button() == Qt.RightButton:
                 self._drag = None
                 self._context_menu(ti, c, ev.globalPosition().toPoint())
@@ -1544,6 +1667,26 @@ class Timeline(QWidget):
             if ev.button() == Qt.LeftButton:
                 self.playhead = self.t_for(pos.x()); self.playheadMoved.emit(self.playhead)
             self.sel = None; self.selectionChanged.emit(); self.update()
+
+    def mouseDoubleClickEvent(self, ev):
+        pos = ev.position().toPoint()
+        ti, c = self.clip_at(pos)
+        if c is not None:
+            self.sel = (ti, c['id']); self.selectionChanged.emit()
+            self.main.trim_clip_dialog(ti, c['id'])
+
+    def _roll_neighbour(self, ti, c, mode):
+        """The clip that touches c on the edge being dragged (shared boundary), or None."""
+        edge = c['start'] if mode == 'trim_l' else c['start'] + c['dur']
+        for o in self.proj()['tracks'][ti]['clips']:
+            if o['id'] == c['id']:
+                continue
+            o_end = o['start'] + o['dur']
+            if mode == 'trim_l' and abs(o_end - edge) < 0.05:
+                return o
+            if mode == 'trim_r' and abs(o['start'] - edge) < 0.05:
+                return o
+        return None
 
     def mouseMoveEvent(self, ev):
         pos = ev.position().toPoint()
@@ -1564,6 +1707,19 @@ class Timeline(QWidget):
             return
         dt = (pos.x() - d['x0']) / self.pps
         snap = self._snap_times(d['cid'])
+        if d['mode'] == 'roll':
+            # drag the shared boundary: A (left) grows by delta, B (right) shrinks.
+            rl = d['roll']
+            A = self.main.find_clip(d['ti'], rl['A']); B = self.main.find_clip(d['ti'], rl['B'])
+            if A and B:
+                # the boundary = A.start0+A.dur0; move it by dt (clamped by roll_edit)
+                nA, nB = roll_edit(rl['A0'], rl['B0'], dt)
+                for k in ('dur',):
+                    A[k] = nA[k]
+                for k in ('start', 'dur', 'in'):
+                    if k in nB:
+                        B[k] = nB[k]
+            self.updateGeometry(); self.update(); return
         if d['mode'] == 'move':
             ns = max(0.0, d['start0'] + dt)
             ns = self._apply_snap(ns, snap)
@@ -1609,8 +1765,10 @@ class Timeline(QWidget):
 
     def _context_menu(self, ti, c, gpos):
         m = QMenu(self)
+        m.addAction('Trim (set In / Duration)…', lambda: self.main.trim_clip_dialog(ti, c['id']))
         m.addAction('Split at playhead', lambda: self.main.split_clip(ti, c['id']))
-        m.addAction('Delete clip', lambda: self.main.delete_clip(ti, c['id']))
+        m.addAction('Delete clip (leave gap)', lambda: self.main.delete_clip(ti, c['id']))
+        m.addAction('Ripple delete (close gap)', lambda: self.main.ripple_delete_clip(ti, c['id']))
         m.addSeparator()
         if c['kind'] != 'text':
             tmenu = m.addMenu('Transition (into clip)')
@@ -1628,7 +1786,10 @@ class Timeline(QWidget):
         m.exec(gpos)
 
     def keyPressEvent(self, ev):
-        if ev.key() in (Qt.Key_Delete, Qt.Key_Backspace) and self.sel:
+        if (ev.key() in (Qt.Key_Delete, Qt.Key_Backspace) and self.sel
+                and (ev.modifiers() & Qt.ShiftModifier)):
+            self.main.ripple_delete_clip(self.sel[0], self.sel[1])
+        elif ev.key() in (Qt.Key_Delete, Qt.Key_Backspace) and self.sel:
             self.main.delete_clip(self.sel[0], self.sel[1])
         elif ev.key() == Qt.Key_S and self.sel:
             self.main.split_clip(self.sel[0], self.sel[1])
@@ -2016,6 +2177,90 @@ class KeyframeDialog(QDialog):
 
 
 # ===================================================================== clip properties dialog
+class TrimDialog(QDialog):
+    """Numeric, non-destructive trim: set the In point and visible Duration precisely
+    (Out is derived). Values are clamped to the clip's source length. Complements the
+    edge-drag trim on the timeline. Also offers a 'roll neighbour' option so lengthening
+    this clip can borrow from a touching neighbour instead of overlapping it."""
+
+    def __init__(self, clip, main, parent=None):
+        super().__init__(parent)
+        self.clip = clip; self.main = main
+        self.setWindowTitle(f"Trim — {clip['name']}")
+        self.setMinimumWidth(360)
+        v = QVBoxLayout(self); form = QFormLayout()
+        trimmable = clip['kind'] in ('video', 'audio')
+        self.src = float(clip.get('src_dur') or clip['dur'])
+        # a cheap still preview at the In point (video only, reuses _frame_pixmap)
+        self.preview = QLabel(); self.preview.setAlignment(Qt.AlignCenter)
+        self.preview.setFixedHeight(96); self.preview.setStyleSheet('background:#111;')
+        if clip['kind'] in ('video', 'image'):
+            v.addWidget(self.preview)
+        self.s_in = QDoubleSpinBox(); self.s_in.setDecimals(2); self.s_in.setSingleStep(0.1)
+        self.s_in.setRange(0.0, max(0.0, self.src - 0.1)); self.s_in.setSuffix(' s')
+        self.s_in.setValue(float(clip.get('in', 0)))
+        self.s_in.setEnabled(trimmable)
+        form.addRow('In point', self.s_in)
+        self.s_dur = QDoubleSpinBox(); self.s_dur.setDecimals(2); self.s_dur.setSingleStep(0.1)
+        self.s_dur.setRange(0.1, 36000.0); self.s_dur.setSuffix(' s')
+        self.s_dur.setValue(float(clip['dur']))
+        form.addRow('Duration', self.s_dur)
+        self.l_out = QLabel(); form.addRow('Out point', self.l_out)
+        self.l_src = QLabel(f'{self.src:.2f} s' + ('' if trimmable else '  (still/title — not source-limited)'))
+        form.addRow('Source length', self.l_src)
+        v.addLayout(form)
+        self.roll = QCheckBox('Roll into neighbour (shorten the touching clip instead of overlapping)')
+        v.addWidget(self.roll)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept); bb.rejected.connect(self.reject); v.addWidget(bb)
+        self.s_in.valueChanged.connect(self._refresh)
+        self.s_dur.valueChanged.connect(self._refresh)
+        self._refresh()
+
+    def _clamped(self):
+        """Return (in, dur) clamped so in+dur never exceeds the source length."""
+        ci = float(self.s_in.value()); cd = float(self.s_dur.value())
+        if self.clip['kind'] in ('video', 'audio'):
+            ci = max(0.0, min(ci, self.src - 0.1))
+            cd = max(0.1, min(cd, self.src - ci))
+        return round(ci, 3), round(cd, 3)
+
+    def _refresh(self):
+        ci, cd = self._clamped()
+        self.l_out.setText(f'{ci + cd:.2f} s' +
+                           ('' if self.clip['kind'] not in ('video', 'audio')
+                            else f'  (of {self.src:.2f} s source)'))
+        pm = None
+        try:
+            if self.clip['kind'] == 'video':
+                pm = self.main._frame_pixmap(self.clip, ci - float(self.clip.get('in', 0)), 160, 90)
+            elif self.clip['kind'] == 'image':
+                pm = self.main._frame_pixmap(self.clip, 0, 160, 90)
+        except Exception:
+            pm = None
+        self.preview.setPixmap(pm) if pm else self.preview.setText('(no preview)')
+
+    def apply(self):
+        ci, cd = self._clamped()
+        old_dur = float(self.clip['dur'])
+        if self.clip['kind'] in ('video', 'audio'):
+            self.clip['in'] = ci
+        self.clip['dur'] = cd
+        # optional roll: when growing, shorten a clip that touches this one on the right
+        if self.roll.isChecked() and cd > old_dur:
+            ti = next((i for i, t in enumerate(self.main.proj['tracks'])
+                       if any(cc['id'] == self.clip['id'] for cc in t['clips'])), None)
+            if ti is not None:
+                edge0 = self.clip['start'] + old_dur
+                nb = next((o for o in self.main.proj['tracks'][ti]['clips']
+                           if o['id'] != self.clip['id'] and abs(o['start'] - edge0) < 0.05), None)
+                if nb is not None:
+                    _, nB = roll_edit(self.clip, nb, cd - old_dur)
+                    for k in ('start', 'dur', 'in'):
+                        if k in nB:
+                            nb[k] = nB[k]
+
+
 class ClipDialog(QDialog):
     def __init__(self, clip, main, parent=None):
         super().__init__(parent)
@@ -2401,7 +2646,11 @@ class Main(QMainWindow):
         self._act(em, 'Redo', self.redo, QKeySequence.Redo)
         em.addSeparator()
         self._act(em, 'Split at playhead', self.split_at_playhead, QKeySequence('Ctrl+K'))
-        self._act(em, 'Delete clip', self.delete_selected, QKeySequence('Del'))
+        self._act(em, 'Trim clip (In / Duration)…', self.trim_selected, QKeySequence('Ctrl+T'))
+        self._act(em, 'Delete clip (leave gap)', self.delete_selected, QKeySequence('Del'))
+        self._act(em, 'Ripple delete (close gap)', self.ripple_delete_selected, QKeySequence('Shift+Del'))
+        self.ripple_insert_act = self._act(em, 'Ripple insert (push later clips)', None)
+        self.ripple_insert_act.setCheckable(True)
         self._act(em, 'Clip properties…', self.edit_selected)
 
         tm = mb.addMenu('&Timeline')
@@ -2411,6 +2660,7 @@ class Main(QMainWindow):
         self._act(tm, 'Add video/audio track', self.add_track)
         tm.addSeparator()
         self._act(tm, 'Add marker at playhead', self.add_marker, QKeySequence('M'))
+        self._act(tm, 'Markers && chapters…', self.edit_markers)
         self._act(tm, 'Clear markers', self.clear_markers)
         tm.addSeparator()
         self._act(tm, 'Project settings…', self.project_settings)
@@ -2429,7 +2679,9 @@ class Main(QMainWindow):
         tb.addAction(self._icon(QStyle.SP_DialogYesButton), 'Export MP4', self.export_movie)
 
     def _act(self, menu, text, slot, shortcut=None):
-        a = QAction(text, self); a.triggered.connect(slot)
+        a = QAction(text, self)
+        if slot is not None:
+            a.triggered.connect(slot)
         if shortcut:
             a.setShortcut(shortcut)
         menu.addAction(a); return a
@@ -2566,12 +2818,51 @@ class Main(QMainWindow):
     def add_marker(self):
         self.proj.setdefault('markers', [])
         t = round(self.timeline.playhead, 2)
-        if t not in self.proj['markers']:
-            self.proj['markers'].append(t); self.proj['markers'].sort()
+        if not any(abs(_marker_dict(m)['t'] - t) < 0.01 for m in self.proj['markers']):
+            self.proj['markers'].append({'t': t, 'chapter': False, 'title': ''})
+            self.proj['markers'].sort(key=lambda m: _marker_dict(m)['t'])
             self._clips_changed(); self.push_undo()
 
     def clear_markers(self):
         self.proj['markers'] = []
+        self._clips_changed(); self.push_undo()
+
+    def edit_markers(self):
+        """Table of markers: tick a marker as a CHAPTER and name it (exported as
+        chapter metadata so players show chapter marks)."""
+        mks = [_marker_dict(m) for m in self.proj.get('markers', [])]
+        if not mks:
+            QMessageBox.information(self, 'Markers / chapters',
+                                    'Add a marker first (press M at the playhead).')
+            return
+        mks.sort(key=lambda m: m['t'])
+        dlg = QDialog(self); dlg.setWindowTitle('Markers & chapters'); v = QVBoxLayout(dlg)
+        v.addWidget(QLabel('Tick a marker to make it a chapter point; chapters are '
+                           'written into the exported movie so players show them.'))
+        tbl = QTableWidget(len(mks), 3)
+        tbl.setHorizontalHeaderLabels(['Time', 'Chapter', 'Title'])
+        tbl.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        for i, m in enumerate(mks):
+            ti_item = QTableWidgetItem(f"{int(m['t'])//60}:{m['t']%60:05.2f}")
+            ti_item.setFlags(Qt.ItemIsEnabled)
+            tbl.setItem(i, 0, ti_item)
+            cb = QCheckBox(); cb.setChecked(bool(m.get('chapter')))
+            wrap = QWidget(); wl = QHBoxLayout(wrap); wl.setContentsMargins(0, 0, 0, 0)
+            wl.addWidget(cb); wl.setAlignment(Qt.AlignCenter)
+            tbl.setCellWidget(i, 1, wrap)
+            tbl.setItem(i, 2, QTableWidgetItem(m.get('title', '')))
+            m['_cb'] = cb
+        v.addWidget(tbl)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); v.addWidget(bb)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        out = []
+        for i, m in enumerate(mks):
+            titem = tbl.item(i, 2)
+            out.append({'t': m['t'], 'chapter': bool(m['_cb'].isChecked()),
+                        'title': (titem.text() if titem else '').strip()})
+        self.proj['markers'] = out
         self._clips_changed(); self.push_undo()
 
     def add_to_timeline(self, item=None):
@@ -2592,9 +2883,16 @@ class Main(QMainWindow):
                 if ti is None:
                     ti = self._first_video_track()
             track = self.proj['tracks'][ti]
-            # place after the last clip on that track
-            end = max([cc['start'] + cc['dur'] for cc in track['clips']], default=0.0)
-            c['start'] = round(end, 2)
+            ripple = getattr(self, 'ripple_insert_act', None) and self.ripple_insert_act.isChecked()
+            if ripple:
+                # insert at the playhead and push every later clip right by this clip's dur
+                at = round(self.timeline.playhead, 2)
+                track['clips'] = ripple_shift(track['clips'], at, c['dur'])
+                c['start'] = at
+            else:
+                # place after the last clip on that track
+                end = max([cc['start'] + cc['dur'] for cc in track['clips']], default=0.0)
+                c['start'] = round(end, 2)
             track['clips'].append(c)
             self.timeline.sel = (ti, c['id'])
         self._clips_changed(); self.push_undo()
@@ -2662,11 +2960,36 @@ class Main(QMainWindow):
         if self.timeline.sel:
             self.delete_clip(*self.timeline.sel)
 
+    def ripple_delete_selected(self):
+        if self.timeline.sel:
+            self.ripple_delete_clip(*self.timeline.sel)
+
+    def trim_selected(self):
+        if self.timeline.sel:
+            self.trim_clip_dialog(*self.timeline.sel)
+
     def delete_clip(self, ti, cid):
         t = self.proj['tracks'][ti]
         t['clips'] = [c for c in t['clips'] if c['id'] != cid]
         self.timeline.sel = None
         self._clips_changed(); self.push_undo()
+
+    def ripple_delete_clip(self, ti, cid):
+        """Delete the clip AND close the gap: later clips on the SAME track slide left
+        by its duration (cf. plain delete_clip, which leaves the gap)."""
+        t = self.proj['tracks'][ti]
+        t['clips'] = ripple_delete(t['clips'], cid)
+        self.timeline.sel = None
+        self._clips_changed(); self.push_undo()
+
+    def trim_clip_dialog(self, ti, cid):
+        c = self.find_clip(ti, cid)
+        if not c:
+            return
+        dlg = TrimDialog(c, self, self)
+        if dlg.exec() == QDialog.Accepted:
+            dlg.apply()
+            self._clips_changed(); self.push_undo()
 
     def set_transition(self, ti, cid, ttype):
         c = self.find_clip(ti, cid)
