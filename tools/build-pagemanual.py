@@ -337,6 +337,9 @@ def capture(full=True):
     drive(w2.guides_dialog)
     drive(w2.spell_dialog)
     drive(w2.find_replace_dialog)       # Edit ▸ Find & Replace (Ctrl+H)
+    # --- November 2026 headline dialogs (captured for the "What's New" chapter) ---
+    drive(w2.scheme_dialog)             # Colour Scheme — live re-colour (title "Colour Scheme")
+    drive(w2.export_picture)            # Export As Picture (title "Export As Picture")
     # Table of Contents — the document already has a couple of pages seeded, so the
     # dialog captures with real content behind it.
     try:
@@ -1253,6 +1256,79 @@ across baked into the background picture in this first version; the text is what
   'Pick the downloaded file. A <code>.pptx</code> becomes one page per slide with its text as text frames and its pictures placed; a PDF opens with each page placed; an image becomes a one-page document.')}
 {caution('Because a <code>.pptx</code> carries only so much, imported pages are a faithful starting point rather than a pixel-perfect copy — check each page and nudge anything that shifted. A Canva <b>SVG</b> download is flattened, so PAGEdesigner brings it in as a full-page picture rather than separate objects.')}""")]))
 
+    ch.append(("What's New — November 2026",
+      "<p class='lede'>The November 2026 update brings PAGEdesigner much closer to the full PagePlus "
+      "experience: smarter text and typography, a professional colour, gradient and effects workflow, "
+      "an in-app photo studio, finer output control and a tidier workspace. This chapter is a quick tour "
+      "of everything new — each feature is covered in depth in its own chapter above, but here you can "
+      "see the whole release at a glance.</p>", [
+      ("Text: columns, placeholder text and a baseline grid", f"""
+<p>A single text frame can now hold <b>multiple columns</b>: with a frame selected, set the number of
+columns and the gutter between them, and the text flows down one column and up into the next — magazine
+style — without needing separate linked frames.</p>
+{proc('fill a frame with placeholder text',
+  'Select an empty text frame (or click inside one).',
+  'Press ' + K('F5') + ' to drop in <b>placeholder text</b> — instant dummy copy so you can judge the layout before the real words arrive.')}
+<p>Across the page, a <b>baseline grid</b> (set from the baseline-grid options) lines every line of body
+text up to the same invisible ruled lines, so columns and facing pages read in step — the hallmark of a
+professionally typeset document.</p>"""),
+      ("Text: character spacing, small caps and autoflow", f"""
+<p>Typography gains fine control: adjust <b>character spacing</b> (tracking) to tighten a headline or
+open a line out, and set selected text in <b>small caps</b> for a classic, understated emphasis.</p>
+{proc('pour a long story across pages automatically',
+  'Select the text frame that is overflowing (it shows a red overflow marker).',
+  'Choose <b>Autoflow</b>.',
+  'PAGEdesigner adds as many new linked frames and pages as the story needs, flowing it through them all in one step — no more linking frames by hand.')}"""),
+      ("Design: smart guides and the guide tool", f"""
+<p>As you drag an object, <b>dynamic smart alignment guides</b> now appear on the fly — coloured lines
+that flash up when the object's edge or centre lines up with another object or the page centre, so things
+snap into alignment as you move them.</p>
+<p>For deliberate layout work, the new <b>guide tool</b> lets you place, drag and remove ruler guides
+directly on the page, and you can switch the <b>ruler units</b> (millimetres, centimetres, inches or
+pixels) to match the job in hand.</p>"""),
+      ("Design: gradients, transparency and filter effects", f"""
+<p>Gradients are now <b>multi-stop</b> — add as many colour stops as you like along the gradient, each
+with its own position and its own <b>transparency</b>, for smooth multi-colour fades and fade-to-clear
+effects.</p>
+{proc('add an advanced filter effect',
+  'Select the object.',
+  'Open the <b>Effects</b> dialog.',
+  'As well as the drop shadow and glow, you can now add a mirror <b>reflection</b>, a soft <b>feather</b> (fading edge) and a 3-D <b>bevel / emboss</b> — stack them to taste.',
+  'Click <b>OK</b>.')}
+{fig(dlg('Effects — Shadow & Glow', 'Effects'), 'The Effects dialog now adds reflection, feather and bevel alongside the drop shadow and glow.')}"""),
+      ("Design: switch the whole colour scheme live", f"""
+<p>The new <b>Colour Scheme</b> panel re-colours the entire publication at once. Pick a different scheme
+and every object that uses it recolours together — try a document warm, then cool, then monochrome, in
+seconds — or click a single role swatch to tune just that one colour across the whole document.</p>
+{proc('re-colour the whole document',
+  'Choose <b>Colour Scheme</b>.',
+  'Click a scheme in the list to apply it live, or click a role swatch to edit that one colour.',
+  'The change ripples through every page at once; Undo (' + K('Ctrl') + '+' + K('Z') + ') reverts it.')}
+{fig(dlg('Colour Scheme'), 'The Colour Scheme panel switches the whole publication’s palette in one click, or edits a single scheme colour.')}"""),
+      ("Pictures: Cutout Studio, pan/zoom and PhotoLab", f"""
+<p>Photographs gain a studio of their own. <b>Cutout Studio</b> removes a picture's background right
+inside PAGEdesigner — paint over what to keep and what to drop — so a subject can sit cleanly over a
+coloured panel without a trip to another app.</p>
+<p>Once a photo is in its frame you can <b>pan and zoom</b> it <i>within</i> the frame, choosing exactly
+which part shows without resizing the frame itself. And <b>PhotoLab</b> adds a panel of live
+<b>adjustment sliders</b> — brightness, contrast, saturation and more — applied non-destructively, plus a
+<b>feathered crop</b> edge that fades a picture softly into the page.</p>"""),
+      ("Output: PDF profiles and Export as Picture", f"""
+<p>PDF export now offers <b>publishing profiles</b> — ready-made presets for on-screen viewing, office
+printing and professional press output (with the right colour and bleed settings for each) — so you pick
+the destination and PAGEdesigner sets the rest.</p>
+{proc('save a page as an image',
+  'Choose <b>Export As Picture</b>.',
+  'Pick the <b>area</b> (the whole page or just the current selection) and the <b>format</b> — PNG, JPEG, TIFF, BMP or WebP.',
+  'Set the size by scale %, DPI or an exact pixel width; PNG and WebP can keep a transparent background. A live preview updates as you change the options.',
+  'Click <b>OK</b> and choose where to save it.')}
+{fig(dlg('Export As Picture'), 'Export As Picture renders a page (or selection) to PNG, JPEG, TIFF, BMP or WebP at any size, with a live preview.')}"""),
+      ("Workspace: auto-hide, pinnable panels", """
+<p>On a small screen, the side panels can now <b>auto-hide</b>: they slide out of the way to give the page
+the full width and reappear when you need them. <b>Pin</b> a panel to keep it open, or let it tuck itself
+away — the layout adapts to the room you have, so the same workspace is comfortable on a laptop and on a
+large monitor.</p>""")]))
+
     parts.append(("Part V", "Output & Publishing", ch))
 
     # ============================================================ PART VI (reference)
@@ -1399,6 +1475,24 @@ Serif's <b>PagePlus</b> did — the same menus, in the same places.</p>
 steps. For the complete reference — every feature, worked projects and a full menu guide — open the
 <b>User Guide</b> (Help ▸ User Guide).</p>
 {f('sample', 'A finished one-page newsletter, laid out entirely in PAGEdesigner.')}"""))
+    S.append(("New in this release (November 2026)", """
+<p>This update brings PAGEdesigner much closer to the full PagePlus experience. The highlights:</p>
+<ul>
+<li><b>Text</b> — multiple <b>columns</b> in one frame, <b>placeholder text</b> (press F5), a
+<b>baseline grid</b>, <b>character spacing</b> and <b>small caps</b>, and <b>Autoflow</b> to pour a long
+story across new pages automatically.</li>
+<li><b>Design</b> — <b>smart alignment guides</b> as you drag, an interactive <b>guide tool</b> with
+switchable <b>ruler units</b>, <b>multi-stop</b> and <b>transparency</b> gradients, advanced
+<b>filter effects</b> (reflection, feather, bevel) and a live <b>Colour Scheme</b> switch for the whole
+document.</li>
+<li><b>Pictures</b> — <b>Cutout Studio</b> to remove a background in-app, <b>pan and zoom</b> a photo
+inside its frame, <b>PhotoLab</b> adjustment sliders and a <b>feathered crop</b> edge.</li>
+<li><b>Output</b> — PDF <b>publishing profiles</b> (screen, office, press) and <b>Export As Picture</b>
+(PNG, JPEG, TIFF, BMP or WebP).</li>
+<li><b>Workspace</b> — <b>auto-hide, pinnable side panels</b> that adapt to small screens.</li>
+</ul>
+<p>Each of these is covered in full in the <b>User Guide</b> (Help ▸ User Guide), including the new
+<i>What's New — November 2026</i> chapter.</p>"""))
     S.append(("Start a publication", f"""
 <p>When PAGEdesigner opens it shows the <b>Startup Assistant</b>. Choose <b>Start from a design</b> to
 build on a ready-made template, <b>New Publication</b> for a blank paper size — A4, a card, a booklet
