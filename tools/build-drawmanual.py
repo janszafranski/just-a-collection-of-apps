@@ -421,6 +421,122 @@ CONN_DEMO = [
 ]
 
 
+# --- new in this release (Nov 2026): illustrations for "What's New" ---------
+# Built from existing object primitives only, so they render with the app's own
+# painter with no dependency on the new tools' internal data.
+
+# AutoTrace / Vectorise: a bitmap-ish blobby silhouette, re-expressed as a clean
+# closed Bézier node path — "the picture turned into editable vectors".
+AUTOTRACE_DEMO = [
+    nodes_obj([
+        _node(90, 60, hin=(-50, -10), hout=(60, 12)),
+        _node(250, 40, hin=(-60, 0), hout=(70, 0)),
+        _node(330, 150, hin=(0, -60), hout=(0, 40)),
+        _node(250, 240, hin=(60, -10), hout=(-70, 12)),
+        _node(110, 220, hin=(60, 20), hout=(-50, -16)),
+        _node(50, 140, hin=(0, 50), hout=(0, -60)),
+    ], closed=True, stroke="#8a6d1f", sw=3, fill="#f4c96b"),
+]
+
+# Blend: a start shape and an end shape with interpolated in-between copies —
+# position, size and colour morphing from one to the other.
+def _lerp(a, b, t):
+    return a + (b - a) * t
+
+def _hex(r, g, b):
+    return "#%02x%02x%02x" % (int(r), int(g), int(b))
+
+BLEND_DEMO = []
+for i in range(7):
+    t = i / 6
+    x = _lerp(30, 470, t)
+    y = _lerp(150, 40, t)
+    s = _lerp(60, 130, t)
+    col = _hex(_lerp(0x5b, 0xe8, t), _lerp(0x8d, 0x55, t), _lerp(0xef, 0x6b, t))
+    BLEND_DEMO.append(quick("star5", x, y, s, s, fill=col, stroke="#1f2a30", sw=1.5))
+
+# Instant 3D: a flat shape extruded — a stack of offset copies darkening into
+# depth, with the bright face on top, so it reads as a solid 3D letter/shape.
+INSTANT3D_DEMO = []
+_depth = 16
+for i in range(_depth, 0, -1):
+    sh = _hex(0x1a + i * 2, 0x4a + i, 0x3f + i)
+    INSTANT3D_DEMO.append(quick("hexagon", 70 + i * 4, 60 + i * 4, 200, 200,
+                                fill=sh, stroke=None, sw=0))
+INSTANT3D_DEMO.append(quick("hexagon", 70, 60, 200, 200, fill="#49c5b6", stroke="#176b60", sw=2))
+
+# Calligraphic / pressure line: a sweeping stroke that swells and tapers, drawn
+# as a filled closed path (one edge offset from the other) — the look a
+# calligraphic nib or a pressure profile gives a freehand line.
+def _calli(x0, y0, length, n=48):
+    import math
+    top, bot = [], []
+    for i in range(n + 1):
+        t = i / n
+        x = x0 + length * t
+        y = y0 + 70 * math.sin(t * math.pi * 1.6)
+        half = 2 + 20 * math.sin(t * math.pi)          # swell in the middle, taper at the ends
+        top.append((x, y - half))
+        bot.append((x, y + half))
+    return top + bot[::-1]
+
+CALLI_DEMO = [
+    path(_calli(30, 150, 440), stroke=None, sw=0, closed=True, fill="#9b3b57"),
+]
+
+# Reflection / feather / bevel filter effects — three cards. Reflection = the
+# shape plus a fading mirror below; feather = soft edge (shown via a blurred
+# glow in the fill colour and no hard outline); bevel = a lit/shaded pair of
+# offset copies giving a raised lip.
+REFLECTION_DEMO = [
+    quick("star5", 40, 20, 130, 130, fill="#5b8def", stroke="#2b3a42", sw=2),
+    quick("star5", 40, 300, 130, -130, fill="#5b8def", stroke=None, sw=0, opacity=0.28),
+]
+FEATHER_DEMO = [
+    ellipse(230, 40, 150, 120, fill="#49c5b6", stroke=None, sw=0,
+            glow=dict(color="#49c5b6", blur=34, opacity=90)),
+]
+BEVEL_DEMO = [
+    rect(420, 46, 150, 120, fill="#c8851b", stroke=None, sw=0),
+    rect(424, 50, 142, 112, fill="#f4c96b", stroke=None, sw=0),
+    rect(430, 56, 130, 100, fill="#ffe8b0", stroke=None, sw=0),
+]
+EFFECTS2_DEMO = REFLECTION_DEMO + FEATHER_DEMO + BEVEL_DEMO
+
+# Perspective & Envelope: a plain grid of the word, then the same tilted into
+# perspective (a trapezoid cage) and bulged by an envelope — shown as warped
+# quad outlines so the idea reads without the live mesh engine.
+PERSPECTIVE_DEMO = [
+    poly([(40, 40), (240, 40), (240, 200), (40, 200)], fill="#dfeef4", stroke="#2b3a42", sw=2),
+    text("flat", 70, 70, size=48, fill="#2a7d6b"),
+    poly([(320, 60), (560, 30), (540, 210), (340, 180)], fill="#dfeef4", stroke="#2b3a42", sw=2),
+    text("tilted", 360, 95, size=46, fill="#9b3b57", rot=6),
+]
+
+# Roughen: a smooth shape beside a "roughened" version with a jagged outline.
+def _rough(x0, y0, r, n=40, jitter=0.22):
+    import math, random
+    random.seed(7)
+    pts = []
+    for i in range(n):
+        a = i / n * math.tau
+        rr = r * (1 + random.uniform(-jitter, jitter))
+        pts.append((x0 + rr * math.cos(a), y0 + rr * math.sin(a)))
+    return pts
+
+ROUGHEN_DEMO = [
+    ellipse(30, 40, 160, 160, fill="#f4c96b", stroke="#8a6d1f", sw=2),
+    poly(_rough(360, 120, 85), fill="#f4c96b", stroke="#8a6d1f", sw=2),
+]
+
+# Knife: one shape, and the two halves it splits into, pulled apart along the cut.
+KNIFE_DEMO = [
+    poly([(30, 40), (150, 110), (30, 180)], fill="#e8556b", stroke="#b2374b", sw=2),
+    poly([(180, 40), (300, 110), (180, 180)], fill="#9fc3d6", stroke="#2b3a42", sw=2),
+    line([(165, 10), (165, 210)], stroke="#2b3a42", sw=1, dash="dashed"),
+]
+
+
 # ------------------------------------------------------------------- capture
 def capture(full=True):
     """Return {key: PIL image} for every picture the guide needs."""
@@ -465,6 +581,19 @@ def capture(full=True):
     DM._PAINT_OBJS = DIM_DEMO
     IM["dim_demo"] = render_drawing(DIM_DEMO, 420, 280, px=700)
     DM._PAINT_OBJS = []
+
+    # --- new in this release (Nov 2026) ---------------------------------
+    try:
+        IM["autotrace_demo"] = render_drawing(AUTOTRACE_DEMO, 380, 280, px=620)
+        IM["blend_demo"] = render_drawing(BLEND_DEMO, 620, 200, px=820)
+        IM["instant3d_demo"] = render_drawing(INSTANT3D_DEMO, 360, 360, px=560)
+        IM["calli_demo"] = render_drawing(CALLI_DEMO, 500, 300, px=760)
+        IM["effects2_demo"] = render_drawing(EFFECTS2_DEMO, 600, 330, px=860)
+        IM["perspective_demo"] = render_drawing(PERSPECTIVE_DEMO, 600, 240, px=820)
+        IM["roughen_demo"] = render_drawing(ROUGHEN_DEMO, 470, 220, px=720)
+        IM["knife_demo"] = render_drawing(KNIFE_DEMO, 330, 220, px=560)
+    except Exception as e:
+        print("new-feature demos failed:", e)
 
     # Texture fill: prefer a real library texture, else a generated checker, on two shapes
     try:
@@ -868,6 +997,77 @@ selected one.</p>
 <p>When the drawing is larger than the window, scroll bars appear around the canvas so you can slide to
 any part of it. The status bar at the bottom shows the pointer's exact position in canvas coordinates —
 useful for lining a shape up precisely.</p>""")]))
+
+    ch.append(("What's New — November 2026",
+      "<p class='lede'>This release is the biggest step DRAWmaster has taken: a wave of professional vector "
+      "tools, picture editing, new effects and output options that close much of the gap with Serif's "
+      "DrawPlus. This chapter is a map of what has arrived, grouped by the kind of work it helps with. Each "
+      "feature is covered in full in its own chapter — here is the headline of each.</p>", [
+      ("Vector tools", f"""
+<p>The drawing tools have grown up. <b>Full node editing</b> now lets you <b>add</b> a node anywhere on a
+path, <b>delete</b> one, and <b>convert</b> a node between a sharp corner and a smooth Bézier point — so you
+can refine any outline freely rather than only nudging existing nodes.</p>
+<p>The new <b>Blend</b> tool morphs one shape into another, drawing a run of evenly-stepped in-between
+copies whose position, size and colour interpolate from the first to the last — ideal for highlights,
+3D-looking sweeps and repeated-with-a-twist motifs.</p>
+{fig(IM.get('blend_demo'), 'A Blend: the first and last stars (blue, small → red, large) with five interpolated steps the Blend tool generates between them.')}
+<p><b>AutoTrace / Vectorise</b> turns a placed bitmap into editable vector curves automatically — the manual
+tracing route is now a one-command conversion.</p>
+{fig(IM.get('autotrace_demo'), 'AutoTrace reads a bitmap silhouette and rebuilds it as a single editable closed Bézier path you can reshape node by node.')}
+<p>Two freeform reshaping tools join the palette: <b>Roughen</b>, which breaks a clean outline into a hand-torn,
+jagged edge, and the <b>Knife</b>, which slices a shape into two separate closed pieces along a cut you draw.</p>
+<div class="catgrid">
+<div class="cat-card">{fig(IM.get('roughen_demo'), 'Roughen — a smooth ellipse (left) torn into a jagged outline (right).')}</div>
+<div class="cat-card">{fig(IM.get('knife_demo'), 'Knife — one shape sliced into two independent pieces along the cut.')}</div>
+</div>"""),
+      ("Distortion: Perspective, Envelope and Instant 3D", f"""
+<p><b>Perspective</b> tilts a shape or a block of text as if it recedes into the distance, dragging its four
+corners onto a vanishing-point cage. The <b>Envelope</b> tool warps artwork through a draggable <b>mesh</b>,
+bulging, bending or squeezing it into a new outline — the classic way to pour text into a banner or a wave.</p>
+{fig(IM.get('perspective_demo'), 'Perspective and Envelope take a flat block (left) and tilt or bend it onto a four-corner cage (right).')}
+<p><b>Instant 3D</b> extrudes a flat shape or letter into a solid, giving it depth, a lit front face and
+shaded sides — a logo or a headline lifts straight off the page.</p>
+{fig(IM.get('instant3d_demo'), 'Instant 3D extrudes a flat hexagon into a solid with depth and a lit front face.')}"""),
+      ("Pressure and calligraphic strokes", f"""
+<p>Freehand and pen strokes are no longer a flat, constant-width line. The new <b>Pressure Studio</b> lets
+you shape a stroke's width along its length with a <b>pressure profile</b> — swelling in the middle, tapering
+at the ends, or any curve you draw — and the new <b>calligraphic line styles</b> give a stroke the angled,
+nib-like thick-and-thin of hand lettering.</p>
+{fig(IM.get('calli_demo'), 'A calligraphic / pressure-profiled stroke: the line swells through the middle and tapers to fine points at each end, instead of a flat even width.')}"""),
+      ("Pictures: Insert Picture and Cutout Studio", """
+<p>Bringing a photo in is now a first-class action. <b>Insert Picture</b> places a bitmap by a single click
+(dropped at a default size) or by <b>dragging</b> out the box it should fill. Once it is on the canvas, the
+new <b>Cutout Studio</b> removes a picture's background in place — keep the subject, wash away the rest —
+so a photo cut-out drops cleanly onto your artwork without a round-trip to PAINTcanvas.</p>
+<p>And a placed picture gets the full <b>PhotoLab</b> adjustment panel — brightness, contrast, saturation
+and the rest — applied live and non-destructively, right inside the drawing.</p>"""),
+      ("Effects and fills", f"""
+<p>Gradients are far richer: a gradient can now carry <b>multiple colour stops</b> (not just two), and any
+stop can be made <b>transparent</b>, so a fill can fade smoothly to nothing — the long-missing transparency
+gradient.</p>
+<p>Three new <b>filter effects</b> join the shadow and glow: a <b>Reflection</b> (a fading mirror of the
+object below it), a <b>Feather</b> (a soft, blurred edge), and a <b>Bevel</b> (a raised, lit lip that makes
+a shape look embossed).</p>
+<div class="catgrid assets">
+<div class="cat-card">{fig(IM.get('effects2_demo'), 'The three new filter effects together — Reflection (a fading mirror), Feather (a soft edge) and Bevel (a raised, lit lip).')}</div>
+</div>"""),
+      ("Text", """
+<p>Typography gains fine control. <b>Character spacing</b> lets you adjust <b>tracking</b> (the space between
+all letters), <b>word spacing</b>, and switch a line to <b>small caps</b> — so a heading can be opened out or
+tightened to taste. And alongside the single-line artistic text there is now <b>frame text</b>: a text box
+that <b>word-wraps</b> its content to a width you set, for a paragraph or a caption that flows inside its
+frame.</p>"""),
+      ("Output", """
+<p>The output options have grown for professional work. Picture export arrives as <b>Export as Picture</b>,
+writing the whole drawing (or the selection) straight to a bitmap. The new <b>PhotoLab</b> panel handles
+image adjustments, and PDF export now offers the <b>PDF/X</b> press-ready profiles that a print house asks
+for, so a drawing can go to commercial print with the right colour and font handling built in.</p>"""),
+      ("Workspace", """
+<p>The studio itself is tidier. The side panels are now <b>pinnable auto-hide panels</b>: leave one pinned
+open, or let it slide out of the way and reappear only when you reach for it — a real help on a small screen,
+where it hands the whole width back to your canvas. The DrawPlus-style <b>studio panels</b> and the new
+tools are all reachable from here.</p>
+{tip('Everything in this chapter is additive — your existing drawings open and behave exactly as before. The new tools simply give you more ways to push them further.')}""")]))
 
     parts.append(("Part I", "Getting Started", ch))
 
@@ -1681,7 +1881,7 @@ this guide that covers it.</li>
 <li>{PART} — DRAWmaster does something close but not identical.</li>
 <li>{NO} — a DrawPlus feature this edition does not replicate, listed so the map is complete.</li>
 </ul>
-{note('DRAWmaster is a focused vector editor, not a full DrawPlus clone. The honest “Not in this edition” notes below are the features that make DrawPlus a much larger program — animation, pressure brushes, autotrace, 3D and the distortion tools — and are the natural places it could grow.')}"""),
+{note('DRAWmaster is a focused vector editor. The November 2026 release closed much of the historic gap — adding AutoTrace, Instant 3D, Perspective and Envelope distortion, pressure/calligraphic strokes, the Blend tool, Cutout Studio and new effects (see the “What’s New” chapter). The remaining “Not in this edition” notes below — chiefly animation, a full textured brush library and multi-page documents — are the natural places it could grow next.')}"""),
       ("Ch. 1–2 · Welcome &amp; Getting Started", f"""
 <table class="ref"><tr><th>DrawPlus X3 topic</th><th>Status</th><th>Where in this guide</th></tr>
 {row('Vector-drawing concept, object model', YES, 'Ch. 1, Welcome')}
@@ -1713,23 +1913,23 @@ this guide that covers it.</li>
 {row('QuickShapes', YES, 'Ch. “Drawing Shapes” — 18 QuickShapes')}
 {row('The Gallery (reusable designs)', NO, 'Not in this edition')}
 {row('Converting a shape to editable curves', YES, 'Ch. “Editing Nodes and Curves” — Convert to Curves')}
-{row('Applying perspective', NO, 'Not in this edition')}
-{row('Applying envelopes (mesh distortion)', NO, 'Not in this edition')}
+{row('Applying perspective', YES, 'Ch. “What’s New” — Perspective (added Nov 2026)')}
+{row('Applying envelopes (mesh distortion)', YES, 'Ch. “What’s New” — Envelope / mesh warp (added Nov 2026)')}
 {row('Connectors', YES, 'Ch. “Dimension Lines and Connectors”')}
 </table>
-{note('DrawPlus perspective and envelope distortions warp a shape through a draggable cage or vanishing point. DRAWmaster does not replicate these; the nearest tools are Convert to Curves plus the Node tool for freeform reshaping, and resize/rotate/flip for simple transforms.')}"""),
+{note('Perspective and Envelope (mesh warp) distortion, together with full node editing and the Blend tool, arrived in the November 2026 release — see the “What’s New” chapter. Convert to Curves plus the Node tool remain the route for freeform reshaping.')}"""),
       ("Ch. 5 · Brushes", f"""
 <table class="ref"><tr><th>DrawPlus X3 topic</th><th>Status</th><th>Where in this guide</th></tr>
 {row('Freehand drawing', YES, 'Ch. “Drawing Lines and Paths” — the Freehand tool')}
-{row('Art &amp; paint brushes', NO, 'Not in this edition — strokes have a flat colour and width')}
-{row('Pressure sensitivity', NO, 'Not in this edition — no pen-tablet pressure')}
+{row('Art &amp; paint brushes', PART, 'Calligraphic line styles added Nov 2026 — see “What’s New”')}
+{row('Pressure sensitivity', YES, 'Ch. “What’s New” — Pressure Studio profiles (added Nov 2026)')}
 </table>
-{caution('DrawPlus brushes paint textured, tapering, pressure-varying strokes from a brush library. DRAWmaster’s Freehand and Pen tools draw a clean, constant-width vector stroke instead — simpler, and still fully editable as a path.')}"""),
+{caution('The November 2026 release added Pressure Studio profiles and calligraphic line styles, so Freehand and Pen strokes can now swell, taper and vary in width — see the “What’s New” chapter. A full textured brush library is still a natural place to grow.')}"""),
       ("Ch. 6 · Text", f"""
 <table class="ref"><tr><th>DrawPlus X3 topic</th><th>Status</th><th>Where in this guide</th></tr>
 {row('Artistic text', YES, 'Ch. “Working with Text”')}
-{row('Frame (story) text', NO, 'Not in this edition — see PAGEdesigner/WEBcreator for text frames')}
-{row('Fitting text to a frame', NO, 'Not in this edition')}
+{row('Frame (story) text', YES, 'Ch. “What’s New” — word-wrapping frame text (added Nov 2026)')}
+{row('Fitting text to a frame', PART, 'Frame text word-wraps to a width; no multi-frame story flow (see PAGEdesigner)')}
 {row('Fitting text to a path', YES, 'Ch. “Working with Text” — Fit Text to Path')}
 {row('Dimension lines and labels', YES, 'Ch. “Dimension Lines and Connectors”')}
 {row('Spell-checking', NO, 'Not in this edition')}
@@ -1756,25 +1956,27 @@ this guide that covers it.</li>
 {row('Bitmap / pattern fills', YES, 'Ch. “Gradient and Texture Fills” — Texture / Pattern Fill')}
 {row('Plasma &amp; mesh fills', NO, 'Not in this edition')}
 {row('Opacity / transparency', YES, 'Ch. “Opacity, Dashes…” — object opacity')}
-{row('Transparency gradients / effects', PART, 'Per-object opacity and alpha fills; no transparency gradient')}
+{row('Transparency gradients / effects', YES, 'Ch. “What’s New” — multi-stop &amp; transparency gradients (added Nov 2026)')}
+{row('Multi-stop gradients', YES, 'Ch. “What’s New” — added Nov 2026')}
 </table>"""),
       ("Ch. 9 · Pictures", f"""
 <table class="ref"><tr><th>DrawPlus X3 topic</th><th>Status</th><th>Where in this guide</th></tr>
-{row('Importing a picture', YES, 'Ch. “Placing Pictures” — embedded as a data URI')}
+{row('Importing a picture', YES, 'Ch. “Placing Pictures”; Insert Picture click/drag added Nov 2026')}
 {row('Scanner / camera import', NO, 'Not in this edition — import a saved file instead')}
-{row('Cutout Studio (background removal)', NO, 'Not in this edition — use PAINTcanvas for raster editing')}
-{row('AutoTrace (bitmap → vector)', NO, 'Not in this edition — trace by hand over a dimmed image')}
+{row('Cutout Studio (background removal)', YES, 'Ch. “What’s New” — in-app Cutout Studio (added Nov 2026)')}
+{row('PhotoLab image adjustments', YES, 'Ch. “What’s New” — live PhotoLab on a placed picture (added Nov 2026)')}
+{row('AutoTrace (bitmap → vector)', YES, 'Ch. “What’s New” — AutoTrace / Vectorise (added Nov 2026)')}
 </table>
-{tip('To “trace”, place a picture on a lower layer, drop its opacity, lock it, and draw over the top with the Pen and shapes — the manual route to the clean vector artwork AutoTrace would attempt automatically.')}"""),
+{tip('AutoTrace now rebuilds a placed bitmap as editable vector curves in one command — see the “What’s New” chapter. The old manual route (trace over a dimmed, locked picture with the Pen) still works whenever you want hand control.')}"""),
       ("Ch. 10 · Special Effects", f"""
 <table class="ref"><tr><th>DrawPlus X3 topic</th><th>Status</th><th>Where in this guide</th></tr>
 {row('Drop shadows', YES, 'Ch. “Effects: Shadow and Glow”')}
 {row('Outer glow', YES, 'Ch. “Effects: Shadow and Glow”')}
-{row('2D filter effects (blur, etc.)', PART, 'Shadow and glow are blurred filter effects; no general filter set')}
-{row('Borders, blends, rough edges', NO, 'Not in this edition')}
-{row('3D filter effects', NO, 'Not in this edition')}
+{row('2D filter effects (blur, etc.)', YES, 'Shadow, glow, plus Reflection/Feather/Bevel — see “What’s New”')}
+{row('Borders, blends, rough edges', YES, 'Ch. “What’s New” — Blend tool and Roughen (added Nov 2026)')}
+{row('3D filter effects', PART, 'Instant 3D extrude added Nov 2026; no full 3D filter stack')}
 {row('Paper textures', PART, 'Use a Texture / Pattern Fill with a paper texture from the library')}
-{row('Instant 3D / Pseudo-3D', NO, 'Not in this edition')}
+{row('Instant 3D / Pseudo-3D', YES, 'Ch. “What’s New” — Instant 3D extrude (added Nov 2026)')}
 </table>"""),
       ("Ch. 11 · Animations", f"""
 <table class="ref"><tr><th>DrawPlus X3 topic</th><th>Status</th><th>Where in this guide</th></tr>
@@ -1830,6 +2032,22 @@ tradition of Serif's <b>DrawPlus</b>.</p>
 complete reference — every tool, worked projects and a full menu guide — open the <b>User Guide</b>
 (Help ▸ User Guide).</p>
 {f('logo_demo', 'A badge drawn entirely in DRAWmaster — shapes, lines and effects, every edge crisp.')}"""))
+    S.append(("New in this release", f"""
+<p>This release (November 2026) adds a big wave of professional tools. The highlights:</p>
+<ul>
+<li><b>AutoTrace / Vectorise</b> — turn a placed bitmap into editable vector curves in one command;</li>
+<li><b>Full node editing</b> — add, delete and convert nodes anywhere on a path, plus a new <b>Blend</b> tool that morphs one shape into another;</li>
+<li><b>Insert Picture</b> (click or drag) and the in-app <b>Cutout Studio</b> to drop a picture's background, with live <b>PhotoLab</b> adjustments;</li>
+<li><b>Instant 3D</b> extrude, plus <b>Perspective</b> and <b>Envelope</b> (mesh warp) distortion;</li>
+<li><b>Pressure Studio</b> profiles and <b>calligraphic</b> line styles for thick-and-thin strokes;</li>
+<li>multi-stop and <b>transparency gradients</b>, and new <b>Reflection</b>, <b>Feather</b> and <b>Bevel</b> effects;</li>
+<li><b>Roughen</b> and <b>Knife</b> tools; <b>character spacing</b> and word-wrapping <b>frame text</b>;</li>
+<li><b>Export as Picture</b> and press-ready <b>PDF/X</b> profiles;</li>
+<li>pinnable <b>auto-hide panels</b> that free up the canvas on a small screen.</li>
+</ul>
+<p>See <b>What's New — November 2026</b> in the User Guide for the full tour.</p>
+{fig(IM.get('instant3d_demo'), 'Instant 3D extrudes a flat shape into a solid with depth and a lit front face.')}
+{fig(IM.get('blend_demo'), 'The new Blend tool morphs one shape into another in evenly-stepped stages.')}"""))
     S.append(("Start a drawing", f"""
 <p>DRAWmaster opens onto a blank canvas. To start fresh at a chosen size, choose <b>File ▸ New…</b>
 ({K('Ctrl')}+{K('N')}) and pick a size — a general canvas, an A4 page, full-HD, or a square.</p>
