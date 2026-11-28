@@ -29,7 +29,7 @@ except ImportError:
 
 APP = "just a... DRAWmaster"
 ORG = "justadrawmaster"
-VERSION = "1.21-03"
+VERSION = "1.22-00"
 
 
 # ===================================================================== font grouping
@@ -234,6 +234,20 @@ SWATCH_PALETTES = {
               '#007bff', '#5a00ff', '#c400ff', '#ff00aa', '#ff2975', '#00ffd0'],
     'Greyscale': ['#000000', '#1a1a1a', '#333333', '#4d4d4d', '#666666', '#808080',
                   '#999999', '#b3b3b3', '#cccccc', '#e6e6e6', '#f2f2f2', '#ffffff'],
+    # ---- X8-era additional named libraries (reproduced names, not licensed Pantone values) ----
+    'Pastels': ['#ffd1dc', '#ffe5b4', '#fff4b8', '#d8f5c4', '#c4f0e8', '#c9e4ff',
+                '#d9ccff', '#f3ccff', '#ffcce0', '#e8e0d0', '#d0e8e0', '#e0d0e8'],
+    'Web Safe': ['#000000', '#333333', '#666666', '#999999', '#cccccc', '#ffffff',
+                 '#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff', '#00ffff',
+                 '#990000', '#009900', '#000099', '#999900', '#990099', '#009999'],
+    'Skin Tones': ['#3b2219', '#5a3421', '#7a4a2d', '#9c6239', '#bd8355', '#d9a877',
+                   '#e8c39e', '#f2d7bd', '#f7e4d0', '#fff0e2', '#8d5524', '#c68642'],
+    'Autumn': ['#5c2a0c', '#7a3b12', '#9c5a1b', '#c17a24', '#d99a3c', '#e8bb5c',
+               '#b5451b', '#d1572b', '#8a6d1b', '#6b7a2c', '#a63a18', '#e0a030'],
+    'Ocean': ['#021a2e', '#063a5c', '#0a5c82', '#1080a8', '#28a6c8', '#58c8e0',
+              '#8fe0ec', '#bdf0f4', '#0c4a6e', '#1a6b8c', '#2e8caa', '#4fb0c8'],
+    'Candy': ['#ff2d6a', '#ff6ab0', '#ff9ad0', '#ffd24f', '#ffe88a', '#6ad0ff',
+              '#9af0ff', '#a06aff', '#c89aff', '#6aff9a', '#9affc8', '#ff9a6a'],
 }
 
 # Preset object styles for the Styles panel: name -> fill / stroke / width / dash.
@@ -473,6 +487,39 @@ def _nodes_from_painterpath(pp):
         else:
             closed = True   # QuickShapes are closed outlines
     return nodes, closed
+
+
+# ---------------------------------------------------------------- B-Spline → cubic nodes
+def bspline_to_nodes(ctrl, closed=False):
+    """Convert a control polygon `ctrl` (list of (x,y)) for a uniform cubic B-spline into the
+    app's cubic 'nodes' representation. A uniform cubic B-spline can be written exactly as a
+    sequence of Bézier segments; here we take the classic Catmull-Rom-style smoothing of the
+    control polygon (the curve passes NEAR the controls, giving the smooth 'drag the dots'
+    feel of DrawPlus's B-Spline), emitting one smooth node per interior control point with
+    tangent handles = 1/6 of the span to the neighbouring controls. Returns a nodes list."""
+    pts = [(float(x), float(y)) for x, y in (ctrl or [])]
+    n = len(pts)
+    if n == 0:
+        return []
+    if n == 1:
+        x, y = pts[0]
+        return [{'x': x, 'y': y, 'hin': [0.0, 0.0], 'hout': [0.0, 0.0], 'smooth': False}]
+    if n == 2:
+        return [{'x': pts[0][0], 'y': pts[0][1], 'hin': [0.0, 0.0], 'hout': [0.0, 0.0], 'smooth': False},
+                {'x': pts[1][0], 'y': pts[1][1], 'hin': [0.0, 0.0], 'hout': [0.0, 0.0], 'smooth': False}]
+    nodes = []
+    for i in range(n):
+        x, y = pts[i]
+        if closed:
+            prev = pts[(i - 1) % n]; nxt = pts[(i + 1) % n]
+        else:
+            prev = pts[i - 1] if i > 0 else pts[i]
+            nxt = pts[i + 1] if i < n - 1 else pts[i]
+        tx = (nxt[0] - prev[0]) / 6.0; ty = (nxt[1] - prev[1]) / 6.0
+        nodes.append({'x': x, 'y': y, 'hin': [-tx, -ty], 'hout': [tx, ty], 'smooth': True})
+    if not closed:
+        nodes[0]['hin'] = [0.0, 0.0]; nodes[-1]['hout'] = [0.0, 0.0]
+    return nodes
 
 
 # ---------------------------------------------------------------- Roughen & Knife cores
@@ -1008,6 +1055,44 @@ PROFILE_PRESETS = {
 }
 PROFILE_NAMES = ['Constant', 'Taper End', 'Taper Start', 'Taper Both', 'Bulge', 'Custom']
 
+# ---------------------------------------------------------------- natural-media brushes
+# DrawPlus X8 "Brushes" tab: a library of named natural-media brushes. Each entry is
+# (name, params). draw_brush() reads o['brush_style'] (the params dict) to texture the
+# ribbon: 'wmul' scales the base width, 'profile' gives a default width profile, 'texture'
+# selects a rendering flavour ('ink' solid ribbon, 'charcoal'/'chalk' grainy dab scatter,
+# 'spray'/'sponge' stippled dabs), 'jitter' adds per-dab size wobble, 'soft' feathers edges.
+BRUSHES = [
+    ('Graphic Soft Outline 2', dict(texture='ink',      wmul=1.0,  profile='Taper Both', soft=0.0,  jitter=0.0)),
+    ('Pen (fine)',             dict(texture='ink',      wmul=0.55, profile='Constant',   soft=0.0,  jitter=0.0)),
+    ('Pen (broad)',            dict(texture='ink',      wmul=1.4,  profile='Constant',   soft=0.0,  jitter=0.0)),
+    ('Pencil',                 dict(texture='chalk',    wmul=0.5,  profile='Taper Both', soft=0.0,  jitter=0.35)),
+    ('Charcoal',               dict(texture='charcoal', wmul=1.6,  profile='Taper Both', soft=0.0,  jitter=0.5)),
+    ('Chalk',                  dict(texture='chalk',    wmul=1.3,  profile='Bulge',      soft=0.0,  jitter=0.45)),
+    ('Crayon',                 dict(texture='chalk',    wmul=1.1,  profile='Constant',   soft=0.0,  jitter=0.3)),
+    ('Marker',                 dict(texture='ink',      wmul=1.8,  profile='Constant',   soft=0.15, jitter=0.0)),
+    ('Watercolour',            dict(texture='soft',     wmul=2.2,  profile='Bulge',      soft=0.5,  jitter=0.1)),
+    ('Sponge',                 dict(texture='sponge',   wmul=2.4,  profile='Constant',   soft=0.2,  jitter=0.6)),
+    ('Spray',                  dict(texture='spray',    wmul=2.0,  profile='Constant',   soft=0.0,  jitter=0.7)),
+    ('Airbrush',              dict(texture='spray',    wmul=3.0,  profile='Bulge',      soft=0.4,  jitter=0.8)),
+    ('Calligraphy',            dict(texture='ink',      wmul=1.2,  profile='Taper Both', soft=0.0,  jitter=0.0)),
+]
+BRUSHES_BY_NAME = {n: p for n, p in BRUSHES}
+
+# Startup-Assistant / New-Drawing page presets (name, width-px, height-px).
+PAGE_PRESETS = [
+    ('A6 portrait (298 × 420)', 298, 420),
+    ('A6 landscape (420 × 298)', 420, 298),
+    ('A5 portrait (420 × 595)', 420, 595),
+    ('A5 landscape (595 × 420)', 595, 420),
+    ('A4 portrait (794 × 1123)', 794, 1123),
+    ('A4 landscape (1123 × 794)', 1123, 794),
+    ('A3 portrait (1123 × 1587)', 1123, 1587),
+    ('Letter (816 × 1056)', 816, 1056),
+    ('Square (800 × 800)', 800, 800),
+    ('Web (1000 × 700)', 1000, 700),
+    ('HD 1920 × 1080', 1920, 1080),
+]
+
 def profile_points(profile):
     """The control-point list [(pos,scale),…] for a profile descriptor (a preset name str,
     or a dict {'name':…, 'pts':[…]} where a 'Custom' name uses its own pts)."""
@@ -1086,12 +1171,25 @@ def draw_brush(p, o):
     n = len(pts)
     if n == 0:
         return
+    style = o.get('brush_style') or {}
+    wmul = float(style.get('wmul', 1.0))
+    texture = style.get('texture', 'ink')
     prof = o.get('profile')
+    if not prof and style.get('profile'):
+        prof = style.get('profile')     # the brush preset's default width profile
+    if ws and wmul != 1.0:
+        ws = [w * wmul for w in ws]
     if prof and ws:
         ws = profile_widths(ws, prof)
     col = QColor(o.get('stroke') or o.get('fill') or '#1f2a30')
-    p.setPen(Qt.NoPen); p.setBrush(col)
     def wat(i): return max(1.0, ws[i] if i < len(ws) else (ws[-1] if ws else 6.0))
+    if texture in ('charcoal', 'chalk', 'spray', 'sponge'):
+        _draw_brush_grain(p, pts, wat, col, style, n)
+        return
+    # 'ink'/'soft'/'marker' → the classic solid ribbon (optionally soft-edged).
+    if texture == 'soft' or style.get('soft', 0.0) >= 0.4:
+        p.save(); p.setOpacity(p.opacity() * 0.85)
+    p.setPen(Qt.NoPen); p.setBrush(col)
     for i in range(n - 1):
         (x1, y1), (x2, y2) = pts[i], pts[i + 1]
         w1, w2 = wat(i), wat(i + 1)
@@ -1103,6 +1201,41 @@ def draw_brush(p, o):
                                  QPointF(x1 - nx * w1 / 2, y1 - ny * w1 / 2)]))
     for i in range(n):
         x, y = pts[i]; r = wat(i) / 2; p.drawEllipse(QPointF(x, y), r, r)
+    if texture == 'soft' or style.get('soft', 0.0) >= 0.4:
+        p.restore()
+
+
+def _draw_brush_grain(p, pts, wat, col, style, n):
+    """Grainy/stippled natural-media rendering for charcoal / chalk / spray / sponge brushes:
+    scatter semi-transparent dabs along the stroke, their radius and position jittered by the
+    preset's 'jitter' so the ribbon reads as textured media rather than a flat ink line. The
+    scatter is deterministic per-stroke (seeded from the point coords) so a stroke renders the
+    same every repaint (no flicker). Pure painter work — no numpy, SVG-safe (falls back to dabs)."""
+    import random
+    jitter = float(style.get('jitter', 0.4))
+    texture = style.get('texture', 'charcoal')
+    # density: how many dabs per unit length. spray/sponge are sparser & more scattered.
+    spread = {'spray': 1.3, 'sponge': 1.1, 'charcoal': 0.6, 'chalk': 0.5}.get(texture, 0.7)
+    dab_alpha = {'spray': 70, 'sponge': 90, 'charcoal': 150, 'chalk': 130}.get(texture, 140)
+    p.save(); p.setPen(Qt.NoPen)
+    base = QColor(col); base.setAlpha(dab_alpha)
+    p.setBrush(base)
+    rng = random.Random()
+    for i in range(n - 1):
+        (x1, y1), (x2, y2) = pts[i], pts[i + 1]
+        w = (wat(i) + wat(i + 1)) * 0.5
+        dx, dy = x2 - x1, y2 - y1; L = math.hypot(dx, dy) or 1.0
+        nx, ny = -dy / L, dx / L
+        rng.seed(int(x1 * 131 + y1 * 977 + i * 31))
+        steps = max(1, int(L * (0.8 + spread)))
+        for s in range(steps):
+            t = s / steps
+            cx = x1 + dx * t; cy = y1 + dy * t
+            off = (rng.random() - 0.5) * w * (0.5 + spread)
+            px = cx + nx * off; py = cy + ny * off
+            r = max(0.6, w * 0.5 * (0.35 + (1 - jitter) * 0.4 + rng.random() * jitter * 0.9))
+            p.drawEllipse(QPointF(px, py), r, r)
+    p.restore()
 
 
 def draw_object_fx(p, o):
@@ -2138,6 +2271,9 @@ def _paint_object_body(p, o, selected=False, skip_text=False):
     draw_object_extrude(p, o)   # Instant 3D swept body sits behind the front face
     draw_object_fx(p, o)
     pen = QPen(QColor(o['stroke']), o.get('sw', 2)) if o.get('stroke') else QPen(Qt.NoPen)
+    if o.get('stroke') and o.get('hairline'):
+        # Hairline (X8): a cosmetic pen is always 1 device pixel wide, whatever the zoom.
+        pen.setWidth(0); pen.setCosmetic(True)
     pen.setJoinStyle(Qt.RoundJoin); pen.setCapStyle(Qt.RoundCap)
     if o.get('stroke') and o.get('dash', 'solid') != 'solid':
         apply_dash(pen, o.get('dash'))
@@ -2231,6 +2367,8 @@ class Canvas(QWidget):
         self.pending_image = None  # dict(uri,w,h) awaiting a click/drag placement
         # Pen (Bézier) tool: nodes being laid down, and the live smooth-drag node
         self.pen_nodes = None; self.pen_dragging = False
+        # B-Spline tool: control-polygon points being laid down (list of (x,y)) or None
+        self.bspline_pts = None
         # Node tool: the path being reshaped, which node/handle is grabbed, and which node
         # index is "selected" (for delete / type-convert via keys and menu)
         self.node_obj = None; self.node_grab = None; self.selected_node = None
@@ -2429,6 +2567,41 @@ class Canvas(QWidget):
         self.set_selection(copies); self.update()
         return copies
 
+    def replicate_selection(self, rows, cols, xgap, ygap):
+        """Clone the current selection into a (rows × cols) grid, each cell offset by
+        (col*xgap, row*ygap). Cell (0,0) is the original. Reuses the group-id re-mapping
+        and _shift_obj offset logic from duplicate_selection. Returns the clone count."""
+        sel = self._selection()
+        if not sel:
+            return 0
+        rows = max(1, int(rows)); cols = max(1, int(cols))
+        if rows * cols <= 1:
+            return 0
+        self.snapshot()
+        all_copies = []
+        for r in range(rows):
+            for cc in range(cols):
+                if r == 0 and cc == 0:
+                    continue   # (0,0) is the existing selection
+                dx = cc * float(xgap); dy = r * float(ygap)
+                gid_map = {}; cell = []
+                for o in sel:
+                    cp = copy.deepcopy(o); cp.pop('locked', None)
+                    g = cp.get('gid')
+                    if g is not None:
+                        if g not in gid_map:
+                            gid_map[g] = self._next_gid; self._next_gid += 1
+                        cp['gid'] = gid_map[g]
+                    if cp.get('cid') is not None:
+                        cp['cid'] = self._next_cid; self._next_cid += 1
+                    self._shift_obj(cp, dx, dy)
+                    self.objs.append(cp); cell.append(cp)
+                all_copies += cell
+        if all_copies:
+            self.set_selection(sel + all_copies)
+        self.update()
+        return len(all_copies)
+
     # ---------------------------------------------------------------- selection
     def _selection(self):
         """The current selection as a list (sel first), de-duplicated."""
@@ -2598,6 +2771,8 @@ class Canvas(QWidget):
             paint_object(p, prev)
         if self.tool == 'pen' and self.pen_nodes:
             self._draw_pen_preview(p)
+        if self.tool == 'bspline' and self.bspline_pts:
+            self._draw_bspline_preview(p)
         if self.tool == 'knife' and self.knife_line is not None:
             (ax, ay), (bx, by) = self.knife_line
             p.setPen(QPen(QColor('#e14d2a'), 0, Qt.DashLine)); p.setBrush(Qt.NoBrush)
@@ -2632,6 +2807,25 @@ class Canvas(QWidget):
                 hx, hy = nd['x'] + nd['hout'][0], nd['y'] + nd['hout'][1]
                 p.drawLine(QPointF(nd['x'], nd['y']), QPointF(hx, hy))
                 p.setBrush(QColor('#2ab0e0')); p.drawEllipse(QPointF(hx, hy), hs, hs)
+
+    def _draw_bspline_preview(self, p):
+        """Show the B-Spline being laid down: the control polygon (dashed) plus the smooth
+        curve it currently defines, with a rubber segment to the pointer."""
+        ctrl = list(self.bspline_pts)
+        live = ctrl + ([(self.cur[0], self.cur[1])] if self.cur else [])
+        if len(live) >= 2:
+            nodes = bspline_to_nodes(live, closed=False)
+            tmp = {'type': 'nodes', 'nodes': nodes, 'stroke': self.stroke.name(),
+                   'sw': self.sw, 'fill': None, 'closed': False}
+            paint_object(p, tmp)
+        # control polygon dots + guide lines
+        pen = QPen(QColor('#9141ac'), 1, Qt.DashLine); pen.setCosmetic(True); p.setPen(pen); p.setBrush(Qt.NoBrush)
+        for i in range(len(live) - 1):
+            p.drawLine(QPointF(*live[i]), QPointF(*live[i + 1]))
+        hs = 4 / max(self.zoom, 0.01)
+        pen2 = QPen(QColor('#9141ac'), 1); pen2.setCosmetic(True); p.setPen(pen2); p.setBrush(QColor('#ffffff'))
+        for px, py in ctrl:
+            p.drawRect(QRectF(px - hs, py - hs, hs * 2, hs * 2))
 
     def _draw_grid(self, p):
         pen = QPen(QColor('#d6dde2'), 1); pen.setCosmetic(True); p.setPen(pen)
@@ -3271,6 +3465,8 @@ class Canvas(QWidget):
                       stroke=self.stroke.name(), fill=None, layer=self.active_layer)
             prof = getattr(self, 'brush_profile', None)
             if prof: ob['profile'] = copy.deepcopy(prof)
+            bs = getattr(self, 'brush_style', None)
+            if bs: ob['brush_style'] = copy.deepcopy(bs)
             self.objs.append(ob)
             self.update(); return
         if self.tool == 'freehand':
@@ -3285,6 +3481,14 @@ class Canvas(QWidget):
                 self.snapshot(); self.pen_nodes = []
             self.pen_nodes.append({'x': pt[0], 'y': pt[1], 'hin': [0, 0], 'hout': [0, 0], 'smooth': False})
             self.pen_dragging = True; self.cur = pt; self.update(); return
+        if self.tool == 'bspline':
+            # drop a control point; a double-click or Enter finishes (see mouseDoubleClick / keyPress)
+            if self.bspline_pts is None:
+                self.bspline_pts = []
+            self.bspline_pts.append((pt[0], pt[1]))
+            self.cur = pt; self.update(); return
+        if self.tool == 'vfill':
+            self.win.vector_flood_fill(pt); return
         if self.tool == 'node':
             g = self._hit_node(pt)
             if g is not None:
@@ -3344,6 +3548,8 @@ class Canvas(QWidget):
                 nd = self.pen_nodes[-1]
                 dx, dy = pt[0] - nd['x'], pt[1] - nd['y']
                 nd['hout'] = [dx, dy]; nd['hin'] = [-dx, -dy]; nd['smooth'] = True
+            self.cur = pt; self.update()
+        elif self.tool == 'bspline' and self.bspline_pts:
             self.cur = pt; self.update()
         elif self.tool == 'node' and self.node_grab is not None and (e.buttons() & Qt.LeftButton):
             self._drag_node_to(pt); self.update()
@@ -3524,6 +3730,30 @@ class Canvas(QWidget):
                 if abs(a['x'] - b['x']) < 3 and abs(a['y'] - b['y']) < 3 and b['hout'] == [0, 0]:
                     self.pen_nodes.pop()
             self._finish_pen(closed=True)
+        if self.tool == 'bspline' and self.bspline_pts:
+            # the double-click added one extra point via the press — drop a near-duplicate tail
+            if len(self.bspline_pts) >= 2:
+                a, b = self.bspline_pts[-2], self.bspline_pts[-1]
+                if abs(a[0] - b[0]) < 3 and abs(a[1] - b[1]) < 3:
+                    self.bspline_pts.pop()
+            self._finish_bspline(closed=False)
+
+    def _finish_bspline(self, closed=False):
+        """Turn the dropped control polygon into a smooth cubic 'nodes' object and select it."""
+        ctrl = self.bspline_pts or []
+        self.bspline_pts = None; self.cur = None
+        if len(ctrl) < 2:
+            self.update(); return
+        nodes = bspline_to_nodes(ctrl, closed=closed)
+        if len(nodes) < 2:
+            self.update(); return
+        self.snapshot()
+        o = dict(type='nodes', nodes=nodes, closed=closed,
+                 stroke=self.stroke.name(), sw=self.sw,
+                 fill=(self.fill.name() if closed else None), layer=self.active_layer)
+        self.objs.append(o); self.set_selection([o])
+        self.update(); self.win.sync_props()
+        if hasattr(self.win, 'refresh_layers'): self.win.refresh_layers()
 
     def keyPressEvent(self, e):
         if (self.tool == 'node' and self.node_obj is not None and self.selected_node is not None
@@ -3539,6 +3769,8 @@ class Canvas(QWidget):
             self.sel = None; self.sels = []; self.update(); self.win.sync_props()
         elif e.key() in (Qt.Key_Return, Qt.Key_Enter) and self.tool == 'pen' and self.pen_nodes and len(self.pen_nodes) >= 2:
             self._finish_pen(closed=False)
+        elif e.key() in (Qt.Key_Return, Qt.Key_Enter) and self.tool == 'bspline' and self.bspline_pts and len(self.bspline_pts) >= 2:
+            self._finish_bspline(closed=False)
 
     def apply_to_sel(self, fill=None, stroke=None, sw=None):
         sel = self._selection()
@@ -3953,6 +4185,42 @@ def trace_image(rgba, mode='logo', n_colors=6, tol=2.0, min_area=16, work_max=70
             out.append({'nodes': nodes, 'fill': fill, 'area': _poly_area(nodes)})
     out.sort(key=lambda d: d['area'], reverse=True)
     return out
+
+
+def flood_fill_region(rgba, sx, sy, tol=36, min_area=12, simplify_tol=1.5):
+    """Vector flood fill (B2). Given an (H,W,4) uint8 render of the drawing and a seed pixel
+    (sx, sy), grow a connected region of pixels whose colour is within `tol` of the seed (so
+    the fill is bounded by whatever lines/edges enclose the click), then trace that region's
+    outer boundary into a list of (x,y) corner points (simplified). Returns the boundary point
+    list in PIXEL coords, or None if the region is tiny / fills (nearly) the whole image."""
+    import numpy as np
+    arr = np.asarray(rgba)
+    h, w = arr.shape[:2]
+    if not (0 <= sx < w and 0 <= sy < h):
+        return None
+    rgb = arr[:, :, :3].astype(np.int16)
+    seed = rgb[sy, sx]
+    # pixels close enough to the seed colour are "inside" (same enclosed area)
+    diff = np.abs(rgb - seed).sum(axis=2)
+    similar = diff <= tol
+    # 4-connected flood from the seed within the similar mask
+    mask = np.zeros((h, w), bool)
+    stack = [(sy, sx)]; mask[sy, sx] = True
+    while stack:
+        y, x = stack.pop()
+        for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+            if 0 <= ny < h and 0 <= nx < w and similar[ny, nx] and not mask[ny, nx]:
+                mask[ny, nx] = True; stack.append((ny, nx))
+    area = int(mask.sum())
+    if area < min_area or area > 0.985 * h * w:
+        return None
+    contour = _trace_boundary(mask)
+    if len(contour) < 3:
+        return None
+    simp = _simplify_closed(contour, simplify_tol)
+    if len(simp) < 3:
+        return None
+    return simp
 
 
 class _CutoutView(QWidget):
@@ -4525,20 +4793,253 @@ class _RevealStrip(QFrame):
         super().mouseReleaseEvent(e)
 
 
+class StartupAssistant(QDialog):
+    """DrawPlus X8 Startup Assistant (A3): a launch dialog offering New Drawing (with preset
+    page sizes), Open, recent files, and links to the bundled manual / quickstart. Purely
+    additive; the main window stays usable if it is dismissed."""
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.setWindowTitle(f'{APP} — Startup Assistant')
+        self.resize(560, 420)
+        self.result_action = None   # ('new', (w,h)) | ('open', path) | None
+        root = QHBoxLayout(self)
+        # ---- left: New Drawing ----
+        left = QVBoxLayout(); root.addLayout(left, 1)
+        left.addWidget(QLabel('<b>Create a new drawing</b>'))
+        self.size_list = QListWidget()
+        for name, w, h in PAGE_PRESETS:
+            it = QListWidgetItem(name); it.setData(Qt.UserRole, (w, h)); self.size_list.addItem(it)
+        self.size_list.setCurrentRow(4)   # A4 portrait
+        self.size_list.itemDoubleClicked.connect(lambda _it: self._do_new())
+        left.addWidget(self.size_list, 1)
+        newb = QPushButton('New Drawing'); newb.clicked.connect(self._do_new)
+        left.addWidget(newb)
+        # ---- right: Open / recent / learn ----
+        right = QVBoxLayout(); root.addLayout(right, 1)
+        right.addWidget(QLabel('<b>Open an existing drawing</b>'))
+        openb = QPushButton('Open SVG…'); openb.clicked.connect(self._do_open)
+        right.addWidget(openb)
+        right.addWidget(QLabel('Recent files:'))
+        self.recent_list = QListWidget()
+        for p in self._recent_files():
+            it = QListWidgetItem(os.path.basename(p)); it.setData(Qt.UserRole, p)
+            it.setToolTip(p); self.recent_list.addItem(it)
+        if self.recent_list.count() == 0:
+            self.recent_list.addItem('(no recent files)')
+            self.recent_list.setEnabled(False)
+        self.recent_list.itemDoubleClicked.connect(self._open_recent)
+        right.addWidget(self.recent_list, 1)
+        right.addWidget(QLabel('<b>Learn</b>'))
+        lrow = QHBoxLayout()
+        mb = QPushButton('User Guide'); mb.clicked.connect(lambda: self.win.open_manual())
+        qb = QPushButton('Quick Start'); qb.clicked.connect(lambda: self.win.open_quickstart())
+        lrow.addWidget(mb); lrow.addWidget(qb); right.addLayout(lrow)
+        foot = QHBoxLayout()
+        self.dont_show = QCheckBox("Don't show this at startup")
+        self.dont_show.setChecked(not win.settings.value('show_assistant', True, type=bool))
+        foot.addWidget(self.dont_show); foot.addStretch(1)
+        closeb = QPushButton('Start with a blank page'); closeb.clicked.connect(self.reject)
+        foot.addWidget(closeb)
+        right.addLayout(foot)
+
+    def _recent_files(self):
+        """Recent DRAWmaster SVGs from the shared just-a-apps recents log (best-effort)."""
+        out = []
+        try:
+            import json
+            log = os.path.join(os.path.expanduser('~/.local/share/justapps'), 'recents.json')
+            if os.path.isfile(log):
+                with open(log) as fh:
+                    data = json.load(fh)
+                for e in data:
+                    if not isinstance(e, dict) or e.get('app') != 'draw':
+                        continue
+                    p = e.get('path')
+                    if isinstance(p, str) and os.path.isfile(p) and p not in out:
+                        out.append(p)
+        except Exception:
+            pass
+        return out[:8]
+
+    def _do_new(self):
+        it = self.size_list.currentItem()
+        if it is not None:
+            self.result_action = ('new', it.data(Qt.UserRole))
+        self.accept()
+
+    def _do_open(self):
+        path, _ = QFileDialog.getOpenFileName(self, 'Open SVG', _just_dir('docs'),
+                                              'SVG drawings (*.svg);;All files (*)')
+        if path:
+            self.result_action = ('open', path); self.accept()
+
+    def _open_recent(self, it):
+        p = it.data(Qt.UserRole)
+        if p and os.path.isfile(p):
+            self.result_action = ('open', p); self.accept()
+
+    def accept(self):
+        self.win.settings.setValue('show_assistant', not self.dont_show.isChecked())
+        super().accept()
+
+    def reject(self):
+        self.win.settings.setValue('show_assistant', not self.dont_show.isChecked())
+        super().reject()
+
+
+class NavigatorWidget(QWidget):
+    """Navigator tab (A4): a scaled-down thumbnail of the whole page with a viewport rectangle
+    showing (and driving) what the main scroll area is looking at. Dragging the rectangle pans
+    the main view. The thumbnail reuses the canvas render path (render_to on a scaled painter)."""
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.setMinimumHeight(150)
+        self._thumb = None; self._tscale = 1.0; self._tx = 0; self._ty = 0
+        self._dragging = False
+        self.setToolTip('Drag the rectangle to pan the drawing.')
+        # Refresh the thumbnail on a light timer so it tracks edits without hooking every paint.
+        self._timer = QTimer(self); self._timer.setInterval(600)
+        self._timer.timeout.connect(self._maybe_refresh); self._timer.start()
+        self._sig = None
+
+    def _scroll_area(self):
+        return self.win.centralWidget() if isinstance(self.win.centralWidget(), QScrollArea) else None
+
+    def _maybe_refresh(self):
+        if not self.isVisible():
+            return
+        c = self.win.canvas
+        sig = (c.W, c.H, len(c.objs), getattr(c, '_nav_rev', 0))
+        if sig != self._sig:
+            self._sig = sig; self._thumb = None
+        self.update()
+
+    def _build_thumb(self):
+        c = self.win.canvas
+        avail_w = max(40, self.width() - 12); avail_h = max(40, self.height() - 12)
+        s = min(avail_w / max(1, c.W), avail_h / max(1, c.H))
+        tw = max(1, int(c.W * s)); th = max(1, int(c.H * s))
+        img = QImage(tw, th, QImage.Format_ARGB32); img.fill(QColor('#ffffff'))
+        p = QPainter(img); p.setRenderHint(QPainter.Antialiasing)
+        p.scale(s, s)
+        try:
+            c.render_to(p)
+        except Exception:
+            pass
+        p.end()
+        self._thumb = img; self._tscale = s
+        self._tx = (self.width() - tw) // 2; self._ty = (self.height() - th) // 2
+
+    def paintEvent(self, _):
+        if self._thumb is None:
+            self._build_thumb()
+        p = QPainter(self)
+        p.fillRect(self.rect(), self.palette().window().color().darker(104))
+        if self._thumb is not None:
+            p.drawImage(self._tx, self._ty, self._thumb)
+            p.setPen(QPen(QColor('#888'), 1)); p.setBrush(Qt.NoBrush)
+            p.drawRect(self._tx, self._ty, self._thumb.width(), self._thumb.height())
+            vr = self._viewport_rect_in_thumb()
+            if vr is not None:
+                p.setPen(QPen(QColor('#2a7de1'), 2)); p.setBrush(QColor(42, 125, 225, 40))
+                p.drawRect(vr)
+        p.end()
+
+    def _viewport_rect_in_thumb(self):
+        sa = self._scroll_area()
+        c = self.win.canvas
+        if sa is None or self._thumb is None:
+            return None
+        z = c.zoom or 1.0
+        vp = sa.viewport()
+        hx = sa.horizontalScrollBar().value(); vy = sa.verticalScrollBar().value()
+        # visible region in canvas coords
+        vx0 = hx / z; vy0 = vy / z
+        vw = vp.width() / z; vh = vp.height() / z
+        s = self._tscale
+        from PySide6.QtCore import QRect
+        rx = self._tx + int(vx0 * s); ry = self._ty + int(vy0 * s)
+        rw = int(vw * s); rh = int(vh * s)
+        # clamp to the thumbnail
+        rx = max(self._tx, rx); ry = max(self._ty, ry)
+        rw = min(rw, self._thumb.width()); rh = min(rh, self._thumb.height())
+        return QRect(rx, ry, max(4, rw), max(4, rh))
+
+    def _pan_to(self, pos):
+        sa = self._scroll_area()
+        c = self.win.canvas
+        if sa is None or self._thumb is None or self._tscale <= 0:
+            return
+        # thumbnail point → canvas point (centre the viewport there)
+        cx = (pos.x() - self._tx) / self._tscale
+        cy = (pos.y() - self._ty) / self._tscale
+        z = c.zoom or 1.0
+        vp = sa.viewport()
+        target_x = int(cx * z - vp.width() / 2)
+        target_y = int(cy * z - vp.height() / 2)
+        sa.horizontalScrollBar().setValue(max(0, target_x))
+        sa.verticalScrollBar().setValue(max(0, target_y))
+        self.update()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self._dragging = True; self._pan_to(e.position().toPoint())
+
+    def mouseMoveEvent(self, e):
+        if self._dragging:
+            self._pan_to(e.position().toPoint())
+
+    def mouseReleaseEvent(self, e):
+        self._dragging = False
+
+    def resizeEvent(self, e):
+        self._thumb = None; super().resizeEvent(e)
+
+
 class Main(QMainWindow):
     TOOLS = [('select', 'Select', '⬚'), ('node', 'Node (edit curves)', '⌇'),
              ('freehand', 'Freehand', '✎'), ('brush', 'Brush (pressure)', '🖌'), ('pen', 'Pen (Bézier curves)', '✐'),
+             ('bspline', 'B-Spline (smooth control curve)', '∿'),
              ('line', 'Line', '╱'), ('rect', 'Rectangle', '▭'), ('ellipse', 'Ellipse', '◯'),
              ('quick', 'QuickShape', '★'), ('text', 'Text', 'T'), ('ftext', 'Frame Text (word-wrap box)', '¶'), ('image', 'Image', '🖻'),
+             ('vfill', 'Vector Flood Fill (fill an enclosed region)', '🪣'),
              ('dim', 'Dimension line', '↔'), ('conn', 'Connector', '⌐'),
              ('perspective', 'Perspective (drag corners)', '◇'), ('envelope', 'Envelope (mesh warp)', '▦'),
              ('knife', 'Knife (cut shapes)', '🔪')]
 
-    def __init__(self):
+    # Per-tool HintLine text (A8) — shown in the status bar when the tool is activated.
+    TOOL_HINTS = {
+        'select': 'Select: click an object to select; drag to move; drag a handle to resize/rotate; Shift-click to multi-select.',
+        'node': 'Node: click a path to edit; drag nodes & handles; press C to cycle node type, Delete to remove a node.',
+        'freehand': 'Freehand: drag to draw a freehand line.',
+        'brush': 'Brush: drag to paint a pressure ribbon. Pick a natural-media brush in the Brushes tab; shape it in the Pressure tab.',
+        'pen': 'Pen: click to drop corner nodes; click-drag to pull out smooth Bézier handles.',
+        'bspline': 'B-Spline: click to drop control points of a smooth curve; press Enter or double-click to finish.',
+        'line': 'Line: drag to draw a straight line.',
+        'rect': 'Rectangle: drag to draw; hold Shift when resizing for a square.',
+        'ellipse': 'Ellipse: drag to draw an ellipse or circle.',
+        'quick': 'QuickShape: choose a shape on the toolbar, then drag to draw it.',
+        'text': 'Text: click to place an artistic text object.',
+        'ftext': 'Frame Text: drag out a box for word-wrapping paragraph text.',
+        'image': 'Image: click to insert a picture, or drag to place it at a size.',
+        'vfill': 'Vector Flood Fill: click inside a region enclosed by lines to create a new filled vector shape.',
+        'dim': 'Dimension line: drag between two points to add a measured dimension.',
+        'conn': 'Connector: drag from one object to another to join them with a connector.',
+        'perspective': 'Perspective: drag the four corner handles to distort the selected object.',
+        'envelope': 'Envelope: drag the mesh handles to warp the selected object.',
+        'knife': 'Knife: drag a line across a shape to cut it in two.',
+    }
+
+    def __init__(self, no_assistant=False):
         super().__init__()
         self.settings = QSettings(ORG, 'DRAWmaster')
         self.path = None
         self._pdf_profile = 'print'
+        self.no_assistant = no_assistant
         self.canvas = Canvas(self)
         self.load_bundled_fonts()
         sa = QScrollArea(); sa.setWidget(self.canvas); sa.setAlignment(Qt.AlignCenter)
@@ -4549,6 +5050,8 @@ class Main(QMainWindow):
         self.setWindowTitle(APP); self.resize(1320, 860)
         self.pos_lbl = QLabel('  '); self.statusBar().addPermanentWidget(self.pos_lbl)
         self.refresh_layers(); self.sync_props()
+        # HintLine starts with the default (Select) tool's hint.
+        self.statusBar().showMessage(self.TOOL_HINTS.get('select', ''))
 
     def load_bundled_fonts(self):
         """Register the display/script fonts shipped in fonts/ (shared with the rest of
@@ -4585,11 +5088,16 @@ class Main(QMainWindow):
         self.d_xform  = self._dock('Transform', self._transform_panel())
         self.d_arr    = self._dock('Arrange', self._arrange_panel())
         self.d_styles = self._dock('Styles', self._styles_panel())
+        self.d_brush  = self._dock('Brushes', self._brush_panel())       # A1
+        self.d_press  = self._dock('Pressure', self._pressure_panel())   # A2
+        self.d_align  = self._dock('Align', self._align_panel())         # A5
+        self.d_nav    = self._dock('Navigator', self._navigator_panel()) # A4
         self.d_layers = self._dock('Layers', self._layers_panel())
         self.d_fonts  = self._dock('Text', self._fonts_panel())
         self.layers_dock = self.d_layers           # kept for the View menu + older refs
         right = [self.d_colour, self.d_swatch, self.d_line, self.d_trans,
-                 self.d_xform, self.d_arr, self.d_styles, self.d_layers, self.d_fonts]
+                 self.d_xform, self.d_arr, self.d_styles, self.d_brush, self.d_press,
+                 self.d_align, self.d_nav, self.d_layers, self.d_fonts]
         for d in right:
             self.addDockWidget(Qt.RightDockWidgetArea, d)
         # Colour sits on its own above the tabbed group
@@ -4613,7 +5121,8 @@ class Main(QMainWindow):
         to before — the strips/animations only ever appear once a side is unpinned."""
         left_docks = [self.d_assets]
         right_docks = [self.d_colour, self.d_swatch, self.d_line, self.d_trans,
-                       self.d_xform, self.d_arr, self.d_styles, self.d_layers, self.d_fonts]
+                       self.d_xform, self.d_arr, self.d_styles, self.d_brush, self.d_press,
+                       self.d_align, self.d_nav, self.d_layers, self.d_fonts]
         self.ah_left = AutoHidePanels(self, left_docks, Qt.LeftDockWidgetArea, 'left', self._autohide_changed)
         self.ah_right = AutoHidePanels(self, right_docks, Qt.RightDockWidgetArea, 'right', self._autohide_changed)
         # View-menu toggles (checked = PINNED = stays open; uncheck = auto-hide to the edge strip).
@@ -4768,11 +5277,23 @@ class Main(QMainWindow):
         self.ln_calli.toggled.connect(self._set_calligraphic)
         self.ln_nib = QSpinBox(); self.ln_nib.setRange(0, 180); self.ln_nib.setSuffix('°'); self.ln_nib.setValue(45)
         self.ln_nib.valueChanged.connect(lambda v: self._set_line_prop('nib_angle', int(v)))
+        # Hairline (X8): a cosmetic 1-device-pixel line, constant at any zoom.
+        self.ln_hair = QCheckBox('Hairline (1 px at any zoom)')
+        self.ln_hair.setToolTip('X8 Hairline: the line stays exactly 1 device pixel wide however far you zoom in.')
+        self.ln_hair.toggled.connect(self._set_hairline)
         form.addRow('Width:', self.ln_w); form.addRow('Style:', self.ln_dash)
         form.addRow('Start:', self.ln_a0); form.addRow('End:', self.ln_a1)
         form.addRow('', self.ln_calli); form.addRow('Nib angle:', self.ln_nib)
+        form.addRow('', self.ln_hair)
         v.addLayout(form); v.addStretch(1)
         return sa
+
+    def _set_hairline(self, on):
+        self.canvas.snapshot()
+        for s in self.canvas._selection():
+            if on: s['hairline'] = True
+            else: s.pop('hairline', None)
+        self.canvas.update()
 
     def _set_calligraphic(self, on):
         o = self.canvas.sel
@@ -5038,12 +5559,137 @@ class Main(QMainWindow):
         c.tool = 'select'; self.tool_acts['select'].setChecked(True)
         c.update(); self.refresh_layers()
 
+    # ---- Brushes panel (A1) -------------------------------------------------------
+    def _brush_panel(self):
+        """DrawPlus X8 Brushes tab: a list of named natural-media brushes. Selecting one sets
+        self.canvas.brush_style (read by draw_brush) and switches to the Brush tool."""
+        sa, v = self._panel()
+        v.addWidget(QLabel('Natural-media brushes — pick one, then paint with the Brush tool:'))
+        self.brush_list = QListWidget()
+        for name, params in BRUSHES:
+            it = QListWidgetItem(name); it.setData(Qt.UserRole, name)
+            it.setIcon(QIcon(self._brush_thumb(params))); self.brush_list.addItem(it)
+        self.brush_list.setIconSize(QSize(72, 20))
+        self.brush_list.currentItemChanged.connect(self._brush_chosen)
+        v.addWidget(self.brush_list, 1)
+        self.brush_clear = QPushButton('Plain ink (no texture)')
+        self.brush_clear.clicked.connect(lambda: self._set_brush_style(None))
+        v.addWidget(self.brush_clear)
+        return sa
+
+    def _brush_thumb(self, params):
+        pm = QPixmap(76, 22); pm.fill(Qt.transparent)
+        p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+        # a short wavy demo stroke rendered with the brush's own params
+        pts = [(6 + i, 11 + 5 * math.sin(i / 9.0)) for i in range(0, 64, 2)]
+        widths = [6.0] * len(pts)
+        o = dict(type='brush', pts=pts, widths=widths, stroke='#1f2a30', brush_style=dict(params))
+        draw_brush(p, o); p.end()
+        return pm
+
+    def _brush_chosen(self, cur, _prev=None):
+        if cur is None: return
+        name = cur.data(Qt.UserRole)
+        self._set_brush_style(BRUSHES_BY_NAME.get(name))
+
+    def _set_brush_style(self, params):
+        """Apply a brush preset: set it as the default for new brush strokes AND restyle any
+        selected brush object(s). Also switches to the Brush tool for immediate painting."""
+        self.canvas.brush_style = copy.deepcopy(params) if params else None
+        sel = [s for s in self.canvas._selection() if s.get('type') == 'brush']
+        if sel:
+            self.canvas.snapshot()
+            for s in sel:
+                if params: s['brush_style'] = copy.deepcopy(params)
+                else: s.pop('brush_style', None)
+            self.canvas.update()
+        self.set_tool('brush'); self.tool_acts['brush'].setChecked(True)
+
+    # ---- Pressure panel (A2) ------------------------------------------------------
+    def _pressure_panel(self):
+        """DrawPlus X8 Pressure tab: pressure-profile presets applied with one click to the
+        selected brush stroke(s), or set as the default for new strokes. Reuses PROFILE_PRESETS
+        and the ProfileCurve preview thumbnails."""
+        sa, v = self._panel()
+        v.addWidget(QLabel('Pressure profile — click to apply to the selected stroke:'))
+        host = QWidget(); grid = QGridLayout(host); grid.setSpacing(6)
+        presets = [n for n in PROFILE_NAMES if n != 'Custom']
+        for i, name in enumerate(presets):
+            b = QToolButton(); b.setToolTip(name); b.setText(name)
+            b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            b.setIconSize(QSize(72, 34)); b.setIcon(QIcon(self._profile_thumb(name)))
+            b.setAutoRaise(True)
+            b.clicked.connect(lambda _=0, nm=name: self._apply_pressure_profile(nm))
+            grid.addWidget(b, i // 2, i % 2)
+        v.addWidget(host)
+        more = QPushButton('Custom curve (Pressure Studio)…')
+        more.clicked.connect(self.pressure_studio); v.addWidget(more)
+        v.addStretch(1)
+        return sa
+
+    def _profile_thumb(self, name):
+        pm = QPixmap(74, 36); pm.fill(QColor('#f4f4f4'))
+        p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+        cp = PROFILE_PRESETS.get(name, PROFILE_PRESETS['Constant'])
+        # draw the width ribbon: top edge mirrors +value, bottom mirrors −value
+        pts_top = []; pts_bot = []
+        for s in range(0, 71, 2):
+            t = s / 70.0; val = profile_value(cp, t)
+            x = 2 + s; yc = 18; hw = 13 * val
+            pts_top.append(QPointF(x, yc - hw)); pts_bot.append(QPointF(x, yc + hw))
+        poly = QPolygonF(pts_top + pts_bot[::-1])
+        p.setPen(Qt.NoPen); p.setBrush(QColor('#2b6c9c')); p.drawPolygon(poly); p.end()
+        return pm
+
+    def _apply_pressure_profile(self, name):
+        prof = {'name': name}
+        sel = [s for s in self.canvas._selection() if s.get('type') == 'brush']
+        if sel:
+            self.canvas.snapshot()
+            for s in sel: s['profile'] = copy.deepcopy(prof)
+            self.canvas.update()
+        self.canvas.brush_profile = copy.deepcopy(prof)
+        self.statusBar().showMessage(f'Pressure profile “{name}” applied.', 3000)
+
+    # ---- Align panel (A5) ---------------------------------------------------------
+    def _align_panel(self):
+        """DrawPlus X8 Align tab: a grid of 6 align + 2 distribute buttons wired to the
+        existing align_selection() / distribute_selection() logic."""
+        sa, v = self._panel()
+        v.addWidget(QLabel('Align the selected objects:'))
+        host = QWidget(); grid = QGridLayout(host); grid.setSpacing(5)
+        aligns = [('⬅', 'Align left', 'left'), ('⬌', 'Centre horizontally', 'hcenter'), ('➡', 'Align right', 'right'),
+                  ('⬆', 'Align top', 'top'), ('⬍', 'Centre vertically', 'vcenter'), ('⬇', 'Align bottom', 'bottom')]
+        for i, (glyph, tip, how) in enumerate(aligns):
+            b = QToolButton(); b.setText(glyph); b.setToolTip(tip); b.setAutoRaise(True)
+            b.setFixedSize(42, 34)
+            b.clicked.connect(lambda _=0, h=how: self.canvas.align_selection(h))
+            grid.addWidget(b, i // 3, i % 3)
+        v.addWidget(host)
+        v.addWidget(QLabel('Distribute (3+ objects):'))
+        drow = QHBoxLayout()
+        for glyph, tip, axis in (('↔', 'Distribute horizontally', 'h'), ('↕', 'Distribute vertically', 'v')):
+            b = QToolButton(); b.setText(glyph); b.setToolTip(tip); b.setAutoRaise(True); b.setFixedSize(42, 34)
+            b.clicked.connect(lambda _=0, a=axis: self.canvas.distribute_selection(a))
+            drow.addWidget(b)
+        drow.addStretch(1)
+        dw = QWidget(); dw.setLayout(drow); v.addWidget(dw)
+        v.addStretch(1)
+        return sa
+
+    # ---- Navigator panel (A4) -----------------------------------------------------
+    def _navigator_panel(self):
+        """DrawPlus X8 Navigator tab: a zoomed-out thumbnail of the whole page with a draggable
+        viewport rectangle that pans the main QScrollArea."""
+        self.navigator = NavigatorWidget(self)
+        return self.navigator
+
     # ---- keep the panels in step with the current selection -----------------------
     def _sync_studio(self):
         o = self.canvas.sel
         widgets = [getattr(self, n, None) for n in
                    ('op_slider', 'blend_cb', 'tf_x', 'tf_y', 'tf_w', 'tf_h', 'tf_r',
-                    'ln_w', 'ln_dash', 'ln_calli', 'ln_nib', 'font_combo', 'font_size', 'font_bold', 'font_italic',
+                    'ln_w', 'ln_dash', 'ln_calli', 'ln_nib', 'ln_hair', 'font_combo', 'font_size', 'font_bold', 'font_italic',
                     'font_track', 'font_smallcaps')]
         for w in widgets:
             if w is not None: w.blockSignals(True)
@@ -5064,6 +5710,8 @@ class Main(QMainWindow):
                 if hasattr(self, 'ln_calli'):
                     self.ln_calli.setChecked(o.get('linestyle') == 'calligraphic')
                     self.ln_nib.setValue(int(o.get('nib_angle', 45)))
+                if hasattr(self, 'ln_hair'):
+                    self.ln_hair.setChecked(bool(o.get('hairline')))
                 if hasattr(self, 'font_combo') and o.get('type') == 'text':
                     self.font_combo.setCurrentFamily(o.get('family', 'Noto Sans'))
                     self.font_size.setValue(int(o.get('size', 48)))
@@ -5135,6 +5783,29 @@ class Main(QMainWindow):
             self.tool_acts[tid] = a
             if tid == 'select': a.setChecked(True)
         self.addToolBar(Qt.LeftToolBarArea, tt)
+        # A7: Standard icon toolbar — a classic File/Edit/Zoom row of QActions with glyph icons,
+        # reusing the existing slots. Sits on its own top row above the Style/context toolbar.
+        std = QToolBar('Standard'); std.setIconSize(QSize(20, 20))
+        self.addToolBar(Qt.TopToolBarArea, std); self._std_toolbar = std
+        for glyph, label, slot, sc in (
+                ('🗋', 'New…', self.new, QKeySequence.New),
+                ('📂', 'Open SVG…', self.open_svg, QKeySequence.Open),
+                ('💾', 'Save as SVG…', self.save_svg, QKeySequence.Save),
+                (None, None, None, None),
+                ('↶', 'Undo', self.canvas.do_undo, QKeySequence.Undo),
+                ('↷', 'Redo', self.canvas.do_redo, QKeySequence.Redo),
+                (None, None, None, None),
+                ('⎙', 'Print…', self.print_drawing, QKeySequence.Print),
+                (None, None, None, None),
+                ('🔍', 'Zoom in', lambda: self.canvas.set_zoom(self.canvas.zoom * 1.25), None),
+                ('🔎', 'Zoom out', lambda: self.canvas.set_zoom(self.canvas.zoom / 1.25), None),
+                ('1:1', 'Zoom 100%', lambda: self.canvas.set_zoom(1.0), None)):
+            if glyph is None:
+                std.addSeparator(); continue
+            a = QAction(glyph_icon(glyph, 20), label, self); a.setToolTip(label)
+            if sc: a.setShortcut(sc)
+            a.triggered.connect(slot); std.addAction(a)
+        self.addToolBarBreak(Qt.TopToolBarArea)   # put the Style/context bar on the row below
         top = QToolBar('Style'); top.setIconSize(QSize(18, 18)); self.addToolBar(Qt.TopToolBarArea, top)
         self._style_toolbar = top          # kept so build_autohide can add the 📌 pin buttons
         self.fill_btn = QPushButton('Fill'); self.fill_btn.clicked.connect(self.pick_fill); top.addWidget(self.fill_btn)
@@ -5171,6 +5842,8 @@ class Main(QMainWindow):
         c = self.canvas
         if c.pen_nodes and t != 'pen':
             c.pen_nodes = None; c.pen_dragging = False; c.cur = None
+        if getattr(c, 'bspline_pts', None) and t != 'bspline':
+            c.bspline_pts = None; c.cur = None
         c.tool = t
         if t != 'image':
             c.pending_image = None  # leaving the image tool drops any un-placed picture
@@ -5184,6 +5857,10 @@ class Main(QMainWindow):
         if t != 'knife':
             c.knife_line = None
         c.update()
+        # HintLine (A8): tell the user what the active tool does and what to do next.
+        hint = self.TOOL_HINTS.get(t)
+        if hint:
+            self.statusBar().showMessage(hint)
         if t == 'image':
             self.begin_image_insert()
 
@@ -5699,6 +6376,42 @@ class Main(QMainWindow):
         self.canvas.set_selection(new); self.canvas.update(); self.refresh_layers()
         self.statusBar().showMessage(f'AutoTrace: {len(new)} path(s) created.', 4000)
 
+    def vector_flood_fill(self, pt):
+        """Vector Flood Fill (B2): rasterise the current drawing, flood-fill the region the user
+        clicked (bounded by whatever lines enclose it), trace its boundary and add a new filled
+        vector 'nodes' object. Reuses the AutoTrace boundary tracer + Douglas–Peucker simplify."""
+        try:
+            import numpy as _np  # noqa: F401
+        except Exception:
+            QMessageBox.information(self, APP, 'Vector Flood Fill needs NumPy, which isn’t available.')
+            return
+        c = self.canvas
+        sx = int(round(pt[0])); sy = int(round(pt[1]))
+        if not (0 <= sx < c.W and 0 <= sy < c.H):
+            return
+        # render the drawing (vectors only — no grid/guides/handles) to an RGBA image
+        img = QImage(c.W, c.H, QImage.Format_ARGB32); img.fill(QColor('#ffffff'))
+        pnt = QPainter(img); pnt.setRenderHint(QPainter.Antialiasing); c.render_to(pnt); pnt.end()
+        rgba = qimage_to_rgba(img)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            boundary = flood_fill_region(rgba, sx, sy)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not boundary:
+            QMessageBox.information(self, APP, 'Vector Flood Fill: couldn’t find an enclosed region '
+                                    'under the click. Click inside an area bounded by lines or shapes.')
+            return
+        c.snapshot()
+        nodes = [dict(x=float(x), y=float(y), hin=[0.0, 0.0], hout=[0.0, 0.0], smooth=False)
+                 for (x, y) in boundary]
+        o = dict(type='nodes', nodes=nodes, closed=True, stroke=None, sw=0,
+                 fill=c.fill.name(), layer=c.active_layer)
+        # drop the new fill BEHIND existing objects so the bounding lines stay visible on top
+        c.objs.insert(0, o)
+        c.set_selection([o]); c.update(); self.refresh_layers()
+        self.statusBar().showMessage('Vector Flood Fill: filled region created.', 4000)
+
     def edit_text(self):
         """Re-open the text dialog on the selected text object to change its words/font/size."""
         o = self.canvas.sel
@@ -5951,6 +6664,34 @@ class Main(QMainWindow):
             return
         self.canvas.duplicate_selection(); self.refresh_layers()
 
+    def replicate_dialog(self):
+        """Replicate tool (B3): clone the selection into a grid of rows × cols with
+        controllable x/y gaps. Reuses the duplicate() offset/clone logic per cell."""
+        sel = self.canvas._selection()
+        if not sel:
+            QMessageBox.information(self, APP, 'Select an object first, then Replicate it into a grid.')
+            return
+        from PySide6.QtWidgets import QFormLayout, QDialogButtonBox
+        rect = obj_bounds(sel[0])
+        for o in sel[1:]: rect = rect.united(obj_bounds(o))
+        dlg = QDialog(self); dlg.setWindowTitle('Replicate — grid of copies'); lay = QVBoxLayout(dlg)
+        form = QFormLayout(); lay.addLayout(form)
+        rows = QSpinBox(); rows.setRange(1, 100); rows.setValue(2)
+        cols = QSpinBox(); cols.setRange(1, 100); cols.setValue(3)
+        xg = QSpinBox(); xg.setRange(-2000, 2000); xg.setSuffix(' px'); xg.setValue(int(rect.width()) + 20)
+        yg = QSpinBox(); yg.setRange(-2000, 2000); yg.setSuffix(' px'); yg.setValue(int(rect.height()) + 20)
+        form.addRow('Rows:', rows); form.addRow('Columns:', cols)
+        form.addRow('Horizontal step:', xg); form.addRow('Vertical step:', yg)
+        lay.addWidget(QLabel('The step is the distance between the top-left of each copy.'))
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText('Replicate')
+        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); lay.addWidget(bb)
+        if not dlg.exec(): return
+        n = self.canvas.replicate_selection(rows.value(), cols.value(), xg.value(), yg.value())
+        if n:
+            self.refresh_layers()
+            self.statusBar().showMessage(f'Replicate: {n} copies created.', 4000)
+
     # ---------------------------------------------------------------- measurement units
     def set_unit(self, unit):
         self.canvas.unit = unit
@@ -6150,6 +6891,7 @@ class Main(QMainWindow):
         e.addAction(self.act('&Redo', self.canvas.do_redo, QKeySequence.Redo))
         e.addSeparator()
         e.addAction(self.act('&Duplicate', self.duplicate, QKeySequence('Ctrl+D')))
+        e.addAction(self.act('&Replicate (grid of copies)…', self.replicate_dialog, QKeySequence('Ctrl+Shift+D')))
         e.addSeparator()
         e.addAction(self.act('Edit &Text…', self.edit_text))
         e.addAction(self.act('Edit &Frame Text…', self.edit_ftext))
@@ -6315,6 +7057,26 @@ class Main(QMainWindow):
                 btn.setStyleSheet(f'QPushButton{{background:{col.name()};color:{"#fff" if col.lightness()<140 else "#000"};'
                                   'border:1px solid #888;border-radius:5px;font-weight:600}}')
         self._sync_studio()
+
+    def show_startup_assistant(self):
+        """Show the Startup Assistant (A3) and apply its chosen action. Skipped when the window
+        was constructed with no_assistant (headless tests) or the user disabled it."""
+        if self.no_assistant:
+            return
+        if not self.settings.value('show_assistant', True, type=bool):
+            return
+        dlg = StartupAssistant(self)
+        dlg.exec()
+        act = dlg.result_action
+        if not act:
+            return
+        if act[0] == 'new':
+            w, h = act[1]
+            self.canvas.snapshot(); self.canvas.objs = []; self.canvas.sel = None; self.canvas.sels = []
+            self.canvas.W, self.canvas.H = int(w), int(h)
+            self.canvas.reset_layers(); self.canvas._fit(); self.refresh_layers(); self.path = None
+        elif act[0] == 'open':
+            self._open_path(act[1])
 
     def new(self):
         w, ok = 1000, True
@@ -6553,7 +7315,11 @@ def main():
     app.setWindowIcon(QIcon.fromTheme('draw'))
     w = Main(); w.show()
     args = [a for a in sys.argv[1:] if not a.startswith('-')]
-    if args and os.path.isfile(args[0]): w._open_path(args[0])
+    opened = bool(args and os.path.isfile(args[0]))
+    if opened: w._open_path(args[0])
+    # A3: Startup Assistant — only when launched normally with no file to open.
+    if not opened and '--no-assistant' not in sys.argv:
+        QTimer.singleShot(0, w.show_startup_assistant)
     sys.exit(app.exec())
 
 
