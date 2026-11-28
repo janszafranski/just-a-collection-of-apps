@@ -29,7 +29,7 @@ except ImportError:
 
 APP = "just a... DRAWmaster"
 ORG = "justadrawmaster"
-VERSION = "1.21-01"
+VERSION = "1.21-02"
 
 
 # ===================================================================== font grouping
@@ -4355,7 +4355,7 @@ class AutoHidePanels(QObject):
 
     STRIP_W = 20          # reveal-strip thickness in px
     ANIM_MS = 170         # slide duration
-    HYST_MS = 220         # grace period before hiding after the pointer leaves (anti-flicker)
+    HYST_MS = 400         # grace period before hiding after the pointer leaves (anti-flicker)
 
     def __init__(self, win, docks, edge, name, on_state=None):
         super().__init__(win)
@@ -4375,10 +4375,14 @@ class AutoHidePanels(QObject):
         # without the panels snapping shut.
         self._hide_timer = QTimer(self); self._hide_timer.setSingleShot(True)
         self._hide_timer.setInterval(self.HYST_MS); self._hide_timer.timeout.connect(self._maybe_hide)
-        # Watch the window (resize/move → reposition strip) and the panels (enter/leave → hover).
+        # Watch the window (resize/move → reposition strip) and the panels (enter → hover-reveal).
         win.installEventFilter(self)
         for d in self.docks: d.installEventFilter(self)
         self.strip.installEventFilter(self)
+        # App-wide filter so a revealed flyout collapses on the NEXT click (button/link/canvas) —
+        # never on a timer. Only acts while this side is revealed.
+        app = QApplication.instance()
+        if app is not None: app.installEventFilter(self)
 
     # ---- public state machine -------------------------------------------------
     def is_pinned(self): return self.pinned
@@ -4409,7 +4413,10 @@ class AutoHidePanels(QObject):
     def toggle_pinned(self): self.set_pinned(not self.pinned)
 
     def reveal(self):
-        """Slide the side's panels back into view (only meaningful while unpinned)."""
+        """Slide the side's panels back into view (only meaningful while unpinned). Once revealed it
+        STAYS open — it never hides on a timer. It collapses again only when the user clicks: a click
+        inside the panel runs that control then collapses; a click anywhere else collapses it too
+        (handled by the app-wide mouse-press filter below)."""
         if self.pinned or self.revealed: return
         self.revealed = True; self._hide_timer.stop()
         self._show_docks()
@@ -4480,21 +4487,32 @@ class AutoHidePanels(QObject):
         self.strip.setGeometry(x, top, self.STRIP_W, h)
 
     def _pointer_inside(self):
-        """True if the global cursor sits over the strip or any visible panel of this side —
-        used so we never hide while the mouse is still in the revealed panels."""
+        """True if the global cursor sits over the strip or anywhere in the revealed panel column —
+        used so we never hide while the mouse is still in the panels (incl. over a child button at
+        the panel's base, or a tabified sibling). Uses one global union rect of all visible docks
+        rather than per-dock hit-tests, which was snapping shut when the cursor entered a child."""
+        from PySide6.QtCore import QRect
         gp = QCursor.pos()
-        for w in [self.strip] + self._visible_docks():
+        if self.strip.isVisible():
             try:
-                if w.isVisible() and w.rect().contains(w.mapFromGlobal(gp)):
+                if self.strip.rect().contains(self.strip.mapFromGlobal(gp)):
                     return True
             except Exception: pass
+        u = None
+        for d in self._visible_docks():
+            try:
+                r = QRect(d.mapToGlobal(QPoint(0, 0)), d.size())
+                u = r if u is None else u.united(r)
+            except Exception: pass
+        if u is not None and u.adjusted(-6, -6, 6, 6).contains(gp):
+            return True
         return False
 
     def _maybe_hide(self):
         if not self._pointer_inside():
             self.hide_panels()
 
-    # ---- event filter: edge-hover reveal + leave-to-hide ----------------------
+    # ---- event filter: edge-hover reveal + click-to-close (no timer) ----------
     def eventFilter(self, obj, ev):
         t = ev.type()
         if obj is self.win:
@@ -4502,14 +4520,19 @@ class AutoHidePanels(QObject):
                 self._place_strip()
         if self.pinned:
             return False
+        # Click-to-close: while revealed, the FIRST mouse press collapses the flyout. If it lands on
+        # a panel control, defer the collapse so that control's click runs first; a click elsewhere
+        # (the canvas, a menu…) collapses immediately. Either way the event is left to proceed.
+        if self.revealed and t == QEvent.MouseButtonPress:
+            if self._pointer_inside():
+                QTimer.singleShot(0, self.hide_panels)
+            else:
+                self.hide_panels()
+            return False
+        # Edge/strip hover reveals (and then it stays open until a click).
         if t == QEvent.Enter:
             if (obj is self.strip or obj in self.docks) and not self._settling:
-                self._hide_timer.stop()
                 if not self.revealed: self.reveal()
-        elif t == QEvent.Leave:
-            if obj is self.strip or obj in self.docks:
-                # Defer: the pointer may just be crossing into an adjacent panel/strip.
-                self._hide_timer.start()
         return False
 
 
@@ -4595,9 +4618,13 @@ class Main(QMainWindow):
     # a panel off, or re-tab it — exactly like PAGEdesigner & WEBcreator.
     def _dock(self, title, widget):
         d = QDockWidget(title, self)
-        d.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable |
-                      QDockWidget.DockWidgetClosable)
+        # Match PAGEdesigner/WEBcreator: hide Qt's native dock title bar (no float "diamond" or
+        # close button — those let panels accidentally pop into a floating window) by giving it an
+        # empty title-bar widget. The windowTitle is kept so the tabified group still labels its
+        # tabs. Panels stay re-dockable via the tab bar but can't float or be closed.
+        d.setFeatures(QDockWidget.DockWidgetMovable)
         d.setWidget(widget)
+        d.setTitleBarWidget(QWidget())
         return d
 
     def build_studio(self):
