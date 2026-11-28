@@ -29,7 +29,7 @@ except ImportError:
 
 APP = "just a... DRAWmaster"
 ORG = "justadrawmaster"
-VERSION = "1.21-02"
+VERSION = "1.21-03"
 
 
 # ===================================================================== font grouping
@@ -4334,28 +4334,15 @@ PDF_PROFILES = {
 
 
 class AutoHidePanels(QObject):
-    """Pinnable auto-hide for one side (edge) of a QMainWindow's dock area — a small-screen
-    feature. SELF-CONTAINED and REUSABLE: it only needs the main window, the list of QDockWidgets
-    living on that side, and which edge (Qt.LeftDockWidgetArea / Qt.RightDockWidgetArea). Ports
-    unchanged to any PySide6 QMainWindow with docked panels.
+    """Auto-hide for one side of a QMainWindow's dock area. When UNPINNED the side's docks are
+    HIDDEN so the canvas reclaims the width — with NO visible strip or bar. Moving the pointer to
+    that window edge reveals the panels; they then STAY open until the next click (a click on a
+    panel control runs it then collapses; a click anywhere else collapses). The 📌 pin keeps them
+    docked. REFLOW (hide + width-animate), not overlay, so the tabified group is preserved."""
 
-    State machine (per side), driven by set_pinned/reveal/hide_panels:
-      • PINNED  (default) — docks shown, normal docked behaviour, no reveal strip. BYTE-IDENTICAL
-        to a window that never used this class, because nothing is touched until unpinned.
-      • COLLAPSED — unpinned & pointer away: docks hidden (reclaim canvas width), a thin vertical
-        reveal strip sits flush to the edge.
-      • REVEALED — unpinned & pointer over the strip/panels: docks animate back into view, floating
-        logic over the collapsed strip; slide away again when the pointer leaves both.
-
-    REFLOW, not overlay: a QMainWindow owns its docks' layout (tabify/split). Reparenting them into
-    a floating QFrame and back reliably loses that structure, so instead we HIDE the docks (freeing
-    their width for the canvas) and animate their width back with resizeDocks. The tabified group,
-    _hide_dock_title title bars and dock resizing are all preserved untouched. Chosen because a
-    reflow that always works beats an overlay that glitches (the brief's guidance)."""
-
-    STRIP_W = 20          # reveal-strip thickness in px
-    ANIM_MS = 170         # slide duration
-    HYST_MS = 400         # grace period before hiding after the pointer leaves (anti-flicker)
+    ANIM_MS = 160          # slide duration
+    EDGE_PX = 4            # how near the window edge the pointer must get to reveal
+    POLL_MS = 70           # edge-watch poll interval while collapsed
 
     def __init__(self, win, docks, edge, name, on_state=None):
         super().__init__(win)
@@ -4363,24 +4350,12 @@ class AutoHidePanels(QObject):
         self.edge = edge; self.name = name; self.on_state = on_state
         self.left = (edge == Qt.LeftDockWidgetArea)
         self.pinned = True; self.revealed = False
-        self._target_w = None            # remembered docked width, restored on re-pin/reveal
+        self._target_w = None
         self._anim = None
-        self._settling = False           # ignore spurious Enter right after collapsing
-        # Reveal strip — a frameless child of the window, raised above the canvas, shown only
-        # while collapsed. Clicking it reveals; it also carries an arrow + the side name vertically.
-        self.strip = _RevealStrip(win, self.left, name)
-        self.strip.clicked.connect(self.reveal)
-        self.strip.hide()
-        # A hide-timer gives hysteresis: the pointer can cross a 1px gap between strip and panels
-        # without the panels snapping shut.
-        self._hide_timer = QTimer(self); self._hide_timer.setSingleShot(True)
-        self._hide_timer.setInterval(self.HYST_MS); self._hide_timer.timeout.connect(self._maybe_hide)
-        # Watch the window (resize/move → reposition strip) and the panels (enter → hover-reveal).
-        win.installEventFilter(self)
-        for d in self.docks: d.installEventFilter(self)
-        self.strip.installEventFilter(self)
-        # App-wide filter so a revealed flyout collapses on the NEXT click (button/link/canvas) —
-        # never on a timer. Only acts while this side is revealed.
+        # Edge watcher: while collapsed, poll the cursor; touching the edge reveals the panels.
+        self._edge = QTimer(self); self._edge.setInterval(self.POLL_MS)
+        self._edge.timeout.connect(self._watch_edge)
+        # App-wide filter so a revealed flyout collapses on the NEXT click (never on a timer).
         app = QApplication.instance()
         if app is not None: app.installEventFilter(self)
 
@@ -4388,14 +4363,12 @@ class AutoHidePanels(QObject):
     def is_pinned(self): return self.pinned
 
     def set_pinned(self, pinned):
-        """Pin (re-dock permanently, strip gone) or unpin (collapse to the strip)."""
         pinned = bool(pinned)
         if pinned == self.pinned and not (pinned and self.revealed):
             return
         self.pinned = pinned
         if pinned:
-            self._hide_timer.stop(); self.revealed = False
-            self.strip.hide()
+            self._edge.stop(); self.revealed = False
             self._show_docks()
             if self._target_w: self._set_width(self._target_w)
         else:
@@ -4403,33 +4376,24 @@ class AutoHidePanels(QObject):
                 self._target_w = max((d.width() for d in self._visible_docks()), default=self._target_w)
             self.revealed = False
             self._hide_docks()
-            self._place_strip(); self.strip.show(); self.strip.raise_()
-            # Land in COLLAPSED regardless of where the cursor happens to be; only a genuine,
-            # subsequent hover should reveal. Swallow the Enter that showing the strip may emit.
-            self._settling = True
-            QTimer.singleShot(0, lambda: setattr(self, '_settling', False))
+            self._edge.start()
         self._emit()
 
     def toggle_pinned(self): self.set_pinned(not self.pinned)
 
     def reveal(self):
-        """Slide the side's panels back into view (only meaningful while unpinned). Once revealed it
-        STAYS open — it never hides on a timer. It collapses again only when the user clicks: a click
-        inside the panel runs that control then collapses; a click anywhere else collapses it too
-        (handled by the app-wide mouse-press filter below)."""
+        """Slide the side's panels into view (unpinned only). Stays open until a click collapses it."""
         if self.pinned or self.revealed: return
-        self.revealed = True; self._hide_timer.stop()
+        self.revealed = True; self._edge.stop()
         self._show_docks()
         self._animate_width(0, self._target_w or 260)
-        self.strip.raise_()
         self._emit()
 
     def hide_panels(self):
-        """Slide the panels away again (pointer left, still unpinned). Pinned → no-op."""
         if self.pinned or not self.revealed: return
         self.revealed = False
         self._animate_width(self._cur_width(), 0, then_hide=True)
-        self._place_strip(); self.strip.show(); self.strip.raise_()
+        self._edge.start()
         self._emit()
 
     # ---- helpers --------------------------------------------------------------
@@ -4450,8 +4414,7 @@ class AutoHidePanels(QObject):
             if not d.isFloating(): d.setVisible(False)
 
     def _cur_width(self):
-        v = self._visible_docks()
-        return max((d.width() for d in v), default=0)
+        return max((d.width() for d in self._visible_docks()), default=0)
 
     def _set_width(self, w):
         v = self._visible_docks()
@@ -4476,63 +4439,50 @@ class AutoHidePanels(QObject):
         anim.finished.connect(done)
         self._anim = anim; anim.start()
 
-    def _place_strip(self):
-        """Position the reveal strip flush to its edge, spanning the dock-area height (we use the
-        central widget's vertical span so it lines up with the canvas, not toolbars/menus)."""
+    def _central_band(self):
+        """Global (top, bottom) y of the central widget, so the edge-watch only fires beside the
+        canvas — not up over the menu bar / toolbars."""
         c = self.win.centralWidget()
-        if c is None: return
-        top = c.mapTo(self.win, QPoint(0, 0)).y()
-        h = c.height()
-        x = 0 if self.left else self.win.width() - self.STRIP_W
-        self.strip.setGeometry(x, top, self.STRIP_W, h)
+        if c is None: return None
+        y = c.mapToGlobal(QPoint(0, 0)).y()
+        return y, y + c.height()
+
+    def _watch_edge(self):
+        """Reveal when the cursor reaches this side's window edge (collapsed + window active)."""
+        if self.pinned or self.revealed or not self.win.isActiveWindow():
+            return
+        gp = QCursor.pos()
+        g = self.win.geometry()
+        if not g.adjusted(-2, -2, 2, 2).contains(gp):
+            return
+        band = self._central_band()
+        if band and not (band[0] <= gp.y() <= band[1]):
+            return
+        near = abs(gp.x() - g.left()) <= self.EDGE_PX if self.left else abs(gp.x() - g.right()) <= self.EDGE_PX
+        if near:
+            self.reveal()
 
     def _pointer_inside(self):
-        """True if the global cursor sits over the strip or anywhere in the revealed panel column —
-        used so we never hide while the mouse is still in the panels (incl. over a child button at
-        the panel's base, or a tabified sibling). Uses one global union rect of all visible docks
-        rather than per-dock hit-tests, which was snapping shut when the cursor entered a child."""
+        """True if the cursor is anywhere in the revealed panel column (incl. over a child button)."""
         from PySide6.QtCore import QRect
         gp = QCursor.pos()
-        if self.strip.isVisible():
-            try:
-                if self.strip.rect().contains(self.strip.mapFromGlobal(gp)):
-                    return True
-            except Exception: pass
         u = None
         for d in self._visible_docks():
             try:
                 r = QRect(d.mapToGlobal(QPoint(0, 0)), d.size())
                 u = r if u is None else u.united(r)
             except Exception: pass
-        if u is not None and u.adjusted(-6, -6, 6, 6).contains(gp):
-            return True
-        return False
+        return u is not None and u.adjusted(-6, -6, 6, 6).contains(gp)
 
-    def _maybe_hide(self):
-        if not self._pointer_inside():
-            self.hide_panels()
-
-    # ---- event filter: edge-hover reveal + click-to-close (no timer) ----------
+    # ---- event filter: click-to-close (reveal is handled by the edge watcher) --
     def eventFilter(self, obj, ev):
-        t = ev.type()
-        if obj is self.win:
-            if t in (QEvent.Resize, QEvent.Move) and not self.pinned and not self.revealed:
-                self._place_strip()
         if self.pinned:
             return False
-        # Click-to-close: while revealed, the FIRST mouse press collapses the flyout. If it lands on
-        # a panel control, defer the collapse so that control's click runs first; a click elsewhere
-        # (the canvas, a menu…) collapses immediately. Either way the event is left to proceed.
-        if self.revealed and t == QEvent.MouseButtonPress:
+        if self.revealed and ev.type() == QEvent.MouseButtonPress:
             if self._pointer_inside():
                 QTimer.singleShot(0, self.hide_panels)
             else:
                 self.hide_panels()
-            return False
-        # Edge/strip hover reveals (and then it stays open until a click).
-        if t == QEvent.Enter:
-            if (obj is self.strip or obj in self.docks) and not self._settling:
-                if not self.revealed: self.reveal()
         return False
 
 
