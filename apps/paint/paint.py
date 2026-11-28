@@ -23,7 +23,7 @@ except ImportError:
 
 APP = "just a... PAINTcanvas"
 ORG = "justapaint"
-VERSION = "1.26-00"
+VERSION = "1.27-00"
 
 
 # ===================================================================== font grouping
@@ -1563,6 +1563,118 @@ def twirl(rgba, angle=120, radius=None, falloff=1.0, force_fallback=False):
     map_y = cy + (-dx * st + dy * ct)
     out = _warp_remap(src, map_x, map_y, force_fallback=force_fallback)
     return _ensure_rgba(out)
+
+
+def _blur_float(a, radius, force_fallback=False):
+    """Gaussian-blur a single-channel float32 map (Pillow's GaussianBlur rejects 'F' mode).
+    cv2 fast path; else a separable NumPy convolution with a Gaussian kernel. Pure."""
+    radius = float(max(0.1, radius))
+    a = _np.asarray(a, _np.float32)
+    if HAS_CV2 and not force_fallback:
+        k = int(radius * 3) | 1
+        return _cv2.GaussianBlur(a, (k, k), radius)
+    r = max(1, int(radius * 3))
+    x = _np.arange(-r, r + 1, dtype=_np.float32)
+    ker = _np.exp(-(x * x) / (2.0 * radius * radius)); ker /= ker.sum()
+    out = a
+    for ax in (0, 1):                                 # separable: blur rows then cols
+        out = _np.apply_along_axis(lambda m: _np.convolve(m, ker, mode='same'), ax, out)
+    return out.astype(_np.float32)
+
+
+def hdr_merge(images, wc=1.0, ws=1.0, we=1.0, blur=8.0):
+    """Mertens-style exposure fusion of several bracketed shots of the SAME scene into one
+    tone-mapped image — no camera-response curve or radiance map needed (it fuses in the
+    pixel domain). `images` is a list of HxWx3 FLOAT arrays in 0..1 (all the same size).
+    For each image a per-pixel weight = contrast^wc · saturation^ws · well-exposedness^we:
+      contrast        = |Laplacian of the greyscale| (how much local detail is here),
+      saturation      = std-dev across the R,G,B channels (how colourful),
+      well-exposedness = ∏ exp(-(c-0.5)²/(2·0.2²)) over channels (how far from clipped
+                         black/white — peaks at mid-grey, falls off near 0 and 1).
+    Weights are normalised across the stack (÷ their sum + ε) so they sum to 1 per pixel;
+    the fused pixel is the weighted sum of the inputs. SIMPLIFICATION: this is a *single
+    scale* fusion (not the full Laplacian-pyramid blend of the original paper) — far
+    simpler and pure NumPy, but single-scale weights can leave faint seams, so the weight
+    maps are Gaussian-blurred a little (`blur` px) to feather those transitions. Returns an
+    HxWx3 uint8 image, clipped to 0..1. PURE (no Qt)."""
+    stack = [_np.clip(_np.asarray(im, _np.float32)[..., :3], 0.0, 1.0) for im in images]
+    assert len(stack) >= 2, 'need at least two exposures'
+    h, w = stack[0].shape[:2]
+    eps = 1e-12
+    weights = []
+    for im in stack:
+        grey = im.mean(axis=2)
+        # contrast: magnitude of a 4-neighbour Laplacian of the greyscale
+        lap = (-4.0 * grey
+               + _np.roll(grey, 1, 0) + _np.roll(grey, -1, 0)
+               + _np.roll(grey, 1, 1) + _np.roll(grey, -1, 1))
+        contrast = _np.abs(lap)
+        # saturation: spread of the channels
+        saturation = im.std(axis=2)
+        # well-exposedness: gaussian around 0.5, multiplied over channels
+        sigma = 0.2
+        wexp = _np.prod(_np.exp(-((im - 0.5) ** 2) / (2.0 * sigma * sigma)), axis=2)
+        wmap = (contrast ** wc) * (saturation ** ws) * (wexp ** we) + eps
+        if blur and blur > 0:                        # feather the weights to avoid seams
+            wmap = _blur_float(wmap, float(blur))
+        weights.append(wmap)
+    wsum = _np.zeros((h, w), _np.float32)
+    for wm in weights:
+        wsum += wm
+    wsum += eps
+    fused = _np.zeros((h, w, 3), _np.float32)
+    for im, wm in zip(stack, weights):
+        fused += im * (wm / wsum)[..., None]
+    return (_np.clip(fused, 0.0, 1.0) * 255.0 + 0.5).astype(_np.uint8)
+
+
+def apply_dof(rgb, mode='radial', focus_pos=0.5, band_width=0.3, strength=12.0,
+              angle=0.0, levels=5, force_fallback=False):
+    """Depth-of-Field / selective-focus blur. Builds a per-pixel blur-amount mask that is
+    0 inside a sharp 'focal band' and rises toward 1 with distance from it, then composites
+    the sharp image against progressively blurrier copies so bokeh falls off smoothly.
+    `mode`:
+      'linear' / 'tilt-shift' — the focal band is a strip across the image at `focus_pos`
+            (0=top … 1=bottom), tilted by `angle`°; sharp in the strip, blurred above/below.
+      'radial'                — the focal band is a central ellipse at `focus_pos` (its
+            radius); sharp inside, blurred toward the edges/corners.
+    `band_width` (0..1) = half-thickness of the fully-sharp zone; `strength` = max blur
+    radius in px (aperture — larger = shallower depth of field). `levels` discrete blur
+    copies are made and the mask picks/blends between the two nearest for each pixel — a
+    cheap smooth falloff. HxWx(3|4) uint8 in/out. strength≈0 ⇒ identity. PURE (no Qt)."""
+    src = _ensure_rgba(rgb)
+    h, w = src.shape[:2]
+    strength = float(strength)
+    if strength < 0.5:
+        return src.copy()
+    yy, xx = _np.mgrid[0:h, 0:w].astype(_np.float32)
+    nx = xx / max(1.0, w - 1); ny = yy / max(1.0, h - 1)      # 0..1 coords
+    if mode in ('linear', 'tilt-shift', 'tilt'):
+        a = math.radians(float(angle))
+        # signed distance from the focus line, along its normal; aspect-corrected to 0..1-ish
+        d = _np.abs((ny - float(focus_pos)) * math.cos(a) + (nx - 0.5) * math.sin(a))
+    else:                                                      # radial
+        cx, cy = 0.5, float(focus_pos)
+        d = _np.sqrt(((nx - cx) * 1.0) ** 2 + (ny - cy) ** 2)
+    bw = max(1e-3, float(band_width))
+    mask = _np.clip((d - bw) / bw, 0.0, 1.0)                   # 0 in band → 1 far out
+    mask = mask * mask                                         # ease-in falloff
+    # discrete blur pyramid: level 0 = sharp, level k = blur radius k/(levels-1)*strength
+    levels = max(2, int(levels))
+    pil = Image.fromarray(src, 'RGBA')
+    blurs = [src.astype(_np.float32)]
+    for k in range(1, levels):
+        r = strength * k / (levels - 1)
+        blurs.append(_np.asarray(pil.filter(ImageFilter.GaussianBlur(r)), _np.float32))
+    # per-pixel: map mask∈[0,1] to a float level, blend the two nearest blur copies
+    lvl = mask * (levels - 1)
+    lo = _np.floor(lvl).astype(_np.int32); lo = _np.clip(lo, 0, levels - 2)
+    frac = (lvl - lo)[..., None]
+    out = _np.zeros_like(blurs[0])
+    for k in range(levels - 1):                                # gather the two neighbours
+        sel = (lo == k)[..., None]
+        out = _np.where(sel, blurs[k] * (1.0 - frac) + blurs[k + 1] * frac, out)
+    return _ensure_rgba((_np.clip(out, 0, 255) + 0.5).astype(_np.uint8))
 
 
 def apply_liquify_dab(dx, dy, mode, cx, cy, radius, strength, drag=(0.0, 0.0)):
@@ -5248,6 +5360,49 @@ class TwirlDialog(_EffectDialog):
         return 'Twirl'
 
 
+class DepthOfFieldDialog(_EffectDialog):
+    """Effects ▸ Depth of Field… — selective-focus blur. A focal band (shape + position +
+    width) stays sharp while everything outside blurs more with distance, like a wide
+    aperture. Live preview + undoable commit, via apply_dof()."""
+    def __init__(self, win):
+        super().__init__(win, 'Depth of Field')
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel('<b>Depth of Field — selective focus</b>'))
+        info = QLabel('Keeps a focal band sharp and blurs the rest, for a shallow-focus / '
+                      'tilt-shift look. Radial focuses a central spot; Linear focuses a strip.')
+        info.setWordWrap(True); info.setStyleSheet('color:#889'); v.addWidget(info)
+        form = QFormLayout(); v.addLayout(form)
+        self.mode = QComboBox(); self.mode.addItems(['Radial (central spot)', 'Linear (tilt-shift strip)'])
+        form.addRow('Focus shape:', self.mode)
+        self.s_pos = self._slider(0, 100, 50); self.l_pos = self._val()
+        self.s_width = self._slider(2, 90, 25); self.l_width = self._val()
+        self.s_str = self._slider(0, 40, 14); self.l_str = self._val()
+        self.s_angle = self._slider(-45, 45, 0); self.l_angle = self._val()
+        form.addRow('Focus position:', self._row(self.s_pos, self.l_pos))
+        form.addRow('Band width:', self._row(self.s_width, self.l_width))
+        form.addRow('Blur strength:', self._row(self.s_str, self.l_str))
+        form.addRow('Tilt angle (Linear):', self._row(self.s_angle, self.l_angle))
+        self.mode.currentIndexChanged.connect(self._refresh)
+        for s in (self.s_pos, self.s_width, self.s_str, self.s_angle):
+            s.valueChanged.connect(self._refresh)
+        self._finish_ui(v); self._refresh()
+
+    def _update_labels(self):
+        self.l_pos.setText(f'{self.s_pos.value()} %')
+        self.l_width.setText(f'{self.s_width.value()} %')
+        self.l_str.setText(f'{self.s_str.value()} px')
+        self.l_angle.setText(f'{self.s_angle.value()}°')
+
+    def _transform(self, rgba):
+        mode = 'linear' if self.mode.currentIndex() == 1 else 'radial'
+        return apply_dof(rgba, mode=mode, focus_pos=self.s_pos.value() / 100.0,
+                         band_width=self.s_width.value() / 100.0,
+                         strength=float(self.s_str.value()), angle=float(self.s_angle.value()))
+
+    def _layer_stem(self):
+        return 'Depth of Field'
+
+
 class _TextureDialog(_EffectDialog):
     """Shared base for the procedural-texture fills (Wood / Marble / Weave). The texture
     is generated at the layer size, then filled into the current selection (or the whole
@@ -6203,6 +6358,7 @@ class Main(QMainWindow):
         f.addAction(self.act('&Open…', self.open, QKeySequence.Open))
         f.addAction(self.act('Open from &Library…', self.open_from_library))
         f.addAction(self.act('Merge Photos to &Panorama…', self.merge_panorama))
+        f.addAction(self.act('Merge Photos to &HDR…', self.merge_hdr))
         f.addAction(self.act('&Save', self.save, QKeySequence.Save))
         f.addAction(self.act('Save &As…', self.save_as, QKeySequence.SaveAs))
         f.addAction(self.act('&Export…', self.export, 'Ctrl+Shift+E'))
@@ -6307,6 +6463,7 @@ class Main(QMainWindow):
         dist = fx.addMenu('&Distort')
         dist.addAction(self.act('&Motion Trail…', lambda: self._effect_dialog(MotionTrailDialog)))
         dist.addAction(self.act('&Twirl…', lambda: self._effect_dialog(TwirlDialog)))
+        dist.addAction(self.act('&Depth of Field…', lambda: self._effect_dialog(DepthOfFieldDialog)))
         dist.addAction(self.act('&Liquify Studio…', self.liquify_studio))
         tex = fx.addMenu('&Textures')
         tex.addAction(self.act('&Wood…', lambda: self._effect_dialog(WoodDialog)))
@@ -6984,6 +7141,54 @@ class Main(QMainWindow):
         msg = (f'Stitched {len(imgs)} photos → {w}×{h}, auto-cropped. Adjust and Save.' if cropped
                else f'Stitched {len(imgs)} photos → {w}×{h}. Crop the ragged edges, then Save.')
         self.statusBar().showMessage(msg, 8000)
+
+    def merge_hdr(self):
+        """File ▸ Merge Photos to HDR… — fuse several bracketed exposures of the same scene
+        into one tone-mapped image (Mertens-style exposure fusion, pure NumPy — works with
+        or without OpenCV) and open it as a new document, like Merge Photos to Panorama."""
+        if not self._need_pil():
+            return
+        import numpy as _np
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, 'Choose 2 or more bracketed exposures (same scene)', _just_dir('pics'),
+            'Images (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff);;All files (*)')
+        if not paths:
+            return
+        if len(paths) < 2:
+            QMessageBox.information(self, APP, 'Pick at least two exposures to fuse.')
+            return
+        self.statusBar().showMessage(f'Fusing {len(paths)} exposures…'); QApplication.processEvents()
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            imgs = []
+            base_size = None
+            for p in paths:
+                try:    # np.fromfile handles non-ASCII paths PIL open-by-name also does
+                    im = Image.open(p).convert('RGB')
+                except Exception:
+                    continue
+                if base_size is None:
+                    base_size = im.size
+                elif im.size != base_size:            # resize mismatched shots to the first
+                    im = im.resize(base_size)
+                imgs.append(_np.asarray(im, _np.float32) / 255.0)
+            if len(imgs) < 2:
+                QApplication.restoreOverrideCursor()
+                QMessageBox.warning(self, APP, 'Could not read enough of those photos to fuse.')
+                return
+            fused = hdr_merge(imgs)
+        except Exception as e:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, APP, f'HDR fusion failed:\n{e}')
+            return
+        QApplication.restoreOverrideCursor()
+        # open the fused array as a NEW document — same path as the panorama merge
+        h, w = fused.shape[:2]
+        fused = _np.ascontiguousarray(fused)
+        qi = QImage(fused.tobytes(), w, h, 3 * w, QImage.Format_RGB888).convertToFormat(QImage.Format_ARGB32).copy()
+        self.canvas.load(qi); self.path = None; self.update_title()
+        self.statusBar().showMessage(
+            f'Fused {len(imgs)} exposures → {w}×{h} HDR. Adjust and Save.', 8000)
 
     def save(self):
         if not self.path or not self.path.lower().endswith(('.png', '.jpg', '.jpeg')):
