@@ -23,7 +23,7 @@ except ImportError:
 
 APP = "just a... PAINTcanvas"
 ORG = "justapaint"
-VERSION = "1.27-00"
+VERSION = "1.28-00"
 
 
 # ===================================================================== font grouping
@@ -330,6 +330,24 @@ def pil2q(pil):
         pil = pil.convert('RGBA')
     data = pil.tobytes('raw', 'RGBA')
     return QImage(data, pil.width, pil.height, QImage.Format_RGBA8888).convertToFormat(QImage.Format_ARGB32).copy()
+
+
+def q_to_b64png(img, fmt='PNG'):
+    """Encode a QImage to a base64 string of its PNG bytes (lossless). Used by the
+    layered-project (.pcanvas) save/load so pixels round-trip exactly."""
+    import base64
+    from PySide6.QtCore import QBuffer, QByteArray
+    ba = QByteArray(); buf = QBuffer(ba); buf.open(QBuffer.WriteOnly)
+    img.save(buf, fmt); buf.close()
+    return base64.b64encode(bytes(ba)).decode('ascii')
+
+
+def b64png_to_q(s, grayscale=False):
+    """Decode a base64 PNG string (from q_to_b64png) back to a QImage, converted to
+    ARGB32 (or Grayscale8 for masks)."""
+    import base64
+    img = QImage(); img.loadFromData(base64.b64decode(s), 'PNG')
+    return img.convertToFormat(QImage.Format_Grayscale8 if grayscale else QImage.Format_ARGB32)
 
 
 def build_transform(bbox, sx, sy, angle, skew, anchor=None):
@@ -2800,13 +2818,116 @@ GRADMAP_PRESETS = {
 }
 
 
+# ----------------------------------------------------------------------------
+# Adjustment layers — a non-destructive layer that holds an adjustment (type +
+# params) and, at composite time, applies it to the composite of all layers
+# BELOW it (gated by the layer's mask + opacity). The layers below are never
+# touched. adj_layer_fn(type, params) -> pil->pil; identity params give a no-op.
+# ----------------------------------------------------------------------------
+
+# Default params per adjustment type. An adjust layer created with these defaults
+# is an identity (composites exactly like the layers below) until it is edited.
+ADJ_LAYER_DEFAULTS = {
+    'brightness_contrast': {'b': 1.0, 'c': 1.0},             # enhance factors, 1.0 = no-op
+    'levels':              {'black': 0, 'white': 255, 'gamma': 1.0},
+    'curves':              {'points': [[0, 0], [255, 255]], 'channel': 'rgb'},
+    'hue_saturation':      {'h': 0, 's': 1.0},               # hue shift deg, saturation factor
+    'colour_balance':      {'cr': 0, 'mg': 0, 'yb': 0},
+    'channel_mixer':       {'rr': 100, 'rg': 0, 'rb': 0, 'roff': 0,
+                            'gr': 0, 'gg': 100, 'gb': 0, 'goff': 0,
+                            'br': 0, 'bg': 0, 'bb': 100, 'boff': 0,
+                            'mr': 40, 'mg': 40, 'mb': 20, 'moff': 0, 'mono': False},
+    'gradient_map':        {'stops': [dict(s) for s in GRADMAP_PRESETS['Black → White']]},
+    'selective_colour':    {'range': 'Reds', 'c': 0, 'm': 0, 'y': 0, 'k': 0},
+    'black_white':         {'mr': 40, 'mg': 40, 'mb': 20, 'moff': 0, 'mono': True},
+}
+
+
+def _copy_adj(adj):
+    """Deep-copy an adjust-layer descriptor {'type':..,'params':{..}} (params may hold
+    lists/dicts, e.g. curve points or gradient stops), or return None for raster layers.
+    copy.deepcopy keeps it correct regardless of the param shape."""
+    import copy as _copy
+    return _copy.deepcopy(adj) if adj is not None else None
+
+
+def adj_layer_fn(adj_type, params):
+    """Build a pil(RGBA)->pil(RGBA) function for an adjustment-layer descriptor. Missing
+    keys fall back to ADJ_LAYER_DEFAULTS, so an all-default params dict is an identity.
+    Reuses the existing adj_* math; pure (no GUI), so it is testable headless."""
+    d = dict(ADJ_LAYER_DEFAULTS.get(adj_type, {})); d.update(params or {})
+    if adj_type == 'brightness_contrast':
+        return lambda p: adj_contrast(float(d['c']))(adj_brightness(float(d['b']))(p))
+    if adj_type == 'levels':
+        return adj_levels(float(d['black']), float(d['white']), float(d['gamma']))
+    if adj_type == 'curves':
+        return adj_curves(curve_lut([tuple(pt) for pt in d['points']]), d.get('channel', 'rgb'))
+    if adj_type == 'hue_saturation':
+        return lambda p: adj_saturation(float(d['s']))(adj_hue(float(d['h']))(p))
+    if adj_type == 'colour_balance':
+        return adj_colorbalance(float(d['cr']), float(d['mg']), float(d['yb']))
+    if adj_type in ('channel_mixer', 'black_white'):
+        return adj_channelmixer(d)
+    if adj_type == 'gradient_map':
+        return adj_gradientmap(d['stops'])
+    if adj_type == 'selective_colour':
+        return adj_selective_color(d.get('range', 'Reds'),
+                                   float(d['c']), float(d['m']), float(d['y']), float(d['k']))
+    return lambda p: p                                       # unknown type -> identity
+
+# Registry: type -> (menu label, default-params factory). The label drives the
+# Add-Adjustment-Layer submenu; the factory seeds a fresh adjust layer's params.
+ADJ_LAYER_TYPES = {
+    'levels':             ('Levels',               lambda: dict(ADJ_LAYER_DEFAULTS['levels'])),
+    'curves':             ('Curves',               lambda: {'points': [[0, 0], [255, 255]], 'channel': 'rgb'}),
+    'brightness_contrast':('Brightness / Contrast', lambda: dict(ADJ_LAYER_DEFAULTS['brightness_contrast'])),
+    'hue_saturation':     ('Hue / Saturation',     lambda: dict(ADJ_LAYER_DEFAULTS['hue_saturation'])),
+    'colour_balance':     ('Colour Balance',       lambda: dict(ADJ_LAYER_DEFAULTS['colour_balance'])),
+    'channel_mixer':      ('Channel Mixer',        lambda: dict(ADJ_LAYER_DEFAULTS['channel_mixer'])),
+    'gradient_map':       ('Gradient Map',         lambda: {'stops': [dict(s) for s in GRADMAP_PRESETS['Black → White']]}),
+    'selective_colour':   ('Selective Colour',     lambda: dict(ADJ_LAYER_DEFAULTS['selective_colour'])),
+    'black_white':        ('Black && White',       lambda: dict(ADJ_LAYER_DEFAULTS['black_white'])),
+}
+
+
 class Layer:
-    def __init__(self, img, name='Layer', visible=True, opacity=1.0, blend='normal', mask=None):
+    def __init__(self, img, name='Layer', visible=True, opacity=1.0, blend='normal', mask=None,
+                 kind='raster', adj=None):
         self.img = img; self.name = name; self.visible = visible
         self.opacity = opacity; self.blend = blend
         # mask: optional greyscale QImage (Format_Grayscale8, white=opaque, black=hidden)
         # the same pixel size as img, or None for no mask.
         self.mask = mask
+        # kind: 'raster' (normal pixel layer) or 'adjust' (a non-destructive adjustment
+        # layer). For an adjust layer `img` is a transparent placeholder (never drawn);
+        # `adj` is {'type': <ADJ_LAYER_TYPES key>, 'params': {...}} describing the
+        # adjustment applied, at composite time, to the composite of all layers below.
+        self.kind = kind
+        self.adj = adj
+
+    def is_adjust(self):
+        return self.kind == 'adjust' and self.adj is not None
+
+    def to_dict(self):
+        """Serialise this layer to a plain dict (for the layered .pcanvas project format).
+        Pixels/masks are base64 PNG (lossless). Raster layers omit kind/adj so old readers
+        and files stay unchanged; only adjust layers carry the extra keys."""
+        d = {'name': self.name, 'visible': self.visible, 'opacity': self.opacity,
+             'blend': self.blend, 'img': q_to_b64png(self.img),
+             'mask': q_to_b64png(self.mask) if self.mask is not None else None}
+        if self.is_adjust():
+            d['kind'] = 'adjust'; d['adj'] = _copy_adj(self.adj)
+        return d
+
+    @classmethod
+    def from_dict(cls, d):
+        """Rebuild a Layer from to_dict() output. Back-compat: a dict with no 'kind'/'adj'
+        (every pre-1.28 saved layer) loads as a plain raster layer, byte-identically."""
+        img = b64png_to_q(d['img'])
+        mask = b64png_to_q(d['mask'], grayscale=True) if d.get('mask') else None
+        return cls(img, d.get('name', 'Layer'), d.get('visible', True),
+                   d.get('opacity', 1.0), d.get('blend', 'normal'), mask,
+                   d.get('kind', 'raster'), _copy_adj(d.get('adj')))
 
     def masked_img(self):
         """The layer image with its mask baked into the alpha channel (white=opaque,
@@ -2884,6 +3005,37 @@ class Canvas(QWidget):
     def doc_w(self): return self.layers[0].img.width()
     def doc_h(self): return self.layers[0].img.height()
 
+    def _apply_adjust_layer(self, base, l):
+        """Apply adjust layer `l` to the accumulated composite `base` (a QImage), returning
+        a NEW QImage. Non-destructive: the layers below `base` are untouched. The adjustment
+        runs on the whole composite, then is blended back over the original per-pixel by a
+        weight w = opacity * (mask/255) — w=0 keeps the original pixel, w=1 is the full
+        adjustment, feathered/partial masks give a partial blend. If there is no mask the
+        whole image gets the (opacity-scaled) adjustment. RGB is blended; the base's own
+        alpha is preserved, so transparent regions stay transparent. Needs HAS_PIL; without
+        it (or on error) the base is returned unchanged (adjust layers are a no-op)."""
+        if not HAS_PIL:
+            return base
+        try:
+            fn = adj_layer_fn(l.adj.get('type'), l.adj.get('params'))
+            src = q2pil(base)                                        # RGBA, HxWx4
+            a0 = _np.asarray(src).astype(_np.float32)
+            a1 = _np.asarray(fn(src)).astype(_np.float32)           # adjusted RGBA
+            h, w = a0.shape[:2]
+            weight = _np.full((h, w), float(max(0.0, min(1.0, l.opacity))), _np.float32)
+            if l.mask is not None:
+                m = l.mask
+                if m.size() != base.size():
+                    m = m.scaled(w, h)
+                ml = _np.asarray(q2pil(m).convert('L')).astype(_np.float32) / 255.0
+                weight = weight * ml
+            wk = weight[..., None]
+            out = a0.copy()
+            out[..., :3] = a0[..., :3] * (1.0 - wk) + a1[..., :3] * wk   # blend colour only
+            return pil2q(Image.fromarray(_np.clip(out, 0, 255).astype('uint8'), 'RGBA'))
+        except Exception:
+            return base
+
     def composited(self):
         """Flatten all visible layers to one QImage (for display and export)."""
         base = QImage(self.doc_w(), self.doc_h(), QImage.Format_ARGB32); base.fill(Qt.transparent)
@@ -2891,6 +3043,12 @@ class Canvas(QWidget):
         for i, l in enumerate(self.layers):
             if not l.visible or l.opacity <= 0: continue
             if self.tf is not None and i == self.active: continue   # hidden; shown transformed in paintEvent
+            if l.is_adjust():
+                # Adjustment layer: operate on the accumulated composite below, then resume.
+                p.end()
+                base = self._apply_adjust_layer(base, l)
+                p = QPainter(base)
+                continue
             if HAS_PIL and l.blend in NP_BLENDS:
                 # NumPy blend: hand the accumulator + this layer to composite_np, then
                 # resume drawing onto the result. Qt-native modes keep the fast path.
@@ -2906,7 +3064,27 @@ class Canvas(QWidget):
 
     def _copy_layers(self):
         return [Layer(l.img.copy(), l.name, l.visible, l.opacity, l.blend,
-                      l.mask.copy() if l.mask is not None else None) for l in self.layers]
+                      l.mask.copy() if l.mask is not None else None,
+                      l.kind, _copy_adj(l.adj)) for l in self.layers]
+
+    def serialize_project(self):
+        """Serialise the whole layer stack to a plain JSON-able dict (the .pcanvas project
+        format). Additive: unchanged by adjustment layers for a raster-only stack except
+        each layer's own to_dict() (which omits kind/adj for raster layers)."""
+        return {'app': 'PAINTcanvas', 'format': 1, 'version': VERSION,
+                'active': self.active, 'layers': [l.to_dict() for l in self.layers]}
+
+    def load_project_data(self, data):
+        """Replace the layer stack from serialize_project() output. Old files (raster only,
+        no adjust layers) load identically. Returns True on success."""
+        layers = [Layer.from_dict(d) for d in data.get('layers', [])]
+        if not layers:
+            return False
+        self.snapshot_full()
+        self.layers = layers
+        self.active = max(0, min(int(data.get('active', 0)), len(layers) - 1))
+        self.sel = None; self._fit(); self.win.refresh_layers()
+        return True
 
     def _unique_name(self, stem):
         taken = {l.name for l in self.layers}; i = 1
@@ -2935,8 +3113,27 @@ class Canvas(QWidget):
         self.snapshot_full()
         s = self.layers[self.active]
         self.layers.insert(self.active + 1, Layer(s.img.copy(), s.name + ' copy', s.visible, s.opacity, s.blend,
-                                                  s.mask.copy() if s.mask is not None else None))
+                                                  s.mask.copy() if s.mask is not None else None,
+                                                  s.kind, _copy_adj(s.adj)))
         self.active += 1; self.update(); self.win.refresh_layers()
+
+    def add_adjust_layer(self, adj_type):
+        """Insert a non-destructive adjustment layer of `adj_type` ABOVE the active layer
+        and make it active. Its `img` is a transparent, doc-sized placeholder (never drawn);
+        its effect is computed at composite time from `adj`. Returns the new Layer (or None
+        if the type is unknown). Params start at the type's identity defaults — the caller
+        opens the param dialog to set them."""
+        if adj_type not in ADJ_LAYER_TYPES:
+            return None
+        self.snapshot_full()
+        label, make_params = ADJ_LAYER_TYPES[adj_type]
+        ph = QImage(self.doc_w(), self.doc_h(), QImage.Format_ARGB32); ph.fill(Qt.transparent)
+        name = self._unique_name(label.replace('&&', '&'))
+        layer = Layer(ph, name, True, 1.0, 'normal', None, 'adjust',
+                      {'type': adj_type, 'params': make_params()})
+        self.active += 1; self.layers.insert(self.active, layer)
+        self.update(); self.win.refresh_layers()
+        return layer
 
     def _scaled_layer_image(self, path, fit='cover'):
         """Load `path` and render it into a fresh canvas-sized ARGB32 QImage, scaled to
@@ -3006,12 +3203,18 @@ class Canvas(QWidget):
             # bake the bottom layer's own mask in first, then the (masked) top over it
             if bot.mask is not None:
                 bot.img = bot.masked_img(); bot.mask = None
-            if HAS_PIL and top.blend in NP_BLENDS:
+            if top.is_adjust():
+                # Adjustment top: bake its (mask+opacity-gated) effect into the bottom
+                # layer's pixels so the merged raster keeps the look non-destructively.
+                bot.img = self._apply_adjust_layer(bot.img, top)
+            elif HAS_PIL and top.blend in NP_BLENDS:
                 bot.img = composite_np(bot.img, top.masked_img(), top.blend, top.opacity)
             else:
                 p = QPainter(bot.img); p.setOpacity(top.opacity)
                 p.setCompositionMode(BLENDS.get(top.blend, QPainter.CompositionMode_SourceOver))
                 p.drawImage(0, 0, top.masked_img()); p.end()
+        if bot.is_adjust():     # merging onto an adjust layer turns it into a raster layer
+            bot.kind = 'raster'; bot.adj = None
         del self.layers[self.active]; self.active -= 1; self.update(); self.win.refresh_layers()
 
     # ---- layer masks ----
@@ -5760,6 +5963,160 @@ class GradientMapDialog(QDialog):
         self.canvas.img = self.base; self.canvas._fit(); super().reject()
 
 
+# Slider specs for the slider-driven adjustment-layer editors: each row is
+# (param-key, label, min, max, scale) where the stored param = slider / scale.
+ADJ_LAYER_SLIDERS = {
+    'brightness_contrast': [('b', 'Brightness:', 0, 200, 100.0), ('c', 'Contrast:', 0, 200, 100.0)],
+    'levels':              [('black', 'Black point:', 0, 254, 1.0), ('white', 'White point:', 1, 255, 1.0),
+                            ('gamma', 'Gamma:', 10, 300, 100.0)],
+    'hue_saturation':      [('h', 'Hue shift:', -180, 180, 1.0), ('s', 'Saturation:', 0, 200, 100.0)],
+    'colour_balance':      [('cr', 'Cyan — Red:', -100, 100, 1.0), ('mg', 'Magenta — Green:', -100, 100, 1.0),
+                            ('yb', 'Yellow — Blue:', -100, 100, 1.0)],
+    'selective_colour':    [('c', 'Cyan:', -100, 100, 1.0), ('m', 'Magenta:', -100, 100, 1.0),
+                            ('y', 'Yellow:', -100, 100, 1.0), ('k', 'Black:', -100, 100, 1.0)],
+    'black_white':         [('mr', 'Reds:', -200, 200, 1.0), ('mg', 'Greens:', -200, 200, 1.0),
+                            ('mb', 'Blues:', -200, 200, 1.0)],
+    'channel_mixer':       [('rr', 'R ← Red:', -200, 200, 1.0), ('rg', 'R ← Green:', -200, 200, 1.0),
+                            ('rb', 'R ← Blue:', -200, 200, 1.0),
+                            ('gg', 'G ← Green:', -200, 200, 1.0), ('bb', 'B ← Blue:', -200, 200, 1.0)],
+}
+
+
+class AdjustLayerDialog(QDialog):
+    """Live, NON-DESTRUCTIVE parameter editor for an adjustment layer. Edits the layer's
+    adj['params'] in place and re-composites on every change (the whole stack re-blends,
+    so the adjust layer's mask/opacity are honoured in the preview). Opened when an
+    adjustment layer is created and again on double-click (re-edit any time). Cancel
+    restores the params the layer had when the dialog opened. A snapshot is pushed on
+    open so undo reverts the edit. Compact: slider rows for the parametric types, the
+    shared CurveWidget for Curves, a stop editor for Gradient Map."""
+    def __init__(self, win, idx):
+        super().__init__(win)
+        self.win = win; self.canvas = win.canvas; self.idx = idx
+        self.layer = self.canvas.layers[idx]
+        self.atype = self.layer.adj['type']
+        label = ADJ_LAYER_TYPES.get(self.atype, (self.atype, None))[0].replace('&&', '&')
+        self.setWindowTitle(f'{label} — Adjustment Layer'); self.setMinimumWidth(320)
+        self._orig = _copy_adj(self.layer.adj)              # for Cancel
+        self.canvas.snapshot_full()                         # undo point (pre-edit)
+        v = QVBoxLayout(self)
+        self.curve = None; self.stops = None
+        if self.atype == 'curves':
+            self._build_curves(v)
+        elif self.atype == 'gradient_map':
+            self._build_gradient(v)
+        else:
+            self._build_sliders(v)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept); bb.rejected.connect(self.reject); v.addWidget(bb)
+        self._recomposite()
+
+    # ---- builders ----
+    def _build_sliders(self, v):
+        form = QFormLayout(); v.addLayout(form)
+        self.rows = {}
+        p = self.layer.adj['params']
+        for key, lbl, lo, hi, sc in ADJ_LAYER_SLIDERS.get(self.atype, []):
+            s = QSlider(Qt.Horizontal); s.setRange(lo, hi)
+            s.setValue(int(round(float(p.get(key, 0)) * sc)))
+            val = QLabel(); val.setMinimumWidth(46); val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            s.valueChanged.connect(self._sliders_changed)
+            rw = QHBoxLayout(); rw.addWidget(s, 1); rw.addWidget(val)
+            holder = QWidget(); holder.setLayout(rw); holder.setMinimumWidth(240)
+            form.addRow(lbl, holder); self.rows[key] = (s, sc, val)
+
+    def _build_curves(self, v):
+        row = QHBoxLayout(); row.addWidget(QLabel('Channel:'))
+        self.chan = QComboBox(); self.chan.addItems(['RGB (all)', 'Red', 'Green', 'Blue'])
+        self.chan.setCurrentIndex(['rgb', 'r', 'g', 'b'].index(self.layer.adj['params'].get('channel', 'rgb')))
+        self.chan.currentIndexChanged.connect(self._curves_changed); row.addWidget(self.chan, 1)
+        v.addLayout(row)
+        self.curve = CurveWidget(self._curves_changed)
+        self.curve.points = [tuple(pt) for pt in self.layer.adj['params'].get('points', [[0, 0], [255, 255]])]
+        v.addWidget(self.curve)
+        v.addWidget(QLabel('Click to add a point, drag to shape, right-click to remove.'))
+        reset = QPushButton('Reset'); reset.clicked.connect(lambda: (self.curve.reset(), self._curves_changed()))
+        rb = QHBoxLayout(); rb.addWidget(reset); rb.addStretch(1); v.addLayout(rb)
+
+    def _build_gradient(self, v):
+        self.stops = [dict(s) for s in self.layer.adj['params'].get('stops',
+                      GRADMAP_PRESETS['Black → White'])]
+        prow = QHBoxLayout(); prow.addWidget(QLabel('Preset:'))
+        self.preset_cb = QComboBox(); self.preset_cb.addItems(list(GRADMAP_PRESETS))
+        self.preset_cb.activated.connect(self._grad_preset); prow.addWidget(self.preset_cb, 1)
+        v.addLayout(prow)
+        box = QGroupBox('Colour stops'); bl = QVBoxLayout(box)
+        self.rows_host = QWidget(); self.rows_lay = QVBoxLayout(self.rows_host)
+        self.rows_lay.setContentsMargins(0, 0, 0, 0); bl.addWidget(self.rows_host)
+        add = QPushButton('Add stop'); add.clicked.connect(self._grad_add); bl.addWidget(add)
+        v.addWidget(box); self._grad_rebuild()
+
+    # ---- param collection + re-composite ----
+    def _sliders_changed(self):
+        p = self.layer.adj['params']
+        for key, (s, sc, val) in self.rows.items():
+            fv = s.value() / sc
+            p[key] = fv; val.setText(f'{fv:g}')
+        self._recomposite()
+
+    def _curves_changed(self):
+        p = self.layer.adj['params']
+        p['points'] = [list(pt) for pt in self.curve.points]
+        p['channel'] = ['rgb', 'r', 'g', 'b'][self.chan.currentIndex()]
+        self._recomposite()
+
+    def _grad_preset(self, i):
+        self.stops = [dict(s) for s in GRADMAP_PRESETS[self.preset_cb.itemText(i)]]
+        self._grad_rebuild()
+
+    def _grad_add(self):
+        self.stops.append(dict(pos=0.5, color='#888888')); self._grad_rebuild()
+
+    def _grad_rebuild(self):
+        while self.rows_lay.count():
+            it = self.rows_lay.takeAt(0); w = it.widget()
+            if w: w.setParent(None)
+        def tint(btn, st):
+            c = QColor(st['color']); btn.setStyleSheet(
+                f'background:{c.name()};color:{"#fff" if c.lightness() < 140 else "#000"}')
+        for i, st in enumerate(self.stops):
+            row = QWidget(); rl = QHBoxLayout(row); rl.setContentsMargins(0, 0, 0, 0)
+            pos = QDoubleSpinBox(); pos.setRange(0.0, 1.0); pos.setSingleStep(0.05); pos.setDecimals(2)
+            pos.setValue(float(st['pos']))
+            pos.valueChanged.connect(lambda val, s=st: (s.__setitem__('pos', val), self._grad_commit()))
+            cb = QPushButton('Colour'); tint(cb, st)
+            def mkpick(s, b):
+                def go():
+                    c = QColorDialog.getColor(QColor(s['color']), self, 'Stop colour')
+                    if c.isValid(): s['color'] = c.name(); tint(b, s); self._grad_commit()
+                return go
+            cb.clicked.connect(mkpick(st, cb))
+            rm = QPushButton('✕'); rm.setFixedWidth(28); rm.setEnabled(len(self.stops) > 2)
+            def mkremove(s):
+                def go():
+                    if len(self.stops) > 2: self.stops.remove(s); self._grad_rebuild()
+                return go
+            rm.clicked.connect(mkremove(st))
+            rl.addWidget(QLabel(f'{i + 1}.')); rl.addWidget(pos, 1); rl.addWidget(cb, 1); rl.addWidget(rm)
+            self.rows_lay.addWidget(row)
+        self._grad_commit()
+
+    def _grad_commit(self):
+        self.layer.adj['params']['stops'] = [dict(s) for s in self.stops]
+        self._recomposite()
+
+    def _recomposite(self):
+        self.canvas.update()
+
+    def accept(self):
+        # the snapshot_full() pushed on open is the undo point; params are already set
+        self.win.refresh_layers(); super().accept()
+
+    def reject(self):
+        # roll the whole stack back to the pre-edit snapshot (restores the old params)
+        self.canvas.do_undo(); self.win.refresh_layers(); self.canvas.update(); super().reject()
+
+
 class _LiquifyCanvas(QWidget):
     """The paintable preview surface inside the Liquify Studio: shows the warped image
     scaled to fit, and turns mouse drags into brush dabs on the owning dialog."""
@@ -6180,7 +6537,7 @@ class Main(QMainWindow):
         self.layer_list = QListWidget()
         self.layer_list.currentRowChanged.connect(self._layer_row_changed)
         self.layer_list.itemChanged.connect(self._layer_item_changed)
-        self.layer_list.itemDoubleClicked.connect(self._rename_layer)
+        self.layer_list.itemDoubleClicked.connect(self._layer_double_clicked)
         v.addWidget(self.layer_list, 1)
         btns = QHBoxLayout()
         for glyph, tip, slot in (('＋', 'Add layer', lambda: self.canvas.add_layer()),
@@ -6223,7 +6580,8 @@ class Main(QMainWindow):
         self._layer_sync = True
         self.layer_list.clear()
         for l in reversed(self.canvas.layers):
-            it = QListWidgetItem(l.name + ('  ◧' if l.mask is not None else ''))
+            badge = ('ƒ ' if l.is_adjust() else '') + l.name + ('  ◧' if l.mask is not None else '')
+            it = QListWidgetItem(badge)
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
             it.setCheckState(Qt.Checked if l.visible else Qt.Unchecked)
             self.layer_list.addItem(it)
@@ -6260,11 +6618,34 @@ class Main(QMainWindow):
         if 0 <= idx < len(self.canvas.layers):
             self.canvas.layers[idx].visible = (item.checkState() == Qt.Checked); self.canvas.update()
 
+    def _layer_double_clicked(self, item):
+        """Double-click: re-open an adjustment layer's parameter dialog (non-destructive
+        re-edit), otherwise rename the layer."""
+        idx = len(self.canvas.layers) - 1 - self.layer_list.row(item)
+        if 0 <= idx < len(self.canvas.layers) and self.canvas.layers[idx].is_adjust():
+            self.canvas.set_active(idx); self.edit_adjust_layer(idx); return
+        self._rename_layer(item)
+
     def _rename_layer(self, item):
         idx = len(self.canvas.layers) - 1 - self.layer_list.row(item)
         name, ok = QInputDialog.getText(self, 'Rename Layer', 'Layer name:', text=self.canvas.layers[idx].name)
         if ok and name.strip():
             self.canvas.layers[idx].name = name.strip(); self.refresh_layers()
+
+    def add_adjust_layer(self, adj_type):
+        """Layer ▸ Add Adjustment Layer ▸ <type>: insert the adjust layer, then open its
+        parameter dialog so the user sets it up right away."""
+        if not self._need_pil(): return
+        layer = self.canvas.add_adjust_layer(adj_type)
+        if layer is not None:
+            self.edit_adjust_layer(self.canvas.active)
+
+    def edit_adjust_layer(self, idx):
+        """Open the live, non-destructive parameter dialog for the adjustment layer at
+        `idx`, editing its adj['params'] and re-compositing as the user drags. Cancel
+        restores the params it had on open."""
+        if not self._need_pil(): return
+        AdjustLayerDialog(self, idx).exec()
 
     # ---- toolbars ----
     def build_tools(self):
@@ -6445,6 +6826,10 @@ class Main(QMainWindow):
         lay.addAction(self.act('&Duplicate Layer', lambda: self.canvas.duplicate_layer()))
         lay.addAction(self.act('&Merge Down', lambda: self.canvas.merge_down()))
         lay.addAction(self.act('De&lete Layer', lambda: self.canvas.delete_layer()))
+        lay.addSeparator()
+        adjlay = lay.addMenu('Add Ad&justment Layer')
+        for _t, (_label, _mk) in ADJ_LAYER_TYPES.items():
+            adjlay.addAction(self.act(_label + '…', lambda _=0, t=_t: self.add_adjust_layer(t)))
         lay.addSeparator()
         lay.addAction(self.act('Add Layer &Mask', lambda: self.canvas.add_mask(False)))
         lay.addAction(self.act('Add Mask From &Selection', lambda: self.canvas.add_mask(True)))
