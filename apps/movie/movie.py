@@ -34,7 +34,7 @@ except ImportError:
 
 APP = "just a... MOVIEeditor"
 ORG = "justamovieeditor"
-VERSION = "1.9-00"
+VERSION = "1.10-00"
 
 
 # ===================================================================== font grouping
@@ -1273,13 +1273,11 @@ class RenderWorker(QThread):
         return path
 
     def _video_track(self):
-        for t in self.proj['tracks']:
-            if t['id'] == 'V1':
-                return t
-        for t in self.proj['tracks']:
-            if t['kind'] == 'video':
-                return t
-        return {'clips': []}
+        # The BASE video track is the bottom-most one = the LAST video track in the
+        # list (tracks are ordered top→bottom). Earlier video tracks composite over it.
+        # For the default project [V2, V1, A1] this is V1, as before.
+        vids = [t for t in self.proj['tracks'] if t['kind'] == 'video']
+        return vids[-1] if vids else {'clips': []}
 
     # -- normalise one base-track clip to a WxH@fps segment --------------------
     def _norm_segment(self, clip, idx, tmp, W, H, FPS):
@@ -1573,14 +1571,21 @@ class RenderWorker(QThread):
         return out
 
     def _overlays(self, base, tmp, W, H, FPS):
-        """Burn title/overlay-track clips (text drawtext + image/video PiP) onto base."""
-        over = []
-        for t in self.proj['tracks']:
-            if t['kind'] != 'video' or t['id'] == 'V1':
-                continue
-            for c in t['clips']:
-                over.append(c)
-        over.sort(key=lambda c: c['start'])
+        """Composite every video track ABOVE the base onto it (text drawtext + image/
+        video/colour PiP). Video tracks stack bottom→top: the base is the last video
+        track; each higher track is overlaid in order from the one just above the base
+        up to the topmost. Each clip carries its TRACK's opacity (multiplied into alpha)
+        and blend mode (applied to the whole track). For the default project (one
+        overlay track V2 at opacity 1.0 / blend 'normal') this reduces exactly to the
+        previous single flat start-sorted overlay pass."""
+        vids = [t for t in self.proj['tracks'] if t['kind'] == 'video']
+        # base = vids[-1]; higher tracks = vids[:-1], composited bottom→top = reversed.
+        over = []   # list of (clip, track_opacity, track_blend), in compositing order
+        for t in reversed(vids[:-1]):
+            top = float(t.get('opacity', 1.0) or 1.0)
+            tbl = t.get('blend', 'normal') or 'normal'
+            for c in sorted(t['clips'], key=lambda c: c['start']):
+                over.append((c, top, tbl))
         if not over:
             return base
         inputs = ['-i', base]
@@ -1588,7 +1593,7 @@ class RenderWorker(QThread):
         cur = '[0:v]'
         idx = 1       # label sequence (unique [pN]/[oN]); one per composited clip
         nin = 1       # next ffmpeg input index (0 = base); a masked clip consumes two
-        for c in over:
+        for c, trk_op, trk_blend in over:
             s, e = c['start'], c['start'] + c['dur']
             enable = f"enable='between(t,{s:.3f},{e:.3f})'"
             if c['kind'] == 'text':
@@ -1625,7 +1630,11 @@ class RenderWorker(QThread):
                 mpng = self._mask_png(c, tmp, W, H)
                 inputs += ['-loop', '1', '-t', f'{c["dur"]:.3f}', '-itsoffset', f'{s:.3f}', '-i', mpng]
                 mii = nin; nin += 1
+            # effective blend: the clip's own blend wins; otherwise the TRACK's blend.
+            # At the default track blend ('normal') this is exactly the clip's blend.
             blend = c.get('blend', 'normal')
+            if blend == 'normal' and trk_blend != 'normal':
+                blend = trk_blend
             cg_alpha = c['kind'] == 'color' and cg_needs_alpha(c)  # transparent shape overlay
             full = blend != 'normal' or cg_alpha   # blend / transparent-shape composite full-frame
             xkfs, ykfs = clip_kfs(c, 'pip_x'), clip_kfs(c, 'pip_y')
@@ -1647,14 +1656,19 @@ class RenderWorker(QThread):
                 col = ck.get('color', '#00ff00').lstrip('#')
                 sim = float(ck.get('similarity', 0.25))
                 pre += f",chromakey=0x{col}:{sim}:0.1"
-            # alpha: constant opacity and/or fade in/out (real overlay opacity animation)
-            op = float(c.get('opacity', 1.0) or 1.0)
+            # alpha: constant opacity and/or fade in/out (real overlay opacity animation).
+            # The TRACK's opacity multiplies into the clip's own opacity (and into any
+            # opacity keyframe expression); at track opacity 1.0 this is a no-op, so the
+            # emitted filters are byte-identical to the per-clip-only path.
+            op = float(c.get('opacity', 1.0) or 1.0) * trk_op
             fi, fo = float(c.get('fade_in', 0)), float(c.get('fade_out', 0))
             opkfs = clip_kfs(c, 'opacity')
             if opkfs:   # N-point opacity keyframes supersede constant + fades.
                 # colorchannelmixer can't take a time expr -> drive the alpha plane via
                 # geq (T = frame time in seconds); multiply the existing alpha by the kf.
                 oe = kf_expr(opkfs, var='T', t0=s)
+                if trk_op < 1.0:
+                    oe = f"({oe})*{trk_op:.3f}"
                 pre += (",format=yuva420p,geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':"
                         f"a='alpha(X,Y)*({oe})'")
             elif op < 1.0 or fi > 0 or fo > 0:
@@ -1885,7 +1899,17 @@ class Timeline(QWidget):
             p.setPen(QColor('#dfe4ea')); fb = QFont(); fb.setBold(True); fb.setPixelSize(12); p.setFont(fb)
             p.drawText(hdr.adjusted(8, 0, -4, -TRACK_H // 2), Qt.AlignVCenter | Qt.AlignLeft, tr['id'])
             p.setPen(QColor('#8891a0')); fn = QFont(); fn.setPixelSize(10); p.setFont(fn)
-            p.drawText(hdr.adjusted(8, TRACK_H // 2 - 2, -4, 0), Qt.AlignVCenter | Qt.AlignLeft, tr['name'])
+            nm = tr['name']
+            if tr['kind'] == 'video':   # show non-default opacity/blend inline
+                op = float(tr.get('opacity', 1.0) or 1.0); bl = tr.get('blend', 'normal') or 'normal'
+                tags = []
+                if op < 1.0:
+                    tags.append(f'{int(round(op * 100))}%')
+                if bl != 'normal':
+                    tags.append(bl[:3])
+                if tags:
+                    nm = f"{nm} · {' '.join(tags)}"
+            p.drawText(hdr.adjusted(8, TRACK_H // 2 - 2, -4, 0), Qt.AlignVCenter | Qt.AlignLeft, nm)
             p.setPen(QColor('#14161a')); p.drawLine(0, r.bottom(), W, r.bottom())
             for c in tr['clips']:
                 self._paint_clip(p, ti, c)
@@ -2000,6 +2024,12 @@ class Timeline(QWidget):
 
     def mouseDoubleClickEvent(self, ev):
         pos = ev.position().toPoint()
+        # double-click a track header (left gutter) → per-track opacity/blend settings
+        if pos.x() < HEADER_W and pos.y() >= RULER_H:
+            ti = (pos.y() - RULER_H) // TRACK_H
+            if 0 <= ti < len(self.proj()['tracks']):
+                self.main.track_settings(ti)
+            return
         ti, c = self.clip_at(pos)
         if c is not None:
             self.sel = (ti, c['id']); self.selectionChanged.emit()
@@ -3232,6 +3262,7 @@ class Main(QMainWindow):
         self._act(tm, 'Add colour clip…', self.add_color_clip)
         self._act(tm, 'Add shape / gradient…', self.add_cg_clip)
         self._act(tm, 'Record narration…', self.record_narration)
+        self._act(tm, 'Add video track', self.add_video_track)
         self._act(tm, 'Add video/audio track', self.add_track)
         tm.addSeparator()
         self._act(tm, 'Add marker at playhead', self.add_marker, QKeySequence('M'))
@@ -3616,23 +3647,60 @@ class Main(QMainWindow):
             dlg.apply()
             self._clips_changed(); self.push_undo()
 
+    def _new_track(self, kind):
+        """Create & insert a fresh video/audio track. Video tracks go on top (so they
+        composite over the ones below); audio at the bottom. Returns the track dict."""
+        prefix = 'V' if kind == 'video' else 'A'
+        used = {t['id'] for t in self.proj['tracks']}
+        n = sum(1 for t in self.proj['tracks'] if t['kind'] == kind) + 1
+        while f'{prefix}{n}' in used:
+            n += 1
+        tid = f'{prefix}{n}'
+        tr = {'id': tid, 'kind': kind, 'name': 'Video' if kind == 'video' else 'Audio', 'clips': []}
+        if kind == 'video':
+            self.proj['tracks'].insert(0, tr)   # top = composited last (over the rest)
+        else:
+            self.proj['tracks'].append(tr)
+        self._clips_changed(); self.push_undo()
+        return tr
+
+    def add_video_track(self):
+        self._new_track('video')
+
     def add_track(self):
         kinds = ['Video track', 'Audio track']
         from PySide6.QtWidgets import QInputDialog
         choice, ok = QInputDialog.getItem(self, 'Add track', 'Type:', kinds, 0, False)
         if not ok:
             return
-        kind = 'video' if choice.startswith('Video') else 'audio'
-        prefix = 'V' if kind == 'video' else 'A'
-        n = sum(1 for t in self.proj['tracks'] if t['kind'] == kind) + 1
-        tid = f'{prefix}{n}'
-        tr = {'id': tid, 'kind': kind, 'name': 'Video' if kind == 'video' else 'Audio', 'clips': []}
-        # video tracks on top, audio at the bottom
-        if kind == 'video':
-            self.proj['tracks'].insert(0, tr)
-        else:
-            self.proj['tracks'].append(tr)
-        self._clips_changed(); self.push_undo()
+        self._new_track('video' if choice.startswith('Video') else 'audio')
+
+    def track_settings(self, ti):
+        """Per-track opacity + blend (video tracks only). Opacity fades the whole track;
+        blend blends it over the stack below. Defaults (1.0 / 'normal') emit no extra
+        render filters."""
+        if ti is None or ti < 0 or ti >= len(self.proj['tracks']):
+            return
+        t = self.proj['tracks'][ti]
+        if t['kind'] != 'video':
+            return
+        dlg = QDialog(self); dlg.setWindowTitle(f"Track {t['id']} settings")
+        form = QFormLayout(dlg)
+        nm = QLineEdit(t.get('name', '')); form.addRow('Name', nm)
+        op = QDoubleSpinBox(); op.setRange(0, 1); op.setSingleStep(0.05); op.setDecimals(3)
+        op.setValue(float(t.get('opacity', 1.0) or 1.0)); form.addRow('Opacity', op)
+        bl = QComboBox()
+        for m in BLEND_MODES:
+            bl.addItem(m.capitalize(), m)
+        bl.setCurrentText((t.get('blend', 'normal') or 'normal').capitalize())
+        form.addRow('Blend mode', bl)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); form.addRow(bb)
+        if dlg.exec() == QDialog.Accepted:
+            t['name'] = nm.text() or t.get('name', '')
+            t['opacity'] = float(op.value())
+            t['blend'] = bl.currentData()
+            self._clips_changed(); self.push_undo()
 
     def project_settings(self):
         dlg = QDialog(self); dlg.setWindowTitle('Project settings')
