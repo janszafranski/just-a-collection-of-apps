@@ -10,7 +10,8 @@ import subprocess, shutil
 try:
     from PySide6.QtCore import (Qt, QRectF, QPointF, QSizeF, QTimer, QSettings, QUrl,
                                 QByteArray, QBuffer, QIODevice, QSize, QLineF, QEvent,
-                                Signal, QMimeData, QPoint, QFileSystemWatcher)
+                                Signal, QMimeData, QPoint, QFileSystemWatcher,
+                                QObject, QVariantAnimation, QEasingCurve)
     from PySide6.QtGui import (QAction, QActionGroup, QIcon, QPixmap, QImage, QPainter, QColor, QDrag,
                                QPen, QBrush, QFont, QFontMetrics, QPainterPath, QPalette, QTransform,
                                QTextDocument, QTextOption, QTextCursor, QTextCharFormat, QTextFormat,
@@ -38,7 +39,7 @@ except ImportError:
 APP = "just a... WEBcreator"
 ORG = "justawebcreator"
 EXT = ".webc"
-VERSION = "1.29-00"
+VERSION = "1.30-00"
 
 
 # ===================================================================== font grouping
@@ -8164,6 +8165,225 @@ STANDARD = ['#000000', '#3a3a3a', '#757575', '#b0b0b0', '#e0e0e0', '#ffffff', '#
             '#27ae60', '#16a085', '#2980b9', '#2c3e50', '#8e44ad', '#d35400', '#f5e6c8', '#dfe8e1']
 
 
+class AutoHidePanels(QObject):
+    """Pinnable auto-hide for one side (edge) of a QMainWindow's dock area — a small-screen
+    feature. SELF-CONTAINED and REUSABLE: it only needs the main window, the list of QDockWidgets
+    living on that side, and which edge (Qt.LeftDockWidgetArea / Qt.RightDockWidgetArea). Ports
+    unchanged to any PySide6 QMainWindow with docked panels.
+
+    State machine (per side), driven by set_pinned/reveal/hide_panels:
+      • PINNED  (default) — docks shown, normal docked behaviour, no reveal strip. BYTE-IDENTICAL
+        to a window that never used this class, because nothing is touched until unpinned.
+      • COLLAPSED — unpinned & pointer away: docks hidden (reclaim canvas width), a thin vertical
+        reveal strip sits flush to the edge.
+      • REVEALED — unpinned & pointer over the strip/panels: docks animate back into view, floating
+        logic over the collapsed strip; slide away again when the pointer leaves both.
+
+    REFLOW, not overlay: a QMainWindow owns its docks' layout (tabify/split). Reparenting them into
+    a floating QFrame and back reliably loses that structure, so instead we HIDE the docks (freeing
+    their width for the canvas) and animate their width back with resizeDocks. The tabified group,
+    _hide_dock_title title bars and dock resizing are all preserved untouched. Chosen because a
+    reflow that always works beats an overlay that glitches (the brief's guidance)."""
+
+    STRIP_W = 20          # reveal-strip thickness in px
+    ANIM_MS = 170         # slide duration
+    HYST_MS = 220         # grace period before hiding after the pointer leaves (anti-flicker)
+
+    def __init__(self, win, docks, edge, name, on_state=None):
+        super().__init__(win)
+        self.win = win; self.docks = [d for d in docks if d is not None]
+        self.edge = edge; self.name = name; self.on_state = on_state
+        self.left = (edge == Qt.LeftDockWidgetArea)
+        self.pinned = True; self.revealed = False
+        self._target_w = None            # remembered docked width, restored on re-pin/reveal
+        self._anim = None
+        self._settling = False           # ignore spurious Enter right after collapsing
+        # Reveal strip — a frameless child of the window, raised above the canvas, shown only
+        # while collapsed. Clicking it reveals; it also carries an arrow + the side name vertically.
+        self.strip = _RevealStrip(win, self.left, name)
+        self.strip.clicked.connect(self.reveal)
+        self.strip.hide()
+        # A hide-timer gives hysteresis: the pointer can cross a 1px gap between strip and panels
+        # without the panels snapping shut.
+        self._hide_timer = QTimer(self); self._hide_timer.setSingleShot(True)
+        self._hide_timer.setInterval(self.HYST_MS); self._hide_timer.timeout.connect(self._maybe_hide)
+        # Watch the window (resize/move → reposition strip) and the panels (enter/leave → hover).
+        win.installEventFilter(self)
+        for d in self.docks: d.installEventFilter(self)
+        self.strip.installEventFilter(self)
+
+    # ---- public state machine -------------------------------------------------
+    def is_pinned(self): return self.pinned
+
+    def set_pinned(self, pinned):
+        """Pin (re-dock permanently, strip gone) or unpin (collapse to the strip)."""
+        pinned = bool(pinned)
+        if pinned == self.pinned and not (pinned and self.revealed):
+            return
+        self.pinned = pinned
+        if pinned:
+            self._hide_timer.stop(); self.revealed = False
+            self.strip.hide()
+            self._show_docks()
+            if self._target_w: self._set_width(self._target_w)
+        else:
+            if self._visible_docks():
+                self._target_w = max((d.width() for d in self._visible_docks()), default=self._target_w)
+            self.revealed = False
+            self._hide_docks()
+            self._place_strip(); self.strip.show(); self.strip.raise_()
+            # Land in COLLAPSED regardless of where the cursor happens to be; only a genuine,
+            # subsequent hover should reveal. Swallow the Enter that showing the strip may emit.
+            self._settling = True
+            QTimer.singleShot(0, lambda: setattr(self, '_settling', False))
+        self._emit()
+
+    def toggle_pinned(self): self.set_pinned(not self.pinned)
+
+    def reveal(self):
+        """Slide the side's panels back into view (only meaningful while unpinned)."""
+        if self.pinned or self.revealed: return
+        self.revealed = True; self._hide_timer.stop()
+        self._show_docks()
+        self._animate_width(0, self._target_w or 260)
+        self.strip.raise_()
+        self._emit()
+
+    def hide_panels(self):
+        """Slide the panels away again (pointer left, still unpinned). Pinned → no-op."""
+        if self.pinned or not self.revealed: return
+        self.revealed = False
+        self._animate_width(self._cur_width(), 0, then_hide=True)
+        self._place_strip(); self.strip.show(); self.strip.raise_()
+        self._emit()
+
+    # ---- helpers --------------------------------------------------------------
+    def _emit(self):
+        if self.on_state:
+            try: self.on_state(self)
+            except Exception: pass
+
+    def _visible_docks(self):
+        return [d for d in self.docks if d.isVisible() and not d.isFloating()]
+
+    def _show_docks(self):
+        for d in self.docks:
+            if not d.isFloating(): d.setVisible(True)
+
+    def _hide_docks(self):
+        for d in self.docks:
+            if not d.isFloating(): d.setVisible(False)
+
+    def _cur_width(self):
+        v = self._visible_docks()
+        return max((d.width() for d in v), default=0)
+
+    def _set_width(self, w):
+        v = self._visible_docks()
+        if v:
+            try: self.win.resizeDocks(v, [max(40, int(w))] * len(v), Qt.Horizontal)
+            except Exception: pass
+
+    def _animate_width(self, w0, w1, then_hide=False):
+        v = self._visible_docks()
+        if not v:
+            if then_hide: self._hide_docks()
+            return
+        if self._anim is not None:
+            self._anim.stop(); self._anim = None
+        anim = QVariantAnimation(self)
+        anim.setStartValue(int(w0)); anim.setEndValue(int(w1))
+        anim.setDuration(self.ANIM_MS); anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.valueChanged.connect(lambda val: self._set_width(val))
+        def done():
+            if then_hide: self._hide_docks()
+            self._anim = None
+        anim.finished.connect(done)
+        self._anim = anim; anim.start()
+
+    def _place_strip(self):
+        """Position the reveal strip flush to its edge, spanning the dock-area height (we use the
+        central widget's vertical span so it lines up with the canvas, not toolbars/menus)."""
+        c = self.win.centralWidget()
+        if c is None: return
+        top = c.mapTo(self.win, QPoint(0, 0)).y()
+        h = c.height()
+        x = 0 if self.left else self.win.width() - self.STRIP_W
+        self.strip.setGeometry(x, top, self.STRIP_W, h)
+
+    def _pointer_inside(self):
+        """True if the global cursor sits over the strip or any visible panel of this side —
+        used so we never hide while the mouse is still in the revealed panels."""
+        gp = QCursor.pos()
+        for w in [self.strip] + self._visible_docks():
+            try:
+                if w.isVisible() and w.rect().contains(w.mapFromGlobal(gp)):
+                    return True
+            except Exception: pass
+        return False
+
+    def _maybe_hide(self):
+        if not self._pointer_inside():
+            self.hide_panels()
+
+    # ---- event filter: edge-hover reveal + leave-to-hide ----------------------
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        if obj is self.win:
+            if t in (QEvent.Resize, QEvent.Move) and not self.pinned and not self.revealed:
+                self._place_strip()
+        if self.pinned:
+            return False
+        if t == QEvent.Enter:
+            if (obj is self.strip or obj in self.docks) and not self._settling:
+                self._hide_timer.stop()
+                if not self.revealed: self.reveal()
+        elif t == QEvent.Leave:
+            if obj is self.strip or obj in self.docks:
+                # Defer: the pointer may just be crossing into an adjacent panel/strip.
+                self._hide_timer.start()
+        return False
+
+
+class _RevealStrip(QFrame):
+    """The thin vertical tab shown flush to a window edge while its side is collapsed. Paints an
+    arrow pointing INTO the window plus the side name rotated vertically; a click reveals the side."""
+    clicked = Signal()
+
+    def __init__(self, parent, left, name):
+        super().__init__(parent)
+        self.left = left; self.name = name
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(f'Show the {name} panels (click to reveal; use the 📌 to pin them open)')
+        self.setAttribute(Qt.WA_StyledBackground, True)
+
+    def paintEvent(self, _):
+        from PySide6.QtGui import QPainter, QColor
+        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        pal = self.palette()
+        p.fillRect(self.rect(), pal.window().color().darker(108))
+        edge = QColor(pal.mid().color())
+        r = self.rect()
+        if self.left: p.fillRect(r.right() - 1, r.top(), 1, r.height(), edge)
+        else: p.fillRect(r.left(), r.top(), 1, r.height(), edge)
+        # Arrow pointing into the window (▶ on the left edge, ◀ on the right edge).
+        p.setPen(pal.text().color())
+        f = QFont(); f.setPixelSize(11); p.setFont(f)
+        arrow = '▸' if self.left else '◂'
+        p.drawText(QRectF(0, 6, r.width(), 16), Qt.AlignCenter, arrow)
+        # Side name rotated 90°, centred down the strip.
+        p.save(); p.translate(r.width() / 2, r.height() / 2)
+        p.rotate(90 if self.left else -90)
+        f2 = QFont(); f2.setPixelSize(10); p.setFont(f2)
+        p.drawText(QRectF(-r.height() / 2, -r.width() / 2, r.height(), r.width()),
+                   Qt.AlignCenter, self.name)
+        p.restore()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton: self.clicked.emit()
+        super().mouseReleaseEvent(e)
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -9195,6 +9415,53 @@ class MainWindow(QMainWindow):
             w = self._std_toolbar.widgetForAction(assets_toggle)
             if w: w.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.resizeDocks([self.d_site], [300], Qt.Horizontal)
+        self.build_autohide()
+
+    def build_autohide(self):
+        """Wire the pinnable auto-hide helper to each side, add the pin buttons and View-menu
+        toggles. Default is BOTH SIDES PINNED, so nothing collapses and the window is byte-identical
+        to before — the strips/animations only ever appear once a side is unpinned."""
+        left_docks = [self.d_assets]
+        right_docks = [self.d_colour, self.d_site, self.d_swatch, self.d_line,
+                       self.d_trans, self.d_xform, self.d_layers, self.d_fonts]
+        self.ah_left = AutoHidePanels(self, left_docks, Qt.LeftDockWidgetArea, 'left', self._autohide_changed)
+        self.ah_right = AutoHidePanels(self, right_docks, Qt.RightDockWidgetArea, 'right', self._autohide_changed)
+        # View-menu toggles (checked = PINNED = stays open; uncheck = auto-hide to the edge strip).
+        self.view_menu.addSeparator()
+        self.act_pin_left = self.act('Pin &left panel open', lambda: self.ah_left.toggle_pinned(),
+                                     None, None, checkable=True,
+                                     tip='Uncheck to auto-hide the Assets panel to a thin strip (small screens)')
+        self.act_pin_right = self.act('Pin &right panels open', lambda: self.ah_right.toggle_pinned(),
+                                      None, None, checkable=True,
+                                      tip='Uncheck to auto-hide the studio panels to a thin strip (small screens)')
+        self.act_pin_left.setChecked(True); self.act_pin_right.setChecked(True)
+        self.view_menu.addAction(self.act_pin_left); self.view_menu.addAction(self.act_pin_right)
+        # Little 📌 pin buttons on the Standard toolbar — a discoverable, always-visible control.
+        if getattr(self, '_std_toolbar', None):
+            self._std_toolbar.addSeparator()
+            self._std_toolbar.addAction(self.act_pin_left)
+            self._std_toolbar.addAction(self.act_pin_right)
+            for a in (self.act_pin_left, self.act_pin_right):
+                w = self._std_toolbar.widgetForAction(a)
+                if w:
+                    a.setText('📌'); w.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        # Restore each side's persisted pin state (default True = pinned). Deferred so it runs
+        # after restore_layout has realised the docks.
+        QTimer.singleShot(0, self._apply_autohide_settings)
+
+    def _apply_autohide_settings(self):
+        for side, ah, act in (('pin_left', self.ah_left, self.act_pin_left),
+                              ('pin_right', self.ah_right, self.act_pin_right)):
+            pinned = self.settings.value(side, True, type=bool)
+            act.setChecked(pinned)
+            ah.set_pinned(pinned)
+
+    def _autohide_changed(self, ah):
+        """Called by a side when its pin state changes: keep the menu check + QSettings in sync."""
+        act = self.act_pin_left if ah is getattr(self, 'ah_left', None) else self.act_pin_right
+        key = 'pin_left' if ah is getattr(self, 'ah_left', None) else 'pin_right'
+        if act.isChecked() != ah.is_pinned(): act.setChecked(ah.is_pinned())
+        self.settings.setValue(key, ah.is_pinned())
 
     def restore_layout(self):
         g = self.settings.value('geometry'); s = self.settings.value('state')
