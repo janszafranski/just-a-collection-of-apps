@@ -8,7 +8,7 @@
 # Project files are plain JSON with a .movp extension. Part of the "just a..."
 # CREATORsuite family (shares the ~/Documents|Pictures/just a... folders and the
 # ~/.local/share/justapps/recents.json log the launcher reads).
-import sys, os, json, time, math, shutil, subprocess, tempfile, uuid
+import sys, os, json, time, math, shutil, subprocess, tempfile, uuid, hashlib
 
 try:
     from PySide6.QtWidgets import (
@@ -34,7 +34,7 @@ except ImportError:
 
 APP = "just a... MOVIEeditor"
 ORG = "justamovieeditor"
-VERSION = "1.10-00"
+VERSION = "1.11-00"
 
 
 # ===================================================================== font grouping
@@ -3164,19 +3164,32 @@ class Main(QMainWindow):
         self.still.setStyleSheet('background:black; color:#667;'); self.still.setMinimumHeight(260)
         v.addWidget(self.video, 1); v.addWidget(self.still, 1)
         self.video.hide()
+        # cached-preview state (see _preview_signature / _can_reuse_preview)
+        self._preview_path = os.path.join(tempfile.gettempdir(), 'justmovie_preview.mp4')
+        self._preview_hash = None     # signature the cached file was rendered from
+        self._scrub_grab = False      # True while the user drags the scrubber
+        # scrub slider
+        self.scrub = QSlider(Qt.Horizontal); self.scrub.setRange(0, 0); self.scrub.setEnabled(False)
+        self.scrub.sliderPressed.connect(lambda: setattr(self, '_scrub_grab', True))
+        self.scrub.sliderReleased.connect(self._scrub_released)
+        self.scrub.sliderMoved.connect(self._scrub_seek)
+        v.addWidget(self.scrub)
         # transport
         row = QHBoxLayout()
         self.play_btn = QPushButton(' Build & Play preview')
         self.play_btn.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
-        self.play_btn.clicked.connect(self.play_preview)
+        self.play_btn.clicked.connect(lambda: self.play_preview())
+        self.pause_btn = QPushButton(); self.pause_btn.setIcon(self.style().standardIcon(QStyle.SP_MediaPause))
+        self.pause_btn.clicked.connect(self.toggle_play)
         self.stop_btn = QPushButton(); self.stop_btn.setIcon(self.style().standardIcon(QStyle.SP_MediaStop))
         self.stop_btn.clicked.connect(self.stop_preview)
         self.time_lbl = QLabel('0:00 / 0:00')
-        row.addWidget(self.play_btn); row.addWidget(self.stop_btn); row.addStretch(1); row.addWidget(self.time_lbl)
+        row.addWidget(self.play_btn); row.addWidget(self.pause_btn); row.addWidget(self.stop_btn)
+        row.addStretch(1); row.addWidget(self.time_lbl)
         v.addLayout(row)
         self.setCentralWidget(central)
         self.player.positionChanged.connect(self._on_pos)
-        self.player.durationChanged.connect(lambda d: self._on_pos(self.player.position()))
+        self.player.durationChanged.connect(self._on_duration)
         QTimer.singleShot(50, self.refresh_still)
 
     def _build_media_dock(self):
@@ -3227,7 +3240,7 @@ class Main(QMainWindow):
         v.addWidget(self.scroll, 1)
         dock.setWidget(wrap)
         self.addDockWidget(Qt.BottomDockWidgetArea, dock)
-        self.timeline.playheadMoved.connect(lambda t: self.refresh_still())
+        self.timeline.playheadMoved.connect(self._playhead_moved)
         self.timeline.clipsChanged.connect(self._clips_changed)
         self.timeline.selectionChanged.connect(lambda: None)
 
@@ -3268,6 +3281,9 @@ class Main(QMainWindow):
         self._act(tm, 'Add marker at playhead', self.add_marker, QKeySequence('M'))
         self._act(tm, 'Markers && chapters…', self.edit_markers)
         self._act(tm, 'Clear markers', self.clear_markers)
+        tm.addSeparator()
+        self._act(tm, 'Build && play preview', lambda: self.play_preview(), QKeySequence('F5'))
+        self._act(tm, 'Refresh preview (force re-render)', lambda: self.refresh_preview(), QKeySequence('Shift+F5'))
         tm.addSeparator()
         self._act(tm, 'Project settings…', self.project_settings)
 
@@ -3899,26 +3915,79 @@ class Main(QMainWindow):
         p.drawText(QRect(10, 10, W - 20, H - 20), flags | Qt.TextWordWrap, txt.get('content', ''))
 
     # -- preview playback ------------------------------------------------------
-    def play_preview(self):
+    def _preview_signature(self):
+        """Stable hash of everything that affects the rendered preview: the whole
+        project plus the preview resolution/fps (half-res, from RenderWorker._dims).
+        Any edit changes json.dumps(proj) so the cache invalidates automatically."""
+        W, H, FPS = int(self.proj['width']), int(self.proj['height']), int(self.proj['fps'])
+        pw = max(160, (W // 2) // 2 * 2); ph = max(90, (H // 2) // 2 * 2)
+        payload = json.dumps(self.proj, sort_keys=True) + f'|preview|{pw}x{ph}@{FPS}'
+        return hashlib.sha1(payload.encode('utf-8')).hexdigest()
+
+    def _can_reuse_preview(self):
+        """True when the cached preview file exists and still matches the project."""
+        return (self._preview_hash is not None and self._preview_hash == self._preview_signature()
+                and os.path.isfile(self._preview_path))
+
+    def play_preview(self, force=False):
         if project_duration(self.proj) < 0.1:
             QMessageBox.information(self, 'Preview', 'Add some clips to the timeline first.')
             return
-        out = os.path.join(tempfile.gettempdir(), 'justmovie_preview.mp4')
-        self._render_to(out, preview=True, then=self._start_player)
+        if not force and self._can_reuse_preview():
+            # instant: project unchanged since the last render — reuse the cached file
+            self.statusBar().showMessage('Reusing cached preview (no re-render).', 3000)
+            self._start_player(True, self._preview_path); return
+        self._render_to(self._preview_path, preview=True, then=self._start_player)
+
+    def refresh_preview(self):
+        """Force a fresh render, bypassing the cache."""
+        self.play_preview(force=True)
 
     def _start_player(self, ok, path):
         if not ok:
             QMessageBox.warning(self, 'Preview failed', path)
             return
+        self._preview_hash = self._preview_signature()   # cache is now valid for this project
         self.still.hide(); self.video.show()
         self.player.setSource(QUrl.fromLocalFile(path)); self.player.play()
 
+    def toggle_play(self):
+        if self.player.playbackState() == QMediaPlayer.PlayingState:
+            self.player.pause()
+        else:
+            if not self.video.isVisible():
+                self.play_preview(); return
+            self.player.play()
+
     def stop_preview(self):
-        self.player.stop(); self.video.hide(); self.still.show(); self.refresh_still()
+        self.player.stop(); self.video.hide(); self.still.show()
+        self.scrub.setEnabled(False); self.scrub.setRange(0, 0)
+        self.refresh_still()
+
+    def _scrub_released(self):
+        self._scrub_grab = False
+        self.player.setPosition(self.scrub.value())
+
+    def _scrub_seek(self, ms):
+        self.player.setPosition(int(ms))
+
+    def _on_duration(self, d):
+        self.scrub.setRange(0, int(d))
+        self.scrub.setEnabled(self.video.isVisible() and d > 0)
+        self._on_pos(self.player.position())
 
     def _on_pos(self, pos):
         dur = self.player.duration()
+        if not self._scrub_grab:
+            self.scrub.setValue(int(pos))
         self.time_lbl.setText(f'{pos//60000}:{(pos//1000)%60:02d} / {dur//60000}:{(dur//1000)%60:02d}')
+
+    def _playhead_moved(self, t):
+        """Timeline playhead moved: if a current cached preview is loaded, scrub it to
+        that time (instant); otherwise fall back to the still-frame preview."""
+        if self.video.isVisible() and self._can_reuse_preview():
+            self.player.setPosition(int(t * 1000)); return
+        self.refresh_still()
 
     # -- export ----------------------------------------------------------------
     def export_movie(self):
