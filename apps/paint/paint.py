@@ -23,7 +23,7 @@ except ImportError:
 
 APP = "just a... PAINTcanvas"
 ORG = "justapaint"
-VERSION = "1.25-00"
+VERSION = "1.26-00"
 
 
 # ===================================================================== font grouping
@@ -2152,6 +2152,107 @@ def adj_shadow_highlight(shadow_amt, highlight_amt, radius=30, mid=0):
     return f
 
 
+# PhotoFix Studio parameters: every key defaults to a no-op so apply_photofix is identity
+# until a slider moves. Ranges match the studio dialog's sliders.
+PHOTOFIX_DEFAULTS = {
+    'brightness': 0,    # -100..100  exposure/brightness
+    'contrast': 0,      # -100..100  global contrast
+    'shadows': 0,       # 0..100     lift shadows
+    'highlights': 0,    # 0..100     recover highlights
+    'vibrance': 0,      # -100..100  smart saturation
+    'saturation': 0,    # -100..100  overall saturation
+    'temperature': 0,   # -100..100  warm (+) / cool (-)
+    'tint': 0,          # -100..100  green (-) / magenta (+)
+    'sharpness': 0,     # 0..100     unsharp amount (small radius)
+    'clarity': 0,       # 0..100     local-contrast unsharp (large radius)
+}
+
+
+def apply_photofix(pil, params):
+    """Pure pil->pil: stack the enabled PhotoFix corrections in a sensible order, each gated
+    on its param differing from the default so an all-default `params` returns an identity
+    copy. Order: white balance (temperature/tint) -> exposure/brightness -> contrast ->
+    shadow/highlight -> clarity -> vibrance/saturation -> sharpness. Reuses the existing
+    adj_* math where it exists; clarity and tint are the only new NumPy bits. Alpha preserved
+    throughout (every step round-trips through _merge_a)."""
+    p = dict(PHOTOFIX_DEFAULTS); p.update(params or {})
+    out = pil
+
+    # --- white balance: temperature (R up / B down) + tint (G vs magenta) ---
+    if p['temperature']:
+        out = adj_temperature(float(p['temperature']) * 0.6)(out)       # reuse adj_temperature
+    if p['tint']:
+        t = float(p['tint']) * 0.5                                      # new: green/magenta shift
+        a = _np.asarray(out.convert('RGB')).astype(_np.float32)
+        a[..., 1] = _np.clip(a[..., 1] - t, 0, 255)                     # tint>0 -> magenta (less green)
+        a[..., 0] = _np.clip(a[..., 0] + t * 0.5, 0, 255)
+        a[..., 2] = _np.clip(a[..., 2] + t * 0.5, 0, 255)
+        out = _merge_a(out, Image.fromarray(a.astype('uint8'), 'RGB'))
+
+    # --- exposure / brightness (map -100..100 -> enhance 0..2, 0 == 1.0) ---
+    if p['brightness']:
+        out = adj_brightness(1.0 + float(p['brightness']) / 100.0)(out)
+
+    # --- global contrast ---
+    if p['contrast']:
+        out = adj_contrast(1.0 + float(p['contrast']) / 100.0)(out)
+
+    # --- shadow / highlight (local, reuses adj_shadow_highlight) ---
+    if p['shadows'] or p['highlights']:
+        out = adj_shadow_highlight(max(0, p['shadows']), max(0, p['highlights']), radius=30)(out)
+
+    # --- clarity: large-radius unsharp mask (local midtone contrast) ---
+    if p['clarity']:
+        amt = float(p['clarity']) / 100.0
+        rgb = _np.asarray(out.convert('RGB')).astype(_np.float32)
+        radius = max(6.0, min(rgb.shape[0], rgb.shape[1]) / 25.0)       # large radius
+        low = _np.asarray(Image.fromarray(rgb.astype('uint8'), 'RGB')
+                          .filter(ImageFilter.GaussianBlur(radius))).astype(_np.float32)
+        high = rgb - low                                                # local high-pass
+        # weight toward midtones so we add local contrast without blowing highlights/shadows
+        L = _luma(rgb) / 255.0
+        mid_w = (4.0 * L * (1.0 - L))[..., None]
+        res = rgb + high * (amt * 0.8) * (0.4 + 0.6 * mid_w)
+        out = _merge_a(out, Image.fromarray(_np.clip(res, 0, 255).astype('uint8'), 'RGB'))
+
+    # --- vibrance then saturation ---
+    if p['vibrance']:
+        out = adj_vibrance(p['vibrance'])(out)
+    if p['saturation']:
+        out = adj_saturation(1.0 + float(p['saturation']) / 100.0)(out)
+
+    # --- sharpness: modest small-radius unsharp mask ---
+    if p['sharpness']:
+        amt = float(p['sharpness']) / 100.0
+        out = _merge_a(out, out.convert('RGB').filter(
+            ImageFilter.UnsharpMask(radius=2, percent=int(amt * 150), threshold=2)))
+
+    return out
+
+
+def photofix_auto(pil):
+    """Seed PhotoFix params from the image: auto-contrast (stretch histogram), a small
+    shadow lift when the image is dark, and a touch of vibrance/clarity. Returns a params
+    dict. Pure NumPy — no GUI."""
+    rgb = _np.asarray(pil.convert('RGB')).astype(_np.float32)
+    L = _luma(rgb)
+    mean = float(L.mean())
+    lo, hi = float(_np.percentile(L, 1)), float(_np.percentile(L, 99))
+    spread = hi - lo
+    params = dict(PHOTOFIX_DEFAULTS)
+    # contrast: widen if the histogram is compressed
+    if spread < 230:
+        params['contrast'] = int(max(0, min(40, (230 - spread) / 4)))
+    # brightness: nudge toward a mid target of ~118
+    params['brightness'] = int(max(-30, min(30, (118 - mean) / 2)))
+    # lift shadows on dark images
+    if mean < 110:
+        params['shadows'] = int(max(0, min(40, (110 - mean) / 2)))
+    params['vibrance'] = 12
+    params['clarity'] = 8
+    return params
+
+
 # Hue-family centres (degrees) for Selective Colour. Neutrals/whites/blacks are value-gated.
 SELECTIVE_RANGES = ['Reds', 'Yellows', 'Greens', 'Cyans', 'Blues', 'Magentas',
                     'Whites', 'Neutrals', 'Blacks']
@@ -3976,6 +4077,84 @@ class ChannelMixerDialog(QDialog):
     def _apply(self):
         try:
             self.canvas.img = self.canvas._apply_to(self.base, adj_channelmixer(self._params()))
+        except Exception:
+            self.canvas.img = self.base.copy()
+        self.canvas.update()
+
+    def accept(self):
+        self.canvas.push_undo_layer(self.active_idx, self.base); super().accept()
+
+    def reject(self):
+        self.canvas.img = self.base; self.canvas._fit(); super().reject()
+
+
+class PhotoFixDialog(QDialog):
+    """PhotoFix Studio: one consolidated dialog that stacks the common corrections
+    (exposure, contrast, shadows/highlights, vibrance/saturation, warmth/tint, clarity,
+    sharpness) with LIVE preview and commits them in a single undo step via apply_photofix.
+    Mirrors AdjustDialog's base/preview/accept pattern. Reset zeroes everything; Auto seeds
+    from photofix_auto. All sliders default to the no-op in PHOTOFIX_DEFAULTS."""
+    # (key, label, min, max)  — all centred on / starting at the PHOTOFIX_DEFAULTS value
+    SLIDERS = [
+        ('brightness', 'Exposure / Brightness:', -100, 100),
+        ('contrast',   'Contrast:',              -100, 100),
+        ('shadows',    'Lighten shadows:',          0, 100),
+        ('highlights', 'Recover highlights:',       0, 100),
+        ('vibrance',   'Vibrance:',              -100, 100),
+        ('saturation', 'Saturation:',            -100, 100),
+        ('temperature', 'Warmth (cool ↔ warm):', -100, 100),
+        ('tint',       'Tint (green ↔ magenta):', -100, 100),
+        ('clarity',    'Clarity (local contrast):', 0, 100),
+        ('sharpness',  'Sharpness:',                0, 100),
+    ]
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win; self.canvas = win.canvas
+        self.setWindowTitle('PhotoFix Studio'); self.setMinimumWidth(380)
+        self.active_idx = self.canvas.active
+        self.base = self.canvas.img.copy()
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel('Stack several corrections with a live preview, applied together.'))
+        form = QFormLayout(); v.addLayout(form)
+        self.rows = {}
+        for key, label, lo, hi in self.SLIDERS:
+            s = QSlider(Qt.Horizontal); s.setRange(lo, hi); s.setValue(int(PHOTOFIX_DEFAULTS[key]))
+            val = QLabel(); val.setMinimumWidth(40); val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            s.valueChanged.connect(self._apply)
+            rw = QHBoxLayout(); rw.addWidget(s, 1); rw.addWidget(val)
+            holder = QWidget(); holder.setLayout(rw); holder.setMinimumWidth(270)
+            form.addRow(label, holder); self.rows[key] = (s, val)
+        tools = QHBoxLayout()
+        auto = QPushButton('Auto'); auto.clicked.connect(self._auto)
+        reset = QPushButton('Reset'); reset.clicked.connect(self._reset)
+        tools.addWidget(auto); tools.addWidget(reset); tools.addStretch(1); v.addLayout(tools)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept); bb.rejected.connect(self.reject); v.addWidget(bb)
+        self._apply()
+
+    def _params(self):
+        return {k: s.value() for k, (s, _) in self.rows.items()}
+
+    def _set(self, params):
+        for k, (s, _) in self.rows.items():
+            s.blockSignals(True); s.setValue(int(params.get(k, PHOTOFIX_DEFAULTS[k]))); s.blockSignals(False)
+        self._apply()
+
+    def _reset(self):
+        self._set(dict(PHOTOFIX_DEFAULTS))
+
+    def _auto(self):
+        try:
+            self._set(photofix_auto(q2pil(self.base)))
+        except Exception:
+            self._reset()
+
+    def _apply(self):
+        for k, (s, val) in self.rows.items():
+            val.setText(f'{s.value()}')
+        try:
+            self.canvas.img = self.canvas._apply_to(self.base, lambda pil: apply_photofix(pil, self._params()))
         except Exception:
             self.canvas.img = self.base.copy()
         self.canvas.update()
@@ -6056,6 +6235,8 @@ class Main(QMainWindow):
         img.addAction(self.act('Lens &Flare…', self.dlg_lens_flare))
 
         adj = m.addMenu('&Adjust')
+        adj.addAction(self.act('&PhotoFix Studio…', self.dlg_photofix))
+        adj.addSeparator()
         adj.addAction(self.act('&Brightness / Contrast…', self.dlg_brightness))
         adj.addAction(self.act('&Levels…', self.dlg_levels))
         adj.addAction(self.act('Cur&ves…', self.dlg_curves))
@@ -6374,6 +6555,10 @@ class Main(QMainWindow):
                                    '    sudo pacman -S python-pillow python-numpy')
             return False
         return True
+
+    def dlg_photofix(self):
+        if self._need_pil():
+            PhotoFixDialog(self).exec()
 
     def dlg_brightness(self):
         if self._need_pil():
