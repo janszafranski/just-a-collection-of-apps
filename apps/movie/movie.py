@@ -18,13 +18,14 @@ try:
         QSpinBox, QDoubleSpinBox, QDialogButtonBox, QColorDialog, QMenu, QSlider,
         QStyle, QProgressDialog, QCheckBox, QTextEdit, QSizePolicy,
         QAbstractItemView, QToolButton, QGroupBox, QStackedWidget,
-        QTableWidget, QTableWidgetItem, QHeaderView)
+        QTableWidget, QTableWidgetItem, QHeaderView, QFrame)
     from PySide6.QtGui import (
         QAction, QIcon, QColor, QPainter, QPen, QBrush, QPixmap, QImage, QFont,
-        QKeySequence, QActionGroup, QLinearGradient, QRadialGradient, QFontMetrics, QPolygonF)
+        QKeySequence, QActionGroup, QLinearGradient, QRadialGradient, QFontMetrics, QPolygonF,
+        QCursor)
     from PySide6.QtCore import (
         Qt, QSize, QRect, QRectF, QPoint, QPointF, QSettings, QTimer, QThread,
-        Signal, QUrl, QMarginsF)
+        Signal, QUrl, QMarginsF, QObject, QEvent, QEasingCurve, QVariantAnimation)
     from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
     from PySide6.QtMultimediaWidgets import QVideoWidget
 except ImportError:
@@ -34,7 +35,7 @@ except ImportError:
 
 APP = "just a... MOVIEeditor"
 ORG = "justamovieeditor"
-VERSION = "1.13-00"
+VERSION = "1.14-00"
 
 
 # ===================================================================== font grouping
@@ -3410,6 +3411,200 @@ class ClipDialog(QDialog):
             c['keyframes'] = self._kf_pending   # dict of N-point envelopes, or None
 
 
+# ===================================================================== auto-hide panels
+# Ported verbatim from DRAWmaster (draw.py) so the suite's dock behaviour matches: a
+# pinnable auto-hide helper for one side of the dock area, plus the thin reveal strip it
+# shows while collapsed. Default is PINNED (nothing collapses) — the strips/animations
+# only appear once a side is unpinned via the 📌 toggle / View menu.
+class AutoHidePanels(QObject):
+    """Auto-hide for one side of a QMainWindow's dock area. When UNPINNED the side's docks are
+    HIDDEN so the canvas reclaims the width — with NO visible strip or bar. Moving the pointer to
+    that window edge reveals the panels; they then STAY open until the next click (a click on a
+    panel control runs it then collapses; a click anywhere else collapses). The 📌 pin keeps them
+    docked. REFLOW (hide + width-animate), not overlay, so the tabified group is preserved."""
+
+    ANIM_MS = 160          # slide duration
+    EDGE_PX = 4            # how near the window edge the pointer must get to reveal
+    POLL_MS = 70           # edge-watch poll interval while collapsed
+
+    def __init__(self, win, docks, edge, name, on_state=None):
+        super().__init__(win)
+        self.win = win; self.docks = [d for d in docks if d is not None]
+        self.edge = edge; self.name = name; self.on_state = on_state
+        self.left = (edge == Qt.LeftDockWidgetArea)
+        self.pinned = True; self.revealed = False
+        self._target_w = None
+        self._anim = None
+        # Edge watcher: while collapsed, poll the cursor; touching the edge reveals the panels.
+        self._edge = QTimer(self); self._edge.setInterval(self.POLL_MS)
+        self._edge.timeout.connect(self._watch_edge)
+        # App-wide filter so a revealed flyout collapses on the NEXT click (never on a timer).
+        app = QApplication.instance()
+        if app is not None: app.installEventFilter(self)
+
+    # ---- public state machine -------------------------------------------------
+    def is_pinned(self): return self.pinned
+
+    def set_pinned(self, pinned):
+        pinned = bool(pinned)
+        if pinned == self.pinned and not (pinned and self.revealed):
+            return
+        self.pinned = pinned
+        if pinned:
+            self._edge.stop(); self.revealed = False
+            self._show_docks()
+            if self._target_w: self._set_width(self._target_w)
+        else:
+            if self._visible_docks():
+                self._target_w = max((d.width() for d in self._visible_docks()), default=self._target_w)
+            self.revealed = False
+            self._hide_docks()
+            self._edge.start()
+        self._emit()
+
+    def toggle_pinned(self): self.set_pinned(not self.pinned)
+
+    def reveal(self):
+        """Slide the side's panels into view (unpinned only). Stays open until a click collapses it."""
+        if self.pinned or self.revealed: return
+        self.revealed = True; self._edge.stop()
+        self._show_docks()
+        self._animate_width(0, self._target_w or 260)
+        self._emit()
+
+    def hide_panels(self):
+        if self.pinned or not self.revealed: return
+        self.revealed = False
+        self._animate_width(self._cur_width(), 0, then_hide=True)
+        self._edge.start()
+        self._emit()
+
+    # ---- helpers --------------------------------------------------------------
+    def _emit(self):
+        if self.on_state:
+            try: self.on_state(self)
+            except Exception: pass
+
+    def _visible_docks(self):
+        return [d for d in self.docks if d.isVisible() and not d.isFloating()]
+
+    def _show_docks(self):
+        for d in self.docks:
+            if not d.isFloating(): d.setVisible(True)
+
+    def _hide_docks(self):
+        for d in self.docks:
+            if not d.isFloating(): d.setVisible(False)
+
+    def _cur_width(self):
+        return max((d.width() for d in self._visible_docks()), default=0)
+
+    def _set_width(self, w):
+        v = self._visible_docks()
+        if v:
+            try: self.win.resizeDocks(v, [max(40, int(w))] * len(v), Qt.Horizontal)
+            except Exception: pass
+
+    def _animate_width(self, w0, w1, then_hide=False):
+        v = self._visible_docks()
+        if not v:
+            if then_hide: self._hide_docks()
+            return
+        if self._anim is not None:
+            self._anim.stop(); self._anim = None
+        anim = QVariantAnimation(self)
+        anim.setStartValue(int(w0)); anim.setEndValue(int(w1))
+        anim.setDuration(self.ANIM_MS); anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.valueChanged.connect(lambda val: self._set_width(val))
+        def done():
+            if then_hide: self._hide_docks()
+            self._anim = None
+        anim.finished.connect(done)
+        self._anim = anim; anim.start()
+
+    def _central_band(self):
+        """Global (top, bottom) y of the central widget, so the edge-watch only fires beside the
+        canvas — not up over the menu bar / toolbars."""
+        c = self.win.centralWidget()
+        if c is None: return None
+        y = c.mapToGlobal(QPoint(0, 0)).y()
+        return y, y + c.height()
+
+    def _watch_edge(self):
+        """Reveal when the cursor reaches this side's window edge (collapsed + window active)."""
+        if self.pinned or self.revealed or not self.win.isActiveWindow():
+            return
+        gp = QCursor.pos()
+        g = self.win.geometry()
+        if not g.adjusted(-2, -2, 2, 2).contains(gp):
+            return
+        band = self._central_band()
+        if band and not (band[0] <= gp.y() <= band[1]):
+            return
+        near = abs(gp.x() - g.left()) <= self.EDGE_PX if self.left else abs(gp.x() - g.right()) <= self.EDGE_PX
+        if near:
+            self.reveal()
+
+    def _pointer_inside(self):
+        """True if the cursor is anywhere in the revealed panel column (incl. over a child button)."""
+        from PySide6.QtCore import QRect
+        gp = QCursor.pos()
+        u = None
+        for d in self._visible_docks():
+            try:
+                r = QRect(d.mapToGlobal(QPoint(0, 0)), d.size())
+                u = r if u is None else u.united(r)
+            except Exception: pass
+        return u is not None and u.adjusted(-6, -6, 6, 6).contains(gp)
+
+    # ---- event filter: click-to-close (reveal is handled by the edge watcher) --
+    def eventFilter(self, obj, ev):
+        if self.pinned:
+            return False
+        if self.revealed and ev.type() == QEvent.MouseButtonPress:
+            if self._pointer_inside():
+                QTimer.singleShot(0, self.hide_panels)
+            else:
+                self.hide_panels()
+        return False
+
+
+class _RevealStrip(QFrame):
+    """The thin vertical tab shown flush to a window edge while its side is collapsed. Paints an
+    arrow pointing INTO the window plus the side name rotated vertically; a click reveals the side."""
+    clicked = Signal()
+
+    def __init__(self, parent, left, name):
+        super().__init__(parent)
+        self.left = left; self.name = name
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(f'Show the {name} panels (click to reveal; use the 📌 to pin them open)')
+        self.setAttribute(Qt.WA_StyledBackground, True)
+
+    def paintEvent(self, _):
+        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        pal = self.palette()
+        p.fillRect(self.rect(), pal.window().color().darker(108))
+        edge = QColor(pal.mid().color())
+        r = self.rect()
+        if self.left: p.fillRect(r.right() - 1, r.top(), 1, r.height(), edge)
+        else: p.fillRect(r.left(), r.top(), 1, r.height(), edge)
+        p.setPen(pal.text().color())
+        f = QFont(); f.setPixelSize(11); p.setFont(f)
+        arrow = '▸' if self.left else '◂'
+        p.drawText(QRectF(0, 6, r.width(), 16), Qt.AlignCenter, arrow)
+        p.save(); p.translate(r.width() / 2, r.height() / 2)
+        p.rotate(90 if self.left else -90)
+        f2 = QFont(); f2.setPixelSize(10); p.setFont(f2)
+        p.drawText(QRectF(-r.height() / 2, -r.width() / 2, r.height(), r.width()),
+                   Qt.AlignCenter, self.name)
+        p.restore()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton: self.clicked.emit()
+        super().mouseReleaseEvent(e)
+
+
 # ===================================================================== main window
 class Main(QMainWindow):
     def __init__(self):
@@ -3426,21 +3621,37 @@ class Main(QMainWindow):
 
         self._build_media_dock()
         self._build_preview()
+        self._build_right_panel()
         self._build_timeline()
         self._build_actions()
+        self._layout_docks()
+        self.build_autohide()
         self.statusBar().showMessage('Ready — import clips from the Media bin, then drop them on the timeline.')
         self._refresh_title()
         QTimer.singleShot(0, self._check_ffmpeg)
 
+    # -- dock helper (matches DRAWmaster: hidden native title bar, not floatable) ----------
+    def _dock(self, title, widget, areas=None):
+        d = QDockWidget(title, self)
+        # Hide Qt's native dock title bar (no float "diamond" / close button) by giving it an
+        # empty title-bar widget — panels can't accidentally pop into a floating window. The
+        # windowTitle is kept so a tabified group still labels its tabs.
+        d.setFeatures(QDockWidget.DockWidgetMovable)
+        if areas is not None:
+            d.setAllowedAreas(areas)
+        d.setWidget(widget)
+        d.setTitleBarWidget(QWidget())
+        return d
+
     # -- UI construction -------------------------------------------------------
     def _build_preview(self):
         central = QWidget(); v = QVBoxLayout(central); v.setContentsMargins(6, 6, 6, 6)
-        self.video = QVideoWidget(); self.video.setMinimumHeight(260)
+        self.video = QVideoWidget(); self.video.setMinimumHeight(140)
         self.video.setStyleSheet('background:black;')
         self.player = QMediaPlayer(); self.audio_out = QAudioOutput()
         self.player.setAudioOutput(self.audio_out); self.player.setVideoOutput(self.video)
         self.still = QLabel('Preview'); self.still.setAlignment(Qt.AlignCenter)
-        self.still.setStyleSheet('background:black; color:#667;'); self.still.setMinimumHeight(260)
+        self.still.setStyleSheet('background:black; color:#667;'); self.still.setMinimumHeight(140)
         v.addWidget(self.video, 1); v.addWidget(self.still, 1)
         self.video.hide()
         # cached-preview state (see _preview_signature / _can_reuse_preview)
@@ -3472,8 +3683,6 @@ class Main(QMainWindow):
         QTimer.singleShot(50, self.refresh_still)
 
     def _build_media_dock(self):
-        dock = QDockWidget('Media bin', self)
-        dock.setAllowedAreas(Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea)
         w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(6, 6, 6, 6)
         if os.path.isfile(BANNER_IMG):
             b = QLabel(); pm = QPixmap(BANNER_IMG)
@@ -3495,14 +3704,14 @@ class Main(QMainWindow):
         at = QPushButton('+ Add to timeline'); at.clicked.connect(lambda: self.add_to_timeline())
         tt = QPushButton('+ Title'); tt.clicked.connect(self.add_title)
         addrow.addWidget(at); addrow.addWidget(tt); v.addLayout(addrow)
-        dock.setWidget(w)
-        self.addDockWidget(Qt.LeftDockWidgetArea, dock)
+        self.media_dock = self._dock('Media bin', w,
+                                     Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea)
+        self.addDockWidget(Qt.LeftDockWidgetArea, self.media_dock)
         self._media_items = {}  # row -> clip template dict
 
     def _build_timeline(self):
-        dock = QDockWidget('Timeline', self)
-        dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
         wrap = QWidget(); v = QVBoxLayout(wrap); v.setContentsMargins(4, 2, 4, 4); v.setSpacing(3)
+        wrap.setMinimumHeight(170)   # a floor, but NO maximum — the splitter stays draggable
         bar = QHBoxLayout()
         zin = QToolButton(); zin.setText('🔍+'); zin.clicked.connect(lambda: self.zoom(1.3))
         zout = QToolButton(); zout.setText('🔍−'); zout.clicked.connect(lambda: self.zoom(1/1.3))
@@ -3526,11 +3735,265 @@ class Main(QMainWindow):
         self.view_stack.addWidget(self.scroll)      # index 0 = timeline
         self.view_stack.addWidget(self.storyboard)  # index 1 = storyboard
         v.addWidget(self.view_stack, 1)
-        dock.setWidget(wrap)
-        self.addDockWidget(Qt.BottomDockWidgetArea, dock)
+        self.timeline_dock = self._dock('Timeline', wrap,
+                                        Qt.BottomDockWidgetArea | Qt.TopDockWidgetArea)
+        self.addDockWidget(Qt.BottomDockWidgetArea, self.timeline_dock)
         self.timeline.playheadMoved.connect(self._playhead_moved)
         self.timeline.clipsChanged.connect(self._clips_changed)
         self.timeline.selectionChanged.connect(self._selection_changed)
+
+    # -- right-side panel (Properties / Effects) — the MoviePlus top-right studio --------
+    def _build_right_panel(self):
+        """Two tabified docks on the RIGHT of the top (preview) area, matching MoviePlus:
+        a Properties panel editing the selected clip inline, and an Effects panel that
+        applies the EFFECTS / PARAM_EFFECTS / TRANSITIONS tables to it. Both reflect the
+        timeline selection and write straight back to the clip dict (same model the modal
+        ClipDialog edits), so edits are live."""
+        self.prop_dock = self._dock('Properties', self._properties_panel(),
+                                    Qt.RightDockWidgetArea | Qt.LeftDockWidgetArea)
+        self.fx_dock = self._dock('Effects', self._effects_panel(),
+                                  Qt.RightDockWidgetArea | Qt.LeftDockWidgetArea)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.prop_dock)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.fx_dock)
+        self.tabifyDockWidget(self.prop_dock, self.fx_dock)
+        self.prop_dock.raise_()
+        self._prop_building = False
+        self._refresh_properties()
+
+    def _properties_panel(self):
+        w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(8, 8, 8, 8); v.setSpacing(6)
+        self.prop_title = QLabel('No clip selected'); self.prop_title.setWordWrap(True)
+        self.prop_title.setStyleSheet('font-weight:bold;')
+        v.addWidget(self.prop_title)
+        form = QFormLayout(); form.setContentsMargins(0, 0, 0, 0); v.addLayout(form)
+        self.prop_name = QLineEdit(); self.prop_name.editingFinished.connect(self._prop_commit)
+        form.addRow('Name', self.prop_name)
+        self.prop_start = QDoubleSpinBox(); self.prop_start.setRange(0, 36000); self.prop_start.setDecimals(2)
+        self.prop_start.setSuffix(' s'); self.prop_start.valueChanged.connect(self._prop_commit)
+        form.addRow('Start', self.prop_start)
+        self.prop_dur = QDoubleSpinBox(); self.prop_dur.setRange(0.1, 3600); self.prop_dur.setDecimals(2)
+        self.prop_dur.setSuffix(' s'); self.prop_dur.valueChanged.connect(self._prop_commit)
+        form.addRow('Duration', self.prop_dur)
+        self.prop_op = QDoubleSpinBox(); self.prop_op.setRange(0, 1); self.prop_op.setSingleStep(0.05)
+        self.prop_op.setDecimals(2); self.prop_op.valueChanged.connect(self._prop_commit)
+        form.addRow('Opacity', self.prop_op)
+        self.prop_vol = QDoubleSpinBox(); self.prop_vol.setRange(0, 4); self.prop_vol.setSingleStep(0.1)
+        self.prop_vol.valueChanged.connect(self._prop_commit)
+        form.addRow('Volume ×', self.prop_vol)
+        self.prop_speed = QDoubleSpinBox(); self.prop_speed.setRange(0.1, 10.0); self.prop_speed.setSingleStep(0.25)
+        self.prop_speed.setSuffix(' ×'); self.prop_speed.valueChanged.connect(self._prop_commit)
+        form.addRow('Speed', self.prop_speed)
+        self.prop_trans = QComboBox()
+        for k, lbl in TRANSITIONS:
+            self.prop_trans.addItem(lbl, k)
+        self.prop_trans.currentIndexChanged.connect(self._prop_commit)
+        form.addRow('Transition', self.prop_trans)
+        self._prop_form = form
+        # labels we grey out / hide for clip kinds that don't use volume (image/text/colour)
+        self._prop_vol_label = form.labelForField(self.prop_vol)
+        self._prop_widgets = [self.prop_name, self.prop_start, self.prop_dur, self.prop_op,
+                              self.prop_vol, self.prop_speed, self.prop_trans]
+        v.addSpacing(4)
+        edit = QPushButton('Edit all properties…')
+        edit.setToolTip('Open the full clip dialog (crop, transform, keyframes, masks, audio FX, …)')
+        edit.clicked.connect(self.edit_selected)
+        v.addWidget(edit)
+        v.addStretch(1)
+        sa = QScrollArea(); sa.setWidgetResizable(True); sa.setFrameShape(QFrame.NoFrame); sa.setWidget(w)
+        return sa
+
+    def _effects_panel(self):
+        w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(8, 8, 8, 8); v.setSpacing(6)
+        v.addWidget(QLabel('Video effects'))
+        self.fx_effect = QComboBox()
+        for k, lbl in EFFECT_LABELS:
+            self.fx_effect.addItem(lbl, k)
+        apply_fx = QPushButton('Apply filter effect')
+        apply_fx.setToolTip('Set the selected clip\'s preset filter effect (black & white, sepia, blur, …)')
+        apply_fx.clicked.connect(self._fx_apply_preset)
+        v.addWidget(self.fx_effect); v.addWidget(apply_fx)
+        v.addSpacing(6)
+        v.addWidget(QLabel('Colour-correction (stackable)'))
+        self.fx_param = QComboBox()
+        for k, lbl in PARAM_EFFECTS:
+            self.fx_param.addItem(lbl, k)
+        add_param = QPushButton('Add correction to stack')
+        add_param.setToolTip('Append a stackable correction (Levels / Curves / Channel mixer / White balance)')
+        add_param.clicked.connect(self._fx_add_param)
+        v.addWidget(self.fx_param); v.addWidget(add_param)
+        v.addSpacing(6)
+        v.addWidget(QLabel('Transition into this clip'))
+        self.fx_trans = QComboBox()
+        for k, lbl in TRANSITIONS:
+            self.fx_trans.addItem(lbl, k)
+        apply_t = QPushButton('Apply transition')
+        apply_t.clicked.connect(self._fx_apply_trans)
+        v.addWidget(self.fx_trans); v.addWidget(apply_t)
+        v.addSpacing(6)
+        edit = QPushButton('Edit full effect stack…')
+        edit.setToolTip('Open the clip dialog for per-effect parameters, adjustments and keyframes')
+        edit.clicked.connect(self.edit_selected)
+        v.addWidget(edit)
+        self.fx_hint = QLabel('Select a clip on the timeline to apply effects.')
+        self.fx_hint.setWordWrap(True); self.fx_hint.setStyleSheet('color:#889;')
+        v.addWidget(self.fx_hint)
+        v.addStretch(1)
+        sa = QScrollArea(); sa.setWidgetResizable(True); sa.setFrameShape(QFrame.NoFrame); sa.setWidget(w)
+        return sa
+
+    def _selected_clip(self):
+        """The (track_index, clip_dict) the timeline currently has selected, or (None, None)."""
+        if not getattr(self, 'timeline', None) or not self.timeline.sel:
+            return None, None
+        ti, cid = self.timeline.sel
+        return ti, self.find_clip(ti, cid)
+
+    def _refresh_properties(self):
+        """Pull the selected clip into the Properties panel (and enable/disable the Effects
+        panel). Called on every selection change; guards against feedback via _prop_building."""
+        ti, c = self._selected_clip()
+        self._prop_building = True
+        try:
+            enabled = c is not None
+            for wdg in getattr(self, '_prop_widgets', []):
+                wdg.setEnabled(enabled)
+            fx_enabled = enabled
+            for btn in (getattr(self, 'fx_effect', None), getattr(self, 'fx_param', None),
+                        getattr(self, 'fx_trans', None)):
+                if btn is not None:
+                    btn.setEnabled(fx_enabled)
+            if not enabled:
+                self.prop_title.setText('No clip selected')
+                if hasattr(self, 'fx_hint'):
+                    self.fx_hint.setText('Select a clip on the timeline to apply effects.')
+                return
+            self.prop_title.setText(f"{c.get('name', '?')}  ·  {c['kind']}")
+            self.prop_name.setText(c.get('name', ''))
+            self.prop_start.setValue(float(c.get('start', 0.0)))
+            self.prop_dur.setValue(max(0.1, float(c.get('dur', 0.1))))
+            self.prop_op.setValue(float(c.get('opacity', 1.0) or 1.0))
+            has_audio = c['kind'] in ('video', 'audio')
+            self.prop_vol.setValue(float(c.get('volume', 1.0) or 1.0))
+            self.prop_vol.setVisible(has_audio); self.prop_speed.setVisible(has_audio)
+            if self._prop_vol_label is not None:
+                self._prop_vol_label.setVisible(has_audio)
+            sp_label = self._prop_form.labelForField(self.prop_speed)
+            if sp_label is not None:
+                sp_label.setVisible(has_audio)
+            if has_audio:
+                self.prop_speed.setValue(float(c.get('speed', 1.0) or 1.0))
+            ttype = (c.get('transition') or {}).get('type', 'none')
+            keys = [k for k, _ in TRANSITIONS]
+            self.prop_trans.setCurrentIndex(keys.index(ttype) if ttype in keys else 0)
+            if hasattr(self, 'fx_hint'):
+                self.fx_hint.setText(f"Applying to: {c.get('name', '?')}")
+        finally:
+            self._prop_building = False
+
+    def _prop_commit(self, *_):
+        """Write the Properties panel back onto the selected clip dict (same keys the
+        ClipDialog writes), then refresh the timeline/preview. No render logic changes."""
+        if getattr(self, '_prop_building', False):
+            return
+        ti, c = self._selected_clip()
+        if c is None:
+            return
+        name = self.prop_name.text().strip()
+        if name:
+            c['name'] = name
+        c['start'] = float(self.prop_start.value())
+        c['dur'] = max(0.1, float(self.prop_dur.value()))
+        c['opacity'] = float(self.prop_op.value())
+        if c['kind'] in ('video', 'audio'):
+            c['volume'] = float(self.prop_vol.value())
+            c['speed'] = float(self.prop_speed.value())
+        c.setdefault('transition', {'dur': 1.0})['type'] = self.prop_trans.currentData()
+        self._clips_changed(); self.push_undo()
+
+    def _fx_apply_preset(self):
+        ti, c = self._selected_clip()
+        if c is None:
+            return
+        if c['kind'] not in ('video', 'image', 'color'):
+            self.statusBar().showMessage('Filter effects apply to video / image / colour clips only.', 3000)
+            return
+        c['effect'] = self.fx_effect.currentData()   # legacy scalar preset (back-compat path)
+        self._clips_changed(); self.push_undo()
+        self.statusBar().showMessage(f"Applied effect: {self.fx_effect.currentText()}", 3000)
+
+    def _fx_add_param(self):
+        ti, c = self._selected_clip()
+        if c is None:
+            return
+        if c['kind'] not in ('video', 'image', 'color'):
+            self.statusBar().showMessage('Corrections apply to video / image / colour clips only.', 3000)
+            return
+        stack = clip_effects(c)[:]           # existing entries (list of dicts)
+        stack.append({'type': self.fx_param.currentData()})
+        c['effects'] = stack
+        self._clips_changed(); self.push_undo()
+        self.statusBar().showMessage(f"Added correction: {self.fx_param.currentText()} "
+                                     f"(edit its parameters via the clip dialog)", 4000)
+
+    def _fx_apply_trans(self):
+        ti, c = self._selected_clip()
+        if c is None:
+            return
+        self.set_transition(ti, c['id'], self.fx_trans.currentData())
+        self.statusBar().showMessage(f"Transition: {self.fx_trans.currentText()}", 3000)
+
+    # -- dock layout + auto-hide wiring ------------------------------------------------
+    def _layout_docks(self):
+        """Give the preview ⟷ timeline split a ~55/45 default and the side panels a
+        comfortable width. All regions stay user-draggable (no fixed/max sizes)."""
+        try:
+            self.resizeDocks([self.media_dock], [230], Qt.Horizontal)
+            self.resizeDocks([self.prop_dock], [270], Qt.Horizontal)
+            self.resizeDocks([self.timeline_dock], [320], Qt.Vertical)
+        except Exception:
+            pass
+
+    def build_autohide(self):
+        """Pinnable auto-hide for the left Media bin and the right Properties/Effects group.
+        DEFAULT PINNED — nothing collapses until a 📌 toggle (toolbar + View menu) is unpinned.
+        Ported from DRAWmaster so dock behaviour matches across the suite."""
+        self.ah_left = AutoHidePanels(self, [self.media_dock], Qt.LeftDockWidgetArea,
+                                      'Media', self._autohide_changed)
+        self.ah_right = AutoHidePanels(self, [self.prop_dock, self.fx_dock], Qt.RightDockWidgetArea,
+                                       'Panels', self._autohide_changed)
+        self.act_pin_left = QAction('Pin &Media bin open', self); self.act_pin_left.setCheckable(True)
+        self.act_pin_left.setToolTip('Uncheck to auto-hide the Media bin to a thin edge strip (small screens)')
+        self.act_pin_left.triggered.connect(lambda: self.ah_left.toggle_pinned())
+        self.act_pin_right = QAction('Pin &right panels open', self); self.act_pin_right.setCheckable(True)
+        self.act_pin_right.setToolTip('Uncheck to auto-hide the Properties / Effects panels to a thin strip')
+        self.act_pin_right.triggered.connect(lambda: self.ah_right.toggle_pinned())
+        self.act_pin_left.setChecked(True); self.act_pin_right.setChecked(True)
+        vm = getattr(self, 'view_menu', None)
+        if vm is not None:
+            vm.addSeparator(); vm.addAction(self.act_pin_left); vm.addAction(self.act_pin_right)
+        tb = getattr(self, 'main_toolbar', None)
+        if tb is not None:
+            tb.addSeparator()
+            tb.addAction(self.act_pin_left); tb.addAction(self.act_pin_right)
+            for a in (self.act_pin_left, self.act_pin_right):
+                wdg = tb.widgetForAction(a)
+                if wdg:
+                    a.setText('📌'); wdg.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        QTimer.singleShot(0, self._apply_autohide_settings)
+
+    def _apply_autohide_settings(self):
+        for side, ah, act in (('pin_left', self.ah_left, self.act_pin_left),
+                              ('pin_right', self.ah_right, self.act_pin_right)):
+            pinned = self.settings.value(side, True, type=bool)
+            act.setChecked(pinned)
+            ah.set_pinned(pinned)
+
+    def _autohide_changed(self, ah):
+        act = self.act_pin_left if ah is getattr(self, 'ah_left', None) else self.act_pin_right
+        key = 'pin_left' if ah is getattr(self, 'ah_left', None) else 'pin_right'
+        if act.isChecked() != ah.is_pinned():
+            act.setChecked(ah.is_pinned())
+        self.settings.setValue(key, ah.is_pinned())
 
     def _build_actions(self):
         mb = self.menuBar()
@@ -3561,6 +4024,7 @@ class Main(QMainWindow):
         self._act(em, 'Clip properties…', self.edit_selected)
 
         vm = mb.addMenu('&View')
+        self.view_menu = vm          # kept so build_autohide can add the pin toggles
         self.storyboard_act = self._act(vm, 'Storyboard', self.set_storyboard, QKeySequence('Ctrl+B'))
         self.storyboard_act.setCheckable(True)
 
@@ -3587,6 +4051,7 @@ class Main(QMainWindow):
         self._act(hm, f'About {APP}', self.about)
 
         tb = QToolBar('Main'); tb.setMovable(False); self.addToolBar(tb)
+        self.main_toolbar = tb       # kept so build_autohide can add the 📌 pin buttons
         tb.addAction(self._icon(QStyle.SP_FileIcon), 'New', self.new_project)
         tb.addAction(self._icon(QStyle.SP_DirOpenIcon), 'Open', self.open_project)
         tb.addAction(self._icon(QStyle.SP_DialogSaveButton), 'Save', self.save_project)
@@ -4018,6 +4483,8 @@ class Main(QMainWindow):
         if dlg.exec() == QDialog.Accepted:
             dlg.apply()
             self._clips_changed(); self.push_undo()
+            if hasattr(self, 'prop_title'):
+                self._refresh_properties()
 
     def _new_track(self, kind):
         """Create & insert a fresh video/audio track. Video tracks go on top (so they
@@ -4175,6 +4642,8 @@ class Main(QMainWindow):
     def _selection_changed(self):
         if getattr(self, 'storyboard', None) is not None:
             self.storyboard.refresh_selection()
+        if hasattr(self, 'prop_title'):
+            self._refresh_properties()
 
     def set_storyboard(self, on):
         """Swap the central dock area between the Timeline (default) and the
