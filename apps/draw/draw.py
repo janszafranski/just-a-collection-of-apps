@@ -16,7 +16,8 @@ try:
     from PySide6.QtGui import (QImage, QPainter, QPen, QColor, QBrush, QPixmap, QAction, QIcon,
                                QKeySequence, QFont, QFontMetricsF, QPainterPath, QActionGroup, QPolygonF,
                                QLinearGradient, QRadialGradient, QPdfWriter, QPageSize, QPageLayout, QTransform,
-                               QCursor)
+                               QCursor, QTextDocument, QTextOption, QTextCursor, QTextBlockFormat,
+                               QAbstractTextDocumentLayout)
     from PySide6.QtCore import (Qt, QPoint, QPointF, QRect, QRectF, QSize, QSettings, QMarginsF, QBuffer,
                                 QByteArray, QTimer, QSizeF, QObject, QEvent, QVariantAnimation, QEasingCurve, Signal)
     from PySide6.QtSvg import QSvgGenerator
@@ -28,7 +29,7 @@ except ImportError:
 
 APP = "just a... DRAWmaster"
 ORG = "justadrawmaster"
-VERSION = "1.20-00"
+VERSION = "1.21-00"
 
 
 # ===================================================================== font grouping
@@ -951,7 +952,7 @@ def obj_silhouette(o):
     t = o['type']; pp = QPainterPath()
     if t == 'rect': pp.addRect(QRectF(0, 0, o['w'], o['h']))
     elif t == 'ellipse': pp.addEllipse(QRectF(0, 0, o['w'], o['h']))
-    elif t == 'image': pp.addRect(QRectF(0, 0, o['w'], o['h']))
+    elif t in ('image', 'ftext'): pp.addRect(QRectF(0, 0, o['w'], o['h']))
     elif t == 'quick': pp = quickshape_path(o['shape'], o['w'], o['h'], o.get('qp'))
     elif t == 'nodes':
         from PySide6.QtGui import QPainterPathStroker
@@ -1453,6 +1454,62 @@ def text_size(o):
     return max(1.0, br.width()), max(1.0, fm.height())
 
 
+# ---------------------------------------------------------------- frame text (word-wrapping box)
+FTEXT_ALIGN = {'left': Qt.AlignLeft, 'center': Qt.AlignHCenter,
+               'right': Qt.AlignRight, 'justify': Qt.AlignJustify}
+
+def ftext_font(o):
+    """The QFont for a frame-text object (family + pixel size + optional bold/italic)."""
+    f = QFont(o.get('family', 'Noto Sans')); f.setPixelSize(max(1, int(o.get('size', 24))))
+    if o.get('bold'): f.setBold(True)
+    if o.get('italic'): f.setItalic(True)
+    return f
+
+def make_ftext_doc(o):
+    """A QTextDocument laid out for a frame-text object — word-wrapped to the inner width
+    (w - 2*pad), aligned, with a CSS-style line-height. Height grows with the content and
+    re-wraps whenever w/pad change. Returns the document (caller translates/clips to the box)."""
+    pad = float(o.get('pad', 8))
+    doc = QTextDocument(); doc.setDocumentMargin(0); doc.setDefaultFont(ftext_font(o))
+    opt = QTextOption(); opt.setAlignment(FTEXT_ALIGN.get(o.get('align', 'left'), Qt.AlignLeft))
+    opt.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+    doc.setDefaultTextOption(opt)
+    body = o.get('text', '')
+    if o.get('html'):
+        doc.setHtml(body)
+    else:
+        doc.setPlainText(body)
+    lh = o.get('lh', 1.3)
+    if lh and lh != 'normal':
+        cur = QTextCursor(doc); blk = doc.begin()
+        while blk.isValid():
+            cur.setPosition(blk.position())
+            bf = blk.blockFormat(); bf.setTopMargin(0); bf.setBottomMargin(0)
+            bf.setLineHeight(float(lh) * o.get('size', 24), 3)  # 3 = MinimumHeight (CSS line-height)
+            bf.setAlignment(FTEXT_ALIGN.get(o.get('align', 'left'), Qt.AlignLeft))
+            cur.setBlockFormat(bf); blk = blk.next()
+    doc.setTextWidth(max(4.0, float(o.get('w', 100)) - 2 * pad))
+    return doc
+
+def draw_ftext(p, o):
+    """Render a frame-text object: fill/stroke the box, then draw the word-wrapped
+    QTextDocument clipped inside it. Rasterish text (QTextDocument), fine on canvas/PNG/PDF."""
+    x, y, w, h = o['x'], o['y'], o['w'], o['h']; pad = float(o.get('pad', 8))
+    box = QRectF(x, y, w, h)
+    if o.get('fill') or o.get('stroke'):
+        pen = QPen(QColor(o['stroke']), o.get('sw', 1)) if o.get('stroke') else QPen(Qt.NoPen)
+        p.setPen(pen); p.setBrush(fill_brush(o)); p.drawRect(box)
+    doc = make_ftext_doc(o)
+    p.save(); p.setClipRect(box); p.translate(x + pad, y + pad)
+    from PySide6.QtGui import QPalette
+    ctx = QAbstractTextDocumentLayout.PaintContext()
+    pal = QPalette(); pal.setColor(QPalette.Text, QColor(o.get('color', '#1f2a30')))
+    ctx.palette = pal
+    ctx.clip = QRectF(0, 0, max(4.0, w - 2 * pad), max(1.0, h - pad))
+    doc.documentLayout().draw(p, ctx)
+    p.restore()
+
+
 # ---------------------------------------------------------------- text on a path
 def textpath_path(o):
     """A QPainterPath along which a 'text-on-path' object's glyphs flow — built from the
@@ -1589,7 +1646,7 @@ def draw_connector(p, o, objs=None):
 
 def obj_rect(o):
     t = o['type']
-    if t in ('rect', 'ellipse', 'quick', 'image'):
+    if t in ('rect', 'ellipse', 'quick', 'image', 'ftext'):
         return QRectF(o['x'], o['y'], o['w'], o['h']).normalized()
     if t == 'text':
         if o.get('pathpts'):
@@ -1785,6 +1842,48 @@ def svg_text_el(o, idx=0):
         cx, cy = obj_center(o); tr = f' transform="rotate({rot:.3f} {cx:.2f} {cy:.2f})"'
     el = (f'<text x="{x:.2f}" y="{y:.2f}" font-family="{fam}" font-size="{sz}" '
           f'fill="{fill}"{stroke}{typo} xml:space="preserve"{tr}>{body}</text>')
+    return defs, el
+
+
+def svg_ftext_el(o, idx=0):
+    """A frame-text object as SVG. We emit the wrapped lines as <text> rows (one tspan-ish
+    <text> per visual line) so the paragraph shows in any browser roughly where it wraps;
+    the full editable model also rides along in the <desc> JSON, so DRAWmaster re-opens it
+    losslessly regardless. A background/border box is drawn first if the frame has fill/stroke."""
+    import html as _H
+    x, y, w, h = o['x'], o['y'], o['w'], o['h']; pad = float(o.get('pad', 8))
+    fam = _H.escape(o.get('family', 'Noto Sans'), quote=True)
+    sz = max(1, int(o.get('size', 24))); lh = float(o.get('lh', 1.3)) * sz
+    color = o.get('color', '#1f2a30'); align = o.get('align', 'left')
+    anchor = {'center': 'middle', 'right': 'end'}.get(align, 'start')
+    tx = {'center': x + w / 2, 'right': x + w - pad}.get(align, x + pad)
+    box = ''
+    if o.get('fill') or o.get('stroke'):
+        fillc = o.get('fill') or 'none'
+        stk = f' stroke="{o["stroke"]}" stroke-width="{o.get("sw", 1)}"' if o.get('stroke') else ''
+        box = f'<rect x="{x:.2f}" y="{y:.2f}" width="{w:.2f}" height="{h:.2f}" fill="{fillc}"{stk}/>'
+    # Re-derive the wrapped lines from the laid-out document so the SVG mirrors the canvas.
+    doc = make_ftext_doc(o); doc.size()   # force the layout so each block has its line runs
+    lines = []
+    blk = doc.begin()
+    while blk.isValid():
+        lay = blk.layout()
+        for i in range(lay.lineCount()):
+            ln = lay.lineAt(i)
+            s = blk.text()[ln.textStart():ln.textStart() + ln.textLength()]
+            if s.strip() != '' or s == '': lines.append(s)
+        blk = blk.next()
+    fm = QFontMetricsF(ftext_font(o)); asc = fm.ascent()
+    rows = []
+    for i, s in enumerate(lines):
+        yy = y + pad + asc + i * lh
+        if yy > y + h: break   # clip to the box height, matching the canvas
+        rows.append(f'<text x="{tx:.2f}" y="{yy:.2f}" font-family="{fam}" font-size="{sz}" '
+                    f'fill="{color}" text-anchor="{anchor}" xml:space="preserve">{_H.escape(s)}</text>')
+    clip = f'ftclip{idx}'
+    defs = f'<clipPath id="{clip}"><rect x="{x:.2f}" y="{y:.2f}" width="{w:.2f}" height="{h:.2f}"/></clipPath>'
+    tr = _rot_transform(o)
+    el = f'<g clip-path="url(#{clip})"{tr}>{box}{"".join(rows)}</g>'
     return defs, el
 
 
@@ -2080,6 +2179,8 @@ def _paint_object_body(p, o, selected=False, skip_text=False):
             tp.addText(o['x'], o['y'] + fm.ascent(), text_font(o), o.get('text', ''))
             if not o.get('stroke'): p.setPen(Qt.NoPen)
             p.drawPath(tp)
+    elif t == 'ftext':
+        draw_ftext(p, o)   # word-wrapping paragraph box (QTextDocument, clipped to w/h)
     elif t == 'brush':
         draw_brush(p, o)
     elif t == 'dim':
@@ -2486,7 +2587,8 @@ class Canvas(QWidget):
         if self.start and self.cur and self.tool in ('rect', 'ellipse', 'line', 'quick', 'dim', 'conn'):
             tmp = self._shape_from(self.start, self.cur)
             if tmp: paint_object(p, tmp)
-        if self.tool == 'image' and self.pending_image and self.start and self.cur:
+        if (self.tool == 'image' and self.pending_image and self.start and self.cur) or \
+           (self.tool == 'ftext' and self.start and self.cur):
             r = QRectF(QPointF(*self.start), QPointF(*self.cur)).normalized()
             p.setPen(QPen(QColor('#2a7de1'), 0, Qt.DashLine)); p.setBrush(Qt.NoBrush)
             p.drawRect(r)
@@ -3148,7 +3250,7 @@ class Canvas(QWidget):
                 self.set_selection([hit])
             self.drag_off = (pt[0], pt[1]); self.drag_orig = None
             self.update(); return
-        if self.tool in ('rect', 'ellipse', 'line', 'quick', 'dim'):
+        if self.tool in ('rect', 'ellipse', 'line', 'quick', 'dim', 'ftext'):
             self.start = pt; self.cur = pt; return
         if self.tool == 'knife':
             self.knife_line = (pt, pt); return
@@ -3224,7 +3326,7 @@ class Canvas(QWidget):
             self._move_sel(pt); self.update(); return
         if self.tool == 'knife' and self.knife_line is not None and (e.buttons() & Qt.LeftButton):
             self.knife_line = (self.knife_line[0], pt); self.update(); return
-        if self.tool in ('rect', 'ellipse', 'line', 'quick', 'dim', 'conn', 'image') and self.start and (e.buttons() & Qt.LeftButton):
+        if self.tool in ('rect', 'ellipse', 'line', 'quick', 'dim', 'conn', 'image', 'ftext') and self.start and (e.buttons() & Qt.LeftButton):
             self.cur = pt; self.update()
         elif self.tool == 'brush' and (e.buttons() & Qt.LeftButton) and self.objs and self.objs[-1].get('type') == 'brush':
             o = self.objs[-1]; lx, ly = o['pts'][-1]
@@ -3322,8 +3424,8 @@ class Canvas(QWidget):
     def _apply_resize(self, o, orig, nx, ny, nw, nh):
         """Scale/reposition an object to the new local box (nx, ny, nw, nh)."""
         t = o['type']
-        if t in ('rect', 'ellipse', 'quick', 'image'):
-            o['x'], o['y'], o['w'], o['h'] = nx, ny, nw, nh
+        if t in ('rect', 'ellipse', 'quick', 'image', 'ftext'):
+            o['x'], o['y'], o['w'], o['h'] = nx, ny, nw, nh   # ftext re-wraps on next paint
         elif t == 'text':
             # scale the pixel size by the height change; keep the top-left anchor
             r0 = obj_rect(orig); factor = nh / (r0.height() or 1)
@@ -3350,6 +3452,9 @@ class Canvas(QWidget):
             end = self.cur or self.start
             start = self.start; self.start = self.cur = None
             self.win.place_pending_image(start, end); self.win.sync_props(); return
+        if self.tool == 'ftext' and self.start:
+            end = self.cur or self.start; start = self.start; self.start = self.cur = None
+            self.win.place_ftext(start, end); self.update(); self.win.sync_props(); return
         if self.tool in ('rect', 'ellipse', 'line', 'quick', 'dim') and self.start:
             if self.cur and (abs(self.cur[0] - self.start[0]) > 2 or abs(self.cur[1] - self.start[1]) > 2):
                 self.snapshot(); self.objs.append(self._shape_from(self.start, self.cur))
@@ -3396,6 +3501,14 @@ class Canvas(QWidget):
         self.pen_nodes = None; self.pen_dragging = False; self.cur = None; self.update()
 
     def mouseDoubleClickEvent(self, e):
+        if self.tool == 'select':
+            pt = self.pos(e)
+            hit = next((o for o in reversed(self.ordered_objs())
+                        if not o.get('locked') and obj_hit(o, pt)), None)
+            if hit is not None and hit.get('type') == 'ftext':
+                self.set_selection([hit]); self.win.edit_ftext(); return
+            if hit is not None and hit.get('type') == 'text' and not hit.get('pathpts'):
+                self.set_selection([hit]); self.win.edit_text(); return
         if self.tool == 'node' and self.node_obj is not None:
             pt = self.pos(e)
             g = self._hit_node(pt)
@@ -3442,7 +3555,7 @@ class Canvas(QWidget):
         Transform panel to resize to an exact width/height."""
         def sp(x, y): return (ox + (x - ox) * sx, oy + (y - oy) * sy)
         t = o['type']
-        if t in ('rect', 'ellipse', 'quick', 'image'):
+        if t in ('rect', 'ellipse', 'quick', 'image', 'ftext'):
             o['x'], o['y'] = sp(o['x'], o['y']); o['w'] *= sx; o['h'] *= sy
         elif t == 'text':
             o['x'], o['y'] = sp(o['x'], o['y']); o['size'] = max(1, o.get('size', 48) * sy)
@@ -3460,7 +3573,7 @@ class Canvas(QWidget):
         elements afterwards."""
         global _PAINT_OBJS; _PAINT_OBJS = self.objs
         for o in self.ordered_objs():
-            if skip_special and (o.get('type') in ('image', 'nodes', 'dim', 'conn') or o.get('texfill')):
+            if skip_special and (o.get('type') in ('image', 'nodes', 'dim', 'conn', 'ftext') or o.get('texfill')):
                 continue
             paint_object(painter, o, False, skip_text=skip_text)
 
@@ -3490,6 +3603,8 @@ class Canvas(QWidget):
                 d, e = svg_textpath_el(o, i)
             elif t == 'text':
                 d, e = svg_text_el(o, i)
+            elif t == 'ftext':
+                d, e = svg_ftext_el(o, i)
             elif t == 'image':
                 d, e = '', svg_image_el(o)
             elif t == 'nodes':
@@ -4441,7 +4556,7 @@ class Main(QMainWindow):
     TOOLS = [('select', 'Select', '⬚'), ('node', 'Node (edit curves)', '⌇'),
              ('freehand', 'Freehand', '✎'), ('brush', 'Brush (pressure)', '🖌'), ('pen', 'Pen (Bézier curves)', '✐'),
              ('line', 'Line', '╱'), ('rect', 'Rectangle', '▭'), ('ellipse', 'Ellipse', '◯'),
-             ('quick', 'QuickShape', '★'), ('text', 'Text', 'T'), ('image', 'Image', '🖻'),
+             ('quick', 'QuickShape', '★'), ('text', 'Text', 'T'), ('ftext', 'Frame Text (word-wrap box)', '¶'), ('image', 'Image', '🖻'),
              ('dim', 'Dimension line', '↔'), ('conn', 'Connector', '⌐'),
              ('perspective', 'Perspective (drag corners)', '◇'), ('envelope', 'Envelope (mesh warp)', '▦'),
              ('knife', 'Knife (cut shapes)', '🔪')]
@@ -5316,6 +5431,60 @@ class Main(QMainWindow):
         s = te.text() or 'Text'
         return s, fc.currentFamily(), sz.value()
 
+    def _ftext_dialog(self, o, title='Frame Text'):
+        """Multiline editor for a frame-text object: body text, font, size, alignment,
+        line-height. Mutates o in place and returns True on OK, False if cancelled."""
+        from PySide6.QtWidgets import (QFormLayout, QDialogButtonBox, QPlainTextEdit,
+                                       QDoubleSpinBox)
+        dlg = QDialog(self); dlg.setWindowTitle(title); dlg.setMinimumWidth(360)
+        lay = QVBoxLayout(dlg); form = QFormLayout()
+        te = QPlainTextEdit(o.get('text', '')); te.setMinimumSize(320, 140)
+        fc = GroupedFontCombo(); fc.setCurrentFamily(o.get('family') or 'Noto Sans')
+        sz = QSpinBox(); sz.setRange(4, 400); sz.setSuffix(' px'); sz.setValue(int(o.get('size', 24)))
+        al = QComboBox()
+        for lab, v in (('Left', 'left'), ('Centre', 'center'), ('Right', 'right'), ('Justify', 'justify')):
+            al.addItem(lab, v)
+        al.setCurrentIndex(max(0, al.findData(o.get('align', 'left'))))
+        lh = QDoubleSpinBox(); lh.setRange(0.8, 4.0); lh.setSingleStep(0.1); lh.setValue(float(o.get('lh', 1.3)))
+        lay.addWidget(te); lay.addLayout(form)
+        form.addRow('Font:', fc); form.addRow('Size:', sz)
+        form.addRow('Align:', al); form.addRow('Line height:', lh)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); lay.addWidget(bb)
+        if not dlg.exec(): return False
+        o['text'] = te.toPlainText(); o['family'] = fc.currentFamily()
+        o['size'] = sz.value(); o['align'] = al.currentData(); o['lh'] = lh.value()
+        o.pop('html', None)   # the editor collects plain text
+        return True
+
+    def place_ftext(self, start, end):
+        """Canvas callback for the Frame Text tool: create an ftext box of the dragged
+        size (a sensible default if just clicked) with placeholder text, then open the editor."""
+        x0, y0 = min(start[0], end[0]), min(start[1], end[1])
+        w = abs(end[0] - start[0]); h = abs(end[1] - start[1])
+        if w < 20 or h < 20: w, h = max(w, 240), max(h, 120)   # click (not drag) → default box
+        o = dict(type='ftext', x=x0, y=y0, w=w, h=h,
+                 text='Type your paragraph here. The text word-wraps inside the frame and '
+                      're-wraps whenever you resize the box.',
+                 family='Noto Sans', size=24, color=self.canvas.fill.name(), align='left',
+                 lh=1.3, pad=8, fill=None, stroke=None, sw=1, layer=self.canvas.active_layer)
+        if not self._ftext_dialog(o, 'Add Frame Text'):
+            self.canvas.tool = 'select'; self.tool_acts['select'].setChecked(True); return
+        self.canvas.snapshot()
+        self.canvas.objs.append(o); self.canvas.set_selection([o])
+        self.canvas.tool = 'select'; self.tool_acts['select'].setChecked(True)
+        self.canvas.update(); self.refresh_layers()
+
+    def edit_ftext(self):
+        """Re-open the frame-text editor on the selected ftext object."""
+        o = self.canvas.sel
+        if o is None or o.get('type') != 'ftext': return
+        self.canvas.snapshot()
+        if self._ftext_dialog(o, 'Edit Frame Text'):
+            self.canvas.update()
+        else:
+            self.canvas.undo.pop()   # nothing changed → drop the snapshot we just pushed
+
     def place_text(self, pt):
         """Called by the canvas when the Text tool is clicked — opens the dialog and
         drops a new text object at the click, with the current fill as its colour."""
@@ -6006,6 +6175,7 @@ class Main(QMainWindow):
         e.addAction(self.act('&Duplicate', self.duplicate, QKeySequence('Ctrl+D')))
         e.addSeparator()
         e.addAction(self.act('Edit &Text…', self.edit_text))
+        e.addAction(self.act('Edit &Frame Text…', self.edit_ftext))
         e.addAction(self.act('&Gradient Fill…', self.gradient_dialog))
         e.addAction(self.act('Te&xture / Pattern Fill…', self.texture_fill_dialog))
         e.addAction(self.act('&Effects (Shadow, Glow, Reflection…)…', self.effects_dialog))
@@ -6024,6 +6194,7 @@ class Main(QMainWindow):
         nm.addAction(self.act('&Delete Node', self.canvas.delete_selected_node))
         tm = m.addMenu('&Text')
         tm.addAction(self.act('Edit &Text…', self.edit_text))
+        tm.addAction(self.act('Edit &Frame Text…', self.edit_ftext))
         tm.addAction(self.act('&Fit Text to Path', self.fit_text_to_path))
         tm.addAction(self.act('&Detach Text from Path', self.detach_text_from_path))
         pm = m.addMenu('&Picture')
