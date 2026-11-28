@@ -35,7 +35,7 @@ except ImportError:
 
 APP = "just a... MOVIEeditor"
 ORG = "justamovieeditor"
-VERSION = "1.15-00"
+VERSION = "1.16-00"
 
 
 # ===================================================================== font grouping
@@ -4262,11 +4262,241 @@ def _dvd_timecode(t):
     return f'{h:02d}:{m:02d}:{s:06.3f}'
 
 
+# ===================================================================== startup assistant
+class StartupAssistant(QDialog):
+    """MOVIEeditor Startup Assistant — a launch dialog in the "just a… CREATORsuite"
+    house style (branded banner header + a left sidebar of modes). It offers New project
+    (with preset resolutions / aspects + a custom size), Open a .movp project, QuickMovie,
+    recent files (from the shared ~/.local/share/justapps/recents.json log) and links to
+    the bundled User Guide / Quick Start. Purely additive — the main window stays fully
+    usable if it is dismissed. The chosen action is reported back via result_* attributes
+    (mirrors PAGEdesigner), and the startup() method on Main routes it."""
+
+    # New-project presets: (name, width, height, fps, sub-label). A video editor starts
+    # from a frame size + aspect, not a paper size.
+    PRESETS = [
+        ('Widescreen (16:9)', [
+            ('1080p Full HD', 1920, 1080, 30, '1920×1080 · 30fps'),
+            ('720p HD', 1280, 720, 30, '1280×720 · 30fps'),
+            ('4K UHD', 3840, 2160, 30, '3840×2160 · 30fps'),
+            ('1080p Cinematic', 1920, 1080, 24, '1920×1080 · 24fps'),
+        ]),
+        ('Phone & Social', [
+            ('Vertical (9:16)', 1080, 1920, 30, '1080×1920 · phones'),
+            ('Square (1:1)', 1080, 1080, 30, '1080×1080 · social'),
+            ('Portrait (4:5)', 1080, 1350, 30, '1080×1350 · social'),
+        ]),
+        ('Standard (4:3)', [
+            ('SD 4:3', 640, 480, 30, '640×480 · 30fps'),
+            ('PAL 4:3', 720, 576, 25, '720×576 · 25fps'),
+        ]),
+    ]
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        # result_* mirror PAGEdesigner: startup() reads these back after exec().
+        self.result_new = None        # (w, h, fps) for a new project
+        self.result_path = None       # a .movp project to open
+        self.result_quickmovie = False
+        self.setWindowTitle(f'{APP} — Startup Assistant')
+        self.resize(820, 560)
+        root = QVBoxLayout(self); root.setContentsMargins(0, 0, 0, 0); root.setSpacing(0)
+
+        # ---- branded banner header (shared suite style) ----
+        head = self._make_header()
+        root.addWidget(head)
+
+        body = QWidget(); root.addWidget(body, 1)
+        bl = QVBoxLayout(body); bl.setContentsMargins(12, 10, 12, 10)
+
+        top = QHBoxLayout(); bl.addLayout(top, 1)
+        self.nav = QListWidget(); self.nav.setFixedWidth(168); self.nav.setIconSize(QSize(26, 26)); self.nav.setSpacing(4)
+        for sp, text in ((QStyle.SP_FileIcon, 'New Project'),
+                         (QStyle.SP_DirOpenIcon, 'Open'),
+                         (QStyle.SP_MediaPlay, 'QuickMovie'),
+                         (QStyle.SP_FileDialogDetailedView, 'Recent')):
+            it = QListWidgetItem(self.style().standardIcon(sp), text); self.nav.addItem(it)
+        top.addWidget(self.nav)
+        self.stack = QStackedWidget(); top.addWidget(self.stack, 1)
+        self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
+
+        self.stack.addWidget(self._new_page())
+        self.stack.addWidget(self._open_page())
+        self.stack.addWidget(self._quickmovie_page())
+        self.stack.addWidget(self._recent_page())
+
+        # ---- footer: learn links + "show at startup" + close ----
+        bottom = QHBoxLayout(); bl.addLayout(bottom)
+        qs = QPushButton('Quick Start'); qs.clicked.connect(lambda: self.win._open_doc(QUICKSTART))
+        ug = QPushButton('User Guide'); ug.clicked.connect(lambda: self.win._open_doc(MANUAL))
+        bottom.addWidget(qs); bottom.addWidget(ug)
+        bottom.addStretch(1)
+        self.show_cb = QCheckBox('Show this when MOVIEeditor opens')
+        self.show_cb.setChecked(win.settings.value('showStartup', True, type=bool))
+        bottom.addWidget(self.show_cb)
+        close = QPushButton('Close'); close.clicked.connect(self.reject); bottom.addWidget(close)
+        self.nav.setCurrentRow(0)
+
+    def _make_header(self):
+        """The branded header: the bundled banner.png if present, else a drawn gradient
+        strip with the 'just a… MOVIEeditor' wordmark (keeps the suite look with no asset)."""
+        if os.path.isfile(BANNER_IMG):
+            pm = QPixmap(BANNER_IMG)
+            if not pm.isNull():
+                lab = QLabel(); lab.setAlignment(Qt.AlignCenter)
+                lab.setPixmap(pm.scaledToWidth(820, Qt.SmoothTransformation))
+                lab.setStyleSheet('background:#15181d;')
+                return lab
+        # Fallback: a drawn gradient banner.
+        head = QFrame(); head.setFixedHeight(84); head.setAutoFillBackground(True)
+        pm = QPixmap(820, 84)
+        g = QLinearGradient(0, 0, 820, 0)
+        g.setColorAt(0.0, QColor('#6a3fd6')); g.setColorAt(1.0, QColor('#c0392b'))
+        p = QPainter(pm); p.fillRect(pm.rect(), QBrush(g))
+        p.setPen(QColor('#ffffff'))
+        f = QFont(); f.setPointSize(11); f.setItalic(True); p.setFont(f)
+        p.drawText(QRectF(24, 18, 760, 24), Qt.AlignLeft | Qt.AlignVCenter, 'just a…')
+        f2 = QFont(); f2.setPointSize(22); f2.setBold(True); p.setFont(f2)
+        p.drawText(QRectF(24, 36, 760, 40), Qt.AlignLeft | Qt.AlignVCenter, 'MOVIEeditor')
+        p.end()
+        lab = QLabel(head); lab.setPixmap(pm)
+        hl = QVBoxLayout(head); hl.setContentsMargins(0, 0, 0, 0); hl.addWidget(lab)
+        return lab if False else head
+
+    def _new_page(self):
+        area = QScrollArea(); area.setWidgetResizable(True); area.setFrameShape(QFrame.NoFrame)
+        inner = QWidget(); area.setWidget(inner); nl = QVBoxLayout(inner)
+        nl.addWidget(QLabel('<b>Start a new movie</b> — choose a frame size &amp; aspect, or set your own.'))
+        from PySide6.QtWidgets import QGridLayout
+        for cat, items in self.PRESETS:
+            lab = QLabel(cat); lab.setStyleSheet('font-weight:600;margin-top:10px'); nl.addWidget(lab)
+            grid = QGridLayout(); grid.setSpacing(8); nl.addLayout(grid)
+            for i, (name, w, h, fps, sub) in enumerate(items):
+                b = QToolButton(); b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+                b.setIcon(self._preset_icon(w, h)); b.setIconSize(QSize(58, 58))
+                b.setText(f'{name}\n{sub}'); b.setFixedSize(136, 112)
+                b.setAutoRaise(True); b.setCursor(Qt.PointingHandCursor)
+                b.clicked.connect(lambda _=0, W=w, H=h, F=fps: self._make_new(W, H, F))
+                grid.addWidget(b, i // 4, i % 4)
+        cl = QLabel('Custom size'); cl.setStyleSheet('font-weight:600;margin-top:12px'); nl.addWidget(cl)
+        cr = QHBoxLayout(); nl.addLayout(cr)
+        self.cw = QSpinBox(); self.cw.setRange(16, 7680); self.cw.setValue(1920); self.cw.setSuffix(' px')
+        self.ch = QSpinBox(); self.ch.setRange(16, 4320); self.ch.setValue(1080); self.ch.setSuffix(' px')
+        self.cfps = QComboBox(); [self.cfps.addItem(str(f), f) for f in (24, 25, 30, 50, 60)]; self.cfps.setCurrentText('30')
+        cbtn = QPushButton('Create')
+        cbtn.clicked.connect(lambda: self._make_new(self.cw.value(), self.ch.value(), self.cfps.currentData()))
+        cr.addWidget(QLabel('W')); cr.addWidget(self.cw); cr.addWidget(QLabel('H')); cr.addWidget(self.ch)
+        cr.addWidget(QLabel('fps')); cr.addWidget(self.cfps); cr.addWidget(cbtn); cr.addStretch(1)
+        nl.addStretch(1)
+        return area
+
+    def _preset_icon(self, w, h):
+        S = 58; pm = QPixmap(S, S); pm.fill(Qt.transparent)
+        p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+        scale = (S - 12) / max(w, h)
+        rw, rh = w * scale, h * scale
+        x, y = (S - rw) / 2, (S - rh) / 2
+        p.fillRect(QRectF(x + 2, y + 3, rw, rh), QColor(0, 0, 0, 40))
+        p.fillRect(QRectF(x, y, rw, rh), QColor('#1b1e24'))
+        p.setPen(QPen(QColor('#5a6472'))); p.drawRect(QRectF(x, y, rw, rh))
+        # a little "play" triangle to read as video
+        p.setPen(Qt.NoPen); p.setBrush(QColor('#c84b3a'))
+        cx, cy = x + rw / 2, y + rh / 2; r = min(rw, rh) * 0.22
+        p.drawPolygon(QPolygonF([QPointF(cx - r * 0.7, cy - r), QPointF(cx - r * 0.7, cy + r), QPointF(cx + r, cy)]))
+        p.end()
+        return QIcon(pm)
+
+    def _make_new(self, w, h, fps):
+        self.result_new = (int(w), int(h), int(fps)); self.accept()
+
+    def _open_page(self):
+        op = QWidget(); ol = QVBoxLayout(op)
+        ol.addWidget(QLabel('<b>Open a project</b>'))
+        b = QPushButton(f'Browse for a {EXT} project…'); b.clicked.connect(self._browse)
+        ol.addWidget(b)
+        ol.addWidget(QLabel('Recent projects:'))
+        self.olist = QListWidget(); ol.addWidget(self.olist, 1)
+        for p in self._recent_files():
+            it = QListWidgetItem(self.style().standardIcon(QStyle.SP_FileIcon),
+                                 f'{os.path.basename(p)}\n{os.path.dirname(p)}')
+            it.setData(Qt.UserRole, p); it.setToolTip(p); self.olist.addItem(it)
+        if not self.olist.count():
+            self.olist.addItem('No recent projects yet.'); self.olist.setEnabled(False)
+        self.olist.itemDoubleClicked.connect(self._open_recent)
+        return op
+
+    def _quickmovie_page(self):
+        qp = QWidget(); ql = QVBoxLayout(qp)
+        ql.addWidget(QLabel('<b>QuickMovie</b> — turn a batch of photos &amp; clips into a finished '
+                            'movie in a couple of steps, with a theme that adds titles, transitions '
+                            'and Ken Burns automatically.'))
+        qb = QPushButton(self.style().standardIcon(QStyle.SP_MediaPlay), '  Launch QuickMovie Studio…')
+        qb.setIconSize(QSize(24, 24)); qb.clicked.connect(self._launch_quickmovie)
+        ql.addWidget(qb)
+        ql.addStretch(1)
+        return qp
+
+    def _recent_page(self):
+        rp = QWidget(); rl = QVBoxLayout(rp)
+        rl.addWidget(QLabel('<b>Recent files</b> — projects you worked on recently.'))
+        self.rlist = QListWidget(); rl.addWidget(self.rlist, 1)
+        for p in self._recent_files():
+            it = QListWidgetItem(self.style().standardIcon(QStyle.SP_FileIcon),
+                                 f'{os.path.basename(p)}\n{os.path.dirname(p)}')
+            it.setData(Qt.UserRole, p); it.setToolTip(p); self.rlist.addItem(it)
+        if not self.rlist.count():
+            self.rlist.addItem('No recent files yet.'); self.rlist.setEnabled(False)
+        self.rlist.itemDoubleClicked.connect(self._open_recent)
+        return rp
+
+    def _recent_files(self):
+        """Recent MOVIEeditor projects from the shared just-a-apps recents log (best-effort).
+        Only .movp projects are offered to open (mp4 renders are also logged under 'movie')."""
+        out = []
+        try:
+            log = os.path.join(os.path.expanduser('~/.local/share/justapps'), 'recents.json')
+            if os.path.isfile(log):
+                with open(log) as fh:
+                    data = json.load(fh)
+                for e in data:
+                    if not isinstance(e, dict) or e.get('app') != 'movie':
+                        continue
+                    p = e.get('path')
+                    if (isinstance(p, str) and p.lower().endswith(EXT)
+                            and os.path.isfile(p) and p not in out):
+                        out.append(p)
+        except Exception:
+            pass
+        return out[:10]
+
+    def _browse(self):
+        path, _ = QFileDialog.getOpenFileName(self, 'Open project', _just_dir('docs'),
+                                              f'MOVIEeditor projects (*{EXT});;All files (*)')
+        if path:
+            self.result_path = path; self.accept()
+
+    def _open_recent(self, it):
+        p = it.data(Qt.UserRole)
+        if p and os.path.isfile(p):
+            self.result_path = p; self.accept()
+
+    def _launch_quickmovie(self):
+        self.result_quickmovie = True; self.accept()
+
+    def done(self, r):
+        self.win.settings.setValue('showStartup', self.show_cb.isChecked())
+        if getattr(self.win, 'startup_dlg', None) is self:
+            self.win.startup_dlg = None
+        super().done(r)
+
+
 # ===================================================================== main window
 class Main(QMainWindow):
     def __init__(self):
         super().__init__()
         self.settings = QSettings(ORG, 'MOVIEeditor')
+        self.startup_dlg = None   # the live StartupAssistant, if open
         self.proj = default_project()
         self.path = None
         self._undo = []
@@ -4720,6 +4950,8 @@ class Main(QMainWindow):
         self._act(tm, 'Project settings…', self.project_settings)
 
         hm = mb.addMenu('&Help')
+        self._act(hm, 'Welcome Screen…', self.startup)
+        hm.addSeparator()
         self._act(hm, 'Quick Start', lambda: self._open_doc(QUICKSTART))
         self._act(hm, 'User Guide', lambda: self._open_doc(MANUAL))
         self._act(hm, f'About {APP}', self.about)
@@ -5965,38 +6197,23 @@ class Main(QMainWindow):
         else:
             QMessageBox.information(self, 'Not installed', 'The documentation was not installed with the app.')
 
-    def startup_wizard(self):
-        dlg = QDialog(self); dlg.setWindowTitle('Welcome to MOVIEeditor')
-        dlg.setMinimumWidth(420)
-        v = QVBoxLayout(dlg)
-        if os.path.isfile(BANNER_IMG):
-            lb = QLabel(); pm = QPixmap(BANNER_IMG)
-            if not pm.isNull():
-                lb.setPixmap(pm.scaledToWidth(360, Qt.SmoothTransformation))
-            v.addWidget(lb, 0, Qt.AlignCenter)
-        v.addWidget(QLabel('<b>Start a new movie</b> — pick a size, or open a project you saved earlier.'))
-        form = QFormLayout(); v.addLayout(form)
-        res = QComboBox()
-        for lbl, w, h in [('1920×1080 (Full HD)', 1920, 1080), ('1280×720 (HD)', 1280, 720),
-                          ('854×480 (SD)', 854, 480), ('640×480 (4:3)', 640, 480)]:
-            res.addItem(lbl, (w, h))
-        res.setCurrentIndex(1)
-        form.addRow('Project size', res)
-        fps = QComboBox(); [fps.addItem(str(f), f) for f in (24, 25, 30, 60)]; fps.setCurrentText('30')
-        form.addRow('Frame rate', fps)
-        row = QHBoxLayout()
-        newb = QPushButton('Start new movie'); openb = QPushButton('Open a project…')
-        row.addWidget(openb); row.addStretch(1); row.addWidget(newb); v.addLayout(row)
-        result = {'action': None}
-        newb.clicked.connect(lambda: (result.update(action='new'), dlg.accept()))
-        openb.clicked.connect(lambda: (result.update(action='open'), dlg.accept()))
+    def startup(self):
+        """Show the suite-style Startup Assistant and apply its chosen action. Additive —
+        replaces the old simple wizard; the main window stays usable if it is dismissed."""
+        dlg = StartupAssistant(self); self.startup_dlg = dlg
         dlg.exec()
-        if result['action'] == 'open':
-            self.open_project()
-        elif result['action'] == 'new':
-            w, h = res.currentData()
-            self.proj['width'], self.proj['height'], self.proj['fps'] = w, h, fps.currentData()
-            self._clips_changed()
+        if dlg.result_new is not None:
+            w, h, fps = dlg.result_new
+            self.new_project()
+            self.proj['width'], self.proj['height'], self.proj['fps'] = w, h, fps
+            self._clips_changed(); self._refresh_title()
+        elif dlg.result_path:
+            self._open_path(dlg.result_path)
+        elif dlg.result_quickmovie:
+            self.quickmovie_wizard()
+
+    # Back-compat alias (older callers / tests may reference startup_wizard).
+    startup_wizard = startup
 
     def about(self):
         QMessageBox.about(self, f'About {APP}',
@@ -6021,8 +6238,8 @@ def main():
             QTimer.singleShot(0, lambda: w._open_path(p))
         elif kind_for_path(p):
             QTimer.singleShot(0, lambda: w._add_media_paths([p]))
-    else:
-        QTimer.singleShot(0, w.startup_wizard)
+    elif w.settings.value('showStartup', True, type=bool) and '--no-startup' not in sys.argv:
+        QTimer.singleShot(0, w.startup)
     sys.exit(app.exec())
 
 
