@@ -28,7 +28,7 @@ except ImportError:
 
 APP = "just a... DRAWmaster"
 ORG = "justadrawmaster"
-VERSION = "1.19-00"
+VERSION = "1.20-00"
 
 
 # ===================================================================== font grouping
@@ -1435,10 +1435,15 @@ def draw_object_fx_over(p, o):
 
 
 def text_font(o):
-    """The QFont for a text object (family + pixel size, optional bold/italic)."""
+    """The QFont for a text object (family + pixel size, optional bold/italic/tracking/small caps)."""
     f = QFont(o.get('family', 'Noto Sans')); f.setPixelSize(max(1, int(o.get('size', 48))))
     if o.get('bold'): f.setBold(True)
     if o.get('italic'): f.setItalic(True)
+    tr = o.get('tracking', 0)
+    if tr: f.setLetterSpacing(QFont.AbsoluteSpacing, float(tr))
+    ws = o.get('wordspacing', 0)
+    if ws: f.setWordSpacing(float(ws))
+    if o.get('smallcaps'): f.setCapitalization(QFont.SmallCaps)
     return f
 
 def text_size(o):
@@ -1771,11 +1776,15 @@ def svg_text_el(o, idx=0):
         fill = o.get('fill') or 'none'
     stroke = f' stroke="{o["stroke"]}" stroke-width="{o.get("sw", 2)}"' if o.get('stroke') else ''
     body = _H.escape(o.get('text', ''))
+    typo = ''
+    if o.get('tracking'): typo += f' letter-spacing="{float(o["tracking"]):.2f}px"'
+    if o.get('wordspacing'): typo += f' word-spacing="{float(o["wordspacing"]):.2f}px"'
+    if o.get('smallcaps'): typo += ' font-variant="small-caps"'
     rot = obj_rot(o); tr = ''
     if rot:
         cx, cy = obj_center(o); tr = f' transform="rotate({rot:.3f} {cx:.2f} {cy:.2f})"'
     el = (f'<text x="{x:.2f}" y="{y:.2f}" font-family="{fam}" font-size="{sz}" '
-          f'fill="{fill}"{stroke} xml:space="preserve"{tr}>{body}</text>')
+          f'fill="{fill}"{stroke}{typo} xml:space="preserve"{tr}>{body}</text>')
     return defs, el
 
 
@@ -4878,6 +4887,12 @@ class Main(QMainWindow):
         self.font_italic = QToolButton(); self.font_italic.setText('I'); self.font_italic.setCheckable(True)
         self.font_bold.clicked.connect(self._font_apply); self.font_italic.clicked.connect(self._font_apply)
         bi.addWidget(self.font_bold); bi.addWidget(self.font_italic); bi.addStretch(1); v.addLayout(bi)
+        tr = QHBoxLayout()
+        self.font_track = QSpinBox(); self.font_track.setRange(-50, 200); self.font_track.setSuffix(' px'); self.font_track.setValue(0)
+        self.font_track.valueChanged.connect(self._font_apply)
+        tr.addWidget(QLabel('Letter spacing')); tr.addWidget(self.font_track, 1); v.addLayout(tr)
+        self.font_smallcaps = QCheckBox('Small caps'); self.font_smallcaps.toggled.connect(self._font_apply)
+        v.addWidget(self.font_smallcaps)
         addb = QPushButton('Add text…'); addb.clicked.connect(lambda: self._add_text_centre())
         v.addWidget(addb)
         v.addStretch(1)
@@ -4895,6 +4910,8 @@ class Main(QMainWindow):
         o['size'] = self.font_size.value()
         o['bold'] = self.font_bold.isChecked()
         o['italic'] = self.font_italic.isChecked()
+        o['tracking'] = self.font_track.value()
+        o['smallcaps'] = self.font_smallcaps.isChecked()
         self.canvas.update()
 
     # ---- Assets / clipart Gallery (left dock) -------------------------------------
@@ -4934,7 +4951,8 @@ class Main(QMainWindow):
         o = self.canvas.sel
         widgets = [getattr(self, n, None) for n in
                    ('op_slider', 'blend_cb', 'tf_x', 'tf_y', 'tf_w', 'tf_h', 'tf_r',
-                    'ln_w', 'ln_dash', 'ln_calli', 'ln_nib', 'font_combo', 'font_size', 'font_bold', 'font_italic')]
+                    'ln_w', 'ln_dash', 'ln_calli', 'ln_nib', 'font_combo', 'font_size', 'font_bold', 'font_italic',
+                    'font_track', 'font_smallcaps')]
         for w in widgets:
             if w is not None: w.blockSignals(True)
         try:
@@ -4958,6 +4976,8 @@ class Main(QMainWindow):
                     self.font_combo.setCurrentFamily(o.get('family', 'Noto Sans'))
                     self.font_size.setValue(int(o.get('size', 48)))
                     self.font_bold.setChecked(bool(o.get('bold'))); self.font_italic.setChecked(bool(o.get('italic')))
+                    self.font_track.setValue(int(o.get('tracking', 0)))
+                    self.font_smallcaps.setChecked(bool(o.get('smallcaps')))
         finally:
             for w in widgets:
                 if w is not None: w.blockSignals(False)
