@@ -368,9 +368,9 @@ APPS_META = [
                 "Storyboard view, QuickMovie wizard, markers & chapters, cached scrubbable preview",
                 "Exports MP4/WebM/MOV/MKV with YouTube & Instagram presets — rendered with ffmpeg"],
          based="MoviePlus",
-         gallery=[("shot-movie.png", "The timeline: video, overlay and audio tracks with clips, "
-                   "transition and Ken-Burns markers, fades and timeline markers, a live preview above "
-                   "and the Media bin on the left.")],
+         gallery=[("shot-movie.png", "Editing a real recording: the Media bin on the left, a live "
+                   "preview above the multi-track timeline (video, overlay and audio), with the "
+                   "Storyboard view, trim/split and transitions a click away.")],
          deps="sudo pacman -S --needed pyside6 ffmpeg"),
 ]
 
