@@ -73,6 +73,13 @@ def _load():
 
 PC = _load()
 
+# The worked-demo canvases below are built with Canvas.__new__ (bypassing __init__)
+# and set only the handful of attributes they need. Give the class a safe default for
+# the transform state the compositor now reads, so those bare canvases composite
+# correctly (a real Canvas still sets its own self.tf in __init__).
+if not hasattr(PC.Canvas, "tf"):
+    PC.Canvas.tf = None
+
 try:
     from PIL import Image
 except Exception:
@@ -831,6 +838,21 @@ def capture(full=True):
         drive(w2.open_from_library)   # File ▸ Open from Library…
     except Exception as e:
         print("library picker capture failed:", e)
+
+    # --- What's New (Nov 2026) dialogs: drive the real commands so the new
+    # chapter can illustrate a few headline features. Reseed the photographic
+    # scene first so the live previews have a real picture to work on.
+    try:
+        w2.canvas.load(_scene())
+        for _ in range(4):
+            app.processEvents()
+    except Exception as e:
+        print("whats-new reseed failed:", e)
+    for _m in ("dlg_photofix", "dlg_gradientmap", "dlg_selective_color",
+               "dlg_shadow_highlight", "dlg_vibrance", "liquify_studio"):
+        _fn = getattr(w2, _m, None)
+        if _fn is not None:
+            drive(_fn)
 
     IM["_dialogs"] = dict(DGRABS)
     return IM
@@ -1998,6 +2020,94 @@ tilted horizon.</p>
   'Drop the PNG into PAGEdesigner, WEBcreator or DRAWmaster; the clear areas let whatever is behind show through.')}
 {fig(IM.get('effects'), 'A finished mark on transparency with a soft drop shadow.')}""")]))
 
+    ch.append(("What's New — November 2026",
+      "<p class='lede'>The November 2026 release is the largest update PAINTcanvas has had: a "
+      "full non-destructive layer system, two new creative <b>Studios</b>, professional retouching "
+      "brushes, and a wave of new selection, colour and tone commands. This chapter is a guided tour "
+      "of everything new, grouped by what it does. Each feature is covered in depth in its own "
+      "chapter too — this is the map.</p>", [
+      ("Selections — draw a selection by hand", f"""
+<p>Two freehand selection tools join the rectangle and ellipse marquees:</p>
+<ul>
+<li><b>Lasso</b> — hold the mouse down and draw a selection outline freehand, exactly around whatever
+shape you need; release to close the loop.</li>
+<li><b>Polygon lasso</b> — click corner by corner to fence off a straight-edged region (a building, a
+sign, a picture frame), then close it by clicking the first point.</li>
+</ul>
+<p>Both work with the existing <b>Feather</b>, <b>Invert</b> and <b>Grow / Shrink</b> commands, so the next
+adjustment, filter or effect lands only inside the shape you drew.</p>
+{note('The marquee tools now reach every irregular subject the rectangle and ellipse could not — there is no shape a lasso plus a little feathering cannot select.')}"""),
+      ("Retouch — Heal, Spot-heal and Sponge", f"""
+<p>Three professional retouching tools make blemish removal and local colour work effortless:</p>
+<ul>
+<li><b>Heal brush</b> — paint over a flaw and it is replaced with nearby texture while keeping the
+surrounding colour and lighting, so the mend is invisible (unlike the Clone stamp, which copies exactly).</li>
+<li><b>Spot-heal</b> — a one-click version: dab a spot, a stray hair or a sensor speck and it vanishes with
+no source point to set.</li>
+<li><b>Sponge</b> — brush to <b>saturate</b> (richer colour) or <b>desaturate</b> (towards grey) just the
+area you touch, for guiding the eye or calming a distracting colour.</li>
+</ul>"""),
+      ("Adjustments — more colour and tone control", f"""
+<p>The <b>Adjust</b> menu gains several precision commands, all with a live preview:</p>
+<ul>
+<li><b>Channel Mixer</b> — rebuild each output channel from a weighted blend of the red, green and blue
+inputs; the classic route to a convincing black-and-white conversion.</li>
+<li><b>Vibrance</b> — a smart saturation that lifts the muted colours most and leaves already-vivid colours
+(and skin tones) alone, so pictures gain life without going lurid.</li>
+<li><b>Shadow / Highlight</b> — lighten crushed shadows and recover blown highlights independently, with
+radius and midtone-contrast controls, to rescue a high-contrast photo.</li>
+<li><b>Selective Colour</b> — tune one colour family at a time (just the reds, just the blues…) without
+touching the rest.</li>
+<li><b>Gradient Map</b> — remap the image's tones through a colour gradient, from subtle duotones to bold
+graphic looks.</li>
+</ul>
+{fig(dlg('Gradient Map'), 'The new Gradient Map adjustment, remapping the picture through a colour ramp.')}
+{fig(dlg('Selective Colour'), 'Selective Colour — adjusting one colour family at a time.')}
+<p>There are also <b>15 more blend modes</b> on every layer — the full professional set (Soft Light, Hard
+Light, Vivid Light, Linear Light, Colour Dodge/Burn, Difference, Exclusion, Hue, Saturation, Colour,
+Luminosity and more) — giving far richer ways to combine layers.</p>"""),
+      ("Transform — reshape and tidy", f"""
+<p>Two commands reshape pixels and clean up a canvas:</p>
+<ul>
+<li><b>Free Transform</b> — scale, rotate and move the current layer or selection interactively with a
+handled bounding box, instead of fixed-step rotations.</li>
+<li><b>Trim Transparent Border</b> — crop the canvas tight to its content, removing the empty transparent
+margin around a cut-out in one click.</li>
+</ul>"""),
+      ("Studios — Warp/Liquify and PhotoFix", f"""
+<p>Two new full-window <b>Studios</b> gather related controls into a single live workspace:</p>
+<ul>
+<li><b>Warp / Liquify Studio</b> — push, pull, bloat, pucker and twirl pixels with a brush, for reshaping a
+subject or creating flowing distortions — all previewed live before you commit.</li>
+<li><b>PhotoFix Studio</b> — a unified panel of the everyday corrections (brightness, contrast, colour,
+clarity and more) with live sliders, so a whole photo fix is done in one place rather than through several
+separate dialogs.</li>
+</ul>
+{fig(dlg('Liquify Studio'), 'The Warp / Liquify Studio — a brush-driven distortion workspace with a live preview.')}
+{fig(dlg('PhotoFix Studio'), 'PhotoFix Studio — the everyday corrections gathered into one live panel.')}"""),
+      ("Advanced — HDR and Depth-of-Field", f"""
+<p>Two advanced image operations arrive from the photographer's toolkit:</p>
+<ul>
+<li><b>HDR merge</b> — combine several exposures of the same scene (dark, normal, bright) into one image
+that holds detail in both the shadows and the highlights.</li>
+<li><b>Depth-of-Field</b> — simulate a wide-aperture lens: keep your subject sharp and let the background
+fall into a soft, graduated blur.</li>
+</ul>"""),
+      ("Layers — groups and non-destructive adjustments", f"""
+<p>The Layers panel grows into a full, flexible stack:</p>
+<ul>
+<li><b>Layer groups (folders)</b> — collect related layers into a group you can show, hide, move and set
+opacity on together, keeping a complex picture organised.</li>
+<li><b>Non-destructive adjustment layers</b> — add an adjustment (levels, hue/saturation, curves and the
+rest) as its own layer that re-colours everything beneath it <i>without changing a single underlying
+pixel</i>. Reorder it, dial its opacity, or delete it later and the original pixels are untouched — the
+single biggest change to how PAINTcanvas works.</li>
+</ul>
+{tip('Pair an adjustment layer with a layer group: drop the adjustment inside a group and it affects only the layers in that group — the professional way to tune part of a composite.')}"""),
+      ("Also new — PanoramaPlus Auto Min Crop", f"""
+<p>When you stitch a panorama, <b>Auto Min Crop</b> now trims the irregular, ragged edges a stitch leaves
+behind to the largest clean rectangle automatically — so a stitched panorama is ready to use without hand-cropping.</p>""")]))
+
     parts.append(("Part V", "Image-Wide Edits and Projects", ch))
 
     # ============================================================ PART VI — reference
@@ -2124,6 +2234,21 @@ layer and cut out.</p>
 the complete reference — every tool, worked projects and a full menu guide — open the <b>User Guide</b>
 (Help ▸ User Guide).</p>
 {f('scene', 'A picture open in PAINTcanvas — a grid of pixels you can paint over, adjust and filter.')}"""))
+    S.append(("New in this release", f"""
+<p>The <b>November 2026</b> update is a big one. Highlights:</p>
+<ul>
+<li><b>Layer groups</b> and <b>non-destructive adjustment layers</b> — organise your stack and recolour it
+without changing a single underlying pixel.</li>
+<li><b>Warp / Liquify Studio</b> and <b>PhotoFix Studio</b> — two new live workspaces for reshaping pixels
+and fixing a whole photo in one place.</li>
+<li><b>Lasso</b> and <b>polygon</b> selection tools — fence off any shape by hand.</li>
+<li><b>Heal</b>, <b>Spot-heal</b> and <b>Sponge</b> retouch brushes for invisible blemish removal and local
+colour.</li>
+<li>New adjustments — <b>Channel Mixer</b>, <b>Vibrance</b>, <b>Shadow / Highlight</b>, <b>Selective
+Colour</b> and <b>Gradient Map</b>, plus <b>15 more blend modes</b>.</li>
+<li><b>Free Transform</b>, <b>Trim Transparent Border</b>, <b>HDR merge</b> and <b>Depth-of-Field</b>.</li>
+</ul>
+<p>Everything new is explained in the User Guide's <b>What's New — November 2026</b> chapter.</p>"""))
     S.append(("Start a picture", f"""
 <p>Choose <b>File ▸ New…</b> and pick a size — or tick <b>Transparent background</b> for a logo or cut-out.
 Or <b>File ▸ Open…</b> an existing photo.</p>

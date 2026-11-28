@@ -1823,6 +1823,69 @@ site; your original is never altered.</p>""")]))
 <dt>The app won't start on Linux.</dt><dd>Run the installer again from a terminal; it sets up its own private Python environment automatically if the system one is missing.</dd>
 </dl>""")]))
 
+    ch.append(("What's New — November 2026",
+      "<p class='lede'>This release is the largest in WEBcreator's history. It adds professional "
+      "<b>publishing and hosting</b> options, a shelf of new <b>interactive gadgets</b>, deeper "
+      "<b>graphics and effects</b>, and a more comfortable <b>workspace</b>. Everything below is additive &mdash; "
+      "nothing you already know has moved &mdash; so treat this chapter as a tour of what you can now reach that "
+      "you could not before.</p>", [
+      ("Publishing & hosting", f"""
+<p>The <b>Publish your site</b> dialog grew a set of site-wide options, and there is now a direct route to your
+own web host.</p>
+{fig(dlg('Publish your site'), 'The Publish dialog now carries the site-wide switches for a cookie banner, custom head code / Analytics and photo watermarking — each with its own Options… button.')}
+<p><b>Cookie-consent banner.</b> Tick <b>Cookie-consent banner on every page</b> to add a self-contained consent
+bar to the whole site. Its <b>Options&hellip;</b> set the wording, the accept-button label and an optional link to
+your privacy page. No external library is used &mdash; the banner is plain HTML and CSS, so it keeps working
+offline and loads instantly.</p>
+<p><b>Google Analytics / custom head code.</b> Tick <b>Custom head code / Google Analytics</b> to inject code
+into the <code>&lt;head&gt;</code> of every page. Enter a GA4 measurement ID (<code>G-&hellip;</code>) and
+WEBcreator emits the standard gtag snippet for you; the free-text <b>head code</b> box takes any raw HTML &mdash;
+tracking scripts, extra meta tags, or a site-verification tag &mdash; and inserts it verbatim.</p>
+<p><b>Image watermarking on publish.</b> Tick <b>Watermark published photos</b> to stamp every real photo (anything
+at least 200&nbsp;px on its shorter side) as it is written out. The watermark can be a line of text in a colour you
+choose, or a logo image, and is applied only to the <i>published</i> copy &mdash; your originals inside the site
+are never changed.</p>
+<p><b>FTP / FTPS publishing.</b> Alongside the no-account Netlify route and GitHub Pages, you can now upload a
+published site straight to your own web host over <b>FTP or secure FTPS</b>. The <b>Upload via FTP</b> dialog takes
+the host, port, username, password and a remote folder, remembers them for next time, and shows a progress bar as
+it uploads the whole tree.</p>"""),
+      ("Gadgets", f"""
+<p>Four new drop-in gadgets join the interactive add-ons, each self-contained and each with its own editor.</p>
+<p><b>Pinterest share.</b> Pinterest is now one of the networks offered by the <b>Share Buttons</b> object, so a
+visitor can pin a page's image to their board in one click. Turn it on in the Share Buttons editor like any other
+network.</p>
+<p><b>Audio playlist player.</b> The <b>Audio</b> object can now hold a whole <b>playlist</b> rather than a single
+track: add several files, give each a title, and the published player shows a track list a visitor can skip through,
+with play, pause and progress built in.</p>
+{fig(dlg('Audio Player / Playlist'), 'The audio editor now manages a playlist — add several tracks, name them, and reorder them for the on-page player.')}
+<p><b>Visitor counter.</b> Drop in a <b>visitor counter</b> to show how many people have viewed a page. It can run
+as a simple local tally or against a shared counter service, and the label is yours to word &mdash; the number
+appears wherever you type <code>{{n}}</code>.</p>"""),
+      ("Graphics & effects", f"""
+<p>Fills and filters caught up with their counterparts in PAGEdesigner and DRAWmaster, and two full image tools
+came across from the print side.</p>
+{fig(dlg('Linear Gradient', 'Radial Gradient'), 'The gradient editor now supports several colour stops along the ramp, and each stop carries its own transparency.')}
+<p><b>Multi-stop &amp; transparency gradients.</b> A gradient fill is no longer limited to two colours: add as many
+<b>colour stops</b> as you like along the ramp, drag them to reposition, and give any stop its own
+<b>transparency</b> so a fill can fade to clear. This works for shapes, text and panels alike.</p>
+<p><b>Filter effects.</b> The effects dialog gained <b>reflection</b> (a fading mirror image beneath the object),
+<b>feather</b> (a soft, blurred edge) and <b>bevel</b> (a raised, lit edge) alongside the existing drop shadow and
+outer glow. All publish as real CSS, so they stay crisp at any zoom.</p>
+<p><b>Cutout Studio.</b> Select a picture and open the in-app <b>Cutout Studio</b> to knock out a background
+without leaving WEBcreator &mdash; brush to keep or remove, and the result drops straight back onto the page with a
+clean transparent edge.</p>
+<p><b>Export as Picture.</b> <b>Export As Picture</b> renders the current selection (or the whole page) to a PNG or
+JPEG file at a size you choose &mdash; handy for a social-media image, an email header or a thumbnail built from
+objects you have already laid out.</p>"""),
+      ("Workspace", """
+<p>Two conveniences make the editor itself easier to live in.</p>
+<p><b>Object anchors.</b> You can now give an object a named <b>anchor</b> &mdash; a jump target &mdash; and then
+point a hyperlink, button or navigation entry straight at it. A visitor who follows the link lands exactly on that
+spot on the page, which is ideal for a long one-page site with "jump to section" links.</p>
+<p><b>Pinnable auto-hide side panels.</b> On a smaller screen the side panels can now <b>auto-hide</b>, sliding out
+of the way to give the page the full width and reappearing when you reach for them. <b>Pin</b> a panel to keep it
+open when you want it fixed. The behaviour is ported from PAGEdesigner, so the two apps now feel the same.</p>""")]))
+
     parts.append(("Part VII", "Reference", ch))
     return parts
 
@@ -1839,7 +1902,15 @@ real website. It works the way Serif's <b>WebPlus</b> did &mdash; the same menus
 <p>This Quick Start takes you from a blank page to a published site in a dozen short steps. For the complete
 reference &mdash; every feature, worked projects and a full menu guide &mdash; open the <b>User Guide</b>
 (Help &#9656; User Guide).</p>
-{f('home', 'A finished one-page business site, built entirely in WEBcreator.')}"""))
+{f('home', 'A finished one-page business site, built entirely in WEBcreator.')}
+{tip('''<b>New in this release.</b> The biggest update yet adds, at a glance:
+<ul>
+<li><b>Publishing &amp; hosting</b> — a cookie-consent banner, Google Analytics / custom head code, FTP &amp; FTPS upload to your own host, and photo watermarking on publish;</li>
+<li><b>Gadgets</b> — an audio playlist player, a visitor counter and a Pinterest share button;</li>
+<li><b>Graphics</b> — multi-stop &amp; transparency gradients, reflection / feather / bevel filter effects, an in-app Cutout Studio and Export as Picture;</li>
+<li><b>Workspace</b> — object anchors (named jump targets) and pinnable auto-hide side panels.</li>
+</ul>
+See <b>What&#8217;s New &mdash; November 2026</b> in the User Guide for the full tour.''')}"""))
     S.append(("Start a site", f"""
 <p>When WEBcreator opens it shows the <b>Startup Assistant</b>. Choose <b>Use Design Template</b> to build on
 a ready-made design, or <b>Start New Site</b> for a blank page &mdash; name it, pick a width, and decide
