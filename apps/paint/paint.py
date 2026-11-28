@@ -23,7 +23,7 @@ except ImportError:
 
 APP = "just a... PAINTcanvas"
 ORG = "justapaint"
-VERSION = "1.28-00"
+VERSION = "1.29-00"
 
 
 # ===================================================================== font grouping
@@ -2892,21 +2892,34 @@ ADJ_LAYER_TYPES = {
 
 class Layer:
     def __init__(self, img, name='Layer', visible=True, opacity=1.0, blend='normal', mask=None,
-                 kind='raster', adj=None):
+                 kind='raster', adj=None, gid=None, group=None):
         self.img = img; self.name = name; self.visible = visible
         self.opacity = opacity; self.blend = blend
         # mask: optional greyscale QImage (Format_Grayscale8, white=opaque, black=hidden)
         # the same pixel size as img, or None for no mask.
         self.mask = mask
-        # kind: 'raster' (normal pixel layer) or 'adjust' (a non-destructive adjustment
-        # layer). For an adjust layer `img` is a transparent placeholder (never drawn);
-        # `adj` is {'type': <ADJ_LAYER_TYPES key>, 'params': {...}} describing the
-        # adjustment applied, at composite time, to the composite of all layers below.
+        # kind: 'raster' (normal pixel layer), 'adjust' (a non-destructive adjustment
+        # layer) or 'group' (a layer-group marker/folder). For an adjust layer `img` is a
+        # transparent placeholder (never drawn); `adj` is {'type': <ADJ_LAYER_TYPES key>,
+        # 'params': {...}} describing the adjustment applied, at composite time, to the
+        # composite of all layers below. For a group marker `img` is likewise a transparent
+        # placeholder (never drawn); the marker carries its own gid and the group's
+        # opacity/blend/visibility — its MEMBERS are the following flat-list layers whose
+        # `group == gid`. The group is composited into a sub-canvas then blended onto the
+        # stack as a unit (see Canvas.composited / _composite_run).
         self.kind = kind
         self.adj = adj
+        # gid: unique id of THIS group marker (only set when kind=='group'), None otherwise.
+        self.gid = gid
+        # group: the gid of the group this layer belongs to (a member), or None for a
+        # top-level layer. Additive: pre-1.29 layers have no group and load as top-level.
+        self.group = group
 
     def is_adjust(self):
         return self.kind == 'adjust' and self.adj is not None
+
+    def is_group(self):
+        return self.kind == 'group'
 
     def to_dict(self):
         """Serialise this layer to a plain dict (for the layered .pcanvas project format).
@@ -2917,17 +2930,24 @@ class Layer:
              'mask': q_to_b64png(self.mask) if self.mask is not None else None}
         if self.is_adjust():
             d['kind'] = 'adjust'; d['adj'] = _copy_adj(self.adj)
+        if self.is_group():
+            d['kind'] = 'group'; d['gid'] = self.gid
+        # group membership written only for members, so a group-free stack is unchanged.
+        if self.group is not None:
+            d['group'] = self.group
         return d
 
     @classmethod
     def from_dict(cls, d):
-        """Rebuild a Layer from to_dict() output. Back-compat: a dict with no 'kind'/'adj'
-        (every pre-1.28 saved layer) loads as a plain raster layer, byte-identically."""
+        """Rebuild a Layer from to_dict() output. Back-compat: a dict with no 'kind'/'adj'/
+        'group'/'gid' (every pre-1.29 saved layer) loads as a plain top-level raster layer,
+        byte-identically."""
         img = b64png_to_q(d['img'])
         mask = b64png_to_q(d['mask'], grayscale=True) if d.get('mask') else None
         return cls(img, d.get('name', 'Layer'), d.get('visible', True),
                    d.get('opacity', 1.0), d.get('blend', 'normal'), mask,
-                   d.get('kind', 'raster'), _copy_adj(d.get('adj')))
+                   d.get('kind', 'raster'), _copy_adj(d.get('adj')),
+                   d.get('gid'), d.get('group'))
 
     def masked_img(self):
         """The layer image with its mask baked into the alpha channel (white=opaque,
@@ -3036,11 +3056,46 @@ class Canvas(QWidget):
         except Exception:
             return base
 
-    def composited(self):
-        """Flatten all visible layers to one QImage (for display and export)."""
-        base = QImage(self.doc_w(), self.doc_h(), QImage.Format_ARGB32); base.fill(Qt.transparent)
+    def _composite_run(self, run, base):
+        """Composite an ordered run of layers (bottom→top) onto QImage `base`, returning the
+        resulting QImage. This is the shared inner-compositing loop used BOTH for the top
+        level (groups expanded in place) and for each group's own members (into their own
+        transparent sub-canvas). `run` is a list of (index, Layer) pairs where `index` is the
+        flat self.layers position (used only for the active-transform skip). Raster layers
+        composite via the Qt/NumPy path; adjust layers fold into the accumulated base; group
+        markers recurse — their members (the following layers whose group==marker.gid) are
+        composited into a fresh transparent sub-canvas via this same helper, then that sub-
+        canvas is blended onto base with the marker's opacity+blend (as one unit). With NO
+        groups present this walks exactly the pre-1.29 path, so the result is byte-identical."""
         p = QPainter(base)
-        for i, l in enumerate(self.layers):
+        n = len(run)
+        k = 0
+        while k < n:
+            i, l = run[k]
+            if l.is_group():
+                # Gather this group's contiguous member run (all following layers tagged
+                # with this marker's gid) and composite them as a unit.
+                gid = l.gid; members = []; j = k + 1
+                while j < n and run[j][1].group == gid:
+                    members.append(run[j]); j += 1
+                k = j
+                if not l.visible or l.opacity <= 0:
+                    continue                                # hidden group → skip all members
+                p.end()
+                sub = QImage(self.doc_w(), self.doc_h(), QImage.Format_ARGB32)
+                sub.fill(Qt.transparent)
+                sub = self._composite_run(members, sub)     # render children into sub-canvas
+                # Blend the whole group result onto base with the group's opacity+blend.
+                if HAS_PIL and l.blend in NP_BLENDS:
+                    base = composite_np(base, sub, l.blend, l.opacity)
+                else:
+                    p = QPainter(base)
+                    p.setOpacity(l.opacity)
+                    p.setCompositionMode(BLENDS.get(l.blend, QPainter.CompositionMode_SourceOver))
+                    p.drawImage(0, 0, sub); p.end()
+                p = QPainter(base)
+                continue
+            k += 1
             if not l.visible or l.opacity <= 0: continue
             if self.tf is not None and i == self.active: continue   # hidden; shown transformed in paintEvent
             if l.is_adjust():
@@ -3062,10 +3117,18 @@ class Canvas(QWidget):
         p.end()
         return base
 
+    def composited(self):
+        """Flatten all visible layers to one QImage (for display and export). Top-level
+        layers composite in order; a group marker composites its members into a sub-canvas
+        which is then blended as a unit (see _composite_run). A group-free stack is walked by
+        the identical inner loop, so the result is byte-identical to the pre-group code."""
+        base = QImage(self.doc_w(), self.doc_h(), QImage.Format_ARGB32); base.fill(Qt.transparent)
+        return self._composite_run(list(enumerate(self.layers)), base)
+
     def _copy_layers(self):
         return [Layer(l.img.copy(), l.name, l.visible, l.opacity, l.blend,
                       l.mask.copy() if l.mask is not None else None,
-                      l.kind, _copy_adj(l.adj)) for l in self.layers]
+                      l.kind, _copy_adj(l.adj), l.gid, l.group) for l in self.layers]
 
     def serialize_project(self):
         """Serialise the whole layer stack to a plain JSON-able dict (the .pcanvas project
@@ -3083,6 +3146,7 @@ class Canvas(QWidget):
         self.snapshot_full()
         self.layers = layers
         self.active = max(0, min(int(data.get('active', 0)), len(layers) - 1))
+        self._repair_groups()
         self.sel = None; self._fit(); self.win.refresh_layers()
         return True
 
@@ -3106,16 +3170,39 @@ class Canvas(QWidget):
     def add_layer(self):
         self.snapshot_full()
         im = QImage(self.doc_w(), self.doc_h(), QImage.Format_ARGB32); im.fill(Qt.transparent)
-        self.active += 1; self.layers.insert(self.active, Layer(im, self._unique_name('Layer')))
+        # A new layer added while a group member (or the marker) is active joins that group,
+        # inserted above the active layer so the member run stays contiguous.
+        cur = self.layers[self.active]
+        g = cur.gid if cur.is_group() else cur.group
+        self.active += 1
+        self.layers.insert(self.active, Layer(im, self._unique_name('Layer'), group=g))
         self.update(); self.win.refresh_layers()
 
     def duplicate_layer(self):
         self.snapshot_full()
         s = self.layers[self.active]
-        self.layers.insert(self.active + 1, Layer(s.img.copy(), s.name + ' copy', s.visible, s.opacity, s.blend,
-                                                  s.mask.copy() if s.mask is not None else None,
-                                                  s.kind, _copy_adj(s.adj)))
-        self.active += 1; self.update(); self.win.refresh_layers()
+        if s.is_group():
+            # Duplicate the whole folder: a fresh marker (new gid) + copies of its members,
+            # inserted as a contiguous run right above the original group.
+            ng = self._new_gid()
+            members = self._group_member_indices(self.active)
+            end = (members[-1] if members else self.active)
+            copies = [Layer(s.img.copy(), s.name + ' copy', s.visible, s.opacity, s.blend,
+                            s.mask.copy() if s.mask is not None else None, 'group', None, ng, None)]
+            for mi in members:
+                m = self.layers[mi]
+                copies.append(Layer(m.img.copy(), m.name, m.visible, m.opacity, m.blend,
+                                    m.mask.copy() if m.mask is not None else None,
+                                    m.kind, _copy_adj(m.adj), None, ng))
+            for off, lay in enumerate(copies):
+                self.layers.insert(end + 1 + off, lay)
+            self.active = end + 1
+        else:
+            self.layers.insert(self.active + 1, Layer(s.img.copy(), s.name + ' copy', s.visible, s.opacity, s.blend,
+                                                      s.mask.copy() if s.mask is not None else None,
+                                                      s.kind, _copy_adj(s.adj), None, s.group))
+            self.active += 1
+        self.update(); self.win.refresh_layers()
 
     def add_adjust_layer(self, adj_type):
         """Insert a non-destructive adjustment layer of `adj_type` ABOVE the active layer
@@ -3129,8 +3216,10 @@ class Canvas(QWidget):
         label, make_params = ADJ_LAYER_TYPES[adj_type]
         ph = QImage(self.doc_w(), self.doc_h(), QImage.Format_ARGB32); ph.fill(Qt.transparent)
         name = self._unique_name(label.replace('&&', '&'))
+        cur = self.layers[self.active]
+        g = cur.gid if cur.is_group() else cur.group
         layer = Layer(ph, name, True, 1.0, 'normal', None, 'adjust',
-                      {'type': adj_type, 'params': make_params()})
+                      {'type': adj_type, 'params': make_params()}, None, g)
         self.active += 1; self.layers.insert(self.active, layer)
         self.update(); self.win.refresh_layers()
         return layer
@@ -3192,13 +3281,31 @@ class Canvas(QWidget):
 
     def delete_layer(self):
         if len(self.layers) <= 1: return
-        self.snapshot_full(); del self.layers[self.active]
-        self.active = min(self.active, len(self.layers) - 1); self.update(); self.win.refresh_layers()
+        self.snapshot_full()
+        l = self.layers[self.active]
+        if l.is_group():
+            # Deleting a folder deletes the folder and all its members as a unit.
+            members = self._group_member_indices(self.active)
+            for idx in reversed(members):
+                del self.layers[idx]
+            del self.layers[self.active]
+        else:
+            del self.layers[self.active]
+        if not self.layers:                           # never leave an empty document
+            im = QImage(self.doc_w() or 1, self.doc_h() or 1, QImage.Format_ARGB32)
+            im.fill(QColor('#ffffff')); self.layers = [Layer(im, 'Background')]
+        self.active = min(self.active, len(self.layers) - 1)
+        self._repair_groups()
+        self.update(); self.win.refresh_layers()
 
     def merge_down(self):
         if self.active == 0: return
-        self.snapshot_full()
         top = self.layers[self.active]; bot = self.layers[self.active - 1]
+        if top.is_group() or bot.is_group():
+            # Group markers have no real pixels to bake; merging across a folder boundary is
+            # ill-defined. No-op (keeps the stack valid) rather than corrupting the group.
+            return
+        self.snapshot_full()
         if top.visible:
             # bake the bottom layer's own mask in first, then the (masked) top over it
             if bot.mask is not None:
@@ -3274,7 +3381,132 @@ class Canvas(QWidget):
         if 0 <= j < len(self.layers):
             self.snapshot_full()
             self.layers[self.active], self.layers[j] = self.layers[j], self.layers[self.active]
-            self.active = j; self.update(); self.win.refresh_layers()
+            self.active = j
+            self._repair_groups()
+            self.update(); self.win.refresh_layers()
+
+    # ---- layer groups (folders) ----
+    # Representation: self.layers stays a FLAT bottom→top list. A group is a 'group'-kind
+    # marker layer (placeholder img, never drawn) carrying the group's opacity/blend/
+    # visibility and a unique `gid`; its MEMBERS are the immediately-following layers whose
+    # `.group == gid`. composited() renders members into a sub-canvas then blends it as a
+    # unit. A stack with no group markers behaves exactly as before (byte-identical).
+    def _new_gid(self):
+        import uuid
+        return 'g' + uuid.uuid4().hex[:12]
+
+    def _group_member_indices(self, marker_idx):
+        """Flat-list indices of the members of the group marker at marker_idx (the
+        contiguous following run tagged with the marker's gid)."""
+        if not (0 <= marker_idx < len(self.layers)) or not self.layers[marker_idx].is_group():
+            return []
+        gid = self.layers[marker_idx].gid; out = []; j = marker_idx + 1
+        while j < len(self.layers) and self.layers[j].group == gid:
+            out.append(j); j += 1
+        return out
+
+    def _repair_groups(self):
+        """Keep the group invariant intact after a raw list mutation (move/swap): any layer
+        whose `.group` no longer sits in a contiguous run directly above its marker is
+        detached to top-level, and any stray gid with no marker is cleared. Cheap and
+        defensive — a group-free stack is untouched."""
+        valid = set()
+        i = 0
+        while i < len(self.layers):
+            l = self.layers[i]
+            if l.is_group():
+                gid = l.gid; valid.add(gid); j = i + 1
+                while j < len(self.layers) and self.layers[j].group == gid:
+                    j += 1
+                i = j
+            else:
+                i += 1
+        for l in self.layers:
+            if l.group is not None and l.group not in valid:
+                l.group = None
+
+    def group_layers(self):
+        """Layer ▸ Group: wrap the active layer (and, if it is already part of a selection
+        run, that run) in a new group folder. Minimal version groups just the active layer:
+        insert a 'group' marker directly below it and tag it as a member. The new marker
+        becomes active."""
+        self.snapshot_full()
+        ai = self.active
+        l = self.layers[ai]
+        if l.is_group():
+            return                                 # already a folder; nothing to wrap
+        gid = self._new_gid()
+        ph = QImage(self.doc_w(), self.doc_h(), QImage.Format_ARGB32); ph.fill(Qt.transparent)
+        marker = Layer(ph, self._unique_name('Group'), True, 1.0, 'normal', None, 'group', None, gid, None)
+        # If the active layer is itself a member of another group, the new group nests
+        # inside by inheriting that parent's gid on the marker.
+        marker.group = l.group
+        l.group = gid
+        self.layers.insert(ai, marker)             # marker sits directly below the member
+        self.active = ai                           # select the new group marker
+        self._repair_groups()
+        self.update(); self.win.refresh_layers()
+
+    def group_selected(self, indices):
+        """Wrap the given flat-list indices (a contiguous or scattered set) in one new group,
+        preserving their relative order. The members are collected out and re-inserted as a
+        contiguous run above a fresh marker. Used when more than one layer is selected."""
+        idxs = sorted(i for i in set(indices) if 0 <= i < len(self.layers)
+                      and not self.layers[i].is_group())
+        if not idxs:
+            return
+        if len(idxs) == 1:
+            self.active = idxs[0]; self.group_layers(); return
+        self.snapshot_full()
+        gid = self._new_gid()
+        members = [self.layers[i] for i in idxs]
+        parent = members[0].group
+        for m in members:
+            m.group = gid
+        # Remove members (high→low so indices stay valid) and insert marker+run at the
+        # lowest original slot.
+        at = idxs[0]
+        for i in reversed(idxs):
+            del self.layers[i]
+        ph = QImage(self.doc_w(), self.doc_h(), QImage.Format_ARGB32); ph.fill(Qt.transparent)
+        marker = Layer(ph, self._unique_name('Group'), True, 1.0, 'normal', None, 'group', None, gid, parent)
+        run = [marker] + members
+        for off, lay in enumerate(run):
+            self.layers.insert(at + off, lay)
+        self.active = at
+        self._repair_groups()
+        self.update(); self.win.refresh_layers()
+
+    def ungroup(self):
+        """Layer ▸ Ungroup: dissolve the group that the active layer is the marker of (or a
+        member of). The members become plain layers in the same visual order/positions; the
+        marker is removed. Members that belonged to a parent group re-inherit that parent."""
+        ai = self.active
+        l = self.layers[ai]
+        if l.is_group():
+            mi = ai
+        elif l.group is not None:
+            mi = self._marker_index_for(l.group)
+            if mi is None:
+                return
+        else:
+            return
+        self.snapshot_full()
+        marker = self.layers[mi]
+        parent = marker.group                      # the group this folder nested in, if any
+        members = self._group_member_indices(mi)
+        for idx in members:
+            self.layers[idx].group = parent        # back to parent (or top level)
+        del self.layers[mi]                        # drop the marker (members shift down 1)
+        self.active = max(0, min(mi, len(self.layers) - 1))
+        self._repair_groups()
+        self.update(); self.win.refresh_layers()
+
+    def _marker_index_for(self, gid):
+        for i, l in enumerate(self.layers):
+            if l.is_group() and l.gid == gid:
+                return i
+        return None
 
     def _fit(self):
         self.setMinimumSize(int(self.img.width() * self.zoom), int(self.img.height() * self.zoom))
@@ -6543,6 +6775,8 @@ class Main(QMainWindow):
         for glyph, tip, slot in (('＋', 'Add layer', lambda: self.canvas.add_layer()),
                                  ('⧉', 'Duplicate layer', lambda: self.canvas.duplicate_layer()),
                                  ('⌄', 'Merge down', lambda: self.canvas.merge_down()),
+                                 ('📁', 'Group selected layer(s)', lambda: self.group_selected_layers()),
+                                 ('📂', 'Ungroup', lambda: self.canvas.ungroup()),
                                  ('↑', 'Move up', lambda: self.canvas.move_layer(1)),
                                  ('↓', 'Move down', lambda: self.canvas.move_layer(-1)),
                                  ('🗑', 'Delete layer', lambda: self.canvas.delete_layer())):
@@ -6580,7 +6814,14 @@ class Main(QMainWindow):
         self._layer_sync = True
         self.layer_list.clear()
         for l in reversed(self.canvas.layers):
-            badge = ('ƒ ' if l.is_adjust() else '') + l.name + ('  ◧' if l.mask is not None else '')
+            if l.is_group():
+                badge = '▸ 📁 ' + l.name                       # folder marker
+            elif l.group is not None:
+                badge = '    ' + ('ƒ ' if l.is_adjust() else '') + l.name  # indented member
+            else:
+                badge = ('ƒ ' if l.is_adjust() else '') + l.name
+            if not l.is_group():
+                badge += ('  ◧' if l.mask is not None else '')
             it = QListWidgetItem(badge)
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
             it.setCheckState(Qt.Checked if l.visible else Qt.Unchecked)
@@ -6596,8 +6837,9 @@ class Main(QMainWindow):
     def _refresh_mask_panel(self, al):
         if not hasattr(self, 'mask_thumb'): return
         has = al.mask is not None
-        self.add_mask_btn.setEnabled(not has)
-        self.add_mask_sel_btn.setEnabled(not has)
+        can = not al.is_group()                      # group markers carry no pixels/mask
+        self.add_mask_btn.setEnabled(can and not has)
+        self.add_mask_sel_btn.setEnabled(can and not has)
         self.del_mask_btn.setEnabled(has)
         self.edit_mask_cb.setEnabled(has)
         self.edit_mask_cb.setChecked(has and self.canvas.edit_mask)
@@ -6631,6 +6873,17 @@ class Main(QMainWindow):
         name, ok = QInputDialog.getText(self, 'Rename Layer', 'Layer name:', text=self.canvas.layers[idx].name)
         if ok and name.strip():
             self.canvas.layers[idx].name = name.strip(); self.refresh_layers()
+
+    def group_selected_layers(self):
+        """Layer ▸ Group: wrap the currently selected layer rows in a new folder. Falls back
+        to the single active layer if the list has only one row selected."""
+        n = len(self.canvas.layers)
+        rows = [i.row() for i in self.layer_list.selectedIndexes()]
+        idxs = [n - 1 - r for r in rows if 0 <= r < n]
+        if len(idxs) >= 2:
+            self.canvas.group_selected(idxs)
+        else:
+            self.canvas.group_layers()
 
     def add_adjust_layer(self, adj_type):
         """Layer ▸ Add Adjustment Layer ▸ <type>: insert the adjust layer, then open its
@@ -6826,6 +7079,9 @@ class Main(QMainWindow):
         lay.addAction(self.act('&Duplicate Layer', lambda: self.canvas.duplicate_layer()))
         lay.addAction(self.act('&Merge Down', lambda: self.canvas.merge_down()))
         lay.addAction(self.act('De&lete Layer', lambda: self.canvas.delete_layer()))
+        lay.addSeparator()
+        lay.addAction(self.act('&Group Layers', lambda: self.group_selected_layers()))
+        lay.addAction(self.act('&Ungroup', lambda: self.canvas.ungroup()))
         lay.addSeparator()
         adjlay = lay.addMenu('Add Ad&justment Layer')
         for _t, (_label, _mk) in ADJ_LAYER_TYPES.items():
