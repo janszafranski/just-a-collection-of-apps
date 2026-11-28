@@ -35,7 +35,7 @@ except ImportError:
 
 APP = "just a... MOVIEeditor"
 ORG = "justamovieeditor"
-VERSION = "1.14-00"
+VERSION = "1.15-00"
 
 
 # ===================================================================== font grouping
@@ -214,7 +214,11 @@ CURVES_PRESETS = ('color_negative', 'cross_process', 'darker', 'increase_contras
 _POINTS_OK = set('0123456789./ ')
 # parametric types exposed in the UI: (key, label)
 PARAM_EFFECTS = [('levels', 'Levels'), ('curves', 'Curves'),
-                 ('channelmix', 'Channel mixer'), ('temperature', 'White balance')]
+                 ('channelmix', 'Channel mixer'), ('temperature', 'White balance'),
+                 # X6 Lighting + Colour + correction adjustments
+                 ('exposure', 'Exposure'), ('shadhigh', 'Shadows / Highlights'),
+                 ('clarity', 'Clarity'), ('vibrance', 'Vibrance'),
+                 ('denoise', 'Noise reduction'), ('stabilize', 'Stabilize')]
 PARAM_TYPES = {k for k, _ in PARAM_EFFECTS}
 
 
@@ -280,8 +284,68 @@ def _fx_temperature(e):
     return ','.join(parts)
 
 
+# ---- X6 "Lighting" adjustments -----------------------------------------------
+# Exposure stop-style brightness, Shadows/Highlights tonal lift, and Clarity
+# (large-radius local-contrast). All degenerate values -> '' so they're no-ops.
+def _fx_exposure(e):
+    # exposure in stops; map to a gain via colorlevels (romax scales the output range)
+    stops = _num(e, 'stops', 0.0, -4.0, 4.0)
+    if abs(stops) < 1e-6:
+        return ''
+    gain = 2.0 ** stops                              # +1 stop = ×2 linear brightness
+    # drive output-white down (<1) to darken, up via romax>1 is clamped, so brighten
+    # by lowering the input-white ceiling instead (rimax = 1/gain) — keeps 0..1 range.
+    if gain >= 1.0:
+        rim = max(0.05, min(1.0, 1.0 / gain))
+        return (f"colorlevels=rimax={rim:.4f}:gimax={rim:.4f}:bimax={rim:.4f}")
+    rom = max(0.0, min(1.0, gain))
+    return (f"colorlevels=romax={rom:.4f}:gomax={rom:.4f}:bomax={rom:.4f}")
+
+
+def _fx_shadhigh(e):
+    # shadows +/- lift dark tones, highlights +/- lift light tones (range -1..1).
+    sh = _num(e, 'shadows', 0.0, -1.0, 1.0)
+    hi = _num(e, 'highlights', 0.0, -1.0, 1.0)
+    if abs(sh) < 1e-6 and abs(hi) < 1e-6:
+        return ''
+    # a 3-point curve: lift/lower the low knee (0.25) and high knee (0.75).
+    lo = max(0.0, min(1.0, 0.25 + sh * 0.25))
+    hiv = max(0.0, min(1.0, 0.75 + hi * 0.25))
+    return f"curves=all='0/0 0.25/{lo:.4f} 0.75/{hiv:.4f} 1/1'"
+
+
+def _fx_clarity(e):
+    # Clarity = large-radius local-contrast via unsharp (luma only). 0 = no-op.
+    amt = _num(e, 'amount', 0.0, -1.0, 2.0)
+    if abs(amt) < 1e-6:
+        return ''
+    return f"unsharp=luma_msize_x=9:luma_msize_y=9:luma_amount={amt:.3f}"
+
+
+def _fx_vibrance(e):
+    # Vibrance boosts less-saturated colours more than already-saturated ones.
+    intensity = _num(e, 'intensity', 0.0, -2.0, 2.0)
+    if abs(intensity) < 1e-6:
+        return ''
+    return f"vibrance=intensity={intensity:.3f}"
+
+
+def _fx_denoise(e):
+    # Noise reduction via hqdn3d (luma/chroma spatial + temporal strengths).
+    ls = _num(e, 'luma', 4.0, 0.0, 30.0)
+    cs = _num(e, 'chroma', 3.0, 0.0, 30.0)
+    if ls < 1e-6 and cs < 1e-6:
+        return ''
+    return f"hqdn3d={ls:.2f}:{cs:.2f}:{ls*1.5:.2f}:{cs*1.5:.2f}"
+
+
+# NB: 'stabilize' is NOT in FX_BUILDERS — vidstab needs a two-pass pre-analysis
+# (see RenderWorker._stabilize_input), so it's handled upstream in _norm_segment.
 FX_BUILDERS = {'levels': _fx_levels, 'curves': _fx_curves,
-               'channelmix': _fx_channelmix, 'temperature': _fx_temperature}
+               'channelmix': _fx_channelmix, 'temperature': _fx_temperature,
+               'exposure': _fx_exposure, 'shadhigh': _fx_shadhigh,
+               'clarity': _fx_clarity, 'vibrance': _fx_vibrance,
+               'denoise': _fx_denoise}
 
 
 def fx_fragment(entry):
@@ -291,7 +355,11 @@ def fx_fragment(entry):
     one-shot presets (EFFECT_FRAG), so an effects list can mix the two freely."""
     if not isinstance(entry, dict):
         return ''
+    if entry.get('mute'):                           # X6 per-adjustment mute toggle
+        return ''
     t = entry.get('type', 'none')
+    if t == 'stabilize':                            # two-pass, handled in _norm_segment
+        return ''
     b = FX_BUILDERS.get(t)
     if b:
         try:
@@ -464,6 +532,69 @@ def ducking_filtergraph(key_labels, other_labels, cfg, out='[aout]'):
                  f":attack=20:release=250[ducked]")
     # 4) mix the (now-ducked) bed back with the narration
     lines.append(f"[keymix][ducked]amix=inputs=2:dropout_transition=0:normalize=0{out}")
+    return lines
+
+
+# ---- audio buses / mixer ------------------------------------------------------
+# proj['buses'] = [{'id','name','gain','pan','afx':[...]}] — a Master Bus is implicit.
+# Each track carries track['target_bus'] = a bus id (or None/'' = straight to master).
+# On export, clip audio labels are grouped by their track's target bus, the bus's
+# gain/pan/afx chain is applied, then every bus (and un-routed label) is mixed to the
+# master. OFF by default: a project with no buses mixes exactly as before.
+def project_buses(proj):
+    b = proj.get('buses')
+    return [x for x in b if isinstance(x, dict) and x.get('id')] if isinstance(b, list) else []
+
+
+def bus_mix_filtergraph(labels, label_bus, buses, out='[aout]'):
+    """Group audio labels by target bus, apply each bus's gain/pan/afx, mix buses →
+    master. labels = per-clip stream labels; label_bus = parallel list of each label's
+    target-bus id (None = master direct). Returns a list of graph lines ending in `out`,
+    or None when there are no buses to apply (caller falls back to a plain amix)."""
+    if not buses or not labels:
+        return None
+    bus_by_id = {b['id']: b for b in buses}
+    groups = {}            # bus id (or '' for master-direct) -> [labels]
+    for lbl, bid in zip(labels, label_bus):
+        key = bid if bid in bus_by_id else ''
+        groups.setdefault(key, []).append(lbl)
+    lines = []
+    master_inputs = []
+    bi = 0
+    for key, labs in groups.items():
+        if key == '':
+            master_inputs.extend(labs)          # un-routed: straight to master
+            continue
+        bus = bus_by_id[key]
+        bl = f'[bus{bi}]'; bi += 1
+        if len(labs) > 1:
+            lines.append(''.join(labs) +
+                         f"amix=inputs={len(labs)}:dropout_transition=0:normalize=0{bl}")
+        else:
+            lines.append(f"{labs[0]}anull{bl}")
+        chain = ''
+        gain = max(0.0, min(8.0, float(bus.get('gain', 1.0) or 1.0)))
+        if abs(gain - 1.0) > 1e-6:
+            chain += f",volume={gain:.3f}"
+        pan = max(-1.0, min(1.0, float(bus.get('pan', 0.0) or 0.0)))
+        if abs(pan) > 1e-6:
+            l = max(0.0, 1 - max(0, pan)); r = max(0.0, 1 + min(0, pan))
+            chain += f",pan=stereo|c0={l:.3f}*c0|c1={r:.3f}*c1"
+        for e in (bus.get('afx') or []):
+            frag = afx_fragment(e)
+            if frag:
+                chain += ',' + frag
+        if chain:
+            fb = f'[busf{bi}]'
+            lines.append(f"{bl}{chain.lstrip(',')}{fb}")
+            master_inputs.append(fb)
+        else:
+            master_inputs.append(bl)
+    if len(master_inputs) > 1:
+        lines.append(''.join(master_inputs) +
+                     f"amix=inputs={len(master_inputs)}:dropout_transition=0:normalize=0{out}")
+    else:
+        lines.append(f"{master_inputs[0]}anull{out}")
     return lines
 
 
@@ -815,6 +946,57 @@ def transform_vf(clip, W, H):
     return f"scale={sw}:{sh},pad={W}:{H}:(ow-iw)*{px:.4f}:(oh-ih)*{py:.4f}:color=black"
 
 
+def stabilize_entry(clip):
+    """Return the (first, un-muted) stabilize adjustment entry for a clip, or None.
+    Stabilize is special: it needs a two-pass vidstab analysis, so it is NOT emitted
+    by fx_fragment; RenderWorker handles it around the input instead."""
+    for e in clip_effects(clip):
+        if isinstance(e, dict) and e.get('type') == 'stabilize' and not e.get('mute'):
+            return e
+    return None
+
+
+def transform3d_vf(clip):
+    """Pseudo-3D tumble/spin via ffmpeg `perspective` (+ rotate for roll). A
+    clip['transform3d'] dict carries rotX / rotY / rotZ (degrees) + 'depth'
+    (perspective strength 0..1). rotX tilts the top/bottom edges in depth, rotY the
+    left/right edges, rotZ is a planar roll. Corner coords use the `perspective` filter's
+    W/H constants, so the fragment is resolution-independent. Returns '' when identity.
+    Not interactive-realtime (an orbit gizmo is out of scope) but renders a 3D tumble."""
+    tr = clip.get('transform3d')
+    if not isinstance(tr, dict):
+        return ''
+    rx = max(-80.0, min(80.0, float(tr.get('rotX', 0) or 0)))
+    ry = max(-80.0, min(80.0, float(tr.get('rotY', 0) or 0)))
+    rz = max(-180.0, min(180.0, float(tr.get('rotZ', 0) or 0)))
+    depth = max(0.0, min(1.0, float(tr.get('depth', 0.5) or 0.5)))
+    if abs(rx) < 1e-6 and abs(ry) < 1e-6 and abs(rz) < 1e-6:
+        return ''
+    parts = []
+    if abs(rz) > 1e-6:                                   # planar roll via rotate
+        parts.append(f"rotate={rz}*PI/180:fillcolor=black@0:ow=iw:oh=ih")
+    if abs(rx) > 1e-6 or abs(ry) > 1e-6:
+        # map rotation angles to corner insets (fraction of W/H) for `perspective`.
+        kx = depth * math.sin(math.radians(abs(ry))) * 0.5   # left/right foreshorten
+        ky = depth * math.sin(math.radians(abs(rx))) * 0.5   # top/bottom foreshorten
+        sx = 1.0 if ry >= 0 else -1.0
+        sy = 1.0 if rx >= 0 else -1.0
+        lx = f"W*{kx:.4f}"; ty = f"H*{ky:.4f}"
+        # corners: x0y0 (TL), x1y1 (TR), x2y2 (BL), x3y3 (BR). Pull the receding edge in.
+        if sy >= 0:    # top edge recedes
+            tl = (lx if sx >= 0 else '0', ty)
+            tr_ = (f"W-({lx})" if sx < 0 else 'W', ty)
+            bl = ('0', 'H'); br = ('W', 'H')
+        else:          # bottom edge recedes
+            tl = ('0', '0'); tr_ = ('W', '0')
+            bl = (lx if sx >= 0 else '0', f"H-({ty})")
+            br = (f"W-({lx})" if sx < 0 else 'W', f"H-({ty})")
+        parts.append(
+            f"perspective=x0={tl[0]}:y0={tl[1]}:x1={tr_[0]}:y1={tr_[1]}"
+            f":x2={bl[0]}:y2={bl[1]}:x3={br[0]}:y3={br[1]}:interpolation=linear")
+    return ','.join(parts)
+
+
 def clip_extra_vf(clip):
     """Per-clip colour adjustments, effect preset and rotation — shared by base + overlay."""
     parts = []
@@ -831,6 +1013,9 @@ def clip_extra_vf(clip):
     rot = float(clip.get('rotate', 0) or 0)
     if rot:
         parts.append(f"rotate={rot}*PI/180:fillcolor=black@0")
+    t3d = transform3d_vf(clip)                      # pseudo-3D tumble/spin (perspective)
+    if t3d:
+        parts.append(t3d)
     return parts
 
 
@@ -1057,6 +1242,7 @@ def new_clip(src, kind, info=None):
         'rotate': 0.0,
         'crop': None,       # {'x','y','w','h'} as fractions 0..1 (w/h = kept size)
         'transform': None,  # {'scale','x','y'} shrink+position a clip on black
+        'transform3d': None,  # {'rotX','rotY','rotZ','depth'} pseudo-3D tumble/spin (perspective)
         'blend': 'normal',  # overlay blend mode
         'mask': None,       # reveal mask on overlay clips: {'kind':'shape'/'gradient'/'luma',..}
         'pip': None,  # {'x':.., 'y':.., 'scale':.., optional 'to':{x,y,scale}} picture-in-picture
@@ -1115,6 +1301,15 @@ QUICKMOVIE_THEMES = [
     ('slideshow', 'Slideshow', 'Each photo ~3s, gentle fades, Ken Burns.',
      {'transition': 'fade', 'tdur': 1.0, 'title_style': 'bold_white', 'img_dur': 3.0,
       'kenburns': True, 'outro': 'The End'}),
+    ('carousel', 'Carousel', 'Slide wipes, playful pop titles, quick cuts.',
+     {'transition': 'slideleft', 'tdur': 0.6, 'title_style': 'outline_pop', 'img_dur': 3.0,
+      'kenburns': True, 'outro': 'The End'}),
+    ('bedtime', 'Bedtime', 'Slow fades-through-black, soft subtitle titles.',
+     {'transition': 'fadeblack', 'tdur': 1.6, 'title_style': 'subtitle', 'img_dur': 5.0,
+      'kenburns': True, 'outro': 'Good night'}),
+    ('concrete', 'Concrete', 'Hard cuts, bold white titles, no Ken Burns.',
+     {'transition': 'fade', 'tdur': 0.3, 'title_style': 'bold_white', 'img_dur': 2.5,
+      'kenburns': False, 'outro': 'Fin'}),
 ]
 QUICKMOVIE_SPEC = {k: s for k, _l, _d, s in QUICKMOVIE_THEMES}
 
@@ -1363,6 +1558,30 @@ class RenderWorker(QThread):
         if r.returncode != 0:
             raise RuntimeError((r.stderr or 'ffmpeg failed')[-800:])
 
+    def _stabilize_vf(self, clip, idx, tmp, ss, src_t):
+        """Two-pass vidstab: run vidstabdetect over the used source range to write a
+        transforms file, then return a `vidstabtransform` fragment to append to the
+        clip's video chain. Returns '' if vidstab is unavailable or the clip has no
+        (un-muted) stabilize adjustment. Failures are swallowed → no stabilisation."""
+        entry = stabilize_entry(clip)
+        if not entry or clip.get('kind') != 'video':
+            return ''
+        trf = os.path.join(tmp, f'stab{idx}.trf')
+        smooth = max(1, int(_num(entry, 'smoothing', 10.0, 1.0, 60.0)))
+        try:
+            r = subprocess.run(
+                [FFMPEG, '-y', '-hide_banner', '-loglevel', 'error',
+                 '-ss', f'{ss:.3f}', '-t', f'{src_t:.3f}', '-i', clip['src'],
+                 '-vf', f"vidstabdetect=shakiness=6:accuracy=12:result={_ff_path(trf)}",
+                 '-f', 'null', '-'],
+                capture_output=True, text=True)
+            if r.returncode != 0 or not os.path.isfile(trf):
+                return ''
+        except Exception:
+            return ''
+        return (f"vidstabtransform=input={_ff_path(trf)}:smoothing={smooth}"
+                f":crop=black:zoom=0:optzoom=1")
+
     def run(self):
         try:
             if not FFMPEG:
@@ -1502,6 +1721,9 @@ class RenderWorker(QThread):
         else:  # video
             ss = float(clip.get('in', 0))
             src_t = src_dur * speed  # at 2× speed we consume twice the source for the same output
+            stab = self._stabilize_vf(clip, idx, tmp, ss, src_t)
+            if stab:
+                vf = stab + ',' + vf
             args = ['-ss', f'{ss:.3f}', '-t', f'{src_t:.3f}', '-i', clip['src'], '-vf', vf]
         preset = 'ultrafast'
         self._run_ff(args + ['-an', '-c:v', 'libx264', '-preset', preset, '-pix_fmt', 'yuv420p',
@@ -1716,11 +1938,32 @@ class RenderWorker(QThread):
         overlay track V2 at opacity 1.0 / blend 'normal') this reduces exactly to the
         previous single flat start-sorted overlay pass."""
         vids = [t for t in self.proj['tracks'] if t['kind'] == 'video']
+        # video Mute/Solo: a muted video track is hidden; if any video track is soloed,
+        # only soloed video tracks composite (non-soloed ones are skipped).
+        vsolo = any(t.get('solo') for t in vids)
+        def _vis(t):
+            return not t.get('mute') and (not vsolo or t.get('solo'))
+        # Video Groups: a group multiplies its composite opacity into every member track
+        # and (if set) overrides the member tracks' blend mode. Group id → group dict.
+        groups = {g['id']: g for g in (self.proj.get('groups') or []) if isinstance(g, dict) and g.get('id')}
+        def _group_of(tid):
+            for g in groups.values():
+                if tid in (g.get('track_ids') or []):
+                    return g
+            return None
         # base = vids[-1]; higher tracks = vids[:-1], composited bottom→top = reversed.
         over = []   # list of (clip, track_opacity, track_blend), in compositing order
         for t in reversed(vids[:-1]):
+            if not _vis(t):
+                continue
             top = float(t.get('opacity', 1.0) or 1.0)
             tbl = t.get('blend', 'normal') or 'normal'
+            grp = _group_of(t.get('id'))
+            if grp is not None:
+                top *= float(grp.get('opacity', 1.0) or 1.0)
+                gbl = grp.get('blend', 'normal') or 'normal'
+                if gbl != 'normal':
+                    tbl = gbl
             for c in sorted(t['clips'], key=lambda c: c['start']):
                 over.append((c, top, tbl))
         if not over:
@@ -1786,6 +2029,10 @@ class RenderWorker(QThread):
                 pre += (f",scale=w='trunc(iw*({sexpr})/2)*2':h='trunc(ih*({sexpr})/2)*2':eval=frame")
             if speed != 1.0 and c['kind'] == 'video':
                 pre += f",setpts=PTS/{speed:.4f}"
+            if c['kind'] == 'video':
+                stab = self._stabilize_vf(c, f'o{idx}', tmp, float(c.get('in', 0)), c['dur'] * speed)
+                if stab:
+                    pre += ',' + stab
             for frag in clip_extra_vf(c):
                 pre += ',' + frag
             if c.get('chroma'):
@@ -1881,16 +2128,25 @@ class RenderWorker(QThread):
         """Collect audio from every audio-bearing clip, place at its start, mix."""
         srcs = []       # clip dicts that carry audio
         src_track = []  # parallel: the track id each src came from (for ducking)
+        src_bus = []    # parallel: the target-bus id each src routes to (buses mixdown)
+        # Solo/Mute: if ANY track is soloed, only soloed tracks play; muted tracks are
+        # always silent. (clip['mute'] silences an individual clip — C4.)
+        soloed = any(t.get('solo') for t in self.proj['tracks'])
         for t in self.proj['tracks']:
+            if t.get('mute') or (soloed and not t.get('solo')):
+                continue
             for c in t['clips']:
                 k = c['kind']
                 if k in ('image', 'text', 'color'):
+                    continue
+                if c.get('mute'):
                     continue
                 if k == 'video' and not ffprobe_info(c['src'])['has_audio']:
                     continue
                 if float(c.get('volume', 1.0)) <= 0:
                     continue
                 srcs.append(c); src_track.append(t.get('id'))
+                src_bus.append(t.get('target_bus'))
         if not srcs:
             return None
         inputs = []
@@ -1940,8 +2196,16 @@ class RenderWorker(QThread):
             key_labels = [l for l, tid in zip(labels, src_track) if tid == key_id]
             other_labels = [l for l, tid in zip(labels, src_track) if tid != key_id]
             graph = ducking_filtergraph(key_labels, other_labels, duck)
+        buses = project_buses(self.proj)
         if graph is not None:
             fc.extend(graph)   # sidechaincompress-based mix (music ducked under voice)
+        elif buses:            # audio-bus mixer: group → bus FX/gain/pan → master
+            bgraph = bus_mix_filtergraph(labels, src_bus, buses)
+            if bgraph is not None:
+                fc.extend(bgraph)
+            else:
+                fc.append(''.join(labels) +
+                          f"amix=inputs={len(labels)}:dropout_transition=0:normalize=0[aout]")
         else:                  # default / legacy: plain amix, unchanged
             fc.append(''.join(labels) +
                       f"amix=inputs={len(labels)}:dropout_transition=0:normalize=0[aout]")
@@ -1995,6 +2259,17 @@ class Timeline(QWidget):
         w = max(6, int(clip['dur'] * self.pps))
         return QRect(x, r.y() + 4, w, TRACK_H - 8)
 
+    # per-track header toggle buttons (Mute / Solo / Lock), drawn in the header strip
+    _TRK_BTNS = (('mute', 'M'), ('solo', 'S'), ('lock', 'L'))
+
+    def track_btn_rect(self, ti, key):
+        r = self.track_rect(ti)
+        n = [k for k, _ in self._TRK_BTNS].index(key)
+        bw = 18; bh = 15; gap = 2
+        x0 = HEADER_W - (bw + gap) * len(self._TRK_BTNS) - 2
+        y0 = r.y() + TRACK_H - bh - 3
+        return QRect(x0 + n * (bw + gap), y0, bw, bh)
+
     def sizeHint(self):
         total = max(project_duration(self.proj()), 20)
         return QSize(int(HEADER_W + total * self.pps + 300), RULER_H + TRACK_H * len(self.proj()['tracks']) + 10)
@@ -2046,7 +2321,17 @@ class Timeline(QWidget):
                     tags.append(bl[:3])
                 if tags:
                     nm = f"{nm} · {' '.join(tags)}"
-            p.drawText(hdr.adjusted(8, TRACK_H // 2 - 2, -4, 0), Qt.AlignVCenter | Qt.AlignLeft, nm)
+            p.drawText(hdr.adjusted(8, TRACK_H // 2 - 2, -4, -17), Qt.AlignVCenter | Qt.AlignLeft, nm)
+            # Mute / Solo / Lock toggle buttons in the header strip
+            fbtn = QFont(); fbtn.setPixelSize(9); fbtn.setBold(True)
+            for key, glyph in self._TRK_BTNS:
+                br = self.track_btn_rect(ti, key)
+                on = bool(tr.get(key))
+                oncol = {'mute': '#e2574c', 'solo': '#f2c14e', 'lock': '#6aa6e8'}[key]
+                p.setBrush(QColor(oncol) if on else QColor('#3a404a'))
+                p.setPen(QPen(QColor('#11141a'), 1)); p.drawRoundedRect(br, 3, 3)
+                p.setPen(QColor('#11141a') if on else QColor('#9aa4b2')); p.setFont(fbtn)
+                p.drawText(br, Qt.AlignCenter, glyph)
             p.setPen(QColor('#14161a')); p.drawLine(0, r.bottom(), W, r.bottom())
             for c in tr['clips']:
                 self._paint_clip(p, ti, c)
@@ -2127,9 +2412,23 @@ class Timeline(QWidget):
         pos = ev.position().toPoint()
         if ev.button() == Qt.LeftButton and pos.y() < RULER_H:
             self.playhead = self.t_for(pos.x()); self.playheadMoved.emit(self.playhead); self.update(); return
+        # header strip: Mute/Solo/Lock toggle buttons
+        if ev.button() == Qt.LeftButton and pos.x() < HEADER_W and pos.y() >= RULER_H:
+            tih = (pos.y() - RULER_H) // TRACK_H
+            if 0 <= tih < len(self.proj()['tracks']):
+                for key, _g in self._TRK_BTNS:
+                    if self.track_btn_rect(tih, key).contains(pos):
+                        tr = self.proj()['tracks'][tih]
+                        tr[key] = not bool(tr.get(key))
+                        self.update(); self.clipsChanged.emit(); return
         ti, c = self.clip_at(pos)
         if c is not None:
             self.sel = (ti, c['id']); self.selectionChanged.emit()
+            # a LOCKED track allows selection + right-click menu but no drag/trim
+            if self.proj()['tracks'][ti].get('lock'):
+                if ev.button() == Qt.RightButton:
+                    self._context_menu(ti, c, ev.globalPosition().toPoint())
+                self._drag = None; self.update(); return
             r = self.clip_rect(ti, c)
             mode = 'move'
             if abs(pos.x() - r.left()) <= self.EDGE:
@@ -2468,10 +2767,16 @@ class EffectStackEditor(QWidget):
         self.panel_box = QGroupBox('Settings'); self.panel_box.setVisible(False)
         self.panels = QStackedWidget(); pv = QVBoxLayout(self.panel_box); pv.addWidget(self.panels)
         self._panel_idx = {}
-        for k in ('levels', 'curves', 'channelmix', 'temperature'):
+        for k in ('levels', 'curves', 'channelmix', 'temperature',
+                  'exposure', 'shadhigh', 'clarity', 'vibrance', 'denoise', 'stabilize'):
             self.panels.addWidget(self._build_panel(k))
             self._panel_idx[k] = self.panels.count() - 1
         v.addWidget(self.panel_box)
+        # X6 per-adjustment Mute toggle (greys the adjustment out without removing it)
+        self.mute_chk = QCheckBox('Mute this adjustment')
+        self.mute_chk.setToolTip('Temporarily disable this adjustment without removing it (MoviePlus adjustment mute).')
+        self.mute_chk.toggled.connect(self._toggle_mute)
+        v.addWidget(self.mute_chk)
         self.list.currentRowChanged.connect(self._sel_changed)
         self._refresh(); self.list.setCurrentRow(0 if self.entries else -1)
 
@@ -2483,8 +2788,19 @@ class EffectStackEditor(QWidget):
         self.list.blockSignals(True)
         self.list.clear()
         for e in self.entries:
-            self.list.addItem(_STACK_LBL.get(e.get('type'), e.get('type', '?')))
+            lbl = _STACK_LBL.get(e.get('type'), e.get('type', '?'))
+            if e.get('mute'):
+                lbl += '  (muted)'
+            self.list.addItem(lbl)
         self.list.blockSignals(False)
+
+    def _toggle_mute(self, on):
+        if getattr(self, '_loading', False):
+            return
+        i = self.list.currentRow()
+        if 0 <= i < len(self.entries):
+            self.entries[i]['mute'] = bool(on)
+            self._refresh(); self.list.setCurrentRow(i)
 
     def _add(self):
         t = self.pick.currentData()
@@ -2510,8 +2826,16 @@ class EffectStackEditor(QWidget):
 
     def _sel_changed(self, i):
         if not (0 <= i < len(self.entries)):
-            self.panel_box.setVisible(False); return
+            self.panel_box.setVisible(False)
+            if hasattr(self, 'mute_chk'):
+                self.mute_chk.setVisible(False)
+            return
         t = self.entries[i].get('type')
+        if hasattr(self, 'mute_chk'):
+            self.mute_chk.setVisible(True)
+            self._loading = True
+            self.mute_chk.setChecked(bool(self.entries[i].get('mute')))
+            self._loading = False
         if t in self._panel_idx:
             self.panels.setCurrentIndex(self._panel_idx[t])
             self._load_panel(t, self.entries[i])
@@ -2526,6 +2850,12 @@ class EffectStackEditor(QWidget):
             'curves': {'preset': 'increase_contrast'},
             'channelmix': {'rr': 1.0, 'rg': 0.0, 'rb': 0.0, 'gr': 0.0, 'gg': 1.0, 'gb': 0.0, 'br': 0.0, 'bg': 0.0, 'bb': 1.0},
             'temperature': {'kelvin': 6500.0, 'tint': 0.0},
+            'exposure': {'stops': 0.0},
+            'shadhigh': {'shadows': 0.0, 'highlights': 0.0},
+            'clarity': {'amount': 0.5},
+            'vibrance': {'intensity': 0.5},
+            'denoise': {'luma': 4.0, 'chroma': 3.0},
+            'stabilize': {'smoothing': 10.0},
         }[t]
 
     def _spin(self, lo, hi, step, val, dec=3):
@@ -2560,6 +2890,20 @@ class EffectStackEditor(QWidget):
         elif t == 'temperature':
             fl['kelvin'] = self._spin(1000, 40000, 100, 6500.0, dec=0); f.addRow('Kelvin', fl['kelvin'])
             fl['tint'] = self._spin(-1, 1, 0.05, 0.0); f.addRow('Tint (G↔M)', fl['tint'])
+        elif t == 'exposure':
+            fl['stops'] = self._spin(-4, 4, 0.1, 0.0, 2); f.addRow('Exposure (stops)', fl['stops'])
+        elif t == 'shadhigh':
+            fl['shadows'] = self._spin(-1, 1, 0.05, 0.0); f.addRow('Shadows', fl['shadows'])
+            fl['highlights'] = self._spin(-1, 1, 0.05, 0.0); f.addRow('Highlights', fl['highlights'])
+        elif t == 'clarity':
+            fl['amount'] = self._spin(-1, 2, 0.1, 0.5); f.addRow('Clarity amount', fl['amount'])
+        elif t == 'vibrance':
+            fl['intensity'] = self._spin(-2, 2, 0.1, 0.5); f.addRow('Vibrance', fl['intensity'])
+        elif t == 'denoise':
+            fl['luma'] = self._spin(0, 30, 1, 4.0, 1); f.addRow('Luma strength', fl['luma'])
+            fl['chroma'] = self._spin(0, 30, 1, 3.0, 1); f.addRow('Chroma strength', fl['chroma'])
+        elif t == 'stabilize':
+            fl['smoothing'] = self._spin(1, 60, 1, 10.0, 0); f.addRow('Smoothing (frames)', fl['smoothing'])
         return w
 
     def _load_panel(self, t, e):
@@ -3202,6 +3546,19 @@ class ClipDialog(QDialog):
             self.tf_y = QDoubleSpinBox(); self.tf_y.setRange(0, 1); self.tf_y.setSingleStep(0.1); self.tf_y.setValue(tf.get('y', 0.5))
             form.addRow('Shrink & place (size)', self.tf_scale)
             form.addRow('…position x / y', self._pair(self.tf_x, self.tf_y))
+            # pseudo-3D transform: tumble/spin in X/Y/Z (perspective). Interactive orbit
+            # gizmo is out of scope — numeric X/Y/Z here drive the render fragment.
+            t3 = clip.get('transform3d') or {}
+            self.t3d_on = QCheckBox('3D transform (tumble / spin)')
+            self.t3d_on.setChecked(bool(clip.get('transform3d')))
+            self.t3d_on.setToolTip('Pseudo-3D rotation of the clip in depth (X tilt, Y turn, Z roll).')
+            form.addRow('', self.t3d_on)
+            self.t3d_rx = QDoubleSpinBox(); self.t3d_rx.setRange(-80, 80); self.t3d_rx.setSingleStep(5); self.t3d_rx.setValue(float(t3.get('rotX', 0)))
+            self.t3d_ry = QDoubleSpinBox(); self.t3d_ry.setRange(-80, 80); self.t3d_ry.setSingleStep(5); self.t3d_ry.setValue(float(t3.get('rotY', 0)))
+            self.t3d_rz = QDoubleSpinBox(); self.t3d_rz.setRange(-180, 180); self.t3d_rz.setSingleStep(5); self.t3d_rz.setValue(float(t3.get('rotZ', 0)))
+            self.t3d_depth = QDoubleSpinBox(); self.t3d_depth.setRange(0, 1); self.t3d_depth.setSingleStep(0.1); self.t3d_depth.setValue(float(t3.get('depth', 0.5)))
+            form.addRow('3D rotate X / Y (°)', self._pair(self.t3d_rx, self.t3d_ry))
+            form.addRow('3D roll Z (°) / depth', self._pair(self.t3d_rz, self.t3d_depth))
 
         if clip['kind'] == 'image':
             self.kb_on = QCheckBox('Pan & zoom (Ken Burns)'); self.kb_on.setChecked(bool(clip.get('kenburns')))
@@ -3377,6 +3734,12 @@ class ClipDialog(QDialog):
             c['transform'] = ({'scale': self.tf_scale.value(), 'x': self.tf_x.value(), 'y': self.tf_y.value()}
                               if (self.tf_scale.value() < 0.999 or self.tf_x.value() != 0.5 or self.tf_y.value() != 0.5)
                               else None)
+            if getattr(self, 't3d_on', None) is not None and self.t3d_on.isChecked() and (
+                    self.t3d_rx.value() or self.t3d_ry.value() or self.t3d_rz.value()):
+                c['transform3d'] = {'rotX': self.t3d_rx.value(), 'rotY': self.t3d_ry.value(),
+                                    'rotZ': self.t3d_rz.value(), 'depth': self.t3d_depth.value()}
+            else:
+                c['transform3d'] = None
         if c['kind'] == 'image':
             c['kenburns'] = {'zoom': 1.3, 'pan': self.kb_pan.currentData()} if self.kb_on.isChecked() else None
         if c['kind'] == 'text':
@@ -3605,6 +3968,300 @@ class _RevealStrip(QFrame):
         super().mouseReleaseEvent(e)
 
 
+# ===================================================================== audio levels meter
+class LevelMeter(QWidget):
+    """A compact stereo VU/dB meter for the preview pane (MoviePlus "Levels Meter").
+    Two vertical bars (L / R) with a peak hold-line and a red clip indicator that lights
+    when the level reaches 0 dB. Levels are pushed in via set_levels(l, r) as 0..1 linear
+    amplitudes; the widget converts to a dB-ish scale, applies a fast-attack/slow-release
+    smoothing, and holds the peak. Idle (no playback) shows an empty meter."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedWidth(46)
+        self.setMinimumHeight(120)
+        self._l = 0.0; self._r = 0.0            # smoothed display levels (0..1)
+        self._pl = 0.0; self._pr = 0.0          # peak-hold (0..1)
+        self._clip = False
+        self.setToolTip('Audio levels (L / R). The top bar turns red when the signal clips (0 dB).')
+
+    def set_levels(self, l, r):
+        l = max(0.0, min(1.2, float(l))); r = max(0.0, min(1.2, float(r)))
+        # fast attack, slow release
+        self._l = l if l > self._l else self._l * 0.80 + l * 0.20
+        self._r = r if r > self._r else self._r * 0.80 + r * 0.20
+        self._pl = max(self._pl * 0.98, self._l)
+        self._pr = max(self._pr * 0.98, self._r)
+        if l >= 0.995 or r >= 0.995:
+            self._clip = True
+        self.update()
+
+    def reset(self):
+        self._l = self._r = self._pl = self._pr = 0.0; self._clip = False; self.update()
+
+    def _bar(self, p, x, w, val, peak):
+        h = self.height() - 22
+        top = 16
+        # gradient green→yellow→red up the bar
+        grad = QLinearGradient(0, top + h, 0, top)
+        grad.setColorAt(0.0, QColor('#39d353')); grad.setColorAt(0.7, QColor('#e3c93b'))
+        grad.setColorAt(1.0, QColor('#e2574c'))
+        p.fillRect(QRect(x, top, w, h), QColor('#14171c'))
+        bh = int(h * min(1.0, val))
+        if bh > 0:
+            p.fillRect(QRect(x, top + h - bh, w, bh), QBrush(grad))
+        if peak > 0.01:
+            py = top + h - int(h * min(1.0, peak))
+            p.fillRect(QRect(x, py, w, 2), QColor('#cfe8ff'))
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor('#1c1f24'))
+        # clip indicator
+        clip_col = QColor('#e2574c') if self._clip else QColor('#3a2222')
+        p.fillRect(QRect(6, 3, self.width() - 12, 9), clip_col)
+        p.setPen(QColor('#11141a')); f = QFont(); f.setPixelSize(7); f.setBold(True); p.setFont(f)
+        p.drawText(QRect(6, 2, self.width() - 12, 10), Qt.AlignCenter, 'CLIP')
+        self._bar(p, 8, 13, self._l, self._pl)
+        self._bar(p, 25, 13, self._r, self._pr)
+        p.setPen(QColor('#8891a0')); f2 = QFont(); f2.setPixelSize(8); p.setFont(f2)
+        p.drawText(QRect(8, self.height() - 12, 13, 12), Qt.AlignCenter, 'L')
+        p.drawText(QRect(25, self.height() - 12, 13, 12), Qt.AlignCenter, 'R')
+
+
+def audio_envelope(path, step=0.1):
+    """Compute a per-`step`-seconds stereo RMS envelope from an audio/video file via
+    one ffmpeg astats pass. Returns a list of (l, r) linear amplitudes 0..1, or [] on
+    failure / no audio. Used to drive the preview LevelMeter in sync with playback."""
+    if not FFMPEG or not path or not os.path.isfile(path):
+        return []
+    nsamp = max(1, int(48000 * step))
+    try:
+        r = subprocess.run(
+            [FFMPEG, '-hide_banner', '-nostats', '-i', path,
+             '-af', (f"aresample=48000,asetnsamples=n={nsamp}:p=0,"
+                     f"astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level"),
+             '-f', 'null', '-'],
+            capture_output=True, text=True, timeout=60)
+        out = (r.stderr or '') + (r.stdout or '')
+    except Exception:
+        return []
+    env = []
+    for line in out.splitlines():
+        line = line.strip()
+        if 'RMS_level=' in line:
+            try:
+                db = float(line.split('RMS_level=')[1].split()[0])
+            except (ValueError, IndexError):
+                continue
+            # -inf / very low → 0; map -60..0 dB → 0..1
+            amp = 0.0 if db < -90 else max(0.0, min(1.0, (db + 60.0) / 60.0))
+            env.append((amp, amp))
+    return env
+
+
+# ===================================================================== disc authoring
+def _which(name):
+    return shutil.which(name)
+
+
+def build_disc_menu_bg(main, chapters, W, H, title='My Movie', bg_color='#101820',
+                       accent='#ffd166'):
+    """Render a DVD-style menu background: the disc title at the top and a grid of
+    chapter thumbnail 'buttons' (number + title). Returns a QImage. Pure-ish (uses the
+    main window's storyboard_thumb for chapter frames)."""
+    img = QImage(W, H, QImage.Format_RGB32); img.fill(QColor(bg_color))
+    p = QPainter(img)
+    f = QFont(); f.setPixelSize(int(H * 0.08)); f.setBold(True); p.setFont(f)
+    p.setPen(QColor('#ffffff'))
+    p.drawText(QRect(0, int(H * 0.04), W, int(H * 0.12)), Qt.AlignCenter, title)
+    # grid of chapter buttons
+    n = max(1, len(chapters))
+    cols = min(3, n); rows = (n + cols - 1) // cols
+    tw = int(W * 0.26); th = int(tw * 9 / 16)
+    gx = (W - cols * tw) // (cols + 1); gy = int(H * 0.06)
+    y0 = int(H * 0.20)
+    fb = QFont(); fb.setPixelSize(max(10, int(H * 0.028))); p.setFont(fb)
+    for i, ch in enumerate(chapters):
+        r = i // cols; c = i % cols
+        x = gx + c * (tw + gx); y = y0 + r * (th + gy + int(H * 0.05))
+        thumb = ch.get('thumb')
+        if thumb is not None and not thumb.isNull():
+            p.drawImage(QRect(x, y, tw, th), thumb)
+        else:
+            p.fillRect(QRect(x, y, tw, th), QColor('#263040'))
+        p.setPen(QColor(accent)); p.drawRect(QRect(x, y, tw, th))
+        p.setPen(QColor('#ffffff'))
+        p.drawText(QRect(x, y + th + 2, tw, int(H * 0.05)), Qt.AlignHCenter | Qt.AlignTop,
+                   f"{i+1}. {ch.get('title') or 'Chapter ' + str(i+1)}")
+    p.end()
+    return img
+
+
+class DiscAuthorDialog(QDialog):
+    """Template-driven Menu Designer + DVD-folder/ISO (or MP4-with-HTML-menu) export.
+    PHYSICAL BURNING IS OUT OF SCOPE — this produces a navigable menu + a disc image /
+    folder the user can burn with their OS tool. Chapters come from chapter-flagged
+    markers; each becomes a menu button linking to that time."""
+
+    TEMPLATES = [('modern', 'Modern', '#101820', '#ffd166'),
+                 ('seasons', 'Seasons', '#1d2b1f', '#9bd36a'),
+                 ('funky', 'Funky', '#2a1030', '#ff6ec7'),
+                 ('moods', 'Moods', '#1a1a24', '#7aa2f7')]
+
+    def __init__(self, main, parent=None):
+        super().__init__(parent)
+        self.main = main
+        self.setWindowTitle('Author disc — Menu Designer'); self.setMinimumSize(560, 460)
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel('Build a navigable disc <b>menu</b> and a DVD-Video folder / ISO '
+                           '(or an MP4 + HTML menu).<br><i>Physical burning is not included — '
+                           'burn the ISO/folder with your OS tool.</i>'))
+        form = QFormLayout(); v.addLayout(form)
+        self.title_ed = QLineEdit(os.path.splitext(os.path.basename(main.path))[0] if main.path else 'My Movie')
+        form.addRow('Disc title', self.title_ed)
+        self.tmpl = QComboBox()
+        for k, lbl, _bg, _ac in self.TEMPLATES:
+            self.tmpl.addItem(lbl, k)
+        self.tmpl.currentIndexChanged.connect(self._refresh_preview)
+        form.addRow('Menu template', self.tmpl)
+        self.fmt = QComboBox()
+        self.fmt.addItem('MP4 + HTML menu (always available)', 'mp4html')
+        if _which('dvdauthor') and (_which('genisoimage') or _which('mkisofs')):
+            self.fmt.addItem('DVD-Video folder + ISO (dvdauthor)', 'dvd')
+        else:
+            self.fmt.addItem('DVD-Video folder + ISO (needs dvdauthor + genisoimage)', 'dvd_unavail')
+        form.addRow('Output', self.fmt)
+        self.preview = QLabel(); self.preview.setAlignment(Qt.AlignCenter)
+        self.preview.setMinimumHeight(220); self.preview.setStyleSheet('background:black;')
+        v.addWidget(self.preview, 1)
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        self.write_btn = QPushButton('Build disc…'); bb.addButton(self.write_btn, QDialogButtonBox.AcceptRole)
+        bb.accepted.connect(self._build); bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+        self.title_ed.textChanged.connect(lambda _: self._refresh_preview())
+        self._refresh_preview()
+
+    def _chapters(self):
+        """Chapter list from chapter-flagged markers (or a single 'whole movie' entry)."""
+        total = max(0.1, project_duration(self.main.proj))
+        marks = sorted((_marker_dict(m) for m in self.main.proj.get('markers', [])),
+                       key=lambda m: float(m['t']))
+        marks = [m for m in marks if m.get('chapter')]
+        if not marks:
+            marks = [{'t': 0.0, 'title': 'Play movie'}]
+        chaps = []
+        for m in marks:
+            t = float(m['t'])
+            self.main.timeline.playhead = t
+            thumb = self.main._compose_still(240, 135, border=False)
+            chaps.append({'t': t, 'title': m.get('title') or '', 'thumb': thumb})
+        return chaps
+
+    def _refresh_preview(self):
+        k = self.tmpl.currentData()
+        _, _lbl, bg, ac = next((t for t in self.TEMPLATES if t[0] == k), self.TEMPLATES[0])
+        img = build_disc_menu_bg(self.main, self._chapters(), 480, 270,
+                                 title=self.title_ed.text() or 'My Movie', bg_color=bg, accent=ac)
+        self.preview.setPixmap(QPixmap.fromImage(img))
+
+    def _build(self):
+        fmt = self.fmt.currentData()
+        if fmt == 'dvd_unavail':
+            QMessageBox.information(self, 'Disc', 'DVD authoring needs the "dvdauthor" and '
+                                    '"genisoimage" (or "mkisofs") tools installed.\n'
+                                    'Falling back to MP4 + HTML menu.')
+            fmt = 'mp4html'
+        outdir = QFileDialog.getExistingDirectory(self, 'Choose an output folder for the disc',
+                                                  _just_dir('pics'))
+        if not outdir:
+            return
+        k = self.tmpl.currentData()
+        _, _lbl, bg, ac = next((t for t in self.TEMPLATES if t[0] == k), self.TEMPLATES[0])
+        title = self.title_ed.text() or 'My Movie'
+        discdir = os.path.join(outdir, _safe_name(title) + '_disc')
+        os.makedirs(discdir, exist_ok=True)
+        chaps = self._chapters()
+        # 1) menu background image
+        menu_img = build_disc_menu_bg(self.main, chaps, 1280, 720, title=title, bg_color=bg, accent=ac)
+        menu_png = os.path.join(discdir, 'menu.png'); menu_img.save(menu_png, 'PNG')
+        # 2) render the movie to an MP4 in the disc folder
+        movie_mp4 = os.path.join(discdir, 'movie.mp4')
+        self._pending = (fmt, discdir, chaps, movie_mp4, menu_png)
+        self.main._render_to(movie_mp4, preview=False, then=self._after_render,
+                             out_h=720, crf=20, preset='mp4', square=False)
+
+    def _after_render(self, ok, path):
+        if not ok:
+            QMessageBox.warning(self, 'Disc', f'Rendering the movie failed:\n{path}')
+            return
+        fmt, discdir, chaps, movie_mp4, menu_png = self._pending
+        # 3a) always write an HTML menu that links chapters by time (navigable in a browser)
+        html = ['<!doctype html><meta charset=utf-8><title>%s</title>' % self.title_ed.text(),
+                '<style>body{background:#111;color:#eee;font-family:sans-serif;text-align:center}',
+                'a{color:#ffd166;display:inline-block;margin:8px;text-decoration:none}</style>',
+                '<h1>%s</h1>' % self.title_ed.text(),
+                '<video id=v src="movie.mp4" controls width="80%"></video><div>']
+        for i, ch in enumerate(chaps):
+            html.append('<a href="#" onclick="document.getElementById(\'v\').currentTime=%.2f;'
+                        'document.getElementById(\'v\').play();return false">%d. %s</a>'
+                        % (ch['t'], i + 1, (ch['title'] or f'Chapter {i+1}')))
+        html.append('</div>')
+        with open(os.path.join(discdir, 'menu.html'), 'w') as fh:
+            fh.write('\n'.join(html))
+        made_iso = None
+        if fmt == 'dvd':
+            made_iso = self._author_dvd(discdir, movie_mp4, chaps)
+        msg = f'Disc assembled in:\n{discdir}\n\n• menu.html (navigable menu)\n• menu.png\n• movie.mp4'
+        if made_iso:
+            msg += f'\n• {os.path.basename(made_iso)} (burnable ISO)'
+        _justapps_recent('movie', movie_mp4)
+        QMessageBox.information(self, 'Disc built', msg)
+        self.accept()
+
+    def _author_dvd(self, discdir, movie_mp4, chaps):
+        """Transcode to DVD MPEG-2, run dvdauthor to make VIDEO_TS, then genisoimage → ISO.
+        Returns the ISO path on success, else None. Best-effort; failures are reported."""
+        try:
+            dvd_mpg = os.path.join(discdir, 'movie.mpg')
+            r = subprocess.run([FFMPEG, '-y', '-hide_banner', '-loglevel', 'error', '-i', movie_mp4,
+                                '-target', 'pal-dvd', dvd_mpg], capture_output=True, text=True)
+            if r.returncode != 0:
+                return None
+            video_ts = os.path.join(discdir, 'VIDEO_TS')
+            shutil.rmtree(os.path.join(discdir, 'VIDEO_TS'), ignore_errors=True)
+            shutil.rmtree(os.path.join(discdir, 'AUDIO_TS'), ignore_errors=True)
+            chap_times = ','.join(_dvd_timecode(c['t']) for c in chaps) or '0'
+            xml = (f'<dvdauthor dest="{discdir}"><vmgm /><titleset><titles>'
+                   f'<pgc><vob file="{dvd_mpg}" chapters="{chap_times}" /></pgc>'
+                   f'</titles></titleset></dvdauthor>')
+            xmlf = os.path.join(discdir, 'dvdauthor.xml')
+            with open(xmlf, 'w') as fh:
+                fh.write(xml)
+            env = dict(os.environ, VIDEO_FORMAT='PAL')
+            r = subprocess.run(['dvdauthor', '-x', xmlf], capture_output=True, text=True, env=env)
+            if r.returncode != 0 or not os.path.isdir(video_ts):
+                return None
+            iso = os.path.join(discdir, 'disc.iso')
+            mkiso = _which('genisoimage') or _which('mkisofs')
+            if mkiso:
+                subprocess.run([mkiso, '-dvd-video', '-o', iso, discdir],
+                               capture_output=True, text=True)
+                return iso if os.path.isfile(iso) else None
+        except Exception:
+            return None
+        return None
+
+
+def _safe_name(s):
+    return ''.join(ch if ch.isalnum() or ch in ' -_' else '_' for ch in (s or 'movie')).strip() or 'movie'
+
+
+def _dvd_timecode(t):
+    t = max(0.0, float(t)); h = int(t // 3600); m = int((t % 3600) // 60); s = t % 60
+    return f'{h:02d}:{m:02d}:{s:06.3f}'
+
+
 # ===================================================================== main window
 class Main(QMainWindow):
     def __init__(self):
@@ -3652,8 +4309,17 @@ class Main(QMainWindow):
         self.player.setAudioOutput(self.audio_out); self.player.setVideoOutput(self.video)
         self.still = QLabel('Preview'); self.still.setAlignment(Qt.AlignCenter)
         self.still.setStyleSheet('background:black; color:#667;'); self.still.setMinimumHeight(140)
-        v.addWidget(self.video, 1); v.addWidget(self.still, 1)
+        # preview row: video/still on the left, the audio levels meter on the right
+        prow = QWidget(); ph = QHBoxLayout(prow); ph.setContentsMargins(0, 0, 0, 0); ph.setSpacing(4)
+        vid_wrap = QWidget(); vv = QVBoxLayout(vid_wrap); vv.setContentsMargins(0, 0, 0, 0)
+        vv.addWidget(self.video, 1); vv.addWidget(self.still, 1)
+        self.level_meter = LevelMeter()
+        ph.addWidget(vid_wrap, 1); ph.addWidget(self.level_meter)
+        v.addWidget(prow, 1)
         self.video.hide()
+        # levels-meter envelope (computed from the cached preview; driven by playback pos)
+        self._level_env = []
+        self._show_meter = True
         # cached-preview state (see _preview_signature / _can_reuse_preview)
         self._preview_path = os.path.join(tempfile.gettempdir(), 'justmovie_preview.mp4')
         self._preview_hash = None     # signature the cached file was rendered from
@@ -4003,10 +4669,12 @@ class Main(QMainWindow):
         self._act(fm, 'Save', self.save_project, QKeySequence.Save)
         self._act(fm, 'Save As…', self.save_project_as, QKeySequence('Ctrl+Shift+S'))
         fm.addSeparator()
-        self._act(fm, 'QuickMovie…', self.quickmovie_wizard)
+        self._act(fm, 'QuickMovie Studio…', self.quickmovie_wizard)
+        self._act(fm, 'Convert video files…', self.convert_videos_dialog)
         fm.addSeparator()
         self._act(fm, 'Import media…', self.import_media, QKeySequence('Ctrl+I'))
         self._act(fm, 'Export movie…', self.export_movie, QKeySequence('Ctrl+E'))
+        self._act(fm, 'Author disc (DVD folder / ISO)…', self.author_disc)
         self._act(fm, 'Save frame as image…', self.save_frame, QKeySequence('Ctrl+Shift+F'))
         fm.addSeparator()
         self._act(fm, 'Quit', self.close, QKeySequence.Quit)
@@ -4027,6 +4695,10 @@ class Main(QMainWindow):
         self.view_menu = vm          # kept so build_autohide can add the pin toggles
         self.storyboard_act = self._act(vm, 'Storyboard', self.set_storyboard, QKeySequence('Ctrl+B'))
         self.storyboard_act.setCheckable(True)
+        self.levels_act = self._act(vm, 'Show Levels Meter', self._toggle_levels_meter)
+        self.levels_act.setCheckable(True); self.levels_act.setChecked(True)
+        self.fullscreen_act = self._act(vm, 'Full-screen preview', self.fullscreen_preview,
+                                        QKeySequence('F11'))
 
         tm = mb.addMenu('&Timeline')
         self._act(tm, 'Add title…', self.add_title)
@@ -4035,6 +4707,8 @@ class Main(QMainWindow):
         self._act(tm, 'Record narration…', self.record_narration)
         self._act(tm, 'Add video track', self.add_video_track)
         self._act(tm, 'Add video/audio track', self.add_track)
+        self._act(tm, 'Audio buses / mixer…', self.audio_buses_dialog)
+        self._act(tm, 'Video groups…', self.video_groups_dialog)
         tm.addSeparator()
         self._act(tm, 'Add marker at playhead', self.add_marker, QKeySequence('M'))
         self._act(tm, 'Markers && chapters…', self.edit_markers)
@@ -4113,15 +4787,34 @@ class Main(QMainWindow):
         self.statusBar().showMessage('Media imported.', 3000)
 
     def quickmovie_wizard(self):
-        """Pick media + a title + a theme, then auto-build a finished timeline
-        (replacing the current project after a confirm, with an undo snapshot)."""
-        dlg = QDialog(self); dlg.setWindowTitle('QuickMovie'); dlg.setMinimumWidth(460)
-        v = QVBoxLayout(dlg)
-        v.addWidget(QLabel('Auto-assemble photos, videos and (optionally) a music track\n'
-                           'into a finished, themed movie.'))
-        form = QFormLayout(); v.addLayout(form)
+        """QuickMovie Studio: a themed gallery wizard. Page 1 picks media + a theme from a
+        thumbnail gallery (with a live preview); page 2 edits the intro title + outro credit
+        per theme. build_quickmovie() stays the engine. Replaces the project on confirm."""
+        dlg = QDialog(self); dlg.setWindowTitle('QuickMovie Studio'); dlg.setMinimumSize(620, 480)
+        outer = QVBoxLayout(dlg)
+        stack = QStackedWidget(); outer.addWidget(stack, 1)
         picked = []   # list of {'path','kind','dur'}
+        state = {'title': 'My Movie', 'outro': ''}
+
+        # ---------- page 1: media + theme gallery ----------
+        p1 = QWidget(); v1 = QVBoxLayout(p1)
         files_lbl = QLabel('No media chosen yet.'); files_lbl.setWordWrap(True)
+        pick_btn = QPushButton('Choose media files…')
+        v1.addWidget(pick_btn); v1.addWidget(files_lbl)
+        v1.addWidget(QLabel('<b>Choose a theme</b>'))
+        gal = QListWidget(); gal.setViewMode(QListWidget.IconMode)
+        gal.setIconSize(QSize(150, 84)); gal.setResizeMode(QListWidget.Adjust)
+        gal.setSpacing(8); gal.setMovement(QListWidget.Static)
+        for k, label, desc, spec in QUICKMOVIE_THEMES:
+            # preview card: a themed title still rendered to a pixmap
+            tc = _qm_title_clip(label, spec['title_style'])
+            pm = self.storyboard_thumb(tc, 150, 84) or QPixmap(150, 84)
+            it = QListWidgetItem(QIcon(pm), f'{label}\n{desc}')
+            it.setData(Qt.UserRole, k); it.setSizeHint(QSize(166, 128))
+            gal.addItem(it)
+        gal.setCurrentRow(0)
+        v1.addWidget(gal, 1)
+        stack.addWidget(p1)
 
         def choose():
             pats = ('Media (*.mp4 *.mov *.avi *.mkv *.webm *.wmv *.m4v *.mpg *.mpeg *.png *.jpg '
@@ -4143,32 +4836,70 @@ class Main(QMainWindow):
             files_lbl.setText(f'{n_img} image(s), {n_vid} video(s), {n_aud} audio — '
                               + ', '.join(os.path.basename(m['path']) for m in picked[:6])
                               + ('…' if len(picked) > 6 else ''))
+        pick_btn.clicked.connect(choose)
 
-        pick_btn = QPushButton('Choose media files…'); pick_btn.clicked.connect(choose)
-        form.addRow(pick_btn, files_lbl)
-        title_ed = QLineEdit('My Movie'); form.addRow('Title', title_ed)
-        theme_cb = QComboBox()
-        for k, label, desc, _s in QUICKMOVIE_THEMES:
-            theme_cb.addItem(f'{label} — {desc}', k)
-        form.addRow('Theme', theme_cb)
+        # ---------- page 2: edit details (title / credit) ----------
+        p2 = QWidget(); v2 = QVBoxLayout(p2)
+        v2.addWidget(QLabel('<b>Edit details</b> — the intro title and the closing credit.'))
+        form2 = QFormLayout(); v2.addLayout(form2)
+        title_ed = QLineEdit('My Movie'); form2.addRow('Title', title_ed)
+        outro_ed = QLineEdit(''); outro_ed.setPlaceholderText('(theme default)')
+        form2.addRow('Closing credit', outro_ed)
+        prev2 = QLabel(); prev2.setAlignment(Qt.AlignCenter); prev2.setMinimumHeight(140)
+        prev2.setStyleSheet('background:black;')
+        form2.addRow('Preview', prev2)
+        v2.addStretch(1)
+        stack.addWidget(p2)
 
-        bb = QHBoxLayout(); v.addLayout(bb); bb.addStretch(1)
+        def update_prev2():
+            k = (gal.currentItem().data(Qt.UserRole) if gal.currentItem() else 'simple')
+            spec = QUICKMOVIE_SPEC.get(k, QUICKMOVIE_SPEC['simple'])
+            tc = _qm_title_clip(title_ed.text() or 'My Movie', spec['title_style'])
+            pm = self.storyboard_thumb(tc, 248, 140)
+            if pm:
+                prev2.setPixmap(pm)
+        title_ed.textChanged.connect(lambda _: update_prev2())
+
+        # ---------- nav ----------
+        nav = QHBoxLayout(); outer.addLayout(nav)
         cancel = QPushButton('Cancel'); cancel.clicked.connect(dlg.reject)
-        build = QPushButton('Build'); build.setDefault(True); build.clicked.connect(dlg.accept)
-        bb.addWidget(cancel); bb.addWidget(build)
+        back = QPushButton('‹ Back'); back.setEnabled(False)
+        nxt = QPushButton('Next ›'); build = QPushButton('Build'); build.setDefault(True)
+        build.setVisible(False)
+        nav.addWidget(cancel); nav.addStretch(1); nav.addWidget(back); nav.addWidget(nxt); nav.addWidget(build)
+
+        def go(pg):
+            stack.setCurrentIndex(pg)
+            back.setEnabled(pg > 0); nxt.setVisible(pg == 0); build.setVisible(pg == 1)
+            if pg == 1:
+                update_prev2()
+        nxt.clicked.connect(lambda: go(1))
+        back.clicked.connect(lambda: go(0))
+        build.clicked.connect(dlg.accept)
+
         if dlg.exec() != QDialog.Accepted:
             return
         media = [m for m in picked if m['kind'] in ('image', 'video')]
         if not media:
             QMessageBox.information(self, 'QuickMovie', 'Choose at least one image or video first.')
             return
+        theme_key = gal.currentItem().data(Qt.UserRole) if gal.currentItem() else 'simple'
         if any(t['clips'] for t in self.proj['tracks']):
             if QMessageBox.question(self, 'QuickMovie',
                                     'This replaces the current project with the generated movie.\n'
                                     'Continue? (Undo will restore it.)') != QMessageBox.Yes:
                 return
         self.push_undo()
-        self.proj = build_quickmovie(picked, title_ed.text().strip(), theme_cb.currentData())
+        self.proj = build_quickmovie(picked, title_ed.text().strip(), theme_key)
+        # honour a custom closing credit (overrides the theme's outro on the last title)
+        custom_outro = outro_ed.text().strip()
+        if custom_outro:
+            base = next((t for t in self.proj['tracks'] if t['kind'] == 'video' and t['id'] == 'V1'),
+                        next((t for t in self.proj['tracks'] if t['kind'] == 'video'), None))
+            if base and base['clips']:
+                last = max(base['clips'], key=lambda c: c['start'])
+                if last.get('kind') == 'text' and last.get('text'):
+                    last['text']['content'] = custom_outro
         self.proj['version'] = VERSION
         self.timeline.sel = None
         self._clips_changed(); self._refresh_title()
@@ -4515,30 +5246,47 @@ class Main(QMainWindow):
         self._new_track('video' if choice.startswith('Video') else 'audio')
 
     def track_settings(self, ti):
-        """Per-track opacity + blend (video tracks only). Opacity fades the whole track;
-        blend blends it over the stack below. Defaults (1.0 / 'normal') emit no extra
+        """Per-track opacity + blend (video tracks) + Mute/Solo/Lock + target audio bus.
+        Audio tracks get name + Mute/Solo/Lock + target bus. Defaults emit no extra
         render filters."""
         if ti is None or ti < 0 or ti >= len(self.proj['tracks']):
             return
         t = self.proj['tracks'][ti]
-        if t['kind'] != 'video':
-            return
+        is_video = t['kind'] == 'video'
         dlg = QDialog(self); dlg.setWindowTitle(f"Track {t['id']} settings")
         form = QFormLayout(dlg)
         nm = QLineEdit(t.get('name', '')); form.addRow('Name', nm)
-        op = QDoubleSpinBox(); op.setRange(0, 1); op.setSingleStep(0.05); op.setDecimals(3)
-        op.setValue(float(t.get('opacity', 1.0) or 1.0)); form.addRow('Opacity', op)
-        bl = QComboBox()
-        for m in BLEND_MODES:
-            bl.addItem(m.capitalize(), m)
-        bl.setCurrentText((t.get('blend', 'normal') or 'normal').capitalize())
-        form.addRow('Blend mode', bl)
+        op = bl = None
+        if is_video:
+            op = QDoubleSpinBox(); op.setRange(0, 1); op.setSingleStep(0.05); op.setDecimals(3)
+            op.setValue(float(t.get('opacity', 1.0) or 1.0)); form.addRow('Opacity', op)
+            bl = QComboBox()
+            for m in BLEND_MODES:
+                bl.addItem(m.capitalize(), m)
+            bl.setCurrentText((t.get('blend', 'normal') or 'normal').capitalize())
+            form.addRow('Blend mode', bl)
+        mrow = QWidget(); mh = QHBoxLayout(mrow); mh.setContentsMargins(0, 0, 0, 0)
+        mute = QCheckBox('Mute'); mute.setChecked(bool(t.get('mute')))
+        solo = QCheckBox('Solo'); solo.setChecked(bool(t.get('solo')))
+        lock = QCheckBox('Lock'); lock.setChecked(bool(t.get('lock')))
+        for cb in (mute, solo, lock):
+            mh.addWidget(cb)
+        form.addRow('Mute / Solo / Lock', mrow)
+        bus = QComboBox(); bus.addItem('Master (direct)', None)
+        for b in project_buses(self.proj):
+            bus.addItem(b.get('name', b['id']), b['id'])
+        cur_bus = t.get('target_bus')
+        bi = bus.findData(cur_bus); bus.setCurrentIndex(bi if bi >= 0 else 0)
+        form.addRow('Target audio bus', bus)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); form.addRow(bb)
         if dlg.exec() == QDialog.Accepted:
             t['name'] = nm.text() or t.get('name', '')
-            t['opacity'] = float(op.value())
-            t['blend'] = bl.currentData()
+            if is_video:
+                t['opacity'] = float(op.value())
+                t['blend'] = bl.currentData()
+            t['mute'] = mute.isChecked(); t['solo'] = solo.isChecked(); t['lock'] = lock.isChecked()
+            t['target_bus'] = bus.currentData()
             self._clips_changed(); self.push_undo()
 
     def project_settings(self):
@@ -4814,6 +5562,13 @@ class Main(QMainWindow):
             return
         self._preview_hash = self._preview_signature()   # cache is now valid for this project
         self.still.hide(); self.video.show()
+        # precompute the levels-meter envelope from the preview file (best-effort)
+        try:
+            self._level_env = audio_envelope(path, step=0.1)
+        except Exception:
+            self._level_env = []
+        if hasattr(self, 'level_meter'):
+            self.level_meter.reset()
         self.player.setSource(QUrl.fromLocalFile(path)); self.player.play()
 
     def toggle_play(self):
@@ -4827,6 +5582,8 @@ class Main(QMainWindow):
     def stop_preview(self):
         self.player.stop(); self.video.hide(); self.still.show()
         self.scrub.setEnabled(False); self.scrub.setRange(0, 0)
+        if hasattr(self, 'level_meter'):
+            self.level_meter.reset()
         self.refresh_still()
 
     def _scrub_released(self):
@@ -4846,6 +5603,12 @@ class Main(QMainWindow):
         if not self._scrub_grab:
             self.scrub.setValue(int(pos))
         self.time_lbl.setText(f'{pos//60000}:{(pos//1000)%60:02d} / {dur//60000}:{(dur//1000)%60:02d}')
+        # drive the audio levels meter from the precomputed envelope at this position
+        if hasattr(self, 'level_meter') and self._level_env:
+            i = int((pos / 1000.0) / 0.1)
+            if 0 <= i < len(self._level_env):
+                l, r = self._level_env[i]
+                self.level_meter.set_levels(l, r)
 
     def _playhead_moved(self, t):
         """Timeline playhead moved: if a current cached preview is loaded, scrub it to
@@ -4853,6 +5616,219 @@ class Main(QMainWindow):
         if self.video.isVisible() and self._can_reuse_preview():
             self.player.setPosition(int(t * 1000)); return
         self.refresh_still()
+
+    # -- levels meter / full-screen preview ------------------------------------
+    def _toggle_levels_meter(self, on=None):
+        if on is None:
+            on = self.levels_act.isChecked()
+        self._show_meter = bool(on)
+        if hasattr(self, 'level_meter'):
+            self.level_meter.setVisible(bool(on))
+
+    def fullscreen_preview(self):
+        """Pop the preview still/video onto a frameless full-screen window with a small
+        transport overlay (X6 full-screen preview). Reuses the cached preview; Esc closes."""
+        if project_duration(self.proj) < 0.1:
+            QMessageBox.information(self, 'Full-screen preview', 'Add some clips first.')
+            return
+        dlg = QDialog(self, Qt.Window)
+        dlg.setWindowTitle('Full-screen preview')
+        v = QVBoxLayout(dlg); v.setContentsMargins(0, 0, 0, 0)
+        lbl = QLabel(); lbl.setAlignment(Qt.AlignCenter); lbl.setStyleSheet('background:black;')
+        lbl.setPixmap(QPixmap.fromImage(self._compose_still(1280, 720, border=False)))
+        v.addWidget(lbl, 1)
+        bar = QHBoxLayout()
+        close = QPushButton('Close (Esc)'); close.clicked.connect(dlg.accept)
+        bar.addStretch(1); bar.addWidget(close); bar.addStretch(1)
+        v.addLayout(bar)
+        dlg.showFullScreen(); dlg.exec()
+
+    # -- audio buses / mixer ---------------------------------------------------
+    def audio_buses_dialog(self):
+        """Create/edit audio buses (Master + user buses) with per-bus gain / pan / FX.
+        Tracks route to a bus via their track settings (Target audio bus)."""
+        dlg = QDialog(self); dlg.setWindowTitle('Audio buses / mixer'); dlg.setMinimumWidth(460)
+        v = QVBoxLayout(dlg)
+        v.addWidget(QLabel('The <b>Master Bus</b> is always the final mix. Add user buses, then route\n'
+                           'tracks to them (double-click a track header → Target audio bus).'))
+        lst = QListWidget(); lst.setMaximumHeight(130); v.addWidget(lst)
+        buses = [dict(b) for b in project_buses(self.proj)]
+
+        def refresh():
+            lst.clear()
+            for b in buses:
+                lst.addItem(f"{b.get('name', b['id'])}  ·  gain {float(b.get('gain',1.0)):.2f}×  "
+                            f"pan {float(b.get('pan',0.0)):+.2f}  fx {len(b.get('afx') or [])}")
+        refresh()
+        # per-bus editor
+        box = QGroupBox('Selected bus'); bf = QFormLayout(box); box.setVisible(False)
+        nm = QLineEdit(); bf.addRow('Name', nm)
+        gain = QDoubleSpinBox(); gain.setRange(0, 8); gain.setSingleStep(0.1); gain.setValue(1.0)
+        bf.addRow('Gain ×', gain)
+        pan = QDoubleSpinBox(); pan.setRange(-1, 1); pan.setSingleStep(0.1)
+        bf.addRow('Pan (L↔R)', pan)
+        afx_holder = {'ed': None}
+        afx_box = QGroupBox('Bus effects'); afx_v = QVBoxLayout(afx_box); bf.addRow(afx_box)
+        v.addWidget(box)
+
+        def load(i):
+            if not (0 <= i < len(buses)):
+                box.setVisible(False); return
+            b = buses[i]; box.setVisible(True)
+            nm.setText(b.get('name', b['id'])); gain.setValue(float(b.get('gain', 1.0)))
+            pan.setValue(float(b.get('pan', 0.0)))
+            if afx_holder['ed'] is not None:
+                afx_holder['ed'].setParent(None)
+            ed = AudioFxEditor(b.get('afx') or []); afx_holder['ed'] = ed; afx_v.addWidget(ed)
+
+        def commit():
+            i = lst.currentRow()
+            if 0 <= i < len(buses):
+                buses[i]['name'] = nm.text() or buses[i]['id']
+                buses[i]['gain'] = gain.value(); buses[i]['pan'] = pan.value()
+                if afx_holder['ed'] is not None:
+                    buses[i]['afx'] = afx_holder['ed'].result()
+                refresh(); lst.setCurrentRow(i)
+        lst.currentRowChanged.connect(load)
+
+        row = QHBoxLayout()
+        def add_bus():
+            commit()
+            bid = 'bus' + uuid.uuid4().hex[:6]
+            buses.append({'id': bid, 'name': f'Bus {len(buses)+1}', 'gain': 1.0, 'pan': 0.0, 'afx': []})
+            refresh(); lst.setCurrentRow(len(buses) - 1)
+        def rm_bus():
+            i = lst.currentRow()
+            if 0 <= i < len(buses):
+                rid = buses[i]['id']; buses.pop(i)
+                for t in self.proj['tracks']:
+                    if t.get('target_bus') == rid:
+                        t['target_bus'] = None
+                refresh(); lst.setCurrentRow(min(i, len(buses) - 1))
+        ab = QPushButton('Add bus'); ab.clicked.connect(add_bus)
+        rb = QPushButton('Remove bus'); rb.clicked.connect(rm_bus)
+        ap = QPushButton('Apply edits'); ap.clicked.connect(commit)
+        row.addWidget(ab); row.addWidget(rb); row.addWidget(ap); row.addStretch(1); v.addLayout(row)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(lambda: (commit(), dlg.accept())); bb.rejected.connect(dlg.reject)
+        v.addWidget(bb)
+        if dlg.exec() == QDialog.Accepted:
+            self.proj['buses'] = buses
+            self._clips_changed(); self.push_undo()
+            self.statusBar().showMessage(f'{len(buses)} audio bus(es) configured.', 4000)
+
+    # -- video groups ----------------------------------------------------------
+    def video_groups_dialog(self):
+        """Group video tracks and set a group-level opacity + blend (X6 Video Groups).
+        Rendering multiplies the group opacity into each member track and overrides the
+        member blend. Purely additive: no groups → render is unchanged."""
+        vids = [t for t in self.proj['tracks'] if t['kind'] == 'video']
+        dlg = QDialog(self); dlg.setWindowTitle('Video groups'); dlg.setMinimumWidth(460)
+        v = QVBoxLayout(dlg)
+        v.addWidget(QLabel('Group video tracks, then control the whole group’s opacity + blend.'))
+        lst = QListWidget(); lst.setMaximumHeight(120); v.addWidget(lst)
+        groups = [dict(g, track_ids=list(g.get('track_ids') or [])) for g in (self.proj.get('groups') or [])]
+
+        def refresh():
+            lst.clear()
+            for g in groups:
+                lst.addItem(f"{g.get('name','Group')}  ·  {len(g.get('track_ids') or [])} track(s)  "
+                            f"·  op {float(g.get('opacity',1.0)):.2f}  {g.get('blend','normal')}")
+        refresh()
+        box = QGroupBox('Selected group'); bf = QFormLayout(box); box.setVisible(False); v.addWidget(box)
+        nm = QLineEdit(); bf.addRow('Name', nm)
+        op = QDoubleSpinBox(); op.setRange(0, 1); op.setSingleStep(0.05); op.setValue(1.0); bf.addRow('Opacity', op)
+        bl = QComboBox()
+        for m in BLEND_MODES:
+            bl.addItem(m.capitalize(), m)
+        bf.addRow('Blend', bl)
+        checks = {}
+        tbox = QWidget(); tv = QVBoxLayout(tbox); tv.setContentsMargins(0, 0, 0, 0)
+        for t in vids:
+            cb = QCheckBox(f"{t['id']} · {t.get('name','')}"); checks[t['id']] = cb; tv.addWidget(cb)
+        bf.addRow('Member tracks', tbox)
+
+        def load(i):
+            if not (0 <= i < len(groups)):
+                box.setVisible(False); return
+            g = groups[i]; box.setVisible(True)
+            nm.setText(g.get('name', 'Group')); op.setValue(float(g.get('opacity', 1.0)))
+            bl.setCurrentText((g.get('blend', 'normal') or 'normal').capitalize())
+            for tid, cb in checks.items():
+                cb.setChecked(tid in (g.get('track_ids') or []))
+        def commit():
+            i = lst.currentRow()
+            if 0 <= i < len(groups):
+                groups[i]['name'] = nm.text() or 'Group'
+                groups[i]['opacity'] = op.value(); groups[i]['blend'] = bl.currentData()
+                groups[i]['track_ids'] = [tid for tid, cb in checks.items() if cb.isChecked()]
+                refresh(); lst.setCurrentRow(i)
+        lst.currentRowChanged.connect(load)
+        row = QHBoxLayout()
+        def add_g():
+            commit()
+            groups.append({'id': 'grp' + uuid.uuid4().hex[:6], 'name': f'Group {len(groups)+1}',
+                           'track_ids': [], 'opacity': 1.0, 'blend': 'normal'})
+            refresh(); lst.setCurrentRow(len(groups) - 1)
+        def rm_g():
+            i = lst.currentRow()
+            if 0 <= i < len(groups):
+                groups.pop(i); refresh(); lst.setCurrentRow(min(i, len(groups) - 1))
+        ag = QPushButton('Add group'); ag.clicked.connect(add_g)
+        rg = QPushButton('Remove'); rg.clicked.connect(rm_g)
+        ap = QPushButton('Apply'); ap.clicked.connect(commit)
+        row.addWidget(ag); row.addWidget(rg); row.addWidget(ap); row.addStretch(1); v.addLayout(row)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(lambda: (commit(), dlg.accept())); bb.rejected.connect(dlg.reject); v.addWidget(bb)
+        if dlg.exec() == QDialog.Accepted:
+            self.proj['groups'] = groups
+            self._clips_changed(); self.push_undo()
+            self.statusBar().showMessage(f'{len(groups)} video group(s) configured.', 4000)
+
+    # -- batch convert ---------------------------------------------------------
+    def convert_videos_dialog(self):
+        """Standalone batch format conversion (X6 'Convert Video Files'): pick files +
+        a target preset, transcode each to the shared Pictures/just a... folder."""
+        pats = ('Video (*.mp4 *.mov *.avi *.mkv *.webm *.wmv *.m4v *.mpg *.mpeg);;All files (*)')
+        start = self.settings.value('last_import', os.path.expanduser('~'))
+        paths, _ = QFileDialog.getOpenFileNames(self, 'Choose videos to convert', start, pats)
+        if not paths:
+            return
+        dlg = QDialog(self); dlg.setWindowTitle('Convert video files'); form = QFormLayout(dlg)
+        form.addRow(QLabel(f'{len(paths)} file(s) selected.'))
+        fmt = QComboBox()
+        for k, lbl, _h, _sq in EXPORT_PRESETS:
+            fmt.addItem(lbl, k)
+        form.addRow('Convert to', fmt)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); form.addRow(bb)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        preset = fmt.currentData(); ext, enc = export_args(preset, 20)
+        outdir = os.path.join(_just_dir('pics'), 'converted'); os.makedirs(outdir, exist_ok=True)
+        prog = QProgressDialog('Converting…', 'Cancel', 0, len(paths), self)
+        prog.setWindowModality(Qt.WindowModal); prog.setMinimumDuration(0)
+        done = 0
+        for i, p in enumerate(paths):
+            if prog.wasCanceled():
+                break
+            prog.setValue(i); prog.setLabelText(f'Converting {os.path.basename(p)}…')
+            QApplication.processEvents()
+            out = os.path.join(outdir, os.path.splitext(os.path.basename(p))[0] + ext)
+            try:
+                r = subprocess.run([FFMPEG, '-y', '-hide_banner', '-loglevel', 'error', '-i', p, *enc, out],
+                                   capture_output=True, text=True)
+                if r.returncode == 0:
+                    done += 1
+            except Exception:
+                pass
+        prog.setValue(len(paths))
+        QMessageBox.information(self, 'Convert', f'Converted {done} of {len(paths)} file(s) to:\n{outdir}')
+
+    # -- disc authoring (DVD folder / ISO, software only — no physical burn) ---
+    def author_disc(self):
+        dlg = DiscAuthorDialog(self, self)
+        dlg.exec()
 
     # -- export ----------------------------------------------------------------
     def export_movie(self):

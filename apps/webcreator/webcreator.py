@@ -39,7 +39,7 @@ except ImportError:
 APP = "just a... WEBcreator"
 ORG = "justawebcreator"
 EXT = ".webc"
-VERSION = "1.32-00"
+VERSION = "1.33-00"
 
 
 # ===================================================================== font grouping
@@ -546,6 +546,10 @@ DEF = {
     'hitcounter': dict(w=220, h=48, mode='local', label='Visitors: {n}', namespace='', key='',
                        api='https://api.countapi.xyz', digits=0, font='Noto Sans', size=16, bold=True,
                        color='#2b2b2b', fill='#eef1f4', accent='#2a7d6b', radius=8, strokeW=0, stroke='#333333'),
+    # Panel — a styled container (background fill / border / corner radius / padding) that visually
+    # groups other objects dropped on top of it. On publish it emits a wrapping <div> around the
+    # objects whose centres fall inside it (X8 layout primitive). It carries no text; it is a box.
+    'panel':    dict(w=360, h=240, fill='#f3f6f8', stroke='#d4dade', strokeW=1, radius=10, dash='solid', pad=16),
 }
 # A SLIDE in a slider object: heading / caption text over an image, with an optional button.
 SLIDE_DEF = dict(image=None, heading='', caption='', btn='', link='')
@@ -574,7 +578,8 @@ NET = {n[0]: n for n in SHARE_NETS}
 TYPE_NAMES = dict(text='Text frame', artistic='Artistic text', shape='QuickShape', line='Line', picture='Picture',
                   nav='Navigation bar', button='Button', table='Table', html='HTML fragment', form='Form', gallery='Photo gallery', share='Share buttons', search='Search box', youtube='YouTube video', map='Google Map', audio='Audio', vimeo='Vimeo video', lightbox='Lightbox image', newsfeed='News feed', slider='Slider / carousel', paypal='PayPal button',
                   rotator='Text rotator', accordion='Accordion (FAQs)', skills='Skills chart', imgzoom='Image zoom', spin360='360° viewer', bgvideo='Background video', popupform='Popup form', backtotop='Back to top', pageflip='Page flip',
-                  beforeafter='Before / after', lbgallery='Lightbox gallery', tabs='Feature tabs', ticker='News ticker', videoplayer='Video player', portfolio='Portfolio grid')
+                  beforeafter='Before / after', lbgallery='Lightbox gallery', tabs='Feature tabs', ticker='News ticker', videoplayer='Video player', portfolio='Portfolio grid',
+                  panel='Panel')
 
 def mk(t, x, y, w=None, h=None, **p):
     o = dict(id=uid(), type=t, x=x, y=y, rot=0, opacity=1.0, hidden=False, locked=False, link=None)
@@ -2333,7 +2338,15 @@ def _paint_obj_body(p, o, site, page, hide_text=False, edit=True):
         p.setPen(obj_pen(o)); p.setBrush(obj_brush(o))
         if rad: p.drawRoundedRect(rr, rad, rad)
         else: p.drawRect(rr)
-    if t == 'shape':
+    if t == 'panel':
+        # A styled container box. Rendered just like a filled/stroked rounded rectangle; the
+        # objects that sit on top of it simply draw over it (and on publish are wrapped by it).
+        sw = o.get('strokeW', 0) if o.get('stroke') else 0
+        rr = r.adjusted(sw / 2, sw / 2, -sw / 2, -sw / 2)
+        p.setPen(obj_pen(o)); p.setBrush(obj_brush(o))
+        if rad: p.drawRoundedRect(rr, rad, rad)
+        else: p.drawRect(rr)
+    elif t == 'shape':
         sw = o.get('strokeW', 0); rr = r.adjusted(sw / 2, sw / 2, -sw / 2, -sw / 2)
         p.setPen(obj_pen(o)); p.setBrush(obj_brush(o))
         sh = o.get('shape', 'rect')
@@ -3215,6 +3228,9 @@ a.obj{color:inherit;text-decoration:none}
 .obj p{margin:0}
 .obj-text p{margin:0 0 calc(var(--pg,.6)*1em)}
 .obj-text p:last-child{margin-bottom:0}
+/* Paragraph studio: space before/after, first-line and block indent (unset = 0, no change). */
+.obj-text p,.obj-text li{margin-top:var(--p-sb,0);padding-left:var(--p-pl,0);text-indent:var(--p-ti,0)}
+.obj-text p{margin-bottom:calc(var(--pg,.6)*1em + var(--p-sa,0px))}
 .obj-artistic{white-space:nowrap}
 .obj-button{display:flex;flex-direction:column;justify-content:center}
 .obj-picture img{width:100%;height:100%;display:block}
@@ -3533,10 +3549,31 @@ def site_anchors(site):
     return out
 
 def text_css(o):
-    return (f"font-family:{css_font(o.get('font', SANS))};font-size:{o.get('size', 16)}px;color:{o.get('color', '#222')};"
-            f"text-align:{o.get('align', 'left')};font-weight:{700 if o.get('bold') else 400};"
-            f"font-style:{'italic' if o.get('italic') else 'normal'};text-decoration:{'underline' if o.get('underline') else 'none'};"
-            f"line-height:{o.get('lh', 1.4)};")
+    s = (f"font-family:{css_font(o.get('font', SANS))};font-size:{o.get('size', 16)}px;color:{o.get('color', '#222')};"
+         f"text-align:{o.get('align', 'left')};font-weight:{700 if o.get('bold') else 400};"
+         f"font-style:{'italic' if o.get('italic') else 'normal'};text-decoration:{'underline' if o.get('underline') else 'none'};"
+         f"line-height:{o.get('lh', 1.4)};")
+    s += para_css(o)
+    return s
+
+def para_css(o):
+    """Frame-level character + paragraph settings from the Character / Paragraph studio tabs:
+    tracking (letter-spacing), case (text-transform), space before/after a paragraph and
+    first-line / block indents. Emitted on the frame so it applies to its whole text body."""
+    s = ''
+    tr = o.get('tracking')
+    if tr: s += f"letter-spacing:{tr:g}px;"
+    case = o.get('case')
+    if case and case != 'none': s += f"text-transform:{case};"
+    sb = o.get('spacebefore'); sa = o.get('spaceafter')
+    ind = o.get('indent'); bi = o.get('blockindent')
+    # Per-paragraph box settings go on child <p>/<li> via a scoped rule injected inline is not
+    # possible in a style attr, so drive them with CSS custom properties the PUBLISH_CSS reads.
+    if sb: s += f"--p-sb:{sb:g}px;"
+    if sa: s += f"--p-sa:{sa:g}px;"
+    if ind: s += f"--p-ti:{ind:g}px;"
+    if bi: s += f"--p-pl:{bi:g}px;"
+    return s
 
 def grad_css(g):
     """A CSS linear-/radial-gradient() for a gradient dict, all stops included."""
@@ -3786,6 +3823,12 @@ def obj_html(o, site, page, img):
         if t == 'text': st += f"padding:{o.get('pad', 8)}px;--pg:{o.get('pgap', .6)};"
         inner = clean_html(o.get('html', ''), site, img)
         if o.get('dropcap') and t == 'text': inner = _dropcap_web(inner, o)
+    elif t == 'panel':
+        # Styled container: a box with fill/border/radius. box-sizing:border-box so the border
+        # never grows the box past its placed size. Children (other objects) sit over it,
+        # absolutely positioned, so they draw inside the panel on the page.
+        st += box_css(o) + 'box-sizing:border-box;'
+        if o.get('pad'): st += f"padding:{int(o.get('pad', 0))}px;"
     elif t == 'shape':
         sh = o.get('shape', 'rect')
         if sh in ('rect', 'ellipse'):
@@ -4732,7 +4775,36 @@ def obj_html(o, site, page, img):
                 f'<span>{pre}{inner_fig}{post}</span>{script}</div>')
     anc = sanitise_anchor(o.get('anchor_name') or '')
     anc_attr = f' data-anchor="{esc(anc)}"' if anc else ''
-    return f'<{tag} class="obj obj-{t}{extra_cls}" style="{st}"{anc_attr}{attrs}{anim_attr(o)}>{inner}</{tag}>'
+    cid, ccls, ccss, cattr = custom_obj_parts(o)
+    st += ccss
+    return (f'<{tag} class="obj obj-{t}{extra_cls}{ccls}" style="{st}"'
+            f'{cid}{anc_attr}{attrs}{cattr}{anim_attr(o)}>{inner}</{tag}>')
+
+def custom_obj_parts(o):
+    """Advanced per-object HTML: a custom id, extra class list, inline CSS and arbitrary
+    attributes a power user attaches via the Properties ▸ HTML section (X8 parity). Returns
+    (id_attr, class_suffix, css_suffix, attr_suffix) ready to splice into the object tag.
+    Everything is escaped; the attribute string is parsed as `name=value` per line (value
+    optional), names restricted to a safe charset, so it cannot break out of the tag."""
+    cid = (o.get('htmlid') or '').strip()
+    id_attr = f' id="{esc(cid)}"' if cid else ''
+    cls = (o.get('htmlclass') or '').strip()
+    cls_suffix = (' ' + esc(cls)) if cls else ''
+    css = (o.get('htmlcss') or '').strip().rstrip(';')
+    css_suffix = (css + ';') if css else ''
+    attr_suffix = ''
+    for line in (o.get('htmlattrs') or '').splitlines():
+        line = line.strip()
+        if not line: continue
+        if '=' in line:
+            name, _, val = line.partition('=')
+        else:
+            name, val = line, ''
+        name = re.sub(r'[^A-Za-z0-9:_-]', '', name.strip())
+        if not name: continue
+        val = val.strip().strip('"\'')
+        attr_suffix += f' {name}="{esc(val)}"' if val else f' {name}'
+    return id_attr, cls_suffix, css_suffix, attr_suffix
 
 def _page_text(page):
     """Plain text of a page's text objects (tags stripped, whitespace tidied)."""
@@ -7045,6 +7117,7 @@ TOOLS = [
     ('rect', 'Rectangle', ['draw-rectangle'], '□', 'Drag to draw a rectangle. Hold Shift for a square.'),
     ('ellipse', 'Ellipse', ['draw-ellipse'], '○', 'Drag to draw an ellipse. Hold Shift for a circle.'),
     ('line', 'Line', ['draw-line'], '╱', 'Drag to draw a straight line.'),
+    ('panel', 'Panel', ['view-grid', 'draw-rectangle', 'window'], '▭', 'Drag to place a Panel — a styled box (background, border, corner radius, padding) that groups the objects you put on top of it. On publish it wraps them in a div.'),
     (None,),
     ('nav', 'Navigation Bar', ['application-menu', 'view-list-details'], '☰', 'Drag to place a navigation bar. It lists the pages in your site automatically.'),
     ('button', 'Button', ['insert-button', 'dialog-ok'], '⬭', 'Drag to place a button, then give it a hyperlink.'),
@@ -8689,6 +8762,9 @@ class MainWindow(QMainWindow):
             ('right', 'Align Right Edges', 'align-horizontal-right'), ('top', 'Align Top Edges', 'align-vertical-top'),
             ('vcenter', 'Align Middles Vertically', 'align-vertical-center'), ('bottom', 'Align Bottom Edges', 'align-vertical-bottom'),
             ('page', 'Centre on Page Horizontally', 'align-horizontal-center'))]
+        al += [self.act(n, lambda _=False, k=k: self.align(k), None, ic) for k, n, ic in (
+            ('disth', 'Space Evenly Across (Distribute)', 'distribute-horizontal-center'),
+            ('distv', 'Space Evenly Down (Distribute)', 'distribute-vertical-center'))]
         self.a['lock'] = self.act('&Lock / Unlock', self.toggle_lock, 'Ctrl+L', ['object-locked', 'lock'])
         self.a['tomaster'] = self.act('Move Repeated Objects to &Master Page…', self.move_common_to_master, None, ['document-multiple', 'edit-copy'])
         menu('&Arrange', [a['front'], a['fwd'], a['back1'], a['back'], None, ('Align', al), None, self.a['lock'], None, self.a['tomaster']])
@@ -9397,12 +9473,16 @@ class MainWindow(QMainWindow):
         # that strip only left 'Assets' stranded below it and wasted height the thumbnail list can use.
         self.d_assets.setTitleBarWidget(QWidget())
 
+        # X8 text / layout studios (Character, Paragraph, Align / Distribute, Styles, Task Monitor).
+        self.build_studio_x8()
+
         # Right side: Colour sits on top; below it, one tabbed group — the original
         # studio (Site / Swatches / Line / Transparency / Transform / Layers) that you
         # switch with its tabs, defaulting to Site.
         self.setTabPosition(Qt.RightDockWidgetArea, QTabWidget.North)
         self.splitDockWidget(self.d_colour, self.d_site, Qt.Vertical)
-        for d in (self.d_swatch, self.d_line, self.d_trans, self.d_xform, self.d_layers, self.d_fonts):
+        for d in (self.d_swatch, self.d_line, self.d_trans, self.d_xform, self.d_layers, self.d_fonts,
+                  self.d_char, self.d_para, self.d_align, self.d_styles, self.d_task):
             self.tabifyDockWidget(self.d_site, d)
             # Suppress each panel's own title strip: the tab above it already names the panel,
             # so the in-panel title is redundant. windowTitle is kept so the TAB stays labelled.
@@ -9416,7 +9496,9 @@ class MainWindow(QMainWindow):
         sm = self.view_menu.addMenu('Studio')
         for d, lbl in ((self.d_site, 'Site'), (self.d_assets, 'Assets'), (self.d_swatch, 'Swatches'),
                        (self.d_colour, 'Colour'), (self.d_line, 'Line'), (self.d_trans, 'Transparency'),
-                       (self.d_xform, 'Transform'), (self.d_layers, 'Layers'), (self.d_fonts, 'Fonts')):
+                       (self.d_xform, 'Transform'), (self.d_layers, 'Layers'), (self.d_fonts, 'Fonts'),
+                       (self.d_char, 'Character'), (self.d_para, 'Paragraph'), (self.d_align, 'Align'),
+                       (self.d_styles, 'Styles'), (self.d_task, 'Task Monitor')):
             a = d.toggleViewAction()
             if not a.text(): a.setText(lbl)  # d_site/d_colour have a blank windowTitle (hidden dock title)
             sm.addAction(a)
@@ -9433,13 +9515,344 @@ class MainWindow(QMainWindow):
         self.resizeDocks([self.d_site], [300], Qt.Horizontal)
         self.build_autohide()
 
+    # ------------------------------------------------------------ X8 studios
+    def build_studio_x8(self):
+        """Build the five WebPlus-X8 studio tabs: Character, Paragraph, Align / Distribute,
+        Styles and Task Monitor. Each is a right-side QDockWidget tabified into the studio
+        stack by build_studio. They reuse the existing text-format / align / link machinery."""
+        from PySide6.QtGui import QTextCursor, QTextCharFormat, QTextFormat
+        self._x8_updating = False
+
+        # --- Character ------------------------------------------------------
+        cw = QWidget(); cl = QVBoxLayout(cw); cl.setContentsMargins(8, 14, 8, 8); cl.setSpacing(8)
+        cl.addWidget(QLabel('<b>Character</b>'))
+        self.ch_font = GroupedFontCombo(); self.ch_font.setMaximumWidth(220)
+        self.ch_font.familyChanged.connect(lambda fam: self._x8_updating or self.set_prop('font', fam))
+        cl.addWidget(self.ch_font)
+        frow = QHBoxLayout()
+        self.ch_size = QSpinBox(); self.ch_size.setRange(4, 400); self.ch_size.setSuffix(' px'); self.ch_size.setFixedWidth(84)
+        self.ch_size.valueChanged.connect(lambda v: self._x8_updating or self.set_prop('size', v))
+        frow.addWidget(QLabel('Size')); frow.addWidget(self.ch_size); frow.addStretch(); cl.addLayout(frow)
+        brow = QHBoxLayout()
+        for key, glyph, tip in (('bold', 'B', 'Bold'), ('italic', 'I', 'Italic'), ('underline', 'U', 'Underline')):
+            b = QToolButton(); b.setText(glyph); b.setToolTip(tip); b.setAutoRaise(True); b.setFixedWidth(30)
+            f = b.font(); f.setBold(key == 'bold'); f.setItalic(key == 'italic'); f.setUnderline(key == 'underline'); b.setFont(f)
+            b.clicked.connect(lambda _=False, k=key: self.text_style(k)); brow.addWidget(b)
+        # Strikethrough + super/subscript (editor-selection only — classic character formatting).
+        for label, tip, fn in (('S̶', 'Strikethrough', lambda: self._char_strike()),
+                               ('x²', 'Superscript', lambda: self._char_vertalign('super')),
+                               ('x₂', 'Subscript', lambda: self._char_vertalign('sub'))):
+            b = QToolButton(); b.setText(label); b.setToolTip(tip + ' (while editing text)'); b.setAutoRaise(True); b.setFixedWidth(30)
+            b.clicked.connect(lambda _=False, f=fn: f()); brow.addWidget(b)
+        brow.addStretch(); cl.addLayout(brow)
+        trow = QHBoxLayout()
+        self.ch_track = QDoubleSpinBox(); self.ch_track.setRange(-10, 40); self.ch_track.setDecimals(1); self.ch_track.setSuffix(' px'); self.ch_track.setFixedWidth(84)
+        self.ch_track.valueChanged.connect(lambda v: self._x8_updating or self.set_prop('tracking', v))
+        trow.addWidget(QLabel('Tracking')); trow.addWidget(self.ch_track); trow.addStretch(); cl.addLayout(trow)
+        blrow = QHBoxLayout()
+        self.ch_base = QSpinBox(); self.ch_base.setRange(-40, 40); self.ch_base.setSuffix(' px'); self.ch_base.setFixedWidth(84)
+        self.ch_base.setToolTip('Baseline shift of the selected text (while editing)')
+        self.ch_base.valueChanged.connect(lambda v: self._x8_updating or self._char_baseline(v))
+        blrow.addWidget(QLabel('Baseline')); blrow.addWidget(self.ch_base); blrow.addStretch(); cl.addLayout(blrow)
+        crow = QHBoxLayout()
+        self.ch_case = QComboBox(); self.ch_case.addItems(['Normal', 'UPPERCASE', 'lowercase', 'Capitalize'])
+        self.ch_case.currentIndexChanged.connect(lambda i: self._x8_updating or self.set_prop('case', ('none', 'uppercase', 'lowercase', 'capitalize')[i]))
+        crow.addWidget(QLabel('Case')); crow.addWidget(self.ch_case, 1); cl.addLayout(crow)
+        cl.addStretch()
+        self.d_char = self.dock('Character', cw, 'character')
+
+        # --- Paragraph ------------------------------------------------------
+        pw = QWidget(); pf = QFormLayout(pw); pf.setContentsMargins(8, 14, 8, 8); pf.setVerticalSpacing(9)
+        arow = QHBoxLayout(); self._para_align_btns = {}
+        for how, glyph, tip in (('left', '☰', 'Align left'), ('center', '☲', 'Centre'),
+                               ('right', '☱', 'Align right'), ('justify', '☷', 'Justify')):
+            b = QToolButton(); b.setText(glyph); b.setToolTip(tip); b.setCheckable(True); b.setAutoRaise(True)
+            b.clicked.connect(lambda _=False, h=how: self.set_prop('align', h)); arow.addWidget(b)
+            self._para_align_btns[how] = b
+        arow.addStretch(); aw = QWidget(); aw.setLayout(arow); pf.addRow('Align:', aw)
+        self.pa_lh = QDoubleSpinBox(); self.pa_lh.setRange(0.8, 4.0); self.pa_lh.setSingleStep(0.1); self.pa_lh.setDecimals(2)
+        self.pa_lh.valueChanged.connect(lambda v: self._x8_updating or self.set_prop('lh', v)); pf.addRow('Line spacing:', self.pa_lh)
+        self.pa_sb = QSpinBox(); self.pa_sb.setRange(0, 200); self.pa_sb.setSuffix(' px')
+        self.pa_sb.valueChanged.connect(lambda v: self._x8_updating or self.set_prop('spacebefore', v)); pf.addRow('Space before:', self.pa_sb)
+        self.pa_sa = QSpinBox(); self.pa_sa.setRange(0, 200); self.pa_sa.setSuffix(' px')
+        self.pa_sa.valueChanged.connect(lambda v: self._x8_updating or self.set_prop('spaceafter', v)); pf.addRow('Space after:', self.pa_sa)
+        self.pa_ind = QSpinBox(); self.pa_ind.setRange(0, 400); self.pa_ind.setSuffix(' px')
+        self.pa_ind.valueChanged.connect(lambda v: self._x8_updating or self.set_prop('indent', v)); pf.addRow('First-line indent:', self.pa_ind)
+        self.pa_bi = QSpinBox(); self.pa_bi.setRange(0, 400); self.pa_bi.setSuffix(' px')
+        self.pa_bi.valueChanged.connect(lambda v: self._x8_updating or self.set_prop('blockindent', v)); pf.addRow('Block indent:', self.pa_bi)
+        lrow = QHBoxLayout()
+        for style, glyph, tip in (('disc', '•', 'Bulleted list'), ('decimal', '1.', 'Numbered list'), ('none', '✕', 'Remove list')):
+            b = QToolButton(); b.setText(glyph); b.setToolTip(tip + ' (while editing text)'); b.setAutoRaise(True)
+            b.clicked.connect(lambda _=False, s=style: self.text_list(s)); lrow.addWidget(b)
+        lrow.addStretch(); lw = QWidget(); lw.setLayout(lrow); pf.addRow('Bullets:', lw)
+        self.d_para = self.dock('Paragraph', pw, 'paragraph')
+
+        # --- Align / Distribute --------------------------------------------
+        gw = QWidget(); gl = QVBoxLayout(gw); gl.setContentsMargins(8, 14, 8, 8); gl.setSpacing(8)
+        gl.addWidget(QLabel('<b>Align</b>'))
+        ag = QGridLayout(); ag.setSpacing(4)
+        aligns = (('left', '├', 'Align left edges'), ('hcenter', '│', 'Align centres horizontally'),
+                  ('right', '┤', 'Align right edges'), ('top', '┬', 'Align top edges'),
+                  ('vcenter', '─', 'Align middles vertically'), ('bottom', '┴', 'Align bottom edges'))
+        for i, (how, glyph, tip) in enumerate(aligns):
+            b = QToolButton(); b.setText(glyph); b.setToolTip(tip); b.setAutoRaise(True); b.setFixedSize(34, 30)
+            b.clicked.connect(lambda _=False, h=how: self.align(h)); ag.addWidget(b, i // 3, i % 3)
+        gl.addLayout(ag)
+        gl.addWidget(QLabel('<b>Distribute / space evenly</b>'))
+        dg = QHBoxLayout()
+        for how, text, tip in (('disth', 'Across', 'Space the selected objects evenly left-to-right'),
+                              ('distv', 'Down', 'Space the selected objects evenly top-to-bottom')):
+            b = QPushButton(text); b.setToolTip(tip); b.clicked.connect(lambda _=False, h=how: self.align(h)); dg.addWidget(b)
+        gl.addLayout(dg)
+        pb = QPushButton('Centre on page'); pb.clicked.connect(lambda: self.align('page')); gl.addWidget(pb)
+        gl.addWidget(QLabel('<span style="color:gray">Select two or more objects to align; three or more to distribute.</span>'))
+        gl.addStretch()
+        self.d_align = self.dock('Align', gw, 'aligndock')
+
+        # --- Styles gallery -------------------------------------------------
+        yw = QWidget(); yl = QVBoxLayout(yw); yl.setContentsMargins(8, 14, 8, 8); yl.setSpacing(6)
+        yl.addWidget(QLabel('<b>Styles</b>'))
+        self.styles_list = QListWidget(); self.styles_list.itemDoubleClicked.connect(lambda it: self.apply_style(it.data(Qt.UserRole)))
+        yl.addWidget(self.styles_list, 1)
+        srow = QHBoxLayout()
+        ap = QPushButton('Apply'); ap.clicked.connect(lambda: self.styles_list.currentItem() and self.apply_style(self.styles_list.currentItem().data(Qt.UserRole)))
+        cap = QPushButton('Capture…'); cap.setToolTip('Save the selected object’s look as a new named style'); cap.clicked.connect(self.capture_style)
+        dl = QPushButton('Delete'); dl.clicked.connect(self.delete_style)
+        for b in (ap, cap, dl): srow.addWidget(b)
+        yl.addLayout(srow)
+        yl.addWidget(QLabel('<span style="color:gray">Double-click a style to apply it to the selected object(s).</span>'))
+        self.d_styles = self.dock('Styles', yw, 'stylesdock')
+
+        # --- Task Monitor ---------------------------------------------------
+        tw = QWidget(); tl = QVBoxLayout(tw); tl.setContentsMargins(8, 14, 8, 8); tl.setSpacing(6)
+        hdr = QHBoxLayout(); hdr.addWidget(QLabel('<b>Task Monitor</b>')); hdr.addStretch()
+        rb = QToolButton(); rb.setText('↻'); rb.setToolTip('Re-check the site now'); rb.setAutoRaise(True)
+        rb.clicked.connect(self.refresh_task_monitor); hdr.addWidget(rb); tl.addLayout(hdr)
+        self.task_list = QListWidget(); self.task_list.itemDoubleClicked.connect(self._task_goto)
+        tl.addWidget(self.task_list, 1)
+        arow2 = QHBoxLayout()
+        at = QPushButton('Add reminder…'); at.clicked.connect(self.add_task_reminder)
+        rt = QPushButton('Remove'); rt.clicked.connect(self.remove_task_reminder)
+        arow2.addWidget(at); arow2.addWidget(rt); tl.addLayout(arow2)
+        tl.addWidget(QLabel('<span style="color:gray">Warnings are recomputed when you click ↻. Double-click to go to the item.</span>'))
+        self.d_task = self.dock('Task Monitor', tw, 'taskmonitor')
+        self.refresh_styles_list()
+        QTimer.singleShot(0, self.refresh_task_monitor)
+
+    # ---- Character helpers (editor-selection formatting) ------------------
+    def _char_strike(self):
+        from PySide6.QtGui import QTextCharFormat
+        if not self.editor:
+            self.hint('Double-click a text frame to edit it, then strike through the selected words.'); return
+        c = self.editor.textCursor(); fmt = QTextCharFormat()
+        fmt.setFontStrikeOut(not c.charFormat().fontStrikeOut())
+        c.mergeCharFormat(fmt); self.editor.setTextCursor(c)
+
+    def _char_vertalign(self, which):
+        from PySide6.QtGui import QTextCharFormat
+        if not self.editor:
+            self.hint('Double-click a text frame to edit it, then apply super/subscript to the selection.'); return
+        c = self.editor.textCursor(); cur = c.charFormat(); fmt = QTextCharFormat()
+        want = QTextCharFormat.AlignSuperScript if which == 'super' else QTextCharFormat.AlignSubScript
+        fmt.setVerticalAlignment(QTextCharFormat.AlignNormal if cur.verticalAlignment() == want else want)
+        c.mergeCharFormat(fmt); self.editor.setTextCursor(c)
+
+    def _char_baseline(self, px):
+        from PySide6.QtGui import QTextCharFormat
+        if not self.editor:
+            self.hint('Baseline shift applies to the words you select while editing a text frame.'); return
+        c = self.editor.textCursor(); fmt = QTextCharFormat()
+        fmt.setBaselineOffset(-float(px) * 100.0 / max(1, self.ch_size.value()))
+        c.mergeCharFormat(fmt); self.editor.setTextCursor(c)
+
+    def refresh_x8_studio(self):
+        """Mirror the selection into the Character / Paragraph tabs (called from update_ui)."""
+        if not hasattr(self, 'd_char'): return
+        self._x8_updating = True
+        objs = [o for o in self.sel_objs() if o['type'] in ('text', 'artistic', 'button', 'nav', 'table', 'form', 'rotator')]
+        o = objs[0] if objs else None
+        texty = bool(o)
+        for w in (self.ch_font, self.ch_size, self.ch_track, self.ch_case, self.ch_base,
+                  self.pa_lh, self.pa_sb, self.pa_sa, self.pa_ind, self.pa_bi):
+            w.setEnabled(texty)
+        for b in self._para_align_btns.values(): b.setEnabled(texty)
+        if o:
+            self.ch_font.setCurrentFamily(o.get('font', SANS))
+            self.ch_size.setValue(int(o.get('size', 16)))
+            self.ch_track.setValue(float(o.get('tracking', 0) or 0))
+            self.ch_base.setValue(int(o.get('baseline', 0) or 0))
+            self.ch_case.setCurrentIndex({'none': 0, 'uppercase': 1, 'lowercase': 2, 'capitalize': 3}.get(o.get('case', 'none'), 0))
+            self.pa_lh.setValue(float(o.get('lh', 1.4)))
+            self.pa_sb.setValue(int(o.get('spacebefore', 0) or 0)); self.pa_sa.setValue(int(o.get('spaceafter', 0) or 0))
+            self.pa_ind.setValue(int(o.get('indent', 0) or 0)); self.pa_bi.setValue(int(o.get('blockindent', 0) or 0))
+            al = o.get('align', 'left')
+            for how, b in self._para_align_btns.items(): b.setChecked(how == al)
+        self._x8_updating = False
+        self.refresh_styles_list()
+
+    # ---- Styles gallery ---------------------------------------------------
+    STYLE_KEYS = ('fill', 'stroke', 'strokeW', 'radius', 'dash', 'color', 'font', 'size',
+                  'bold', 'italic', 'underline', 'align', 'lh', 'shadow', 'glow', 'reflect', 'grad')
+
+    def _builtin_styles(self):
+        return [
+            ('Card', dict(fill='#ffffff', stroke='#e2e8ec', strokeW=1, radius=12,
+                          shadow=dict(dx=0, dy=6, blur=18, color='#00000026'))),
+            ('Primary button', dict(fill='#2a7d6b', color='#ffffff', radius=6, bold=True, strokeW=0)),
+            ('Outline', dict(fill='', stroke='#2a7d6b', strokeW=2, radius=6, color='#2a7d6b')),
+            ('Soft panel', dict(fill='#f3f6f8', stroke='', strokeW=0, radius=10)),
+            ('Heading', dict(color='#1f2a30', size=34, bold=True, font='Montserrat', lh=1.15)),
+            ('Subtle note', dict(color='#6b7378', size=14, italic=True)),
+            ('Pill tag', dict(fill='#eef3f1', color='#2a7d6b', radius=40, bold=True, strokeW=0)),
+        ]
+
+    def refresh_styles_list(self):
+        if not hasattr(self, 'styles_list'): return
+        self.styles_list.blockSignals(True); self.styles_list.clear()
+        for name, props in self._builtin_styles():
+            it = QListWidgetItem('■  ' + name); it.setData(Qt.UserRole, ('builtin', name)); self.styles_list.addItem(it)
+        for name in sorted((self.site.get('styles') or {}).keys()):
+            it = QListWidgetItem('★  ' + name); it.setData(Qt.UserRole, ('user', name)); self.styles_list.addItem(it)
+        self.styles_list.blockSignals(False)
+
+    def _style_props(self, ref):
+        kind, name = ref
+        if kind == 'builtin':
+            return dict(self._builtin_styles()).get(name)
+        return (self.site.get('styles') or {}).get(name)
+
+    def apply_style(self, ref):
+        props = self._style_props(ref)
+        objs = [o for o in self.sel_objs() if not o.get('locked')]
+        if not props or not objs:
+            self.hint('Select an object, then double-click a style to apply it.'); return
+        self.commit()
+        for o in objs:
+            for k, v in props.items():
+                o[k] = copy.deepcopy(v)
+            if o.get('html') and any(k in TEXT_PROPS for k in props):
+                o['html'] = clear_text_format(o, [k for k in props if k in TEXT_PROPS])
+        self.refresh()
+        self.hint(f'Applied style “{ref[1]}”.')
+
+    def capture_style(self):
+        objs = self.sel_objs()
+        if not objs:
+            self.hint('Select an object first, then Capture its look as a style.'); return
+        name, ok = QInputDialog.getText(self, 'Capture Style', 'Name for this style:')
+        if not ok or not name.strip(): return
+        o = objs[0]; props = {k: copy.deepcopy(o[k]) for k in self.STYLE_KEYS if k in o and o.get(k) not in (None, '')}
+        self.commit(); self.site.setdefault('styles', {})[name.strip()] = props
+        self.dirty = True; self.refresh_styles_list()
+        self.hint(f'Saved style “{name.strip()}”.')
+
+    def delete_style(self):
+        it = self.styles_list.currentItem()
+        if not it: return
+        kind, name = it.data(Qt.UserRole)
+        if kind != 'user':
+            self.hint('Built-in styles can’t be deleted. Only your captured styles can.'); return
+        self.commit(); (self.site.get('styles') or {}).pop(name, None); self.dirty = True; self.refresh_styles_list()
+
+    # ---- Task Monitor -----------------------------------------------------
+    def refresh_task_monitor(self):
+        if not hasattr(self, 'task_list'): return
+        self.task_list.clear()
+        findings = []   # (severity, text, page_id, obj_id)
+        ICON = {'warn': '⚠', 'info': 'ℹ', 'todo': '☐', 'ok': '✔'}
+        # 1) Broken links (reuse the link machinery).
+        try:
+            for r in self.all_links():
+                _, ok = self.describe_link(r['link'])
+                if r.get('link') and r['link'].get('type') != 'url' and not ok:
+                    pid = r['owner']['id']
+                    findings.append(('warn', f"Broken link on {r['where']}", pid, r['obj']['id']))
+        except Exception:
+            pass
+        # 2) Per-page rules: title, pictures without alt text / oversized, empty pages.
+        for p in self.site['pages']:
+            objs = p['objects']
+            if not (p.get('seotitle') or p.get('title')):
+                findings.append(('warn', f"Page “{p.get('title') or p['file']}” has no title", p['id'], None))
+            if not objs:
+                findings.append(('info', f"Page “{p.get('title') or p['file']}” is empty", p['id'], None))
+            for o in objs:
+                if o['type'] in ('picture', 'lightbox', 'imgzoom') and o.get('src'):
+                    if not (o.get('alt') or '').strip():
+                        findings.append(('todo', f"Picture on “{p.get('title') or p['file']}” has no alt text", p['id'], o['id']))
+                    asset = self.site.get('assets', {}).get(o.get('src'))
+                    if isinstance(asset, str) and len(asset) > 1_400_000:
+                        findings.append(('warn', f"Large image on “{p.get('title') or p['file']}” (~{len(asset)//1000}KB)", p['id'], o['id']))
+                if o['type'] in ('button', 'nav') and not o.get('link') and o['type'] == 'button':
+                    findings.append(('todo', f"Button on “{p.get('title') or p['file']}” has no link", p['id'], o['id']))
+        # 3) Site-level reminders.
+        if not (self.site.get('seo', {}).get('base') or self.site.get('baseurl')):
+            findings.append(('info', 'No base web address set (Site-wide SEO) — social previews need it', None, None))
+        if self.dirty:
+            findings.append(('info', 'You have unsaved changes', None, None))
+        # 4) User to-dos stored in the site.
+        for td in self.site.get('todos', []):
+            findings.append(('todo', td, None, None))
+        if not findings:
+            findings = [('ok', 'No problems found. Nice work!', None, None)]
+        for sev, text, pid, oid in findings:
+            it = QListWidgetItem(f"{ICON.get(sev, '')}  {text}")
+            it.setData(Qt.UserRole, (pid, oid)); self.task_list.addItem(it)
+
+    def _task_goto(self, it):
+        pid, oid = it.data(Qt.UserRole) or (None, None)
+        if pid and any(p['id'] == pid for p in self.site['pages']):
+            self.goto_page(pid)
+            if oid:
+                self.select([oid])
+                if self.items.get(oid): self.view.centerOn(self.items[oid])
+
+    def add_task_reminder(self):
+        text, ok = QInputDialog.getText(self, 'Add Reminder', 'Reminder / to-do:')
+        if ok and text.strip():
+            self.site.setdefault('todos', []).append(text.strip()); self.dirty = True; self.refresh_task_monitor()
+
+    def remove_task_reminder(self):
+        it = self.task_list.currentItem()
+        if not it: return
+        txt = it.text().split('  ', 1)[-1]
+        todos = self.site.get('todos', [])
+        if txt in todos: todos.remove(txt); self.dirty = True; self.refresh_task_monitor()
+
+    # ---- Advanced per-object HTML (id / class / CSS / attributes) ---------
+    def advanced_html_dialog(self, o):
+        dlg = QDialog(self); dlg.setWindowTitle('Advanced HTML'); dlg.resize(520, 440); lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel('<b>Custom HTML for this object</b><br>'
+                             '<span style="color:gray">These are emitted on the object’s tag when you publish. '
+                             'For power users — leave blank if unsure.</span>'))
+        form = QFormLayout(); lay.addLayout(form)
+        e_id = QLineEdit(o.get('htmlid', '') or ''); e_id.setPlaceholderText('my-section'); form.addRow('HTML id:', e_id)
+        e_cls = QLineEdit(o.get('htmlclass', '') or ''); e_cls.setPlaceholderText('promo featured'); form.addRow('Extra class(es):', e_cls)
+        lay.addWidget(QLabel('Inline CSS (e.g. <code>box-shadow:0 2px 8px #0003; color:red</code>):'))
+        e_css = QPlainTextEdit(o.get('htmlcss', '') or ''); e_css.setFixedHeight(80); lay.addWidget(e_css)
+        lay.addWidget(QLabel('Attributes, one per line as <code>name=value</code> (value optional):'))
+        e_at = QPlainTextEdit(o.get('htmlattrs', '') or ''); e_at.setFixedHeight(80)
+        e_at.setPlaceholderText('data-aos=fade-up\nrole=region\naria-label=Promo'); lay.addWidget(e_at)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); lay.addWidget(bb)
+        if dlg.exec() != QDialog.Accepted: return
+        self.commit()
+        for ob in self.sel_objs():
+            if ob.get('locked'): continue
+            ob['htmlid'] = e_id.text().strip()
+            ob['htmlclass'] = e_cls.text().strip()
+            ob['htmlcss'] = e_css.toPlainText().strip()
+            ob['htmlattrs'] = e_at.toPlainText().strip()
+        self.dirty = True; self.refresh()
+
     def build_autohide(self):
         """Wire the pinnable auto-hide helper to each side, add the pin buttons and View-menu
         toggles. Default is BOTH SIDES PINNED, so nothing collapses and the window is byte-identical
         to before — the strips/animations only ever appear once a side is unpinned."""
         left_docks = [self.d_assets]
         right_docks = [self.d_colour, self.d_site, self.d_swatch, self.d_line,
-                       self.d_trans, self.d_xform, self.d_layers, self.d_fonts]
+                       self.d_trans, self.d_xform, self.d_layers, self.d_fonts,
+                       self.d_char, self.d_para, self.d_align, self.d_styles, self.d_task]
         self.ah_left = AutoHidePanels(self, left_docks, Qt.LeftDockWidgetArea, 'left', self._autohide_changed)
         self.ah_right = AutoHidePanels(self, right_docks, Qt.RightDockWidgetArea, 'right', self._autohide_changed)
         # View-menu toggles (checked = PINNED = stays open; uncheck = auto-hide to the edge strip).
@@ -9543,7 +9956,7 @@ class MainWindow(QMainWindow):
 
     def update_ui(self):
         self._ui_pending = False
-        self.update_title(); self.build_ctx(); self.refresh_site_tab(); self.refresh_palette(); self.refresh_colour(); self.refresh_props(); self.refresh_layers(); self.refresh_assets()
+        self.update_title(); self.build_ctx(); self.refresh_site_tab(); self.refresh_palette(); self.refresh_colour(); self.refresh_props(); self.refresh_layers(); self.refresh_assets(); self.refresh_x8_studio()
         self.update_rulers(); self.update_hint()
         m = self.cur_master()
         self.banner.setVisible(bool(m))
@@ -9624,7 +10037,7 @@ class MainWindow(QMainWindow):
                 for k in ('aleft', 'acenter', 'aright', 'ajust'): tb.addAction(self.a[k])
             add(ColorButton(o.get('color'), lambda c: self.set_prop('color', c), 'Text colour'))
             tb.addSeparator()
-        if types & {'shape', 'text', 'artistic', 'button', 'picture'}:
+        if types & {'shape', 'text', 'artistic', 'button', 'picture', 'panel'}:
             label('Fill'); add(ColorButton(o.get('fill'), lambda c: self.set_prop('fill', c), 'Fill colour', allow_none=True))
             from PySide6.QtWidgets import QToolButton as _FTB, QMenu as _FM
             fb = _FTB(); fb.setIcon(ticon(['fill-color', 'color-fill', 'format-fill-color'], '▣'))
@@ -9639,7 +10052,7 @@ class MainWindow(QMainWindow):
             fm.addAction('Remove transparency gradient', self.remove_transparency_gradient)
             fm.addSeparator(); fm.addAction('No fill', self.fill_none)
             fb.setMenu(fm); add(fb)
-        if types & {'shape', 'text', 'button', 'picture', 'line'}:
+        if types & {'shape', 'text', 'button', 'picture', 'line', 'panel'}:
             label('Line'); add(ColorButton(o.get('stroke'), lambda c: self.set_prop('stroke', c), 'Line colour'))
             lw = QSpinBox(); lw.setRange(0, 60); lw.setValue(int(o.get('strokeW', 0))); lw.setSuffix(' px'); lw.setToolTip('Line width')
             lw.editingFinished.connect(lambda: self.set_prop('strokeW', lw.value())); add(lw)
@@ -9661,9 +10074,13 @@ class MainWindow(QMainWindow):
                 cur = o.get('shape', 'rect'); cb.setCurrentIndex(QS_KEYS.index(cur) if cur in QS_KEYS else 0)
                 cb.setToolTip('QuickShape — morph this shape')
                 cb.activated.connect(lambda i, cb=cb: self.set_prop('shape', cb.itemData(i))); add(cb)
-            if t in ('shape', 'button', 'picture', 'text'):
+            if t in ('shape', 'button', 'picture', 'text', 'panel'):
                 rd = QSpinBox(); rd.setRange(0, 400); rd.setValue(int(o.get('radius', 0))); rd.setPrefix('Corners '); rd.setSuffix(' px')
                 rd.editingFinished.connect(lambda: self.set_prop('radius', rd.value())); add(rd)
+            if t == 'panel':
+                pd = QSpinBox(); pd.setRange(0, 200); pd.setValue(int(o.get('pad', 16))); pd.setPrefix('Padding '); pd.setSuffix(' px')
+                pd.setToolTip('Inner padding kept clear inside the panel'); pd.editingFinished.connect(lambda: self.set_prop('pad', pd.value())); add(pd)
+                btn(['object-order-back'], 'Send panel to back (behind its contents)', lambda: self.order('back'), glyph='▭')
             if t == 'text':
                 btn(['format-text-dropcap', 'format-text-direction-ltr'], 'Drop cap — large first letter',
                     lambda: self.set_prop('dropcap', not o.get('dropcap')), checked=bool(o.get('dropcap')), glyph='¶')
@@ -9710,6 +10127,11 @@ class MainWindow(QMainWindow):
                 btn(['document-edit'], 'Choose Sites…', lambda: self.edit_object(o))
             if t == 'gallery':
                 btn(['document-edit'], 'Edit Gallery…', lambda: self.edit_object(o))
+            # Advanced ▸ HTML — a custom id, class, inline CSS and attributes carried into the published tag.
+            adv = bool(o.get('htmlid') or o.get('htmlclass') or o.get('htmlcss') or o.get('htmlattrs'))
+            btn(['text-css', 'text-x-css', 'tools-wizard'],
+                'Advanced HTML — custom id, class, CSS and attributes…' + (' (set)' if adv else ''),
+                lambda _=False, o=o: self.advanced_html_dialog(o), glyph='{ }')
             tb.addSeparator()
         tb.addAction(self.a['link'])
         tb.addSeparator()
@@ -10095,6 +10517,7 @@ class MainWindow(QMainWindow):
         o['x'], o['y'] = snap(o['x']), snap(o['y'])
         self.add_object(o)
         self.set_tool('pointer')
+        if kind == 'panel': self.order('back')   # a container sits behind the objects you drop on it
         if kind in ('text', 'artistic', 'button'): self.start_edit(o, select_all=True)
         elif kind == 'picture': self.pick_picture(o)
         elif kind == 'lightbox': self.lightbox_dialog(o)
@@ -10115,6 +10538,7 @@ class MainWindow(QMainWindow):
         if tool == 'ellipse': o['shape'] = 'ellipse'
         o['x'] = self.view.snap(max(0, c.x() - o['w'] / 2)); o['y'] = self.view.snap(max(0, c.y() - o['h'] / 2))
         self.add_object(o)
+        if kind == 'panel': self.order('back')   # a container sits behind the objects you drop on it
         if kind == 'picture': self.pick_picture(o)
         elif kind == 'lightbox': self.lightbox_dialog(o)
         elif kind == 'gallery': self.gallery_dialog(o)
@@ -13627,6 +14051,22 @@ class MainWindow(QMainWindow):
     def align(self, how):
         objs = [o for o in self.sel_objs() if not o.get('locked')]
         if not objs: return
+        if how in ('disth', 'distv'):
+            # Distribute / space evenly: needs at least 3 objects to have a gap to even out.
+            if len(objs) < 3:
+                self.hint('Select three or more objects to distribute them evenly.'); return
+            self.commit()
+            if how == 'disth':
+                objs.sort(key=lambda o: o['x'] + o['w'] / 2)
+                lo = objs[0]['x'] + objs[0]['w'] / 2; hi = objs[-1]['x'] + objs[-1]['w'] / 2
+                step = (hi - lo) / (len(objs) - 1)
+                for i, o in enumerate(objs[1:-1], 1): o['x'] = round(lo + i * step - o['w'] / 2)
+            else:
+                objs.sort(key=lambda o: o['y'] + o['h'] / 2)
+                lo = objs[0]['y'] + objs[0]['h'] / 2; hi = objs[-1]['y'] + objs[-1]['h'] / 2
+                step = (hi - lo) / (len(objs) - 1)
+                for i, o in enumerate(objs[1:-1], 1): o['y'] = round(lo + i * step - o['h'] / 2)
+            self.refresh(); return
         self.commit()
         if how == 'page' or len(objs) == 1:
             W, Hh = self.site['width'], self.page_h()
