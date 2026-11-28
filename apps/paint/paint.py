@@ -25,7 +25,7 @@ except ImportError:
 
 APP = "just a... PAINTcanvas"
 ORG = "justapaint"
-VERSION = "1.30-00"
+VERSION = "1.31-00"
 
 
 # ===================================================================== font grouping
@@ -484,6 +484,77 @@ def apply_mask(img, mask):
     p.drawImage(0, 0, m)                 # mask's own alpha gates the result
     p.end()
     return out
+
+
+def apply_blend_ranges(img, ranges, backdrop=None):
+    """Bake X8 Blend Ranges (blend-if) into a layer's alpha. `ranges` is
+    {'this': (lo, hi), 'under': (lo, hi)} (each 0..255). Pixels whose THIS-layer luma is
+    outside (lo,hi), or whose underlying-layer (`backdrop`) luma is outside its range, are
+    faded out (a soft ramp across the last/first 16 levels avoids hard edges). Returns a
+    NEW QImage. NumPy required."""
+    src = img.convertToFormat(QImage.Format_ARGB32)
+    rgba = _np.asarray(q2pil(src)).astype(_np.float32)
+    h, w = rgba.shape[:2]
+    weight = _np.ones((h, w), _np.float32)
+
+    def ramp(luma, lo, hi):
+        lo = float(lo); hi = float(hi)
+        if lo <= 0 and hi >= 255:
+            return _np.ones_like(luma)
+        feather = 16.0
+        wlo = _np.clip((luma - (lo - feather)) / feather, 0.0, 1.0) if lo > 0 else _np.ones_like(luma)
+        whi = _np.clip(((hi + feather) - luma) / feather, 0.0, 1.0) if hi < 255 else _np.ones_like(luma)
+        return _np.minimum(wlo, whi)
+
+    tl = 0.299 * rgba[..., 0] + 0.587 * rgba[..., 1] + 0.114 * rgba[..., 2]
+    this = ranges.get('this', (0, 255))
+    weight *= ramp(tl, this[0], this[1])
+    under = ranges.get('under', (0, 255))
+    if backdrop is not None and (under[0] > 0 or under[1] < 255):
+        b = backdrop.convertToFormat(QImage.Format_ARGB32)
+        if b.size() != src.size():
+            b = b.scaled(w, h)
+        barr = _np.asarray(q2pil(b)).astype(_np.float32)
+        bl = 0.299 * barr[..., 0] + 0.587 * barr[..., 1] + 0.114 * barr[..., 2]
+        weight *= ramp(bl, under[0], under[1])
+    rgba[..., 3] = rgba[..., 3] * weight
+    return pil2q(Image.fromarray(_np.clip(rgba, 0, 255).astype('uint8'), 'RGBA'))
+
+
+def render_text_layer(spec, w, h):
+    """Render an editable-text-layer spec to a transparent QImage of (w, h). `spec` keys:
+    string, family, px, colour (r,g,b,a), bold, italic, align ('left'|'centre'|'right'),
+    x, y, tracking, leading. Re-run whenever the text is edited (keeps it re-editable)."""
+    img = QImage(w, h, QImage.Format_ARGB32); img.fill(Qt.transparent)
+    if not spec.get('string'):
+        return img
+    p = QPainter(img); p.setRenderHint(QPainter.TextAntialiasing)
+    f = QFont(spec.get('family', 'Noto Sans'))
+    f.setPixelSize(int(spec.get('px', 48)))
+    f.setBold(bool(spec.get('bold'))); f.setItalic(bool(spec.get('italic')))
+    tr = spec.get('tracking')
+    if tr:
+        f.setLetterSpacing(QFont.AbsoluteSpacing, float(tr))
+    p.setFont(f)
+    col = spec.get('colour', (30, 42, 48, 255))
+    p.setPen(QColor(*col))
+    from PySide6.QtGui import QFontMetrics
+    fm = QFontMetrics(f)
+    lines = str(spec.get('string', '')).split('\n')
+    leading = int(spec.get('leading', fm.height()))
+    x = int(spec.get('x', 20)); y = int(spec.get('y', 20)) + fm.ascent()
+    align = spec.get('align', 'left')
+    for ln in lines:
+        lw = fm.horizontalAdvance(ln)
+        lx = x
+        if align == 'centre':
+            lx = x - lw // 2
+        elif align == 'right':
+            lx = x - lw
+        p.drawText(QPointF(lx, y), ln)
+        y += leading
+    p.end()
+    return img
 
 
 def new_mask(w, h, white=True):
@@ -2451,6 +2522,228 @@ def flt_contour(p):   return _merge_a(p, p.convert('RGB').filter(ImageFilter.CON
 
 
 # ----------------------------------------------------------------------------
+# X8-NEW adjustments & filters (added in PAINTcanvas 1.31 for PhotoPlus-X8 parity).
+# All are pure pil(RGBA)->pil(RGBA) closures/functions so they drop straight into the
+# existing apply_region / _apply_to / adjust-layer machinery and are testable headless.
+# ----------------------------------------------------------------------------
+
+def _rgb_to_lab(rgb):
+    """Approximate sRGB(0..255, float HxWx3) -> CIE Lab (L 0..100, a/b ~ -128..127).
+    Pure NumPy (no colour libs). Good enough for colour-transfer statistics."""
+    arr = rgb.astype(_np.float32) / 255.0
+    m = arr <= 0.04045
+    lin = _np.where(m, arr / 12.92, ((arr + 0.055) / 1.055) ** 2.4)
+    mat = _np.array([[0.4124, 0.3576, 0.1805],
+                     [0.2126, 0.7152, 0.0722],
+                     [0.0193, 0.1192, 0.9505]], _np.float32)
+    xyz = lin @ mat.T
+    xyz /= _np.array([0.95047, 1.0, 1.08883], _np.float32)
+    e = 0.008856
+    f = _np.where(xyz > e, _np.cbrt(xyz), 7.787 * xyz + 16.0 / 116.0)
+    L = 116.0 * f[..., 1] - 16.0
+    a = 500.0 * (f[..., 0] - f[..., 1])
+    b = 200.0 * (f[..., 1] - f[..., 2])
+    return _np.stack([L, a, b], axis=-1)
+
+
+def _lab_to_rgb(lab):
+    """Inverse of _rgb_to_lab -> sRGB float HxWx3 in 0..255."""
+    L = lab[..., 0]; a = lab[..., 1]; b = lab[..., 2]
+    fy = (L + 16.0) / 116.0
+    fx = fy + a / 500.0
+    fz = fy - b / 200.0
+    def inv(t):
+        t3 = t ** 3
+        return _np.where(t3 > 0.008856, t3, (t - 16.0 / 116.0) / 7.787)
+    xyz = _np.stack([inv(fx), inv(fy), inv(fz)], axis=-1)
+    xyz *= _np.array([0.95047, 1.0, 1.08883], _np.float32)
+    mat = _np.array([[3.2406, -1.5372, -0.4986],
+                     [-0.9689, 1.8758, 0.0415],
+                     [0.0557, -0.2040, 1.0570]], _np.float32)
+    lin = xyz @ mat.T
+    m = lin <= 0.0031308
+    srgb = _np.where(m, lin * 12.92, 1.055 * _np.clip(lin, 0, None) ** (1 / 2.4) - 0.055)
+    return _np.clip(srgb, 0, 1) * 255.0
+
+
+def adj_transfer_colour(ref_rgb, strength=1.0):
+    """Transfer Colour (X8-NEW): shift the image's colour statistics toward a reference
+    colour/palette (Reinhard mean/std matching in Lab). `ref_rgb` is an (N,3) or HxWx3
+    uint8 array sampled from the reference (a single colour works too). `strength` 0..1
+    blends the match back. Pure NumPy."""
+    ref = _np.asarray(ref_rgb, _np.float32).reshape(-1, 3)
+    rlab = _rgb_to_lab(ref.reshape(1, -1, 3)).reshape(-1, 3)
+    rmean = rlab.mean(axis=0); rstd = rlab.std(axis=0) + 1e-5
+    s = max(0.0, min(1.0, float(strength)))
+
+    def f(p):
+        rgb = _np.asarray(p.convert('RGB')).astype(_np.float32)
+        lab = _rgb_to_lab(rgb)
+        smean = lab.reshape(-1, 3).mean(axis=0)
+        sstd = lab.reshape(-1, 3).std(axis=0) + 1e-5
+        matched = (lab - smean) * (rstd / sstd) + rmean
+        out = lab * (1.0 - s) + matched * s
+        rgb2 = _lab_to_rgb(out)
+        return _merge_a(p, Image.fromarray(rgb2.astype('uint8'), 'RGB'))
+    return f
+
+
+def adj_hsl_shift(target_rgb, h=0.0, s=0.0, l=0.0, tol=40, mode='add'):
+    """HSL Add/Subtract (X8-NEW HSL dropper): select pixels whose hue is near the picked
+    `target_rgb` colour (within `tol` degrees of hue, any sat/lum) and shift their Hue (deg),
+    Saturation and Lightness. `mode` 'add' | 'subtract' flips the sign. Pure NumPy over HSV
+    (HSV is a close enough stand-in for HSL for the targeted-band recolour)."""
+    sign = 1.0 if mode == 'add' else -1.0
+    tc = QColor(target_rgb) if not isinstance(target_rgb, QColor) else target_rgb
+    th = tc.hueF()
+    if th < 0:
+        th = 0.0
+    tol_f = max(1.0, float(tol)) / 360.0
+
+    def f(p):
+        hsv = _np.asarray(p.convert('HSV')).astype(_np.float32) / 255.0   # H,S,V in 0..1
+        hue = hsv[..., 0]
+        d = _np.abs(hue - th)
+        d = _np.minimum(d, 1.0 - d)                      # circular hue distance
+        band = _np.clip(1.0 - d / tol_f, 0.0, 1.0)       # 1 at target hue -> 0 at tol
+        w = band
+        hsv[..., 0] = (hsv[..., 0] + sign * (h / 360.0) * w) % 1.0
+        hsv[..., 1] = _np.clip(hsv[..., 1] + sign * (s / 100.0) * w, 0.0, 1.0)
+        hsv[..., 2] = _np.clip(hsv[..., 2] + sign * (l / 100.0) * w, 0.0, 1.0)
+        out = (hsv * 255.0).astype('uint8')
+        return _merge_a(p, Image.fromarray(out, 'HSV').convert('RGB'))
+    return f
+
+
+def flt_add_noise(amount, mono=True, seed=None):
+    """Add Noise (X8-NEW: colour + monochromatic). `amount` 0..100 = noise std in 0..255.
+    mono=True adds the same noise to R=G=B (film grain); colour adds per-channel noise."""
+    amt = max(0.0, float(amount)) * 2.55
+
+    def f(p):
+        rng = _np.random.default_rng(seed)
+        rgb = _np.asarray(p.convert('RGB')).astype(_np.float32)
+        h, w = rgb.shape[:2]
+        if mono:
+            n = rng.normal(0.0, amt, (h, w, 1)).astype(_np.float32)
+            n = _np.repeat(n, 3, axis=2)
+        else:
+            n = rng.normal(0.0, amt, (h, w, 3)).astype(_np.float32)
+        out = _np.clip(rgb + n, 0, 255).astype('uint8')
+        return _merge_a(p, Image.fromarray(out, 'RGB'))
+    return f
+
+
+def flt_surface_blur(radius, threshold):
+    """Surface Blur (X8-NEW, Effects>Blur): an edge-preserving blur that smooths flat areas
+    (skin) while keeping strong edges. OpenCV bilateralFilter when available, else a
+    threshold-gated blend of a Gaussian blur with the original (a light joint-bilateral
+    approximation). radius px, threshold 0..100."""
+    r = max(1, int(radius)); th = max(1, int(threshold))
+
+    def f(p):
+        rgb = _np.asarray(p.convert('RGB'))
+        if HAS_CV2:
+            try:
+                import cv2
+                out = cv2.bilateralFilter(rgb, d=0, sigmaColor=th * 2.0, sigmaSpace=float(r))
+                return _merge_a(p, Image.fromarray(out, 'RGB'))
+            except Exception:
+                pass
+        base = rgb.astype(_np.float32)
+        blur = _np.asarray(p.convert('RGB').filter(ImageFilter.GaussianBlur(float(r)))).astype(_np.float32)
+        diff = _np.abs(blur - base).mean(axis=2, keepdims=True)
+        w = _np.clip(1.0 - diff / (th * 2.0), 0.0, 1.0)       # blur only where it's flat
+        out = base * (1.0 - w) + blur * w
+        return _merge_a(p, Image.fromarray(_np.clip(out, 0, 255).astype('uint8'), 'RGB'))
+    return f
+
+
+def fx_defringe(rgba, radius=1):
+    """Defringe / matting (X8-NEW): remove the coloured halo at the edges of a cut-out.
+    For semi-transparent edge pixels, replace RGB with the colour of nearby fully-opaque
+    pixels (so the fringe inherits the subject's colour, not the old background's).
+    `rgba` is HxWx4 uint8, returns HxWx4 uint8. Pure NumPy (dilated-colour pull)."""
+    a = rgba.astype(_np.float32)
+    alpha = a[..., 3]
+    solid = alpha >= 250
+    if not solid.any() or solid.all():
+        return rgba
+    rgb = a[..., :3].copy()
+    filled = rgb.copy()
+    srcmask = solid.astype(_np.float32)
+    # iteratively bleed solid-pixel colour outward over the fringe band
+    for _ in range(max(1, int(radius)) + 2):
+        pad_c = _np.pad(filled, ((1, 1), (1, 1), (0, 0)), mode='edge')
+        pad_m = _np.pad(srcmask, ((1, 1), (1, 1)), mode='edge')
+        acc = _np.zeros_like(filled); wsum = _np.zeros_like(srcmask)
+        for dy in (0, 1, 2):
+            for dx in (0, 1, 2):
+                acc += pad_c[dy:dy + rgb.shape[0], dx:dx + rgb.shape[1]] * \
+                    pad_m[dy:dy + rgb.shape[0], dx:dx + rgb.shape[1]][..., None]
+                wsum += pad_m[dy:dy + rgb.shape[0], dx:dx + rgb.shape[1]]
+        grown = _np.where(wsum[..., None] > 0, acc / _np.maximum(wsum[..., None], 1e-5), filled)
+        newpix = (wsum > 0) & (srcmask < 0.5)
+        filled = _np.where(newpix[..., None], grown, filled)
+        srcmask = _np.clip(srcmask + newpix.astype(_np.float32), 0, 1)
+    fringe = (alpha > 8) & (alpha < 250)
+    out = a.copy()
+    out[..., :3] = _np.where(fringe[..., None], filled, rgb)
+    return _np.clip(out, 0, 255).astype('uint8')
+
+
+def fx_lens_correction(rgba, distort=0.0, ca=0.0, vignette=0.0, vmid=50,
+                       rot=0.0, persp_v=0.0, persp_h=0.0, scale=100):
+    """Lens Correction (X8 studio): barrel/pincushion distortion, chromatic aberration,
+    vignette, rotation, vertical/horizontal perspective (tilt) and autoscale. `rgba` HxWx4
+    uint8 -> HxWx4 uint8. Pure NumPy remap (+ a QTransform-free perspective via coord maps).
+      distort  -100..100 (negative = pincushion, positive = barrel correction)
+      ca       -100..100 (per-channel radial scale for red/blue)
+      vignette -100..100 (negative darkens corners, positive brightens)
+      rot      deg; persp_v/persp_h -100..100; scale 50..200 (%)"""
+    h, w = rgba.shape[:2]
+    cx, cy = (w - 1) / 2.0, (h - 1) / 2.0
+    yy, xx = _np.mgrid[0:h, 0:w].astype(_np.float32)
+    nx = (xx - cx) / cx; ny = (yy - cy) / cy                 # normalised -1..1
+    r2 = nx * nx + ny * ny
+    k = -float(distort) / 300.0
+    f = 1.0 + k * r2
+    sc = max(0.1, scale / 100.0)
+    f = f / sc
+    rot_r = math.radians(rot)
+    ca_r = cos = math.cos(rot_r); sa = math.sin(rot_r)
+    dx = nx * f; dy = ny * f
+    # rotation
+    rx = dx * cos - dy * sa; ry = dx * sa + dy * cos
+    # perspective tilt: scale one axis as a function of the other
+    pv = float(persp_v) / 200.0; ph = float(persp_h) / 200.0
+    rx = rx * (1.0 + pv * ry)
+    ry = ry * (1.0 + ph * rx)
+
+    def sample(arr, mx, my):
+        sxp = _np.clip(mx * cx + cx, 0, w - 1).astype(_np.int32)
+        syp = _np.clip(my * cy + cy, 0, h - 1).astype(_np.int32)
+        return arr[syp, sxp]
+
+    src = rgba.astype(_np.float32)
+    out = _np.empty_like(src)
+    cag = float(ca) / 400.0
+    # chromatic aberration = per-channel radial magnification
+    out[..., 0] = sample(src[..., 0], rx * (1.0 + cag), ry * (1.0 + cag))
+    out[..., 1] = sample(src[..., 1], rx, ry)
+    out[..., 2] = sample(src[..., 2], rx * (1.0 - cag), ry * (1.0 - cag))
+    out[..., 3] = sample(src[..., 3], rx, ry)
+    # vignette
+    if abs(vignette) > 0.01:
+        rr = _np.sqrt(r2)
+        mid = max(0.01, vmid / 100.0)
+        falloff = _np.clip((rr - mid) / (1.4 - mid), 0.0, 1.0)
+        v = 1.0 + (float(vignette) / 100.0) * falloff
+        out[..., :3] *= v[..., None]
+    return _np.clip(out, 0, 255).astype('uint8')
+
+
+# ----------------------------------------------------------------------------
 # Lens Flare — a clean-room Knoll-Light-Factory-style flare renderer.
 #
 # A flare is a bright light source at (lx, ly) that scatters a chain of lens
@@ -2842,6 +3135,8 @@ ADJ_LAYER_DEFAULTS = {
     'gradient_map':        {'stops': [dict(s) for s in GRADMAP_PRESETS['Black → White']]},
     'selective_colour':    {'range': 'Reds', 'c': 0, 'm': 0, 'y': 0, 'k': 0},
     'black_white':         {'mr': 40, 'mg': 40, 'mb': 20, 'moff': 0, 'mono': True},
+    'threshold':           {'t': 128},
+    'posterize':           {'b': 4},
 }
 
 
@@ -2875,6 +3170,10 @@ def adj_layer_fn(adj_type, params):
     if adj_type == 'selective_colour':
         return adj_selective_color(d.get('range', 'Reds'),
                                    float(d['c']), float(d['m']), float(d['y']), float(d['k']))
+    if adj_type == 'threshold':
+        return adj_threshold(float(d['t']))
+    if adj_type == 'posterize':
+        return adj_posterize(float(d['b']))
     return lambda p: p                                       # unknown type -> identity
 
 # Registry: type -> (menu label, default-params factory). The label drives the
@@ -2889,14 +3188,26 @@ ADJ_LAYER_TYPES = {
     'gradient_map':       ('Gradient Map',         lambda: {'stops': [dict(s) for s in GRADMAP_PRESETS['Black → White']]}),
     'selective_colour':   ('Selective Colour',     lambda: dict(ADJ_LAYER_DEFAULTS['selective_colour'])),
     'black_white':        ('Black && White',       lambda: dict(ADJ_LAYER_DEFAULTS['black_white'])),
+    'threshold':          ('Threshold',            lambda: dict(ADJ_LAYER_DEFAULTS['threshold'])),
+    'posterize':          ('Posterize',            lambda: dict(ADJ_LAYER_DEFAULTS['posterize'])),
 }
 
 
 class Layer:
     def __init__(self, img, name='Layer', visible=True, opacity=1.0, blend='normal', mask=None,
-                 kind='raster', adj=None, gid=None, group=None):
+                 kind='raster', adj=None, gid=None, group=None, blend_ranges=None, text=None):
         self.img = img; self.name = name; self.visible = visible
         self.opacity = opacity; self.blend = blend
+        # text (X8 editable Text layer): None, or a dict
+        #   {'string','family','px','colour':(r,g,b,a),'bold','italic','align','x','y'}
+        # When set (kind=='text'), `img` is the rendered raster of the text (re-rendered on
+        # edit) so the compositor/export path is unchanged — it just composites `img`.
+        self.text = text
+        # Blend Ranges (X8): per-layer "blend-if" dict controlling where this layer shows
+        # through, by luminance. None = no restriction. Shape:
+        #   {'this': (lo, hi), 'under': (lo, hi)}  each 0..255; pixels whose this-layer /
+        # underlying-layer luma falls outside the range are hidden. See blend_range_mask().
+        self.blend_ranges = blend_ranges
         # mask: optional greyscale QImage (Format_Grayscale8, white=opaque, black=hidden)
         # the same pixel size as img, or None for no mask.
         self.mask = mask
@@ -2923,6 +3234,9 @@ class Layer:
     def is_group(self):
         return self.kind == 'group'
 
+    def is_text(self):
+        return self.kind == 'text' and self.text is not None
+
     def to_dict(self):
         """Serialise this layer to a plain dict (for the layered .pcanvas project format).
         Pixels/masks are base64 PNG (lossless). Raster layers omit kind/adj so old readers
@@ -2934,9 +3248,13 @@ class Layer:
             d['kind'] = 'adjust'; d['adj'] = _copy_adj(self.adj)
         if self.is_group():
             d['kind'] = 'group'; d['gid'] = self.gid
+        if self.is_text():
+            d['kind'] = 'text'; d['text'] = dict(self.text)
         # group membership written only for members, so a group-free stack is unchanged.
         if self.group is not None:
             d['group'] = self.group
+        if self.blend_ranges is not None:
+            d['blend_ranges'] = self.blend_ranges
         return d
 
     @classmethod
@@ -2949,7 +3267,8 @@ class Layer:
         return cls(img, d.get('name', 'Layer'), d.get('visible', True),
                    d.get('opacity', 1.0), d.get('blend', 'normal'), mask,
                    d.get('kind', 'raster'), _copy_adj(d.get('adj')),
-                   d.get('gid'), d.get('group'))
+                   d.get('gid'), d.get('group'), d.get('blend_ranges'),
+                   dict(d['text']) if d.get('text') else None)
 
     def masked_img(self):
         """The layer image with its mask baked into the alpha channel (white=opaque,
@@ -2958,6 +3277,18 @@ class Layer:
         if self.mask is None:
             return self.img
         return apply_mask(self.img, self.mask)
+
+    def composed_img(self, backdrop=None):
+        """masked_img() with any Blend Ranges (X8 blend-if) additionally baked into alpha.
+        `backdrop` is the QImage of the composite below (for the underlying-layer range),
+        or None (then only the this-layer range applies). Non-destructive."""
+        base = self.masked_img()
+        if not self.blend_ranges or not HAS_PIL:
+            return base
+        try:
+            return apply_blend_ranges(base, self.blend_ranges, backdrop)
+        except Exception:
+            return base
 
 
 class Canvas(QWidget):
@@ -2991,6 +3322,12 @@ class Canvas(QWidget):
         self.sm_remove = None          # bool HxW ndarray or None
         self.sm_brush = 18             # scribble brush diameter (px)
         self.sm_mode = 'keep'          # which scribble the left-drag paints: 'keep' | 'remove'
+        # --- X8-NEW tool state (1.31) ---
+        self.samplers = []             # persistent colour-pickup sampler points [QPoint,...] (Info tab)
+        self.eraser_mode = 'normal'    # 'normal' | 'background' | 'flood' (X8 eraser flyout)
+        self.eraser_tol = 40           # colour tolerance for background/flood eraser
+        self.eraser_protect_fg = False # background eraser: protect the current colour
+        self.crop = None               # live Crop-tool rect dict {'rect':QRect,'grab':str|None,'p0':QPoint,'r0':QRect}
         self.last = None
         self.start = None
         self.preview = None            # (tool, QPoint start, QPoint cur) while dragging a shape
@@ -3107,16 +3444,17 @@ class Canvas(QWidget):
                 base = self._apply_adjust_layer(base, l)
                 p = QPainter(base)
                 continue
+            lay_img = l.composed_img(base) if l.blend_ranges else l.masked_img()
             if HAS_PIL and l.blend in NP_BLENDS:
                 # NumPy blend: hand the accumulator + this layer to composite_np, then
                 # resume drawing onto the result. Qt-native modes keep the fast path.
                 p.end()
-                base = composite_np(base, l.masked_img(), l.blend, l.opacity)
+                base = composite_np(base, lay_img, l.blend, l.opacity)
                 p = QPainter(base)
                 continue
             p.setOpacity(l.opacity)
             p.setCompositionMode(BLENDS.get(l.blend, QPainter.CompositionMode_SourceOver))
-            p.drawImage(0, 0, l.masked_img())
+            p.drawImage(0, 0, lay_img)
         p.end()
         return base
 
@@ -3131,7 +3469,9 @@ class Canvas(QWidget):
     def _copy_layers(self):
         return [Layer(l.img.copy(), l.name, l.visible, l.opacity, l.blend,
                       l.mask.copy() if l.mask is not None else None,
-                      l.kind, _copy_adj(l.adj), l.gid, l.group) for l in self.layers]
+                      l.kind, _copy_adj(l.adj), l.gid, l.group,
+                      dict(l.blend_ranges) if l.blend_ranges else None,
+                      dict(l.text) if l.text else None) for l in self.layers]
 
     def serialize_project(self):
         """Serialise the whole layer stack to a plain JSON-able dict (the .pcanvas project
@@ -3226,6 +3566,27 @@ class Canvas(QWidget):
         self.active += 1; self.layers.insert(self.active, layer)
         self.update(); self.win.refresh_layers()
         return layer
+
+    def add_text_layer(self, spec):
+        """Create an editable (re-editable) Text layer (X8) from a spec dict and make it
+        active. The text is rendered to the layer's img but the spec is kept so it can be
+        re-edited later (double-click, or the Character tab)."""
+        self.snapshot_full()
+        img = render_text_layer(spec, self.doc_w(), self.doc_h())
+        name = self._unique_name('Text')
+        layer = Layer(img, name, True, 1.0, 'normal', None, 'text', None, None, None, None, dict(spec))
+        self.active += 1; self.layers.insert(self.active, layer)
+        self.update(); self.win.refresh_layers()
+        return layer
+
+    def update_text_layer(self, idx, spec):
+        """Re-render an editable Text layer after its spec changed."""
+        if not (0 <= idx < len(self.layers)) or not self.layers[idx].is_text():
+            return
+        l = self.layers[idx]
+        l.text = dict(spec)
+        l.img = render_text_layer(spec, self.doc_w(), self.doc_h())
+        self.update(); self.win.refresh_layers()
 
     def _scaled_layer_image(self, path, fit='cover'):
         """Load `path` and render it into a fresh canvas-sized ARGB32 QImage, scaled to
@@ -3649,6 +4010,38 @@ class Canvas(QWidget):
                     p.drawEllipse(c, 4, 4)
                 else:
                     p.drawRect(QRectF(c.x() - 3.5, c.y() - 3.5, 7, 7))
+        if self.tool == 'crop' and self.crop is not None:
+            rr = QRectF(self.crop['rect'])
+            z = self.zoom
+            box = QRectF(rr.x() * z, rr.y() * z, rr.width() * z, rr.height() * z)
+            # dim the area outside the crop
+            outside = QPainterPath(); outside.addRect(QRectF(self.rect()))
+            inside = QPainterPath(); inside.addRect(box)
+            p.fillPath(outside.subtracted(inside), QColor(0, 0, 0, 120))
+            pen = QPen(QColor('#ffffff'), 1); pen.setCosmetic(True)
+            p.setPen(pen); p.setBrush(Qt.NoBrush); p.drawRect(box)
+            # rule-of-thirds overlay
+            tp = QPen(QColor(255, 255, 255, 120), 1); tp.setCosmetic(True); p.setPen(tp)
+            for i in (1, 2):
+                xx = box.x() + box.width() * i / 3.0
+                yy = box.y() + box.height() * i / 3.0
+                p.drawLine(QPointF(xx, box.y()), QPointF(xx, box.y() + box.height()))
+                p.drawLine(QPointF(box.x(), yy), QPointF(box.x() + box.width(), yy))
+            p.setPen(QPen(QColor('#2b9ff5'), 1, Qt.SolidLine)); p.setBrush(QColor('#ffffff'))
+            for name, hp in self._crop_handles().items():
+                c = QPointF(hp.x() * z, hp.y() * z)
+                p.drawRect(QRectF(c.x() - 3.5, c.y() - 3.5, 7, 7))
+        if self.samplers:                                # X8 persistent colour samplers
+            p.save()
+            for i, pt in enumerate(self.samplers):
+                c = QPointF(pt.x() * self.zoom, pt.y() * self.zoom)
+                p.setPen(QPen(QColor('#000000'), 3)); p.setBrush(Qt.NoBrush)
+                p.drawEllipse(c, 6, 6)
+                p.setPen(QPen(QColor('#ffffff'), 1)); p.drawEllipse(c, 6, 6)
+                f = QFont(); f.setPixelSize(11); f.setBold(True); p.setFont(f)
+                p.setPen(QColor('#ffff00'))
+                p.drawText(QPointF(c.x() + 8, c.y() - 4), str(i + 1))
+            p.restore()
         p.end()
 
     def _mask_overlay(self):
@@ -3690,11 +4083,17 @@ class Canvas(QWidget):
             if e.button() != Qt.LeftButton: return
             if self.tf is None: self.tf_begin()
             self._tf_press(self.img_pos(e), e.modifiers()); return
+        if self.tool == 'crop':
+            if e.button() != Qt.LeftButton: return
+            self._crop_press(self.img_pos(e)); return
         if e.button() != Qt.LeftButton: return
         pos = self.img_pos(e)
         if self.tool == 'picker':
             if self.img.rect().contains(pos):
-                self.win.set_color(self.img.pixelColor(pos))
+                if e.modifiers() & Qt.ShiftModifier:          # X8 multi-sampler: drop a persistent sampler
+                    self._add_sampler(pos)
+                else:
+                    self.win.set_color(self.composited().pixelColor(pos))
             return
         if self.tool == 'fill':
             self.snapshot(); self.flood_fill(pos, self.color); self.update(); return
@@ -3707,12 +4106,18 @@ class Canvas(QWidget):
                 self.win.status.showMessage('Magic wand needs Pillow and NumPy.', 3000)
             return
         if self.tool == 'text':
+            # X8 editable Text layer: create a re-editable text layer at the click point.
             res = self.win.ask_text()
             if res:
                 txt, fam, px = res
-                self.snapshot(); p = QPainter(self.img); p.setRenderHint(QPainter.TextAntialiasing); p.setPen(self.color)
-                f = QFont(fam); f.setPixelSize(px); p.setFont(f)
-                p.drawText(QPointF(pos.x(), pos.y()), txt); p.end(); self.update()
+                c = self.color
+                spec = {'string': txt, 'family': fam, 'px': px,
+                        'colour': (c.red(), c.green(), c.blue(), c.alpha()),
+                        'bold': False, 'italic': False, 'align': 'left',
+                        'x': pos.x(), 'y': pos.y()}
+                self.add_text_layer(spec)
+                if hasattr(self.win, '_sync_character'):
+                    self.win._sync_character()
             return
         if self.tool == 'lasso':                         # freehand selection — not an image edit
             self.lasso_pts = [pos]; self.update(); return
@@ -3729,9 +4134,12 @@ class Canvas(QWidget):
         if self.tool == 'redeye':
             if HAS_PIL: self.snapshot(); self.red_eye(pos); self.update()
             return
+        if self.tool == 'eraser' and self.eraser_mode == 'flood' and HAS_PIL:
+            self.snapshot(); self._flood_erase(pos); self.update(); return
         # editing a mask changes layer.mask (not .img), so snapshot the whole stack
         self.snapshot_full() if (self.edit_mask and self.has_mask()) else self.snapshot()
-        if self.tool in ('brush', 'eraser', 'dodge', 'burn', 'oil', 'smudge', 'heal', 'sponge'):
+        if self.tool in ('brush', 'eraser', 'dodge', 'burn', 'oil', 'smudge', 'heal', 'sponge',
+                         'blurbrush', 'sharpenbrush'):
             if self.tool in ('oil', 'smudge'):
                 self._wet_begin(pos)
             self.last = pos; self._stroke(pos, pos)
@@ -3750,6 +4158,14 @@ class Canvas(QWidget):
     def mouseMoveEvent(self, e):
         pos = self.img_pos(e)
         self.win.set_pos(pos)
+        if hasattr(self.win, '_refresh_info'):
+            self.win._refresh_info(pos)
+        if self.tool == 'crop':
+            if (e.buttons() & Qt.LeftButton) and self.crop is not None:
+                self._crop_drag(pos)
+            else:
+                self.update()
+            return
         if self.tool == 'transform':
             if (e.buttons() & Qt.LeftButton) and self.tf is not None:
                 self._tf_drag(pos, e.modifiers())
@@ -3764,7 +4180,8 @@ class Canvas(QWidget):
         if not (e.buttons() & Qt.LeftButton): return
         if self.tool == 'lasso' and self.lasso_pts is not None:
             self.lasso_pts.append(pos); self.update(); return
-        if self.tool in ('brush', 'eraser', 'dodge', 'burn', 'clone', 'oil', 'smudge', 'heal', 'sponge') and self.last is not None:
+        if self.tool in ('brush', 'eraser', 'dodge', 'burn', 'clone', 'oil', 'smudge', 'heal',
+                         'sponge', 'blurbrush', 'sharpenbrush') and self.last is not None:
             self._stroke(self.last, pos); self.last = pos; self.update()
         elif self.tool in ('line', 'rect', 'ellipse', 'gradient') and self.start is not None:
             self.preview = (self.tool, self.start, pos); self.update()
@@ -3772,6 +4189,9 @@ class Canvas(QWidget):
             self.sel_drag = (self.start, pos); self.update()
 
     def mouseReleaseEvent(self, e):
+        if self.tool == 'crop':
+            if self.crop is not None: self.crop['grab'] = None
+            return
         if self.tool == 'transform':
             if self.tf is not None: self.tf['grab'] = None
             return
@@ -3819,8 +4239,15 @@ class Canvas(QWidget):
             self._close_poly()
         elif self.tool == 'transform' and self.tf is not None:
             self.tf_commit()
+        elif self.tool == 'crop' and self.crop is not None:
+            self.crop_apply()
 
     def keyPressEvent(self, e):
+        if self.tool == 'crop' and self.crop is not None:
+            if e.key() in (Qt.Key_Return, Qt.Key_Enter):
+                self.crop_apply(); return
+            if e.key() == Qt.Key_Escape:
+                self.crop = None; self.update(); return
         if self.tool == 'transform' and self.tf is not None:
             if e.key() in (Qt.Key_Return, Qt.Key_Enter):
                 self.tf_commit(); return
@@ -4019,6 +4446,10 @@ class Canvas(QWidget):
             self._wet_stroke(a, b, self.tool); return
         if self.tool in ('heal', 'sponge'):
             self._retouch_stroke(a, b, self.tool); return
+        if self.tool in ('blurbrush', 'sharpenbrush'):
+            self._focus_stroke(a, b, self.tool); return
+        if self.tool == 'eraser' and self.eraser_mode == 'background' and HAS_PIL:
+            self._bg_erase_stroke(a, b); return
         target = self.paint_target()
         if target is not self.img:          # painting into a greyscale mask
             p = QPainter(target); p.setRenderHint(QPainter.Antialiasing)
@@ -4142,6 +4573,167 @@ class Canvas(QWidget):
         a4[..., :3] = rgb
         out = Image.fromarray(_np.clip(a4, 0, 255).astype('uint8'), 'RGBA')
         self.img = pil2q(out)
+
+    # ---- X8 Blur / Sharpen retouch brushes (1.31) ----
+    def _focus_stroke(self, a, b, mode):
+        """Blur / Sharpen brush: compute a fully-blurred (or fully-sharpened) copy of the
+        layer once per dab-batch, then soft-stamp it in along the segment via a feathered
+        circular weight. Reuses the heal/sponge per-dab pipeline shape. Alpha preserved."""
+        if not HAS_PIL: return
+        im = q2pil(self.img)
+        a4 = _np.asarray(im).astype(_np.float32)          # HxWx4
+        rad = max(1.0, self.size / 2.0)
+        if mode == 'blurbrush':
+            proc = _np.asarray(im.convert('RGBA').filter(ImageFilter.GaussianBlur(max(1.0, rad * 0.6)))).astype(_np.float32)
+        else:
+            proc = _np.asarray(im.convert('RGBA').filter(ImageFilter.UnsharpMask(radius=2, percent=200))).astype(_np.float32)
+        H, W = a4.shape[:2]
+        dx, dy = b.x() - a.x(), b.y() - a.y()
+        n = max(1, int((dx * dx + dy * dy) ** 0.5 / max(1.0, rad * 0.35)))
+        for i in range(n + 1):
+            cx = a.x() + dx * i / n; cy = a.y() + dy * i / n
+            x0, y0 = int(cx - rad), int(cy - rad)
+            x1, y1 = int(cx + rad) + 1, int(cy + rad) + 1
+            gx0, gy0, gx1, gy1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
+            if gx1 <= gx0 or gy1 <= gy0: continue
+            yy, xx = _np.ogrid[gy0:gy1, gx0:gx1]
+            d = _np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
+            m = _np.clip(1.0 - d / rad, 0.0, 1.0)[..., None]
+            a4[gy0:gy1, gx0:gx1, :3] = (a4[gy0:gy1, gx0:gx1, :3] * (1 - m)
+                                        + proc[gy0:gy1, gx0:gx1, :3] * m)
+        self.img = pil2q(Image.fromarray(_np.clip(a4, 0, 255).astype('uint8'), 'RGBA'))
+
+    # ---- X8 eraser flyout: Background Eraser + Flood Eraser (1.31) ----
+    def _bg_erase_stroke(self, a, b):
+        """Background Eraser: along the drag, erase (alpha->0) pixels whose colour is within
+        tolerance of the colour UNDER THE CROSSHAIR at the segment start. Optional
+        protect-foreground keeps pixels close to the current paint colour."""
+        if not HAS_PIL: return
+        im = q2pil(self.img)
+        a4 = _np.asarray(im).astype(_np.int16)
+        H, W = a4.shape[:2]
+        sx = max(0, min(W - 1, a.x())); sy = max(0, min(H - 1, a.y()))
+        tr, tg, tb = (int(c) for c in a4[sy, sx, :3])
+        thr = int(self.eraser_tol) * 3
+        rad = max(1.0, self.size / 2.0)
+        fg = self.color
+        dx, dy = b.x() - a.x(), b.y() - a.y()
+        n = max(1, int((dx * dx + dy * dy) ** 0.5 / max(1.0, rad * 0.5)))
+        alpha = a4[..., 3].astype(_np.float32)
+        rgb = a4[..., :3]
+        close = (_np.abs(rgb[..., 0] - tr) + _np.abs(rgb[..., 1] - tg)
+                 + _np.abs(rgb[..., 2] - tb)) <= thr
+        if self.eraser_protect_fg:
+            pr, pg, pb = fg.red(), fg.green(), fg.blue()
+            protect = (_np.abs(rgb[..., 0] - pr) + _np.abs(rgb[..., 1] - pg)
+                       + _np.abs(rgb[..., 2] - pb)) <= thr
+            close &= ~protect
+        for i in range(n + 1):
+            cx = a.x() + dx * i / n; cy = a.y() + dy * i / n
+            x0, y0 = int(cx - rad), int(cy - rad)
+            x1, y1 = int(cx + rad) + 1, int(cy + rad) + 1
+            gx0, gy0, gx1, gy1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
+            if gx1 <= gx0 or gy1 <= gy0: continue
+            yy, xx = _np.ogrid[gy0:gy1, gx0:gx1]
+            inside = (xx - cx) ** 2 + (yy - cy) ** 2 <= rad * rad
+            hit = inside & close[gy0:gy1, gx0:gx1]
+            alpha[gy0:gy1, gx0:gx1][hit] = 0.0
+        a4[..., 3] = alpha.astype(_np.int16)
+        self.img = pil2q(Image.fromarray(_np.clip(a4, 0, 255).astype('uint8'), 'RGBA'))
+
+    def _flood_erase(self, pos):
+        """Flood Eraser: erase a contiguous region of similar colour to transparent (like a
+        fill-to-transparent) — reuses the wand flood machinery."""
+        if not HAS_PIL or not self.img.rect().contains(pos): return
+        a = _np.asarray(q2pil(self.img))
+        rgb = a[..., :3].astype(_np.int16)
+        tr, tg, tb = (int(c) for c in rgb[pos.y(), pos.x()])
+        thr = int(self.eraser_tol) * 3
+        close = (_np.abs(rgb[..., 0] - tr) + _np.abs(rgb[..., 1] - tg)
+                 + _np.abs(rgb[..., 2] - tb)) <= thr
+        mask = self._flood_mask(close, pos.x(), pos.y())
+        a4 = a.astype(_np.int16)
+        a4[..., 3][mask > 0] = 0
+        self.img = pil2q(Image.fromarray(_np.clip(a4, 0, 255).astype('uint8'), 'RGBA'))
+
+    # ---- X8 colour-pickup samplers (Info tab) ----
+    def _add_sampler(self, pos):
+        """Drop (or, if near an existing one, remove) a persistent colour sampler."""
+        for i, s in enumerate(self.samplers):
+            if (s - pos).manhattanLength() <= max(6, int(10 / self.zoom)):
+                self.samplers.pop(i)
+                self.update()
+                if hasattr(self.win, '_refresh_info'): self.win._refresh_info()
+                return
+        if len(self.samplers) < 4:
+            self.samplers.append(QPoint(pos))
+        self.update()
+        if hasattr(self.win, '_refresh_info'): self.win._refresh_info()
+
+    def sampler_colours(self):
+        """[(index, QPoint, QColor), ...] for the placed samplers over the composite."""
+        comp = self.composited()
+        out = []
+        for i, p in enumerate(self.samplers):
+            if comp.rect().contains(p):
+                out.append((i + 1, p, comp.pixelColor(p)))
+        return out
+
+    # ---- X8 live Crop tool (1.31) ----
+    def _crop_handles(self):
+        """Dict of handle name -> QPoint (image coords) for the live crop rect."""
+        if self.crop is None: return {}
+        r = self.crop['rect']
+        x, y, w, h = r.x(), r.y(), r.width(), r.height()
+        return {'tl': QPoint(x, y), 'tr': QPoint(x + w, y), 'bl': QPoint(x, y + h),
+                'br': QPoint(x + w, y + h), 't': QPoint(x + w // 2, y),
+                'b': QPoint(x + w // 2, y + h), 'l': QPoint(x, y + h // 2),
+                'r': QPoint(x + w, y + h // 2)}
+
+    def _crop_press(self, pos):
+        if self.crop is None:
+            # start a fresh rubber-band crop
+            self.crop = {'rect': QRect(pos, pos), 'grab': 'new', 'p0': QPoint(pos), 'r0': QRect(pos, pos)}
+            self.update(); return
+        tol = max(6, int(10 / self.zoom))
+        for name, hp in self._crop_handles().items():
+            if (hp - pos).manhattanLength() <= tol:
+                self.crop['grab'] = name; self.crop['p0'] = QPoint(pos)
+                self.crop['r0'] = QRect(self.crop['rect']); self.update(); return
+        if self.crop['rect'].contains(pos):
+            self.crop['grab'] = 'move'; self.crop['p0'] = QPoint(pos)
+            self.crop['r0'] = QRect(self.crop['rect']); self.update(); return
+        # click outside -> start a new crop rect
+        self.crop = {'rect': QRect(pos, pos), 'grab': 'new', 'p0': QPoint(pos), 'r0': QRect(pos, pos)}
+        self.update()
+
+    def _crop_drag(self, pos):
+        if self.crop is None or not self.crop.get('grab'): return
+        g = self.crop['grab']; r0 = self.crop['r0']; p0 = self.crop['p0']
+        dx = pos.x() - p0.x(); dy = pos.y() - p0.y()
+        if g == 'new':
+            self.crop['rect'] = QRect(p0, pos).normalized()
+        elif g == 'move':
+            self.crop['rect'] = QRect(r0.translated(dx, dy))
+        else:
+            x, y, x2, y2 = r0.left(), r0.top(), r0.right(), r0.bottom()
+            if 'l' in g: x = r0.left() + dx
+            if 'r' in g: x2 = r0.right() + dx
+            if 't' in g: y = r0.top() + dy
+            if 'b' in g: y2 = r0.bottom() + dy
+            self.crop['rect'] = QRect(QPoint(x, y), QPoint(x2, y2)).normalized()
+        self.update()
+        if hasattr(self.win, '_sync_tool_options'): self.win._sync_tool_options()
+
+    def crop_apply(self):
+        """Apply the live crop: crop every layer + the document to the crop rect."""
+        if self.crop is None: return
+        r = self.crop['rect'].normalized().intersected(QRect(0, 0, self.doc_w(), self.doc_h()))
+        self.crop = None
+        if r.width() < 2 or r.height() < 2:
+            self.update(); return
+        self._map_layers(lambda im: im.copy(r))
+        self.win.status.showMessage(f'Cropped to {r.width()} × {r.height()} px.', 3000)
 
     # ---- selection & the PhotoPlus image engine ----
     def sel_region(self):
@@ -6228,6 +6820,8 @@ ADJ_LAYER_SLIDERS = {
     'channel_mixer':       [('rr', 'R ← Red:', -200, 200, 1.0), ('rg', 'R ← Green:', -200, 200, 1.0),
                             ('rb', 'R ← Blue:', -200, 200, 1.0),
                             ('gg', 'G ← Green:', -200, 200, 1.0), ('bb', 'B ← Blue:', -200, 200, 1.0)],
+    'threshold':           [('t', 'Level:', 0, 255, 1.0)],
+    'posterize':           [('b', 'Levels:', 1, 8, 1.0)],
 }
 
 
@@ -6928,10 +7522,461 @@ class _RevealStrip(QFrame):
         super().mouseReleaseEvent(e)
 
 
+def _layer_effect_2d(rgba, kind, params):
+    """Render an X8 2D layer-effect over an RGBA layer (HxWx4 uint8 -> HxWx4 uint8), using
+    the layer's own alpha as the shape. Pure NumPy. `kind` in: inner_shadow, inner_glow,
+    outer_glow, drop_shadow, emboss, pillow_emboss, colour_fill, outline."""
+    a = rgba.astype(_np.float32)
+    alpha = a[..., 3] / 255.0
+    h, w = alpha.shape
+    col = params.get('colour', (0, 0, 0))
+    size = max(1, int(params.get('size', 8)))
+    opac = float(params.get('opacity', 75)) / 100.0
+    cR, cG, cB = col
+
+    def blur(arr, r):
+        im = Image.fromarray((_np.clip(arr, 0, 1) * 255).astype('uint8'), 'L')
+        return _np.asarray(im.filter(ImageFilter.GaussianBlur(float(r)))).astype(_np.float32) / 255.0
+
+    out = a.copy()
+    if kind in ('drop_shadow', 'outer_glow'):
+        dx = int(params.get('dx', 8)) if kind == 'drop_shadow' else 0
+        dy = int(params.get('dy', 8)) if kind == 'drop_shadow' else 0
+        shadow = blur(alpha, size)
+        shadow = _np.roll(_np.roll(shadow, dy, axis=0), dx, axis=1)
+        glow = shadow * opac * (1.0 - alpha)                 # behind the layer
+        lay = _np.zeros_like(a)
+        lay[..., 0] = cR; lay[..., 1] = cG; lay[..., 2] = cB; lay[..., 3] = glow * 255.0
+        out = _composite_over(lay, a)
+    elif kind in ('inner_shadow', 'inner_glow'):
+        inv = 1.0 - alpha
+        bl = blur(inv, size)
+        inner = _np.clip(bl, 0, 1) * alpha * opac            # inside the shape, near edges
+        out[..., 0] = a[..., 0] * (1 - inner) + cR * inner
+        out[..., 1] = a[..., 1] * (1 - inner) + cG * inner
+        out[..., 2] = a[..., 2] * (1 - inner) + cB * inner
+    elif kind == 'outline':
+        from PIL import ImageFilter as _IF
+        am = Image.fromarray((alpha * 255).astype('uint8'), 'L')
+        grown = _np.asarray(am.filter(_IF.MaxFilter(size * 2 + 1))).astype(_np.float32) / 255.0
+        ring = _np.clip(grown - alpha, 0, 1) * opac
+        lay = _np.zeros_like(a)
+        lay[..., 0] = cR; lay[..., 1] = cG; lay[..., 2] = cB; lay[..., 3] = ring * 255.0
+        out = _composite_over(a, lay)                        # outline sits over everything outside
+        out = _composite_over(lay, a)
+    elif kind == 'colour_fill':
+        out[..., 0] = _np.where(alpha > 0, cR, a[..., 0])
+        out[..., 1] = _np.where(alpha > 0, cG, a[..., 1])
+        out[..., 2] = _np.where(alpha > 0, cB, a[..., 2])
+    elif kind in ('emboss', 'pillow_emboss'):
+        ha = blur(alpha, max(1, size // 2))
+        gy, gx = _np.gradient(ha)
+        light = _np.clip(0.5 + (gx + gy) * (4.0 if kind == 'emboss' else 2.0), 0, 1)
+        shade = (light[..., None] * 255.0)
+        base = a[..., :3]
+        if kind == 'pillow_emboss':
+            out[..., :3] = base * (1 - alpha[..., None] * opac) + \
+                (base * 0.5 + shade * 0.5) * (alpha[..., None] * opac)
+        else:
+            out[..., :3] = base * (1 - alpha[..., None] * opac) + shade * (alpha[..., None] * opac)
+    return _np.clip(out, 0, 255).astype('uint8')
+
+
+def _composite_over(top, bottom):
+    """Simple straight-alpha 'over' of two float HxWx4 arrays (0..255). Returns float."""
+    ta = top[..., 3:4] / 255.0; ba = bottom[..., 3:4] / 255.0
+    oa = ta + ba * (1 - ta)
+    rgb = (top[..., :3] * ta + bottom[..., :3] * ba * (1 - ta)) / _np.maximum(oa, 1e-6)
+    out = _np.empty_like(top)
+    out[..., :3] = rgb; out[..., 3:4] = oa * 255.0
+    return out
+
+
+class LayerEffect2DDialog(_EffectDialog):
+    """X8 2D layer effect (Inner Shadow / Inner Glow / Emboss / Pillow Emboss / Colour
+    Fill / Outline / Drop Shadow / Outer Glow) with size / opacity / colour and live
+    preview on the active layer (reuses the _EffectDialog commit path)."""
+    _TITLES = {'drop_shadow': 'Drop Shadow', 'inner_shadow': 'Inner Shadow',
+               'outer_glow': 'Outer Glow', 'inner_glow': 'Inner Glow',
+               'emboss': 'Emboss', 'pillow_emboss': 'Pillow Emboss',
+               'colour_fill': 'Colour Fill', 'outline': 'Outline'}
+
+    def __init__(self, win, kind):
+        super().__init__(win, self._TITLES.get(kind, 'Layer Effect'))
+        self.kind = kind
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel(f'<b>{self._TITLES.get(kind, kind)}</b> — 2D layer effect on the layer’s shape'))
+        form = QFormLayout(); v.addLayout(form)
+        self.s_size = self._slider(1, 60, 10); self.l_size = self._val()
+        form.addRow('Size:', self._row(self.s_size, self.l_size))
+        self.s_op = self._slider(0, 100, 75); self.l_op = self._val()
+        form.addRow('Opacity:', self._row(self.s_op, self.l_op))
+        defcol = (255, 214, 74) if kind in ('outer_glow', 'inner_glow') else (0, 0, 0)
+        self.bcol = self._colour_btn(self, 'c', defcol)
+        form.addRow('Colour:', self.bcol)
+        for s in (self.s_size, self.s_op):
+            s.valueChanged.connect(self._refresh)
+        self._finish_ui(v); self._refresh()
+
+    def _update_labels(self):
+        self.l_size.setText(f'{self.s_size.value()} px'); self.l_op.setText(f'{self.s_op.value()} %')
+
+    def _transform(self, rgba):
+        return _layer_effect_2d(rgba, self.kind,
+                                {'size': self.s_size.value(), 'opacity': self.s_op.value(),
+                                 'colour': self._col_rgb('c')})
+
+    def _layer_stem(self):
+        return self._TITLES.get(self.kind, 'Effect')
+
+
+class HSLDropperDialog(QDialog):
+    """HSL Add / Subtract Colour with droppers (X8-NEW). Pick a target hue (swatch or
+    click the canvas), set H/S/L deltas, choose Add or Subtract, live preview."""
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win; self.canvas = win.canvas
+        self.setWindowTitle('HSL Add / Subtract Colour'); self.setMinimumWidth(360)
+        self.active_idx = self.canvas.active; self.base = self.canvas.img.copy()
+        self.target = QColor('#ff0000')
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel('<b>Target a colour band, then shift its Hue / Sat / Lightness.</b>'))
+        trow = QHBoxLayout(); trow.addWidget(QLabel('Target colour:'))
+        self.col_btn = QPushButton('Pick…'); self.col_btn.clicked.connect(self._pick_colour)
+        trow.addWidget(self.col_btn)
+        self.drop_btn = QPushButton('Dropper (click image)'); self.drop_btn.setCheckable(True)
+        self.drop_btn.setToolTip('Toggle on, then click the image to sample the target band')
+        trow.addWidget(self.drop_btn); v.addLayout(trow)
+        self._tint()
+        form = QFormLayout(); v.addLayout(form)
+        self.s_tol = self._s(1, 180, 40); self.s_h = self._s(-180, 180, 0)
+        self.s_s = self._s(-100, 100, 0); self.s_l = self._s(-100, 100, 0)
+        for lbl, s in (('Band width (°):', self.s_tol), ('Hue shift:', self.s_h),
+                       ('Saturation:', self.s_s), ('Lightness:', self.s_l)):
+            form.addRow(lbl, s); s.valueChanged.connect(self._apply)
+        self.mode = QComboBox(); self.mode.addItems(['Add', 'Subtract'])
+        self.mode.currentIndexChanged.connect(self._apply); form.addRow('Mode:', self.mode)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept); bb.rejected.connect(self.reject); v.addWidget(bb)
+        self._install_dropper(); self._apply()
+
+    def _s(self, lo, hi, val):
+        s = QSlider(Qt.Horizontal); s.setRange(lo, hi); s.setValue(val); return s
+
+    def _tint(self):
+        c = self.target
+        self.col_btn.setStyleSheet(f'background:{c.name()};color:{"#fff" if c.lightness()<140 else "#000"};padding:3px 10px')
+
+    def _pick_colour(self):
+        c = QColorDialog.getColor(self.target, self, 'Target colour')
+        if c.isValid(): self.target = c; self._tint(); self._apply()
+
+    def _install_dropper(self):
+        self._orig_press = self.canvas.mousePressEvent
+        def press(e):
+            if self.drop_btn.isChecked():
+                pos = self.canvas.img_pos(e)
+                if self.base.rect().contains(pos):
+                    self.target = QColor(self.base.pixelColor(pos)); self._tint()
+                    self.drop_btn.setChecked(False); self._apply()
+                return
+            self._orig_press(e)
+        self.canvas.mousePressEvent = press
+
+    def _apply(self):
+        fn = adj_hsl_shift(self.target, h=self.s_h.value(), s=self.s_s.value(),
+                           l=self.s_l.value(), tol=self.s_tol.value(),
+                           mode='add' if self.mode.currentIndex() == 0 else 'subtract')
+        try:
+            self.canvas.img = self.canvas._apply_to(self.base, fn)
+        except Exception:
+            self.canvas.img = self.base.copy()
+        self.canvas.update()
+
+    def accept(self):
+        self.canvas.mousePressEvent = self._orig_press
+        self.canvas.push_undo_layer(self.active_idx, self.base); super().accept()
+
+    def reject(self):
+        self.canvas.mousePressEvent = self._orig_press
+        self.canvas.img = self.base; self.canvas._fit(); super().reject()
+
+
+class BlendRangesDialog(QDialog):
+    """X8 Blend Ranges (blend-if): this-layer / underlying-layer luminance ranges for the
+    active layer, applied live via Layer.blend_ranges + the compositor."""
+    def __init__(self, win, idx):
+        super().__init__(win)
+        self.win = win; self.canvas = win.canvas; self.idx = idx
+        self.layer = self.canvas.layers[idx]
+        self.setWindowTitle('Blend Ranges'); self.setMinimumWidth(340)
+        self._orig = dict(self.layer.blend_ranges) if self.layer.blend_ranges else None
+        self.canvas.snapshot_full()
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel('<b>Blend If</b> — where this layer shows through, by luminance.'))
+        cur = self.layer.blend_ranges or {}
+        tl, th = cur.get('this', (0, 255)); ul, uh = cur.get('under', (0, 255))
+        form = QFormLayout(); v.addLayout(form)
+        self.t_lo = self._s(tl); self.t_hi = self._s(th)
+        self.u_lo = self._s(ul); self.u_hi = self._s(uh)
+        form.addRow('This layer — black:', self.t_lo)
+        form.addRow('This layer — white:', self.t_hi)
+        form.addRow('Underlying — black:', self.u_lo)
+        form.addRow('Underlying — white:', self.u_hi)
+        for s in (self.t_lo, self.t_hi, self.u_lo, self.u_hi):
+            s.valueChanged.connect(self._apply)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept); bb.rejected.connect(self.reject); v.addWidget(bb)
+        self._apply()
+
+    def _s(self, val):
+        s = QSlider(Qt.Horizontal); s.setRange(0, 255); s.setValue(int(val)); return s
+
+    def _apply(self):
+        self.layer.blend_ranges = {'this': (self.t_lo.value(), self.t_hi.value()),
+                                   'under': (self.u_lo.value(), self.u_hi.value())}
+        self.canvas.update()
+
+    def accept(self):
+        br = self.layer.blend_ranges
+        if br and br.get('this') == (0, 255) and br.get('under') == (0, 255):
+            self.layer.blend_ranges = None                   # fully open = no restriction
+        self.win.refresh_layers(); super().accept()
+
+    def reject(self):
+        self.layer.blend_ranges = self._orig
+        self.canvas.update(); super().reject()
+
+
+class LensCorrectionDialog(QDialog):
+    """Lens Correction Studio (X8): barrel/pincushion distortion, chromatic aberration,
+    vignette (intensity + midpoint), rotation, vertical/horizontal perspective tilt, and
+    autoscale, with a live thumbnail + canvas preview on the active layer."""
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win; self.canvas = win.canvas
+        self.setWindowTitle('Lens Correction Studio'); self.setMinimumWidth(420)
+        self.active_idx = self.canvas.active; self.base = self.canvas.img.copy()
+        self._busy = False
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel('<b>Lens Correction</b> — distortion, CA, vignette, perspective.'))
+        form = QFormLayout(); v.addLayout(form)
+        self.s_distort = self._s(-100, 100, 0); self.s_ca = self._s(-100, 100, 0)
+        self.s_vig = self._s(-100, 100, 0); self.s_vmid = self._s(0, 100, 50)
+        self.s_rot = self._s(-45, 45, 0); self.s_pv = self._s(-100, 100, 0)
+        self.s_ph = self._s(-100, 100, 0); self.s_scale = self._s(50, 200, 100)
+        for lbl, s in (('Distortion (barrel/pincushion):', self.s_distort),
+                       ('Chromatic aberration:', self.s_ca),
+                       ('Vignette intensity:', self.s_vig),
+                       ('Vignette midpoint:', self.s_vmid),
+                       ('Rotation (°):', self.s_rot),
+                       ('Perspective vertical:', self.s_pv),
+                       ('Perspective horizontal:', self.s_ph),
+                       ('Autoscale (%):', self.s_scale)):
+            form.addRow(lbl, s); s.valueChanged.connect(self._refresh)
+        self.preview = QLabel('preview'); self.preview.setFixedHeight(130)
+        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview.setStyleSheet('border:1px solid #556;background:#222'); v.addWidget(self.preview)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText('Apply')
+        bb.accepted.connect(self.accept); bb.rejected.connect(self.reject); v.addWidget(bb)
+        self._refresh()
+
+    def _s(self, lo, hi, val):
+        s = QSlider(Qt.Horizontal); s.setRange(lo, hi); s.setValue(val); return s
+
+    def _compute(self):
+        rgba = _np.asarray(q2pil(self.base).convert('RGBA'))
+        out = fx_lens_correction(rgba, distort=self.s_distort.value(), ca=self.s_ca.value(),
+                                 vignette=self.s_vig.value(), vmid=self.s_vmid.value(),
+                                 rot=self.s_rot.value(), persp_v=self.s_pv.value(),
+                                 persp_h=self.s_ph.value(), scale=self.s_scale.value())
+        return Image.fromarray(out, 'RGBA')
+
+    def _refresh(self):
+        if self._busy: return
+        self._busy = True
+        try:
+            res = self._compute(); self.canvas.img = pil2q(res)
+            pm = QPixmap.fromImage(pil2q(res))
+            self.preview.setPixmap(pm.scaled(self.preview.width() or 380, self.preview.height(),
+                                             Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        except Exception:
+            self.canvas.img = self.base.copy()
+        self.canvas.update(); self._busy = False
+
+    def accept(self):
+        try:
+            res = pil2q(self._compute())
+        except Exception:
+            self.canvas.img = self.base; self.canvas._fit(); super().reject(); return
+        self.canvas.img = self.base
+        self.canvas.push_undo_layer(self.active_idx, self.base.copy())
+        self.canvas.img = res; self.canvas._fit(); super().accept()
+
+    def reject(self):
+        self.canvas.img = self.base; self.canvas._fit(); super().reject()
+
+
+class FilterGalleryDialog(QDialog):
+    """Filter Gallery studio (X8): a scrollable list of the existing filters with live
+    thumbnails; stack several in order; live preview; apply the stack to the active layer."""
+    FILTERS = [('Sharpen', lambda p: flt_sharpen(p)), ('Soften', lambda p: flt_soften(p)),
+               ('Detail', lambda p: flt_detail(p)), ('Emboss', lambda p: flt_emboss(p)),
+               ('Find Edges', lambda p: flt_edges(p)), ('Contour', lambda p: flt_contour(p)),
+               ('Gaussian Blur', lambda p: flt_gaussian(6)(p)),
+               ('Unsharp Mask', lambda p: flt_unsharp(4)(p)),
+               ('Surface Blur', lambda p: flt_surface_blur(8, 20)(p)),
+               ('Add Noise', lambda p: flt_add_noise(12, mono=True, seed=1)(p)),
+               ('Greyscale', lambda p: adj_grayscale(p)), ('Sepia', lambda p: adj_sepia(p)),
+               ('Invert', lambda p: adj_invert(p)), ('Equalize', lambda p: adj_equalize(p))]
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win; self.canvas = win.canvas
+        self.setWindowTitle('Filter Gallery'); self.resize(640, 440)
+        self.active_idx = self.canvas.active; self.base = self.canvas.img.copy()
+        self.stack = []                              # list of filter indices to apply in order
+        h = QHBoxLayout(self)
+        # left: thumbnails of each filter
+        left = QScrollArea(); left.setWidgetResizable(True); lw = QWidget()
+        lg = QGridLayout(lw); lg.setSpacing(6)
+        thumb_src = q2pil(self.base).convert('RGBA')
+        thumb_src.thumbnail((80, 80))
+        for i, (name, fn) in enumerate(self.FILTERS):
+            try:
+                pv = fn(thumb_src.copy())
+            except Exception:
+                pv = thumb_src
+            b = QToolButton(); b.setText(name); b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            b.setIcon(QIcon(QPixmap.fromImage(pil2q(pv.convert('RGBA')))))
+            b.setIconSize(QSize(72, 72))
+            b.clicked.connect(lambda _=0, idx=i: self._add(idx))
+            lg.addWidget(b, i // 2, i % 2)
+        left.setWidget(lw); h.addWidget(left, 2)
+        # right: current stack + preview + controls
+        right = QVBoxLayout()
+        right.addWidget(QLabel('<b>Filter stack</b> (applied top → bottom)'))
+        self.stack_list = QListWidget(); right.addWidget(self.stack_list, 1)
+        srow = QHBoxLayout()
+        rm = QPushButton('Remove'); rm.clicked.connect(self._remove)
+        clr = QPushButton('Clear'); clr.clicked.connect(self._clear)
+        srow.addWidget(rm); srow.addWidget(clr); right.addLayout(srow)
+        self.preview = QLabel(); self.preview.setFixedHeight(150)
+        self.preview.setAlignment(Qt.AlignCenter); self.preview.setStyleSheet('border:1px solid #556;background:#222')
+        right.addWidget(self.preview)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText('Apply')
+        bb.accepted.connect(self.accept); bb.rejected.connect(self.reject); right.addWidget(bb)
+        rc = QWidget(); rc.setLayout(right); h.addWidget(rc, 1)
+        self._refresh()
+
+    def _add(self, idx):
+        self.stack.append(idx); self._refresh()
+
+    def _remove(self):
+        r = self.stack_list.currentRow()
+        if 0 <= r < len(self.stack): self.stack.pop(r); self._refresh()
+
+    def _clear(self):
+        self.stack = []; self._refresh()
+
+    def _compute(self):
+        pil = q2pil(self.base).convert('RGBA')
+        for idx in self.stack:
+            try:
+                pil = self.FILTERS[idx][1](pil).convert('RGBA')
+            except Exception:
+                pass
+        return pil
+
+    def _refresh(self):
+        self.stack_list.clear()
+        for idx in self.stack:
+            self.stack_list.addItem(self.FILTERS[idx][0])
+        try:
+            res = self._compute(); self.canvas.img = pil2q(res)
+            pm = QPixmap.fromImage(pil2q(res))
+            self.preview.setPixmap(pm.scaled(self.preview.width() or 260, self.preview.height(),
+                                             Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        except Exception:
+            self.canvas.img = self.base.copy()
+        self.canvas.update()
+
+    def accept(self):
+        try:
+            res = pil2q(self._compute())
+        except Exception:
+            self.canvas.img = self.base; self.canvas._fit(); super().reject(); return
+        self.canvas.img = self.base
+        self.canvas.push_undo_layer(self.active_idx, self.base.copy())
+        self.canvas.img = res; self.canvas._fit(); super().accept()
+
+    def reject(self):
+        self.canvas.img = self.base; self.canvas._fit(); super().reject()
+
+
+class HistogramWidget(QWidget):
+    """A live histogram display (X8, 1.31). set_data(rgb_ndarray, mode) caches 256-bin
+    counts per channel; paintEvent draws them. mode: 'Luminosity' | 'RGB' | 'Red' |
+    'Green' | 'Blue'. Degrades to a flat panel without NumPy data."""
+    def __init__(self):
+        super().__init__()
+        self._bins = None; self._mode = 'Luminosity'
+        self.setStyleSheet('background:#1b1e22;border:1px solid #556')
+
+    def set_data(self, rgb, mode):
+        self._mode = mode
+        try:
+            r = _np.bincount(rgb[..., 0].ravel(), minlength=256)[:256]
+            g = _np.bincount(rgb[..., 1].ravel(), minlength=256)[:256]
+            b = _np.bincount(rgb[..., 2].ravel(), minlength=256)[:256]
+            lum = (0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]).astype(_np.int32)
+            l = _np.bincount(lum.ravel(), minlength=256)[:256]
+            self._bins = {'r': r, 'g': g, 'b': b, 'lum': l}
+        except Exception:
+            self._bins = None
+        self.update()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor('#1b1e22'))
+        if not self._bins:
+            p.setPen(QColor('#6a7078')); p.drawText(self.rect(), Qt.AlignCenter, 'No data'); p.end(); return
+        W = self.width(); H = self.height()
+        if self._mode == 'RGB':
+            chans = [('r', QColor(255, 80, 80, 150)), ('g', QColor(80, 220, 80, 150)), ('b', QColor(90, 120, 255, 150))]
+        elif self._mode == 'Red':
+            chans = [('r', QColor(255, 80, 80, 200))]
+        elif self._mode == 'Green':
+            chans = [('g', QColor(80, 220, 80, 200))]
+        elif self._mode == 'Blue':
+            chans = [('b', QColor(90, 120, 255, 200))]
+        else:
+            chans = [('lum', QColor(210, 210, 210, 200))]
+        mx = max(1, max(int(self._bins[c].max()) for c, _ in chans))
+        p.setPen(Qt.NoPen)
+        for key, col in chans:
+            bins = self._bins[key]
+            p.setBrush(col)
+            path = QPainterPath(); path.moveTo(0, H)
+            for i in range(256):
+                x = i / 255.0 * W
+                y = H - (bins[i] / mx) * (H - 2)
+                path.lineTo(x, y)
+            path.lineTo(W, H); path.closeSubpath()
+            p.drawPath(path)
+        p.end()
+
+
 class Main(QMainWindow):
     TOOLS = [('brush', 'Brush', '🖌'), ('eraser', 'Eraser', '◻'), ('line', 'Line', '╱'),
              ('rect', 'Rectangle', '▭'), ('ellipse', 'Ellipse', '◯'), ('fill', 'Fill', '🪣'),
-             ('gradient', 'Gradient fill (drag)', '▨'), ('picker', 'Pick colour', '🎯'),
+             ('gradient', 'Gradient fill (drag)', '▨'),
+             ('picker', 'Pick colour — click to sample; Shift-click drops a persistent sampler (Info tab)', '🎯'),
+             ('crop', 'Crop — drag a rectangle (handles to resize); Enter / double-click applies', '⌗'),
+             ('blurbrush', 'Blur brush — paint to soften locally', '💧'),
+             ('sharpenbrush', 'Sharpen brush — paint to sharpen locally', '🔺'),
              ('text', 'Text', 'A'), ('clone', 'Clone — Ctrl-click to set source', '❏'),
              ('redeye', 'Red-eye removal', '◉'), ('dodge', 'Dodge — lighten', '☀'),
              ('burn', 'Burn — darken', '◐'),
@@ -7043,11 +8088,16 @@ class Main(QMainWindow):
         self.d_colour  = self._dock('Colour', self._colour_panel())
         self.d_toolopt = self._dock('Tool Options', self._toolopt_panel())
         self.d_adjust  = self._dock('Adjustments', self._adjust_panel())
+        self.d_histo   = self._dock('Histogram', self._histogram_panel())
+        self.d_info    = self._dock('Info', self._info_panel())
+        self.d_brushtip = self._dock('Brush Tip', self._brushtip_panel())
+        self.d_char    = self._dock('Character', self._character_panel())
         self.d_history = self._dock('History', self._history_panel())
         self.d_nav     = self._dock('Navigator', self._navigator_panel())
         self.d_layers  = self._dock('Layers', self.build_layers_dock())
         self.layers_dock = self.d_layers        # kept for older refs / the View menu
-        right = [self.d_colour, self.d_toolopt, self.d_adjust, self.d_history, self.d_nav, self.d_layers]
+        right = [self.d_colour, self.d_toolopt, self.d_adjust, self.d_histo, self.d_info,
+                 self.d_brushtip, self.d_char, self.d_history, self.d_nav, self.d_layers]
         for d in right:
             self.addDockWidget(Qt.RightDockWidgetArea, d)
         for d in right[1:]:
@@ -7139,6 +8189,15 @@ class Main(QMainWindow):
         if hasattr(self, 'size_spin') and self.size_spin.value() != val:
             self.size_spin.setValue(val)
 
+    def _crop_spin_changed(self):
+        """Pixel-precise crop sizing: resize the live crop rect from the W/H spinboxes
+        (anchored at its top-left), the X8 'crop dimensions definable in pixels' feature."""
+        c = self.canvas
+        if c.crop is None: return
+        r = c.crop['rect'].normalized()
+        c.crop['rect'] = QRect(r.x(), r.y(), max(1, self.crop_w.value()), max(1, self.crop_h.value()))
+        c.update()
+
     def _sync_tool_options(self):
         """Reflect the current tool + canvas settings into the Tool Options panel."""
         if not hasattr(self, '_to_name'): return
@@ -7149,6 +8208,10 @@ class Main(QMainWindow):
         if self.to_wand.value() != int(self.canvas.wand_tol):
             self.to_wand.setValue(int(self.canvas.wand_tol))
         self._to_wand_host.setVisible(self.canvas.tool == 'wand')
+        if hasattr(self, 'crop_w') and self.canvas.crop is not None:
+            r = self.canvas.crop['rect'].normalized()
+            for sp, val in ((self.crop_w, r.width()), (self.crop_h, r.height())):
+                sp.blockSignals(True); sp.setValue(max(1, val)); sp.blockSignals(False)
 
     # ---- Adjustments panel --------------------------------------------------------
     def _adjust_panel(self):
@@ -7214,6 +8277,191 @@ class Main(QMainWindow):
         v.addStretch(1)
         return sa
 
+    # ---- Histogram panel (X8, 1.31) ------------------------------------------------
+    def _histogram_panel(self):
+        sa, v = self._panel()
+        v.addWidget(QLabel('Histogram'))
+        self.histo_channel = QComboBox()
+        self.histo_channel.addItems(['Luminosity', 'RGB', 'Red', 'Green', 'Blue'])
+        self.histo_channel.currentIndexChanged.connect(lambda _: self._refresh_histogram())
+        v.addWidget(self.histo_channel)
+        self.histo_widget = HistogramWidget()
+        self.histo_widget.setMinimumHeight(150)
+        v.addWidget(self.histo_widget)
+        self.histo_stats = QLabel('—'); self.histo_stats.setWordWrap(True)
+        self.histo_stats.setStyleSheet('color:#9aa4ad')
+        v.addWidget(self.histo_stats)
+        v.addStretch(1)
+        return sa
+
+    def _refresh_histogram(self):
+        if not hasattr(self, 'histo_widget') or not HAS_PIL: return
+        try:
+            img = self.canvas.composited()
+            a = _np.asarray(q2pil(img))[..., :3]
+            mode = self.histo_channel.currentText()
+            self.histo_widget.set_data(a, mode)
+            mean = float(a.reshape(-1, 3).mean())
+            std = float(a.reshape(-1, 3).std())
+            px = a.shape[0] * a.shape[1]
+            self.histo_stats.setText(f'Mean {mean:.1f}   Std {std:.1f}   Pixels {px:,}')
+        except Exception:
+            pass
+
+    # ---- Info panel + multi-sampler (X8 NEW, 1.31) ---------------------------------
+    def _info_panel(self):
+        sa, v = self._panel()
+        v.addWidget(QLabel('Info'))
+        self.info_cursor = QLabel('Cursor:  —'); v.addWidget(self.info_cursor)
+        self.info_colour = QLabel('Colour:  —'); v.addWidget(self.info_colour)
+        self.info_swatch = QLabel(); self.info_swatch.setFixedHeight(20)
+        self.info_swatch.setStyleSheet('border:1px solid #556;background:#333')
+        v.addWidget(self.info_swatch)
+        v.addWidget(QLabel('Samplers (Shift-click with the Pick tool)'))
+        self.info_samplers = QLabel('No samplers placed.'); self.info_samplers.setWordWrap(True)
+        self.info_samplers.setTextFormat(Qt.RichText)
+        v.addWidget(self.info_samplers)
+        clr = QPushButton('Clear samplers')
+        clr.clicked.connect(lambda: (setattr(self.canvas, 'samplers', []), self.canvas.update(), self._refresh_info()))
+        v.addWidget(clr)
+        v.addStretch(1)
+        return sa
+
+    def _refresh_info(self, pos=None):
+        if not hasattr(self, 'info_cursor'): return
+        if pos is not None:
+            comp = self.canvas.composited()
+            if comp.rect().contains(pos):
+                c = comp.pixelColor(pos)
+                self.info_cursor.setText(f'Cursor:  {pos.x()}, {pos.y()}')
+                hsl = f'H {c.hslHue() if c.hslHue() >= 0 else 0}  S {int(c.hslSaturationF()*100)}%  L {int(c.lightnessF()*100)}%'
+                self.info_colour.setText(f'RGBA  {c.red()}, {c.green()}, {c.blue()}, {c.alpha()}\n{hsl}')
+                self.info_swatch.setStyleSheet(f'border:1px solid #556;background:{c.name()}')
+        rows = []
+        for n, p, c in self.canvas.sampler_colours():
+            rows.append(f'<b>#{n}</b> ({p.x()},{p.y()}) '
+                        f'<span style="background:{c.name()}">&nbsp;&nbsp;&nbsp;</span> '
+                        f'{c.red()},{c.green()},{c.blue()}')
+        self.info_samplers.setText('<br>'.join(rows) if rows else 'No samplers placed.')
+
+    # ---- Brush Tip preset panel (X8, 1.31) -----------------------------------------
+    def _brushtip_panel(self):
+        sa, v = self._panel()
+        v.addWidget(QLabel('Brush Tip presets'))
+        grid = QGridLayout(); grid.setSpacing(4)
+        # (label, size, hardness, opacity, flow)
+        presets = [('Fine 2px', 2, 100, 100, 100), ('Pencil 4px', 4, 90, 100, 100),
+                   ('Round 8px', 8, 80, 100, 100), ('Soft 16px', 16, 30, 90, 80),
+                   ('Soft 32px', 32, 15, 80, 60), ('Marker 24px', 24, 100, 70, 100),
+                   ('Airbrush 40px', 40, 5, 40, 30), ('Chunky 64px', 64, 50, 100, 100),
+                   ('Dab 100px', 100, 0, 60, 50)]
+        for i, (label, sz, hard, op, flow) in enumerate(presets):
+            b = QPushButton(label); b.setToolTip(f'{sz}px, hardness {hard}%, opacity {op}%, flow {flow}%')
+            b.clicked.connect(lambda _=0, s=sz, h=hard, o=op, fl=flow: self._apply_brush_preset(s, h, o, fl))
+            grid.addWidget(b, i // 2, i % 2)
+        v.addLayout(grid)
+        note = QLabel('Click a preset to load its size / hardness / opacity / flow into the '
+                      'Tool Options, then paint with the Brush.')
+        note.setWordWrap(True); note.setStyleSheet('color:#9aa4ad'); v.addWidget(note)
+        v.addStretch(1)
+        return sa
+
+    def _apply_brush_preset(self, size, hardness, opacity, flow):
+        self.canvas.size = size
+        self.brush_hardness = hardness; self.brush_opacity = opacity; self.brush_flow = flow
+        if hasattr(self, 'size_spin'): self.size_spin.setValue(size)
+        if hasattr(self, 'to_size'): self.to_size.setValue(size)
+        if hasattr(self, 'to_hardness'): self.to_hardness.setValue(hardness)
+        if hasattr(self, 'to_opacity'): self.to_opacity.setValue(opacity)
+        if hasattr(self, 'to_flow'): self.to_flow.setValue(flow)
+        self.status.showMessage(f'Brush preset: {size}px, hardness {hardness}%.', 2500)
+
+    # ---- Character panel (X8 editable text, 1.31) ----------------------------------
+    def _character_panel(self):
+        sa, v = self._panel()
+        v.addWidget(QLabel('Character'))
+        self.char_hint = QLabel('Select an editable Text layer (or use the Text tool) to edit it here.')
+        self.char_hint.setWordWrap(True); self.char_hint.setStyleSheet('color:#9aa4ad')
+        v.addWidget(self.char_hint)
+        from PySide6.QtWidgets import QPlainTextEdit
+        self.char_text = QPlainTextEdit(); self.char_text.setFixedHeight(60)
+        self.char_text.setPlaceholderText('Text…')
+        v.addWidget(self.char_text)
+        form = QFormLayout()
+        self.char_font = GroupedFontCombo()
+        form.addRow('Font', self.char_font)
+        self.char_size = QSpinBox(); self.char_size.setRange(6, 600); self.char_size.setSuffix(' px'); self.char_size.setValue(48)
+        form.addRow('Size', self.char_size)
+        self.char_track = QSpinBox(); self.char_track.setRange(-20, 80); self.char_track.setSuffix(' px')
+        form.addRow('Tracking', self.char_track)
+        self.char_lead = QSpinBox(); self.char_lead.setRange(0, 400); self.char_lead.setSuffix(' px'); self.char_lead.setSpecialValueText('auto')
+        form.addRow('Leading', self.char_lead)
+        self.char_align = QComboBox(); self.char_align.addItems(['left', 'centre', 'right'])
+        form.addRow('Align', self.char_align)
+        v.addLayout(form)
+        srow = QHBoxLayout()
+        self.char_bold = QCheckBox('Bold'); self.char_italic = QCheckBox('Italic')
+        srow.addWidget(self.char_bold); srow.addWidget(self.char_italic); v.addLayout(srow)
+        self.char_colour = QPushButton('Text colour'); self.char_colour.clicked.connect(self._char_pick_colour)
+        self._char_col = QColor('#1f2a30'); v.addWidget(self.char_colour)
+        apply_b = QPushButton('Apply to text layer'); apply_b.clicked.connect(self._apply_character)
+        v.addWidget(apply_b)
+        v.addStretch(1)
+        self._char_tint()
+        return sa
+
+    def _char_pick_colour(self):
+        c = QColorDialog.getColor(self._char_col, self, 'Text colour')
+        if c.isValid():
+            self._char_col = c; self._char_tint()
+
+    def _char_tint(self):
+        c = self._char_col
+        self.char_colour.setStyleSheet(f'background:{c.name()};color:{"#fff" if c.lightness()<140 else "#000"};padding:4px')
+
+    def _sync_character(self):
+        """Load the active layer's text spec into the Character tab (if it is a Text layer)."""
+        if not hasattr(self, 'char_text'): return
+        l = self.canvas.layers[self.canvas.active]
+        if not l.is_text():
+            self.char_hint.setText('Select an editable Text layer (or use the Text tool) to edit it here.')
+            return
+        self.char_hint.setText(f'Editing: {l.name}')
+        s = l.text
+        self.char_text.setPlainText(s.get('string', ''))
+        self.char_font.setCurrentFamily(s.get('family', 'Noto Sans'))
+        self.char_size.setValue(int(s.get('px', 48)))
+        self.char_track.setValue(int(s.get('tracking', 0)))
+        self.char_lead.setValue(int(s.get('leading', 0)))
+        self.char_align.setCurrentText(s.get('align', 'left'))
+        self.char_bold.setChecked(bool(s.get('bold'))); self.char_italic.setChecked(bool(s.get('italic')))
+        col = s.get('colour', (31, 42, 48, 255)); self._char_col = QColor(*col[:3]); self._char_tint()
+        self.d_char.raise_()
+
+    def _apply_character(self):
+        """Write the Character-tab values back to the active Text layer (re-renders it)."""
+        l = self.canvas.layers[self.canvas.active]
+        if not l.is_text():
+            self.status.showMessage('Select an editable Text layer first.', 3000); return
+        spec = dict(l.text)
+        spec.update({'string': self.char_text.toPlainText(),
+                     'family': self.char_font.currentFamily(),
+                     'px': self.char_size.value(),
+                     'tracking': self.char_track.value(),
+                     'leading': self.char_lead.value() or 0,
+                     'align': self.char_align.currentText(),
+                     'bold': self.char_bold.isChecked(), 'italic': self.char_italic.isChecked(),
+                     'colour': (self._char_col.red(), self._char_col.green(), self._char_col.blue(), 255)})
+        self.canvas.snapshot_full()
+        self.canvas.update_text_layer(self.canvas.active, spec)
+        self.status.showMessage('Text layer updated.', 2500)
+
+    def _edit_text_layer(self, idx):
+        """Open the Character tab focused on the Text layer at idx (double-click re-edit)."""
+        self._sync_character()
+        if hasattr(self, 'd_char'):
+            self.d_char.raise_(); self.char_text.setFocus()
+
     def _refresh_navigator(self):
         if not hasattr(self, 'nav_thumb'): return
         try:
@@ -7222,6 +8470,8 @@ class Main(QMainWindow):
             self.nav_thumb.setPixmap(pm)
         except Exception:
             pass
+        self._refresh_histogram()
+        self._refresh_info()
         if hasattr(self, 'nav_zoom'):
             z = int(self.canvas.zoom * 100)
             if self.nav_zoom.value() != z: self.nav_zoom.setValue(z)
@@ -7232,8 +8482,8 @@ class Main(QMainWindow):
         """Wire the pinnable auto-hide helper to the right studio group, add the pin button
         and View-menu toggle. Default is PINNED so the panels are docked out of the box and
         the window looks like its sibling apps; unpinning collapses them to an edge strip."""
-        right_docks = [self.d_colour, self.d_toolopt, self.d_adjust,
-                       self.d_history, self.d_nav, self.d_layers]
+        right_docks = [self.d_colour, self.d_toolopt, self.d_adjust, self.d_histo, self.d_info,
+                       self.d_brushtip, self.d_char, self.d_history, self.d_nav, self.d_layers]
         self.ah_right = AutoHidePanels(self, right_docks, Qt.RightDockWidgetArea, 'right', self._autohide_changed)
         vm = getattr(self, 'view_menu', None)
         self.act_pin_right = QAction('Pin &right panels open', self); self.act_pin_right.setCheckable(True)
@@ -7269,11 +8519,12 @@ class Main(QMainWindow):
             if l.is_group():
                 badge = '▸ 📁 ' + l.name                       # folder marker
             elif l.group is not None:
-                badge = '    ' + ('ƒ ' if l.is_adjust() else '') + l.name  # indented member
+                badge = '    ' + ('ƒ ' if l.is_adjust() else 'T ' if l.is_text() else '') + l.name
             else:
-                badge = ('ƒ ' if l.is_adjust() else '') + l.name
+                badge = ('ƒ ' if l.is_adjust() else 'T ' if l.is_text() else '') + l.name
             if not l.is_group():
                 badge += ('  ◧' if l.mask is not None else '')
+                if l.blend_ranges is not None: badge += ' ◫'
             it = QListWidgetItem(badge)
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
             it.setCheckState(Qt.Checked if l.visible else Qt.Unchecked)
@@ -7286,6 +8537,7 @@ class Main(QMainWindow):
         self._refresh_mask_panel(al)
         self._layer_sync = False
         self._refresh_navigator()
+        if hasattr(self, 'char_text'): self._sync_character()
 
     def _refresh_mask_panel(self, al):
         if not hasattr(self, 'mask_thumb'): return
@@ -7319,6 +8571,8 @@ class Main(QMainWindow):
         idx = len(self.canvas.layers) - 1 - self.layer_list.row(item)
         if 0 <= idx < len(self.canvas.layers) and self.canvas.layers[idx].is_adjust():
             self.canvas.set_active(idx); self.edit_adjust_layer(idx); return
+        if 0 <= idx < len(self.canvas.layers) and self.canvas.layers[idx].is_text():
+            self.canvas.set_active(idx); self._edit_text_layer(idx); return
         self._rename_layer(item)
 
     def _rename_layer(self, item):
@@ -7352,6 +8606,43 @@ class Main(QMainWindow):
         restores the params it had on open."""
         if not self._need_pil(): return
         AdjustLayerDialog(self, idx).exec()
+
+    # ---- X8 Fill layers (1.31) ----
+    def add_fill_layer(self, kind):
+        """Layer ▸ New Fill Layer: add a solid / gradient / pattern fill layer at the
+        document size. Rendered to pixels now (re-editable via its blend/opacity/mask)."""
+        if not self._need_pil(): return
+        c = self.canvas
+        w, h = c.doc_w(), c.doc_h()
+        img = QImage(w, h, QImage.Format_ARGB32); img.fill(Qt.transparent)
+        p = QPainter(img)
+        if kind == 'solid':
+            col = QColorDialog.getColor(c.color, self, 'Fill colour')
+            if not col.isValid(): p.end(); return
+            img.fill(col); stem = 'Solid Fill'
+        elif kind == 'gradient':
+            g = QLinearGradient(0, 0, 0, h)
+            g.setColorAt(0.0, c.grad_start); g.setColorAt(1.0, c.grad_end)
+            p.fillRect(0, 0, w, h, QBrush(g)); stem = 'Gradient Fill'
+        else:  # pattern — a simple checker pattern
+            step = max(8, c.size * 2); c1 = c.color; c2 = QColor('#ffffff')
+            for y in range(0, h, step):
+                for x in range(0, w, step):
+                    p.fillRect(x, y, step, step, c1 if ((x // step + y // step) % 2 == 0) else c2)
+            stem = 'Pattern Fill'
+        p.end()
+        c.snapshot_full()
+        layer = Layer(img, c._unique_name(stem))
+        c.active += 1; c.layers.insert(c.active, layer)
+        c.update(); self.refresh_layers()
+        self.status.showMessage(f'Added {stem} layer.', 2500)
+
+    # ---- X8 Blend Ranges (1.31) ----
+    def dlg_blend_ranges(self):
+        """Layer ▸ Blend Ranges: edit this-layer / underlying-layer luminance ranges
+        (blend-if) for the active layer, live."""
+        if not self._need_pil(): return
+        BlendRangesDialog(self, self.canvas.active).exec()
 
     # ---- toolbars ----
     def build_tools(self):
@@ -7431,6 +8722,30 @@ class Main(QMainWindow):
         self.sponge_flow_spin.valueChanged.connect(lambda v: setattr(self.canvas, 'sponge_flow', v))
         for wdg in (self.sponge_lbl, self.sponge_mode_cb, self.sponge_flow_spin):
             top.addWidget(wdg); wdg.setVisible(False)
+        # --- X8 Crop tool controls ---
+        self.crop_lbl = QLabel(' Crop ')
+        self.crop_w = QSpinBox(); self.crop_w.setRange(1, 20000); self.crop_w.setSuffix(' w')
+        self.crop_h = QSpinBox(); self.crop_h.setRange(1, 20000); self.crop_h.setSuffix(' h')
+        self.crop_w.setToolTip('Crop width in pixels'); self.crop_h.setToolTip('Crop height in pixels')
+        self.crop_w.editingFinished.connect(self._crop_spin_changed)
+        self.crop_h.editingFinished.connect(self._crop_spin_changed)
+        self.crop_apply_btn = QPushButton('Apply crop'); self.crop_apply_btn.clicked.connect(lambda: self.canvas.crop_apply())
+        for wdg in (self.crop_lbl, self.crop_w, self.crop_h, self.crop_apply_btn):
+            top.addWidget(wdg); wdg.setVisible(False)
+        # --- X8 Eraser mode controls ---
+        self.eraser_lbl = QLabel(' Eraser ')
+        self.eraser_mode_cb = QComboBox(); self.eraser_mode_cb.addItems(['Normal', 'Background', 'Flood'])
+        self.eraser_mode_cb.setToolTip('Normal = plain erase · Background = erase colour under the crosshair · Flood = erase a contiguous colour')
+        _EMODE = ['normal', 'background', 'flood']
+        self.eraser_mode_cb.currentIndexChanged.connect(lambda i: setattr(self.canvas, 'eraser_mode', _EMODE[i]))
+        self.eraser_tol_spin = QSpinBox(); self.eraser_tol_spin.setRange(0, 255); self.eraser_tol_spin.setValue(int(self.canvas.eraser_tol))
+        self.eraser_tol_spin.setToolTip('Colour tolerance (Background / Flood eraser)')
+        self.eraser_tol_spin.valueChanged.connect(lambda v: setattr(self.canvas, 'eraser_tol', v))
+        self.eraser_protect_cb = QCheckBox('Protect colour')
+        self.eraser_protect_cb.setToolTip('Background eraser: keep pixels near the current paint colour')
+        self.eraser_protect_cb.toggled.connect(lambda on: setattr(self.canvas, 'eraser_protect_fg', on))
+        for wdg in (self.eraser_lbl, self.eraser_mode_cb, self.eraser_tol_spin, self.eraser_protect_cb):
+            top.addWidget(wdg); wdg.setVisible(False)
         self._tint_grad_btns()
         top.addSeparator()
         for txt, slot in (('Zoom +', lambda: self.canvas.set_zoom(self.canvas.zoom * 1.25)),
@@ -7494,6 +8809,9 @@ class Main(QMainWindow):
         adj.addAction(self.act('S&hadow / Highlight…', self.dlg_shadow_highlight))
         adj.addAction(self.act('Selective Colo&ur…', self.dlg_selective_color))
         adj.addSeparator()
+        adj.addAction(self.act('Trans&fer Colour… (X8)', self.dlg_transfer_colour))
+        adj.addAction(self.act('HSL Add / Subtract Colour… (X8)', self.dlg_hsl_dropper))
+        adj.addSeparator()
         adj.addAction(self.act('Auto &Contrast', lambda: self.canvas.apply_region(adj_autocontrast)))
         adj.addAction(self.act('&Equalize', lambda: self.canvas.apply_region(adj_equalize)))
         adj.addAction(self.act('&Greyscale', lambda: self.canvas.apply_region(adj_grayscale)))
@@ -7513,6 +8831,12 @@ class Main(QMainWindow):
         flt.addAction(self.act('&Emboss', lambda: self.canvas.apply_region(flt_emboss)))
         flt.addAction(self.act('Find &Edges', lambda: self.canvas.apply_region(flt_edges)))
         flt.addAction(self.act('&Contour', lambda: self.canvas.apply_region(flt_contour)))
+        flt.addSeparator()
+        flt.addAction(self.act('Surface &Blur… (X8)', self.dlg_surface_blur))
+        flt.addAction(self.act('Add &Noise… (X8)', self.dlg_add_noise))
+        flt.addAction(self.act('Defringe / &Matting (X8)', self.dlg_defringe))
+        flt.addSeparator()
+        flt.addAction(self.act('Filter &Gallery… (X8)', self.filter_gallery))
 
         fx = m.addMenu('&Photo FX')
         fx.addAction(self.act('&Film Look…', self.dlg_film_look))
@@ -7540,12 +8864,27 @@ class Main(QMainWindow):
         for _t, (_label, _mk) in ADJ_LAYER_TYPES.items():
             adjlay.addAction(self.act(_label + '…', lambda _=0, t=_t: self.add_adjust_layer(t)))
         lay.addSeparator()
+        fill = lay.addMenu('New &Fill Layer (X8)')
+        fill.addAction(self.act('&Solid Colour…', lambda: self.add_fill_layer('solid')))
+        fill.addAction(self.act('&Gradient…', lambda: self.add_fill_layer('gradient')))
+        fill.addAction(self.act('&Pattern (checker)…', lambda: self.add_fill_layer('pattern')))
+        lay.addAction(self.act('Blend &Ranges… (X8)', self.dlg_blend_ranges))
+        lay.addSeparator()
         lay.addAction(self.act('Add Layer &Mask', lambda: self.canvas.add_mask(False)))
         lay.addAction(self.act('Add Mask From &Selection', lambda: self.canvas.add_mask(True)))
         lay.addAction(self.act('&Apply Mask', lambda: self.canvas.delete_mask(True)))
         lay.addAction(self.act('De&lete Mask', lambda: self.canvas.delete_mask(False)))
 
         fx = m.addMenu('Effe&cts')
+        fx.addAction(self.act('&Lens Correction Studio… (X8)', self.lens_correction_studio))
+        fx.addSeparator()
+        le = fx.addMenu('2D Layer &Effects (X8)')
+        for _lab, _k in (('Drop Shadow', 'drop_shadow'), ('Inner Shadow', 'inner_shadow'),
+                         ('Outer Glow', 'outer_glow'), ('Inner Glow', 'inner_glow'),
+                         ('Emboss', 'emboss'), ('Pillow Emboss', 'pillow_emboss'),
+                         ('Colour Fill', 'colour_fill'), ('Outline', 'outline')):
+            le.addAction(self.act(_lab + '…', lambda _=0, k=_k: self.layer_effect_2d(k)))
+        fx.addSeparator()
         fx.addAction(self.act('Drop &Shadow…', lambda: self._fx_dialog('shadow')))
         fx.addAction(self.act('Outer &Glow…', lambda: self._fx_dialog('glow')))
         fx.addSeparator()
@@ -7685,6 +9024,8 @@ class Main(QMainWindow):
             self.canvas.poly_pts = None; self.canvas.poly_cur = None
         if t != 'lasso':
             self.canvas.lasso_pts = None
+        if t != 'crop':                               # abandon any pending crop rect
+            self.canvas.crop = None
         self.canvas.tool = t
         self.canvas.update()
         if hasattr(self, 'wand_spin'):
@@ -7704,6 +9045,12 @@ class Main(QMainWindow):
         if hasattr(self, 'sponge_mode_cb'):
             for wdg in (self.sponge_lbl, self.sponge_mode_cb, self.sponge_flow_spin):
                 wdg.setVisible(t == 'sponge')
+        if hasattr(self, 'crop_apply_btn'):
+            for wdg in (self.crop_lbl, self.crop_w, self.crop_h, self.crop_apply_btn):
+                wdg.setVisible(t == 'crop')
+        if hasattr(self, 'eraser_mode_cb'):
+            for wdg in (self.eraser_lbl, self.eraser_mode_cb, self.eraser_tol_spin, self.eraser_protect_cb):
+                wdg.setVisible(t == 'eraser')
         if t == 'transform':
             self.canvas.setFocus(); self.canvas.tf_begin()
         self._sync_tool_options()
@@ -7949,6 +9296,62 @@ class Main(QMainWindow):
         if self._need_pil():
             AdjustDialog(self, 'Median (Despeckle)', [('s', 'Size:', 1, 9, 3, 1.0)],
                          lambda v: flt_median(v['s'])).exec()
+
+    # ---- X8-NEW adjustments / filters (1.31) ---------------------------------------
+    def dlg_surface_blur(self):
+        if self._need_pil():
+            AdjustDialog(self, 'Surface Blur (edge-preserving)',
+                         [('r', 'Radius:', 1, 60, 8, 1.0), ('t', 'Threshold:', 1, 100, 20, 1.0)],
+                         lambda v: flt_surface_blur(v['r'], v['t'])).exec()
+
+    def dlg_add_noise(self):
+        if self._need_pil():
+            AdjustDialog(self, 'Add Noise',
+                         [('a', 'Amount:', 0, 100, 15, 1.0), ('m', 'Monochromatic (1) / Colour (0):', 0, 1, 1, 1.0)],
+                         lambda v: flt_add_noise(v['a'], mono=bool(v['m']), seed=1)).exec()
+
+    def dlg_defringe(self):
+        """Defringe / Matting (X8-NEW): pull edge-fringe colour from nearby solid pixels."""
+        if not self._need_pil(): return
+        self.canvas.apply_region(lambda p: Image.fromarray(
+            fx_defringe(_np.asarray(p.convert('RGBA'))), 'RGBA'))
+        self.status.showMessage('Defringe applied to the active layer.', 3000)
+
+    def dlg_transfer_colour(self):
+        """Transfer Colour (X8-NEW): match this layer's colour statistics to a picked
+        reference colour (or another open layer). Reinhard Lab transfer."""
+        if not self._need_pil(): return
+        ref = QColorDialog.getColor(QColor('#d08040'), self, 'Reference colour to transfer toward')
+        if not ref.isValid(): return
+        strength, ok = QInputDialog.getInt(self, 'Transfer Colour', 'Strength (%):', 80, 0, 100)
+        if not ok: return
+        refarr = _np.array([[ref.red(), ref.green(), ref.blue()]], _np.uint8)
+        self.canvas.apply_region(adj_transfer_colour(refarr, strength / 100.0))
+        self.status.showMessage('Transfer Colour applied.', 3000)
+
+    def dlg_hsl_dropper(self):
+        """HSL Add / Subtract Colour with droppers (X8-NEW). Pick a target colour band
+        (click the swatch or sample the image), then shift its H/S/L; Add or Subtract."""
+        if not self._need_pil(): return
+        HSLDropperDialog(self).exec()
+
+    def filter_gallery(self):
+        """Filter Gallery studio (X8): browse thumbnails of the artistic/stylise filters,
+        stack several, live preview, apply to the active layer."""
+        if self._need_pil():
+            FilterGalleryDialog(self).exec()
+
+    def lens_correction_studio(self):
+        """Lens Correction studio (X8): distortion / chromatic aberration / vignette /
+        rotation / perspective tilt, with autoscale and a live preview."""
+        if self._need_pil():
+            LensCorrectionDialog(self).exec()
+
+    def layer_effect_2d(self, kind):
+        """Fuller 2D layer-effects set (X8): Inner Shadow / Inner Glow / Emboss / Pillow
+        Emboss / Colour Fill / Outline (plus the existing Drop Shadow / Outer Glow)."""
+        if self._need_pil():
+            LayerEffect2DDialog(self, kind).exec()
 
     def resize_image(self):
         w, h = self.canvas.img.width(), self.canvas.img.height()

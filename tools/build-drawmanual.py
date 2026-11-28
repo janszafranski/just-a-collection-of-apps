@@ -537,6 +537,48 @@ KNIFE_DEMO = [
 ]
 
 
+# --- new in X8 (v1.22): studio-tab illustrations ----------------------------
+# B-Spline: a flowing smooth curve that passes near a run of control points, with
+# the control polygon shown as a faint dashed guide — the "drag the dots" feel.
+_BSP_CTRL = [(40, 170), (130, 60), (240, 210), (350, 70), (450, 180)]
+BSPLINE_DEMO = [
+    line(_BSP_CTRL, stroke="#c3ccd2", sw=1.5, dash="dashed"),
+    nodes_obj([
+        _node(40, 170, hout=(15, -18)),
+        _node(130, 60, hin=(-18, 2), hout=(18, -2)),
+        _node(240, 210, hin=(-20, -8), hout=(20, 8)),
+        _node(350, 70, hin=(-18, 6), hout=(18, -6)),
+        _node(450, 180, hin=(-15, -18)),
+    ], closed=False, stroke="#9141ac", sw=4),
+] + [ellipse(cx - 5, cy - 5, 10, 10, fill="#ffffff", stroke="#9141ac", sw=2) for cx, cy in _BSP_CTRL]
+
+# Vector Flood Fill: a lattice of crossing lines leaving an enclosed region, and
+# the new filled vector shape that a click inside that region creates.
+VFILL_DEMO = [
+    poly([(60, 40), (300, 60), (260, 240), (40, 200)], fill="#bfe0ef", stroke=None, sw=0),
+    line([(60, 40), (300, 60)], stroke="#2b3a42", sw=3),
+    line([(300, 60), (260, 240)], stroke="#2b3a42", sw=3),
+    line([(260, 240), (40, 200)], stroke="#2b3a42", sw=3),
+    line([(40, 200), (60, 40)], stroke="#2b3a42", sw=3),
+]
+
+# Replicate: one source shape (top-left) cloned into a 2 × 3 grid with even gaps.
+REPLICATE_DEMO = [
+    quick("star5", 30 + c * 150, 30 + r * 150, 110, 110,
+          fill=("#f4c96b" if (r, c) == (0, 0) else "#9fc3d6"),
+          stroke=("#c8851b" if (r, c) == (0, 0) else "#2b3a42"), sw=2)
+    for r in range(2) for c in range(3)
+]
+
+# Hairline: the same shape outlined at width 1, 4 and a cosmetic hairline — the
+# hairline staying a single thin line regardless of the shape's size.
+HAIRLINE_DEMO = [
+    rect(30, 50, 150, 110, fill=None, stroke="#2b3a42", sw=1),
+    rect(220, 50, 150, 110, fill=None, stroke="#2b3a42", sw=4),
+    rect(410, 50, 150, 110, fill=None, stroke="#9141ac", sw=0.6),
+]
+
+
 # ------------------------------------------------------------------- capture
 def capture(full=True):
     """Return {key: PIL image} for every picture the guide needs."""
@@ -594,6 +636,32 @@ def capture(full=True):
         IM["knife_demo"] = render_drawing(KNIFE_DEMO, 330, 220, px=560)
     except Exception as e:
         print("new-feature demos failed:", e)
+
+    # --- new in X8 (v1.22) ----------------------------------------------
+    try:
+        IM["bspline_demo"] = render_drawing(BSPLINE_DEMO, 500, 260, px=760)
+        IM["vfill_demo"] = render_drawing(VFILL_DEMO, 340, 280, px=560)
+        IM["replicate_demo"] = render_drawing(REPLICATE_DEMO, 490, 320, px=700)
+        IM["hairline_demo"] = render_drawing(HAIRLINE_DEMO, 590, 210, px=820)
+    except Exception as e:
+        print("X8 demos failed:", e)
+
+    # Swatch-palette strips: one labelled row of colour chips per X8 palette.
+    try:
+        pal = DM.SWATCH_PALETTES
+        order = ["Pastels", "Web Safe", "Skin Tones", "Autumn", "Ocean", "Candy"]
+        chip, pad, rowh = 44, 8, 52
+        rows_obj = []
+        for ri, name in enumerate(order):
+            cols = pal.get(name, [])[:10]
+            for ci, col in enumerate(cols):
+                rows_obj.append(rect(pad + ci * (chip + 4), pad + ri * rowh,
+                                     chip, chip - 10, fill=col, stroke="#9fb4c0", sw=1))
+        W = pad * 2 + 10 * (chip + 4)
+        IM["palettes_demo"] = render_drawing(rows_obj, W, pad * 2 + len(order) * rowh,
+                                             px=min(900, W * 2), bg="#f4f6f7")
+    except Exception as e:
+        print("palettes demo failed:", e)
 
     # Texture fill: prefer a real library texture, else a generated checker, on two shapes
     try:
@@ -729,6 +797,68 @@ def capture(full=True):
         IM["layerpanel"] = _grab(w.layers_dock.widget())
     except Exception as e:
         print("layers panel grab failed:", e)
+
+    # the X8 studio-tab docks: Brushes, Pressure, Align, Navigator
+    def _grab_dock(attr, key, minw=230):
+        try:
+            d = getattr(w, attr, None)
+            if d is None:
+                return
+            d.setFloating(True)
+            wdg = d.widget()
+            wdg.setMinimumWidth(minw)
+            wdg.adjustSize()
+            for _ in range(6):
+                app.processEvents()
+            IM[key] = _grab(wdg)
+        except Exception as e:
+            print(f"{attr} grab failed:", e)
+    _grab_dock("d_brush", "brushpanel")
+    _grab_dock("d_press", "pressurepanel")
+    _grab_dock("d_align", "alignpanel", minw=190)
+
+    # the Navigator thumbnail — seed a shape so the thumb has something to show
+    try:
+        wn = _win()
+        wn.canvas.objs.append(quick("star5", 120, 90, 240, 200, fill="#f4c96b",
+                                    stroke="#c8851b", sw=3, layer=wn.canvas.active_layer))
+        if hasattr(wn.canvas, "_nav_rev"):
+            wn.canvas._nav_rev = getattr(wn.canvas, "_nav_rev", 0) + 1
+        wn.d_nav.setFloating(True)
+        nav = wn.navigator
+        nav.setMinimumSize(240, 200)
+        nav.resize(240, 200)
+        nav._thumb = None
+        for _ in range(10):
+            app.processEvents()
+        nav.repaint()
+        for _ in range(4):
+            app.processEvents()
+        IM["navigatorpanel"] = _grab(nav)
+    except Exception as e:
+        print("navigator grab failed:", e)
+
+    # the Standard icon toolbar (New/Open/Save/Undo/Redo/Print/Zoom)
+    try:
+        for child in w.findChildren(DM.QToolBar):
+            if child.windowTitle() == "Standard":
+                IM["stdbar"] = _grab(child)
+                break
+    except Exception as e:
+        print("standard bar grab failed:", e)
+
+    # the Startup Assistant dialog
+    try:
+        wa = _win()
+        sa = DM.StartupAssistant(wa)
+        sa.setAttribute(Qt.WA_DontShowOnScreen, True)
+        sa.show()
+        for _ in range(10):
+            app.processEvents()
+        IM["startup_assistant"] = _grab(sa)
+        sa.hide()
+    except Exception as e:
+        print("startup assistant grab failed:", e)
 
     # --- a live canvas with grid, a guide, a selected object and its handles
     try:
@@ -1068,6 +1198,103 @@ open, or let it slide out of the way and reappear only when you reach for it —
 where it hands the whole width back to your canvas. The DrawPlus-style <b>studio panels</b> and the new
 tools are all reachable from here.</p>
 {tip('Everything in this chapter is additive — your existing drawings open and behave exactly as before. The new tools simply give you more ways to push them further.')}""")]))
+
+    ch.append(("The X8 Studio Tabs",
+      "<p class='lede'>DRAWmaster models its studio on Serif's <b>DrawPlus X8</b> — the final and most "
+      "complete DrawPlus. This chapter covers the X8 features that give the workspace its character: the "
+      "<b>Startup Assistant</b> that greets you, the docked studio tabs (<b>Brushes</b>, <b>Pressure</b>, "
+      "<b>Align</b> and <b>Navigator</b>), the classic <b>Standard</b> icon toolbar and the <b>HintLine</b>, "
+      "and a handful of X8 drawing tools and options — the <b>B-Spline</b> and <b>Vector Flood Fill</b> "
+      "tools, <b>Replicate</b>, the <b>Hairline</b> line width and six more colour palettes.</p>", [
+      ("The Startup Assistant", f"""
+<p>Just as DrawPlus X8 does, DRAWmaster opens with a <b>Startup Assistant</b> — a single launch dialog that
+puts the common first moves in one place.</p>
+{proc('start from the Startup Assistant',
+  'Pick a <b>page-size preset</b> on the left — A6, A5, A4 or A3, Letter, square, Web or HD, in portrait or landscape — and click <b>New Drawing</b> (or just double-click the size).',
+  'Or click <b>Open SVG…</b>, or pick one of your <b>recent files</b>, to carry on with earlier work.',
+  'The <b>Learn</b> buttons open this <b>User Guide</b> and the <b>Quick Start</b>.',
+  'To skip it and draw on a blank page, click <b>Start with a blank page</b>; tick <b>Don’t show this at startup</b> to stop it appearing next time.')}
+{fig(IM.get('startup_assistant'), 'The Startup Assistant: page-size presets and New Drawing on the left; Open, recent files and the Learn links on the right.')}
+{note('The assistant is purely a convenience — every one of its actions is also on the <b>File</b> menu, so you lose nothing by dismissing it. Re-enable it from the settings if you turned it off.')}"""),
+      ("The Standard toolbar and the HintLine", f"""
+<p>Across the very top sits the <b>Standard toolbar</b> — the classic icon row for the commands you reach
+for most: <b>New</b>, <b>Open</b> and <b>Save</b>, <b>Undo</b> and <b>Redo</b>, <b>Print</b>, and the
+<b>zoom</b> controls (in, out, and 1:1). It sits above the context-sensitive Style toolbar.</p>
+{fig(IM.get('stdbar'), 'The Standard toolbar: New, Open, Save · Undo, Redo · Print · Zoom in, Zoom out, 100%.')}
+<p>Along the bottom, the <b>HintLine</b> in the status bar tells you what the current tool does and what to
+do next — it changes the moment you pick a different tool, so a reminder of “click to drop corner nodes;
+click-drag to pull out smooth handles” is always in view while you are using the Pen, and so on for every
+tool.</p>
+{tip('New to a tool? Glance at the HintLine before your first drag — it names the modifier keys and the gesture that tool expects.')}"""),
+      ("The Brushes tab", f"""
+<p>The <b>Brushes</b> tab is DRAWmaster's library of named <b>natural-media brushes</b>, exactly as DrawPlus
+X8 presents them. Pick one, then paint with the <b>Brush</b> tool and the stroke takes that brush's
+character — its width, its edge, and its grain.</p>
+{proc('paint with a natural-media brush',
+  'Open the <b>Brushes</b> tab on the right (or choose the <b>Brush</b> tool, which brings it forward).',
+  'Click a brush in the list — <b>Graphic Soft Outline 2</b>, <b>Pen (fine)</b> or <b>Pen (broad)</b>, <b>Pencil</b>, <b>Charcoal</b>, <b>Chalk</b>, <b>Crayon</b>, <b>Marker</b>, <b>Watercolour</b>, <b>Sponge</b>, <b>Spray</b>, <b>Airbrush</b> or <b>Calligraphy</b>.',
+  'Drag on the canvas to paint a <b>pressure ribbon</b> in the brush’s style — a dry grainy charcoal, a soft watercolour swell, a stippled spray, and so on.',
+  'To re-style a stroke you have already drawn, select it and click a different brush.')}
+{fig(IM.get('brushpanel'), 'The Brushes tab: the X8 natural-media brushes — Graphic Soft Outline 2, the pens, pencil, charcoal, chalk, crayon, marker, watercolour, sponge, spray, airbrush and calligraphy.', 'tall')}
+{note('Each brush sets a base width multiplier, a default pressure profile, and a rendering flavour — an <i>ink</i> brush paints a solid ribbon; <i>charcoal</i>, <i>chalk</i> and <i>pencil</i> scatter grainy dabs; <i>spray</i>, <i>sponge</i> and the <i>airbrush</i> stipple soft dabs. Fine-tune how the width varies from the Pressure tab (next).')}"""),
+      ("The Pressure tab", f"""
+<p>The <b>Pressure</b> tab shapes how a stroke's width varies along its length — the DrawPlus X8 way of
+giving a line the swell-and-taper of a real nib or a pressure-sensitive pen, without a tablet.</p>
+{proc('shape a stroke’s width profile',
+  'Select a freehand, brush or pen stroke.',
+  'Open the <b>Pressure</b> tab and click a <b>profile preset</b> — <b>Constant</b> (an even width), <b>Taper End</b> or <b>Taper Start</b> (fine at one end), <b>Taper Both</b> (fine at both ends, full in the middle), or <b>Bulge</b> (fullest in the middle).',
+  'The stroke redraws at once with the new profile.',
+  'For a profile of your own, click <b>Custom curve (Pressure Studio)…</b> and drag the points of a width-multiplier curve into any shape you like.')}
+{fig(IM.get('pressurepanel'), 'The Pressure tab: the width-profile presets (Constant, Taper End/Start, Taper Both, Bulge) and the button to the Pressure Studio for a custom curve.', 'tall')}
+{fig(IM.get('calli_demo'), 'A Taper Both profile in action — the stroke swells through the middle and tapers to fine points at each end, instead of a flat even width.')}
+{tip('A <b>Taper Both</b> profile gives a hand-drawn underline a graceful flourish; a <b>Taper End</b> profile points a stroke like a brush lift. These are the exact moves the DrawPlus X8 quick-start logo uses to shape its steam and its lines.')}"""),
+      ("The Align tab", f"""
+<p>The <b>Align</b> tab collects the alignment and spacing commands into a compact grid of buttons, so you
+can tidy a selection without hunting through a menu.</p>
+{proc('align and distribute from the tab',
+  'Select two or more objects.',
+  'In the <b>Align</b> tab click an <b>align</b> button — left, centre-horizontally or right along the top row; top, centre-vertically or bottom along the second.',
+  'With three or more objects selected, click <b>Distribute horizontally</b> or <b>Distribute vertically</b> to even out the spacing between them.')}
+{fig(IM.get('alignpanel'), 'The Align tab: a grid of six align buttons plus two distribute buttons, wired to the same logic as the Arrange ▸ Align / Distribute menu.')}
+{note('The Align tab drives exactly the same alignment as <b>Arrange ▸ Align</b> and <b>Arrange ▸ Distribute</b> — see “Grouping, Aligning and Distributing” for the full account. The tab simply puts every option one click away.')}"""),
+      ("The Navigator tab", f"""
+<p>The <b>Navigator</b> tab shows a <b>thumbnail of the whole drawing</b> with a rectangle marking the part
+the main window is looking at. On a large drawing it is the quickest way to see where you are and to jump
+somewhere else.</p>
+{proc('pan with the Navigator',
+  'Open the <b>Navigator</b> tab; the whole page shows in miniature, with a blue viewport rectangle over the visible part.',
+  'Drag the <b>viewport rectangle</b> to pan the main view to another part of the drawing.',
+  'The thumbnail refreshes as you edit, so it always reflects the current artwork.')}
+{fig(IM.get('navigatorpanel'), 'The Navigator tab: a scaled thumbnail of the whole page with a draggable viewport rectangle that pans the main view.')}"""),
+      ("More X8 drawing tools", f"""
+<p>Three more tools from DrawPlus X8 join the palette.</p>
+<p>The <b>B-Spline</b> tool draws a smooth curve from a <b>control polygon</b>: you click to drop a run of
+control points and the curve flows smoothly near them — the relaxed “drag the dots” way to lay down a
+graceful line without placing Bézier handles by hand. Press {K('Enter')} or double-click to finish.</p>
+{fig(IM.get('bspline_demo'), 'A B-Spline: the control points you click (white dots on the faint dashed polygon) and the smooth curve the tool flows through them.')}
+<p>The <b>Vector Flood Fill</b> tool turns an <b>enclosed region</b> — an area boxed in by lines or paths —
+into a brand-new filled vector shape. Click inside the region and DRAWmaster traces its boundary and drops
+a filled object there, in the current fill colour.</p>
+{fig(IM.get('vfill_demo'), 'Vector Flood Fill: click inside a region enclosed by lines and a new filled vector shape is created to fit it.')}
+<p><b>Replicate</b> clones the selection into a <b>grid</b> of copies. Choose the number of <b>rows</b> and
+<b>columns</b> and the horizontal and vertical <b>step</b> between copies, and DRAWmaster lays out the whole
+array in one go — a fast way to build a sheet of labels, a tile pattern or a row of icons.</p>
+{proc('replicate the selection into a grid',
+  'Select the object (or group) you want to repeat.',
+  'Choose <b>Edit ▸ Replicate (grid of copies)…</b> (' + K('Ctrl') + '+' + K('Shift') + '+' + K('D') + ').',
+  'Set the <b>rows</b> and <b>columns</b> and the horizontal / vertical <b>step</b>, then click <b>Replicate</b>.')}
+{fig(IM.get('replicate_demo'), 'Replicate — one source star (top-left) cloned into a 2 × 3 grid with even gaps.')}"""),
+      ("Hairline width and more palettes", f"""
+<p>Two finishing touches round out the X8 workspace.</p>
+<p>A <b>Hairline</b> line option draws an outline as a <b>cosmetic single device-pixel line</b> — it stays
+exactly one pixel wide however far you zoom in, so a fine rule or a cutting line never thickens on screen.
+Tick <b>Hairline</b> on the Line tab to switch it on for the selected object.</p>
+{fig(IM.get('hairline_demo'), 'Outline widths compared — 1 px (left), 4 px (centre) and a cosmetic Hairline (right) that stays a single thin line at any zoom.')}
+<p>The <b>Swatch</b> tab gains <b>six more colour palettes</b> alongside the originals (Standard, Mid Tones,
+Earth, Vivid and Greyscale): <b>Pastels</b>, <b>Web Safe</b>, <b>Skin Tones</b>, <b>Autumn</b>, <b>Ocean</b>
+and <b>Candy</b> — a palette for most moods, ready to click onto a fill or a line.</p>
+{fig(IM.get('palettes_demo'), 'The six new swatch palettes — Pastels, Web Safe, Skin Tones, Autumn, Ocean and Candy (one row each).')}
+{tip('Pick a palette that matches your subject before you start — Skin Tones for portraits, Ocean or Autumn for landscapes, Candy or Pastels for playful artwork — and the whole drawing stays in key.')}""")]))
 
     parts.append(("Part I", "Getting Started", ch))
 
@@ -1724,6 +1951,7 @@ DRAWmaster writes it as <i>vector</i>) stays razor-sharp however far it is zoome
 <tr><td>Undo (Ctrl+Z)</td><td>Reverse the last change; the history is deep</td></tr>
 <tr><td>Redo (Ctrl+Shift+Z)</td><td>Re-apply a change you undid</td></tr>
 <tr><td>Duplicate (Ctrl+D)</td><td>Make an offset copy of the selected object(s)</td></tr>
+<tr><td>Replicate (grid of copies)… (Ctrl+Shift+D)</td><td>Clone the selection into a grid of rows × columns with set gaps</td></tr>
 <tr><td>Edit Text…</td><td>Change the words, font or size of the selected text object</td></tr>
 <tr><td>Gradient Fill…</td><td>Open the gradient dialog for the selected shape</td></tr>
 <tr><td>Texture / Pattern Fill…</td><td>Fill the selected shape with a tiled or stretched image</td></tr>
@@ -1781,6 +2009,7 @@ from the menus and the tool palette rather than the Style toolbar.</p>""")]))
 <tr><td>Bring Forward / Send Backward</td><td>{K('Ctrl')}+{K(']')} · {K('Ctrl')}+{K('[')}</td></tr>
 <tr><td>Group / Ungroup</td><td>{K('Ctrl')}+{K('G')} · {K('Ctrl')}+{K('Shift')}+{K('G')}</td></tr>
 <tr><td>Duplicate (clone)</td><td>{K('Ctrl')}+{K('D')}</td></tr>
+<tr><td>Replicate (grid of copies)</td><td>{K('Ctrl')}+{K('Shift')}+{K('D')}</td></tr>
 <tr><td>Lock / Unlock</td><td>{K('Ctrl')}+{K('L')}</td></tr>
 <tr><td>Convert to Curves</td><td>{K('Ctrl')}+{K('Shift')}+{K('C')}</td></tr>
 <tr><td>Print</td><td>{K('Ctrl')}+{K('P')}</td></tr>
@@ -1799,15 +2028,24 @@ from the menus and the tool palette rather than the Style toolbar.</p>""")]))
 <tr><td>Select</td><td>Pick up, move, resize, rotate and delete objects; shows a dashed highlight</td></tr>
 <tr><td>Node</td><td>Reshape a path by dragging its nodes and Bézier control handles</td></tr>
 <tr><td>Freehand</td><td>Draw a hand-guided path, like a pencil</td></tr>
+<tr><td>Brush (X8)</td><td>Paint a pressure ribbon in a natural-media brush chosen on the Brushes tab</td></tr>
 <tr><td>Pen</td><td>Draw Bézier curves: click for a corner node, click-drag for a smooth node; double-click to close and fill, Enter to leave open</td></tr>
+<tr><td>B-Spline (X8)</td><td>Click a run of control points; the curve flows smoothly near them (Enter / double-click to finish)</td></tr>
 <tr><td>Line</td><td>Draw a single straight segment</td></tr>
 <tr><td>Rectangle</td><td>Drag out a rectangle</td></tr>
 <tr><td>Ellipse</td><td>Drag out an ellipse or circle</td></tr>
 <tr><td>QuickShape</td><td>Drag out the chosen ready-made shape</td></tr>
 <tr><td>Text</td><td>Click, then type a line of artistic text (font and size in the dialog)</td></tr>
+<tr><td>Frame Text (X8)</td><td>Drag out a box for word-wrapping paragraph text</td></tr>
 <tr><td>Image</td><td>Click, then pick a picture file to place on the canvas</td></tr>
+<tr><td>Vector Flood Fill (X8)</td><td>Click inside an enclosed region to create a new filled vector shape</td></tr>
 <tr><td>Dimension line</td><td>Drag to draw a measured line with end ticks and an automatic length label</td></tr>
-<tr><td>Connector</td><td>Drag from one object to another to join them with a line that follows them</td></tr></table>""")]))
+<tr><td>Connector</td><td>Drag from one object to another to join them with a line that follows them</td></tr>
+<tr><td>Perspective (X8)</td><td>Drag the four corner handles to tilt the selected object into perspective</td></tr>
+<tr><td>Envelope (X8)</td><td>Drag mesh handles to warp the selected object</td></tr>
+<tr><td>Knife (X8)</td><td>Drag a line across a shape to cut it in two</td></tr></table>
+<p>The studio tabs — <b>Brushes</b>, <b>Pressure</b>, <b>Align</b> and <b>Navigator</b> — are covered in
+“The X8 Studio Tabs” chapter.</p>""")]))
 
     ch.append(("Appendix D — Glossary", "<p class='lede'>The drawing words used in this guide.</p>", [
       ("A–Z", """<dl class="gloss">
@@ -1859,33 +2097,34 @@ from the menus and the tool palette rather than the Style toolbar.</p>""")]))
 <dt>Width</dt><dd>The thickness of an outline, in pixels; 0 means no outline.</dd>
 </dl>""")]))
 
-    # --- the full DrawPlus X3 cross-reference ---------------------------------
+    # --- the full DrawPlus X8 cross-reference ---------------------------------
     def row(topic, status, where):
         return f"<tr><td>{topic}</td><td>{status}</td><td>{where}</td></tr>"
     YES = '<b style="color:#2a7d4f">In DRAWmaster</b>'
     PART = '<span style="color:#b5651d">Partly</span>'
     NO = '<span style="color:#b24">Not in this edition</span>'
 
-    ch.append(("Appendix E — DrawPlus X3 Cross-Reference",
+    ch.append(("Appendix E — DrawPlus X8 Cross-Reference",
       "<p class='lede'>DRAWmaster is a clean-room drawing program in the tradition of Serif's <b>DrawPlus "
-      "X3</b>. This appendix walks the thirteen chapters of the DrawPlus X3 User Guide in order and says, "
-      "honestly, where DRAWmaster does the same thing, where it does something close, and where a DrawPlus "
-      "feature is deliberately <b>not</b> part of this edition — so you have a complete map between the "
-      "two.</p>", [
+      "X8</b> — the final, most complete release of DrawPlus. This appendix walks the DrawPlus X8 feature "
+      "set, topic by topic, and says, honestly, where DRAWmaster does the same thing, where it does "
+      "something close, and where a DrawPlus feature is deliberately <b>not</b> part of this edition — so "
+      "you have a complete map between the two.</p>", [
       ("How to read this appendix", f"""
-<p>Each section below corresponds to a DrawPlus X3 chapter. A table lists that chapter's main topics with
-one of three verdicts:</p>
+<p>Each section below gathers a related group of DrawPlus X8 topics — the same groupings the DrawPlus X8
+workspace uses: getting started, the drawing tools and studio tabs, text, objects, fills and colour,
+pictures and the studios, effects, and output. A table lists each topic with one of three verdicts:</p>
 <ul>
 <li>{YES} — DRAWmaster has the same (or an equivalent) feature; the “where” column points to the chapter of
 this guide that covers it.</li>
 <li>{PART} — DRAWmaster does something close but not identical.</li>
 <li>{NO} — a DrawPlus feature this edition does not replicate, listed so the map is complete.</li>
 </ul>
-{note('DRAWmaster is a focused vector editor. The November 2026 release closed much of the historic gap — adding AutoTrace, Instant 3D, Perspective and Envelope distortion, pressure/calligraphic strokes, the Blend tool, Cutout Studio and new effects (see the “What’s New” chapter). The remaining “Not in this edition” notes below — chiefly animation, a full textured brush library and multi-page documents — are the natural places it could grow next.')}"""),
-      ("Ch. 1–2 · Welcome &amp; Getting Started", f"""
-<table class="ref"><tr><th>DrawPlus X3 topic</th><th>Status</th><th>Where in this guide</th></tr>
+{note('DRAWmaster is a focused vector editor. Because X8 is the last DrawPlus, this map is anchored to its whole feature set. The November 2026 release closed much of the historic gap — adding the Brushes and Pressure studio tabs, the B-Spline tool, AutoTrace, Instant 3D, Perspective and Envelope distortion, pressure/calligraphic strokes, the Blend tool, Cutout Studio, PhotoLab and new effects (see the “What’s New” and “The X8 Studio Tabs” chapters). The remaining “Not in this edition” notes below — chiefly animation, the full textured brush/gallery library and multi-page documents — are the natural places it could grow next.')}"""),
+      ("Welcome &amp; Getting Started", f"""
+<table class="ref"><tr><th>DrawPlus X8 topic</th><th>Status</th><th>Where in this guide</th></tr>
 {row('Vector-drawing concept, object model', YES, 'Ch. 1, Welcome')}
-{row('Startup Wizard', PART, 'DRAWmaster opens straight onto a canvas; File ▸ New picks a size')}
+{row('Startup Assistant (New / Open / recent / learn)', YES, 'Ch. “The X8 Studio Tabs” — Startup Assistant (added Nov 2026)')}
 {row('Starting from a design template', NO, 'No template gallery; start from a blank canvas')}
 {row('Starting a new drawing', YES, 'Ch. 2, Starting Out')}
 {row('Opening a saved document', YES, 'Ch. 2 — opens its own editable SVGs')}
@@ -1893,23 +2132,29 @@ this guide that covers it.</li>
 {row('Saving your work', YES, 'Ch. 2 — saves editable SVG')}
 {row('Saving templates', NO, 'Not in this edition')}
 </table>"""),
-      ("Ch. 3 · Working with Pages", f"""
-<table class="ref"><tr><th>DrawPlus X3 topic</th><th>Status</th><th>Where in this guide</th></tr>
+      ("Working with Pages", f"""
+<table class="ref"><tr><th>DrawPlus X8 topic</th><th>Status</th><th>Where in this guide</th></tr>
 {row('Setting up a document (canvas size)', YES, 'Ch. 2, New Drawing dialog')}
 {row('Page and pasteboard', YES, 'Ch. 3, The Workspace — white canvas on a grey pasteboard')}
 {row('Measurement units', YES, 'Ch. “Grid, Guides and Snapping” — px / mm / cm')}
 {row('Drawing scale', PART, '96 px = 1 inch fixed; no arbitrary named scale')}
 {row('Snapping', YES, 'Ch. “Grid, Guides and Snapping”')}
 {row('Viewing pages (zoom, pan)', YES, 'Ch. 3, Moving around and zooming')}
+{row('Navigator tab (thumbnail overview, draggable viewport)', YES, 'Ch. “The X8 Studio Tabs” — the Navigator tab (added Nov 2026)')}
 {row('Adding and deleting pages (multi-page)', NO, 'Single-canvas drawings only — see PAGEdesigner for multi-page')}
 {row('Design aids (grid, guides, rulers)', YES, 'Ch. “Grid, Guides and Snapping” (no on-screen ruler bar)')}
+{row('Standard toolbar &amp; HintLine', YES, 'Ch. “The X8 Studio Tabs” — the Standard toolbar and HintLine (added Nov 2026)')}
 {row('Updating defaults', PART, 'Current Fill/Line/Width act as live defaults for new shapes')}
 </table>"""),
-      ("Ch. 4 · Lines, Curves and Shapes", f"""
-<table class="ref"><tr><th>DrawPlus X3 topic</th><th>Status</th><th>Where in this guide</th></tr>
+      ("Lines, Curves and Shapes", f"""
+<table class="ref"><tr><th>DrawPlus X8 topic</th><th>Status</th><th>Where in this guide</th></tr>
 {row('Selecting one or more objects', YES, 'Ch. “Selecting and Moving”, “Grouping, Aligning…”')}
 {row('Drawing lines and shapes', YES, 'Ch. “Drawing Shapes”, “Drawing Lines and Paths”')}
 {row('Editing lines and shapes (nodes)', YES, 'Ch. “Editing Nodes and Curves” — the Node tool')}
+{row('B-Spline tool (smooth control-point curve)', YES, 'Ch. “The X8 Studio Tabs” — the B-Spline tool (added Nov 2026)')}
+{row('Vector Flood Fill (fill an enclosed region)', YES, 'Ch. “The X8 Studio Tabs” — the Vector Flood Fill tool (added Nov 2026)')}
+{row('Replicate (grid of copies)', YES, 'Ch. “The X8 Studio Tabs” — Replicate (added Nov 2026)')}
+{row('Hairline line width', YES, 'Ch. “The X8 Studio Tabs” — Hairline (added Nov 2026)')}
 {row('QuickShapes', YES, 'Ch. “Drawing Shapes” — 18 QuickShapes')}
 {row('The Gallery (reusable designs)', NO, 'Not in this edition')}
 {row('Converting a shape to editable curves', YES, 'Ch. “Editing Nodes and Curves” — Convert to Curves')}
@@ -1918,15 +2163,17 @@ this guide that covers it.</li>
 {row('Connectors', YES, 'Ch. “Dimension Lines and Connectors”')}
 </table>
 {note('Perspective and Envelope (mesh warp) distortion, together with full node editing and the Blend tool, arrived in the November 2026 release — see the “What’s New” chapter. Convert to Curves plus the Node tool remain the route for freeform reshaping.')}"""),
-      ("Ch. 5 · Brushes", f"""
-<table class="ref"><tr><th>DrawPlus X3 topic</th><th>Status</th><th>Where in this guide</th></tr>
+      ("Brushes and the Pressure Studio", f"""
+<table class="ref"><tr><th>DrawPlus X8 topic</th><th>Status</th><th>Where in this guide</th></tr>
 {row('Freehand drawing', YES, 'Ch. “Drawing Lines and Paths” — the Freehand tool')}
-{row('Art &amp; paint brushes', PART, 'Calligraphic line styles added Nov 2026 — see “What’s New”')}
-{row('Pressure sensitivity', YES, 'Ch. “What’s New” — Pressure Studio profiles (added Nov 2026)')}
+{row('Brushes tab (named natural-media brushes)', YES, 'Ch. “The X8 Studio Tabs” — the Brushes tab (added Nov 2026)')}
+{row('Art &amp; paint brushes (pencil, charcoal, chalk, crayon, marker, watercolour, sponge, spray, airbrush)', YES, 'Ch. “The X8 Studio Tabs” — the Brush tool + Brushes tab (added Nov 2026)')}
+{row('Calligraphic strokes', YES, 'Ch. “What’s New” — calligraphic line styles (added Nov 2026)')}
+{row('Pressure tab / pressure sensitivity', YES, 'Ch. “The X8 Studio Tabs” — the Pressure tab + Pressure Studio (added Nov 2026)')}
 </table>
-{caution('The November 2026 release added Pressure Studio profiles and calligraphic line styles, so Freehand and Pen strokes can now swell, taper and vary in width — see the “What’s New” chapter. A full textured brush library is still a natural place to grow.')}"""),
-      ("Ch. 6 · Text", f"""
-<table class="ref"><tr><th>DrawPlus X3 topic</th><th>Status</th><th>Where in this guide</th></tr>
+{caution('The November 2026 release added the full DrawPlus-style Brushes tab (a library of named natural-media brushes), the Pressure tab (profile presets plus a custom curve) and calligraphic line styles, so Freehand, Brush and Pen strokes can now swell, taper and vary in width — see “The X8 Studio Tabs” chapter. A fully <i>textured</i> brush/gallery library is still a natural place to grow.')}"""),
+      ("Text", f"""
+<table class="ref"><tr><th>DrawPlus X8 topic</th><th>Status</th><th>Where in this guide</th></tr>
 {row('Artistic text', YES, 'Ch. “Working with Text”')}
 {row('Frame (story) text', YES, 'Ch. “What’s New” — word-wrapping frame text (added Nov 2026)')}
 {row('Fitting text to a frame', PART, 'Frame text word-wraps to a width; no multi-frame story flow (see PAGEdesigner)')}
@@ -1934,8 +2181,8 @@ this guide that covers it.</li>
 {row('Dimension lines and labels', YES, 'Ch. “Dimension Lines and Connectors”')}
 {row('Spell-checking', NO, 'Not in this edition')}
 </table>"""),
-      ("Ch. 7 · Working with Objects", f"""
-<table class="ref"><tr><th>DrawPlus X3 topic</th><th>Status</th><th>Where in this guide</th></tr>
+      ("Working with Objects", f"""
+<table class="ref"><tr><th>DrawPlus X8 topic</th><th>Status</th><th>Where in this guide</th></tr>
 {row('Clone / duplicate', YES, 'Ch. “Duplicating, Cloning and Locking” (Ctrl+D)')}
 {row('Resize, rotate, shear', PART, 'Resize &amp; rotate: Ch. “Transforming Objects”. Shear not in this edition')}
 {row('Flip (mirror)', YES, 'Ch. “Transforming Objects” — Flip Horizontal/Vertical')}
@@ -1948,10 +2195,11 @@ this guide that covers it.</li>
 {row('Order (z-order)', YES, 'Ch. “Layers and Arranging Objects”')}
 {row('Layers', YES, 'Ch. “Layers and Arranging Objects”')}
 </table>"""),
-      ("Ch. 8 · Fills, Lines, Colours and Transparency", f"""
-<table class="ref"><tr><th>DrawPlus X3 topic</th><th>Status</th><th>Where in this guide</th></tr>
+      ("Fills, Lines, Colours and Transparency", f"""
+<table class="ref"><tr><th>DrawPlus X8 topic</th><th>Status</th><th>Where in this guide</th></tr>
 {row('Solid fills &amp; line colours', YES, 'Ch. “Fill, Line and Width”')}
-{row('Line width &amp; dash styles', YES, 'Ch. “Fill, Line and Width”, “Opacity, Dashes…”')}
+{row('Swatch palettes (Standard, Mid Tones, Earth, Vivid, Greyscale + Pastels, Web Safe, Skin Tones, Autumn, Ocean, Candy)', YES, 'Ch. “The X8 Studio Tabs” — the Swatch tab (6 palettes added Nov 2026)')}
+{row('Line width &amp; dash styles (incl. Hairline)', YES, 'Ch. “Fill, Line and Width”, “Opacity, Dashes…”, “The X8 Studio Tabs”')}
 {row('Gradient fills (linear, radial)', YES, 'Ch. “Gradient and Texture Fills”')}
 {row('Bitmap / pattern fills', YES, 'Ch. “Gradient and Texture Fills” — Texture / Pattern Fill')}
 {row('Plasma &amp; mesh fills', NO, 'Not in this edition')}
@@ -1959,8 +2207,8 @@ this guide that covers it.</li>
 {row('Transparency gradients / effects', YES, 'Ch. “What’s New” — multi-stop &amp; transparency gradients (added Nov 2026)')}
 {row('Multi-stop gradients', YES, 'Ch. “What’s New” — added Nov 2026')}
 </table>"""),
-      ("Ch. 9 · Pictures", f"""
-<table class="ref"><tr><th>DrawPlus X3 topic</th><th>Status</th><th>Where in this guide</th></tr>
+      ("Pictures, Cutout Studio and PhotoLab", f"""
+<table class="ref"><tr><th>DrawPlus X8 topic</th><th>Status</th><th>Where in this guide</th></tr>
 {row('Importing a picture', YES, 'Ch. “Placing Pictures”; Insert Picture click/drag added Nov 2026')}
 {row('Scanner / camera import', NO, 'Not in this edition — import a saved file instead')}
 {row('Cutout Studio (background removal)', YES, 'Ch. “What’s New” — in-app Cutout Studio (added Nov 2026)')}
@@ -1968,8 +2216,8 @@ this guide that covers it.</li>
 {row('AutoTrace (bitmap → vector)', YES, 'Ch. “What’s New” — AutoTrace / Vectorise (added Nov 2026)')}
 </table>
 {tip('AutoTrace now rebuilds a placed bitmap as editable vector curves in one command — see the “What’s New” chapter. The old manual route (trace over a dimmed, locked picture with the Pen) still works whenever you want hand control.')}"""),
-      ("Ch. 10 · Special Effects", f"""
-<table class="ref"><tr><th>DrawPlus X3 topic</th><th>Status</th><th>Where in this guide</th></tr>
+      ("Special Effects and Instant 3D", f"""
+<table class="ref"><tr><th>DrawPlus X8 topic</th><th>Status</th><th>Where in this guide</th></tr>
 {row('Drop shadows', YES, 'Ch. “Effects: Shadow and Glow”')}
 {row('Outer glow', YES, 'Ch. “Effects: Shadow and Glow”')}
 {row('2D filter effects (blur, etc.)', YES, 'Shadow, glow, plus Reflection/Feather/Bevel — see “What’s New”')}
@@ -1978,22 +2226,22 @@ this guide that covers it.</li>
 {row('Paper textures', PART, 'Use a Texture / Pattern Fill with a paper texture from the library')}
 {row('Instant 3D / Pseudo-3D', YES, 'Ch. “What’s New” — Instant 3D extrude (added Nov 2026)')}
 </table>"""),
-      ("Ch. 11 · Animations", f"""
-<table class="ref"><tr><th>DrawPlus X3 topic</th><th>Status</th><th>Where in this guide</th></tr>
+      ("Animations", f"""
+<table class="ref"><tr><th>DrawPlus X8 topic</th><th>Status</th><th>Where in this guide</th></tr>
 {row('Stopframe animation', NO, 'Not in this edition — DRAWmaster is a still-image editor')}
 {row('Keyframe animation', NO, 'Not in this edition')}
 </table>
 {caution('Animation is the biggest DrawPlus feature DRAWmaster does not attempt. DRAWmaster makes still vector artwork — logos, icons, diagrams and illustrations — and exports it as SVG, PNG or PDF.')}"""),
-      ("Ch. 12 · Publishing &amp; Exporting", f"""
-<table class="ref"><tr><th>DrawPlus X3 topic</th><th>Status</th><th>Where in this guide</th></tr>
+      ("Publishing &amp; Exporting", f"""
+<table class="ref"><tr><th>DrawPlus X8 topic</th><th>Status</th><th>Where in this guide</th></tr>
 {row('Printing', YES, 'Ch. “Exporting to PDF and Printing”')}
 {row('Exporting PDF', YES, 'Ch. “Exporting to PDF and Printing” — vector PDF')}
 {row('Exporting images (PNG, etc.)', YES, 'Ch. “Exporting and Sharing” — PNG')}
 {row('Exporting SVG', YES, 'Ch. “Exporting and Sharing” — editable SVG, the native format')}
 {row('Web / slideshow publishing', PART, 'Exports SVG for the web; no built-in web/slideshow builder (see WEBcreator)')}
 </table>"""),
-      ("Ch. 13 · Index", f"""
-<p>The DrawPlus X3 User Guide closes with an index. This guide has its own back-of-book
+      ("Index", f"""
+<p>The DrawPlus X8 User Guide closes with an index. This guide has its own back-of-book
 <a href="#bookindex">Index</a>, linking every topic to the chapter that covers it.</p>""")]))
 
     ch.append(("Appendix F — Troubleshooting", "<p class='lede'>Quick answers to common snags.</p>", [
@@ -2042,15 +2290,19 @@ complete reference — every tool, worked projects and a full menu guide — ope
 <li><b>Pressure Studio</b> profiles and <b>calligraphic</b> line styles for thick-and-thin strokes;</li>
 <li>multi-stop and <b>transparency gradients</b>, and new <b>Reflection</b>, <b>Feather</b> and <b>Bevel</b> effects;</li>
 <li><b>Roughen</b> and <b>Knife</b> tools; <b>character spacing</b> and word-wrapping <b>frame text</b>;</li>
+<li>the full DrawPlus <b>X8 studio tabs</b> — a <b>Brushes</b> tab of named natural-media brushes, a <b>Pressure</b> tab of width profiles, an <b>Align</b> tab and a <b>Navigator</b> thumbnail — plus a <b>Startup Assistant</b>, a <b>Standard</b> toolbar and a <b>HintLine</b>;</li>
+<li>a <b>B-Spline</b> tool, a <b>Vector Flood Fill</b> tool, <b>Replicate</b> (a grid of copies), a <b>Hairline</b> line width and six more colour palettes;</li>
 <li><b>Export as Picture</b> and press-ready <b>PDF/X</b> profiles;</li>
 <li>pinnable <b>auto-hide panels</b> that free up the canvas on a small screen.</li>
 </ul>
-<p>See <b>What's New — November 2026</b> in the User Guide for the full tour.</p>
+<p>See <b>What's New — November 2026</b> and <b>The X8 Studio Tabs</b> in the User Guide for the full tour.</p>
 {fig(IM.get('instant3d_demo'), 'Instant 3D extrudes a flat shape into a solid with depth and a lit front face.')}
 {fig(IM.get('blend_demo'), 'The new Blend tool morphs one shape into another in evenly-stepped stages.')}"""))
     S.append(("Start a drawing", f"""
-<p>DRAWmaster opens onto a blank canvas. To start fresh at a chosen size, choose <b>File ▸ New…</b>
-({K('Ctrl')}+{K('N')}) and pick a size — a general canvas, an A4 page, full-HD, or a square.</p>
+<p>DRAWmaster greets you with a <b>Startup Assistant</b> — choose a page-size preset and click
+<b>New Drawing</b>, open a recent file, or jump into this guide. (To start fresh at any time, choose
+<b>File ▸ New…</b>, {K('Ctrl')}+{K('N')}, and pick a size.)</p>
+{fig(IM.get('startup_assistant'), 'The Startup Assistant: page-size presets and New Drawing, Open and recent files, and the Learn links.')}
 {fig(dlg('New Drawing'), 'The New Drawing dialog offers a few ready canvas sizes.')}"""))
     S.append(("The workspace", f"""
 <p>Your canvas sits in the middle, the <b>tools</b> down the left, and the <b>Style toolbar</b> — fill,
@@ -2072,6 +2324,13 @@ box and it is drawn to fit. There are eighteen in all.</p>
 <p>The <b>Line</b> tool draws a straight segment; <b>Freehand</b> follows your pointer like a pencil; the
 <b>Pen</b> builds a shape point by point — <b>double-click</b> to close and fill it, or press <b>Enter</b>
 to leave it as an open line.</p>"""))
+    S.append(("Brushes and pressure", f"""
+<p>For an expressive stroke, choose the <b>Brush</b> tool and pick a natural-media brush — <b>Graphic Soft
+Outline 2</b>, charcoal, chalk, watercolour, spray and more — from the <b>Brushes</b> tab, then drag to
+paint. With a stroke selected, open the <b>Pressure</b> tab and click a width profile (taper the ends,
+bulge the middle) to give the line a flourish.</p>
+{fig(IM.get('brushpanel'), 'The Brushes tab of named natural-media brushes.', 'tall')}
+{fig(IM.get('calli_demo'), 'A pressure profile that swells in the middle and tapers at the ends.')}"""))
     S.append(("Colour it in", f"""
 <p>Click <b>Fill</b> for the colour inside a shape and <b>Line</b> for its outline, then set the
 <b>Width</b> of the outline (0 for none). With an object selected, the change applies at once.</p>

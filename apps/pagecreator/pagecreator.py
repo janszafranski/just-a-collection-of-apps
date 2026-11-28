@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # just a... PAGEdesigner
-# A desktop website designer for Linux, built on Qt 6 (PySide6).
+# A desktop publishing (DTP) app for Linux, built on Qt 6 (PySide6).
 # It follows your desktop theme: colours, accent, fonts and icons all come
 # from the system (KDE Plasma colour scheme, Breeze/your icon theme, etc).
 
@@ -38,7 +38,7 @@ except ImportError:
 APP = "just a... PAGEdesigner"
 ORG = "justapagecreator"
 EXT = ".pagc"
-VERSION = "1.46-00"
+VERSION = "1.47-00"
 
 
 def _just_dir(kind):
@@ -314,7 +314,7 @@ def ai_generate_image(prompt, provider, settings):
         q = urllib.parse.quote(prompt)
         url = (f'https://image.pollinations.ai/prompt/{q}'
                f'?width=1024&height=1024&nologo=true&model=flux')
-        req = urllib.request.Request(url, headers={'User-Agent': 'WEBcreator'})
+        req = urllib.request.Request(url, headers={'User-Agent': 'PAGEdesigner'})
         with urllib.request.urlopen(req, timeout=120, context=ctx) as r:
             data = r.read()
         return data, _sniff_mime(data)
@@ -2106,12 +2106,21 @@ def obj_brush(o):
     if g:
         w, h = o['w'], o['h']; stops = grad_stops(g)
         if g.get('type') == 'radial':
-            rg = QRadialGradient(w / 2, h / 2, max(w, h) / 2)
+            if g.get('path') and 'x0' in g:
+                cx, cy = g['x0'] * w, g['y0'] * h
+                rad = math.hypot((g.get('x1', 1) - g['x0']) * w, (g.get('y1', 1) - g['y0']) * h) or max(w, h) / 2
+                rg = QRadialGradient(cx, cy, rad)
+            else:
+                rg = QRadialGradient(w / 2, h / 2, max(w, h) / 2)
             for pos, col in stops: rg.setColorAt(pos, QColor(col))
             return QBrush(rg)
-        ang = math.radians(g.get('angle', 90))
-        cx, cy, dx, dy = w / 2, h / 2, math.cos(ang), math.sin(ang)
-        lg = QLinearGradient(cx - dx * w / 2, cy - dy * h / 2, cx + dx * w / 2, cy + dy * h / 2)
+        if g.get('path') and all(k in g for k in ('x0', 'y0', 'x1', 'y1')):
+            # Interactive Fill-Tool path: explicit start/end in frame-relative coords.
+            lg = QLinearGradient(g['x0'] * w, g['y0'] * h, g['x1'] * w, g['y1'] * h)
+        else:
+            ang = math.radians(g.get('angle', 90))
+            cx, cy, dx, dy = w / 2, h / 2, math.cos(ang), math.sin(ang)
+            lg = QLinearGradient(cx - dx * w / 2, cy - dy * h / 2, cx + dx * w / 2, cy + dy * h / 2)
         for pos, col in stops: lg.setColorAt(pos, QColor(col))
         return QBrush(lg)
     return QBrush(QColor(o['fill'])) if o.get('fill') else QBrush(Qt.NoBrush)
@@ -2942,8 +2951,11 @@ def paint_obj(p, o, site, page, hide_text=False, edit=True):
         lp.scale(sx, sx)
         _paint_obj_body(lp, o, site, page, hide_text, edit)   # object drawn opaque into the layer
         # alpha mask: a1..a2 opacity across the gradient angle, applied with DestinationIn
-        ang = math.radians(ag.get('angle', 0)); dx, dy = math.cos(ang), math.sin(ang)
-        mg = QLinearGradient(w / 2 - dx * w / 2, h / 2 - dy * h / 2, w / 2 + dx * w / 2, h / 2 + dy * h / 2)
+        if ag.get('path') and all(k in ag for k in ('x0', 'y0', 'x1', 'y1')):
+            mg = QLinearGradient(ag['x0'] * w, ag['y0'] * h, ag['x1'] * w, ag['y1'] * h)
+        else:
+            ang = math.radians(ag.get('angle', 0)); dx, dy = math.cos(ang), math.sin(ang)
+            mg = QLinearGradient(w / 2 - dx * w / 2, h / 2 - dy * h / 2, w / 2 + dx * w / 2, h / 2 + dy * h / 2)
         mg.setColorAt(0, QColor(0, 0, 0, int(round(max(0, min(100, ag.get('a1', 100))) * 2.55))))
         mg.setColorAt(1, QColor(0, 0, 0, int(round(max(0, min(100, ag.get('a2', 0))) * 2.55))))
         lp.setCompositionMode(QPainter.CompositionMode_DestinationIn)
@@ -2992,6 +3004,22 @@ def _paint_obj_body(p, o, site, page, hide_text=False, edit=True):
     elif t == 'picture':
         pm = pixmap_for(site, o.get('src')) if o.get('src') else None
         feather = float(o.get('crop_feather', 0) or 0)
+        # Non-destructive crop: inset the clip region by the stored crop fractions, and/or
+        # clip to an irregular/shape path. The picture content still fills the full frame,
+        # so cropping just hides the trimmed-away parts (Square / Irregular / Crop-to-Shape).
+        crop = o.get('crop'); crop_path = o.get('crop_path')
+        _crop_applied = False
+        if (crop and any(crop.get(k, 0) for k in ('l', 't', 'r', 'b'))) or crop_path:
+            p.save()
+            if crop_path:
+                cp = QPainterPath()
+                poly = QPolygonF([QPointF(px * w, py * h) for px, py in crop_path])
+                cp.addPolygon(poly); cp.closeSubpath(); p.setClipPath(cp)
+            else:
+                cx0 = w * crop.get('l', 0.0); cy0 = h * crop.get('t', 0.0)
+                cx1 = w * (1 - crop.get('r', 0.0)); cy1 = h * (1 - crop.get('b', 0.0))
+                p.setClipRect(QRectF(cx0, cy0, max(1.0, cx1 - cx0), max(1.0, cy1 - cy0)))
+            _crop_applied = True
         # Feather: render the picture into an offscreen layer, then fade its alpha to 0
         # within `feather` px of each edge (same DestinationIn masking as agrad). Only when
         # there's an actual image — the placeholder keeps its hard edge.
@@ -3011,7 +3039,14 @@ def _paint_obj_body(p, o, site, page, hide_text=False, edit=True):
             lp.end()
             p.drawImage(QRectF(0, 0, w, h), layer)
         else:
-            path = QPainterPath(); path.addRoundedRect(r, rad, rad)
+            # Decorative picture frames: clip to the frame's outline shape when set.
+            fs = o.get('frameshape')
+            path = QPainterPath()
+            if fs and fs in QS_KEYS and fs not in ('rect',):
+                if fs == 'ellipse': path.addEllipse(r)
+                else: path = quickshape_path(fs, w, h)
+            else:
+                path.addRoundedRect(r, rad, rad)
             p.save(); p.setClipPath(path)
             if pm and not pm.isNull():
                 _draw_picture_content(p, o, pm, r, w, h, rad)
@@ -3025,6 +3060,7 @@ def _paint_obj_body(p, o, site, page, hide_text=False, edit=True):
             p.restore()
         if o.get('strokeW', 0) > 0:
             p.setPen(obj_pen(o)); p.setBrush(Qt.NoBrush); p.drawRoundedRect(r, rad, rad)
+        if _crop_applied: p.restore()
     elif t == 'gallery':
         imgs = o.get('images') or []
         pm = pixmap_for(site, imgs[0]) if imgs else None
@@ -6845,6 +6881,31 @@ class Canvas(QGraphicsView):
             grip = QRectF(pr.width() / 2 - gw / 2, pr.height() - th / 2, gw, th)
             gc = QColor(hi); gc.setAlpha(150); p.setPen(Qt.NoPen); p.setBrush(gc)
             p.drawRoundedRect(grip, th / 2, th / 2)
+        # Interactive crop handles (Square Crop tool): hollow square grips on the current
+        # crop outline of the selected picture.
+        if win.tool == 'cropsq' and len(sel) == 1 and sel[0].o.get('type') == 'picture' and not sel[0].o.get('locked'):
+            it = sel[0]; o = it.o; c = o.get('crop') or {}
+            x0 = o['w'] * c.get('l', 0.0); y0 = o['h'] * c.get('t', 0.0)
+            x1 = o['w'] * (1 - c.get('r', 0.0)); y1 = o['h'] * (1 - c.get('b', 0.0))
+            outline = it.mapToScene(QRectF(x0, y0, x1 - x0, y1 - y0))
+            pn = QPen(QColor('#ff8c1a'), 1.6); pn.setCosmetic(True); p.setPen(pn); p.setBrush(Qt.NoBrush)
+            p.drawPolygon(outline)
+            s = 5 / self.zoom
+            for pt in self.crop_handle_points(it).values():
+                p.setBrush(QColor('#fff8f0')); p.drawRect(QRectF(pt.x() - s, pt.y() - s, 2 * s, 2 * s))
+        # Fill / Transparency tool path: a line with round start/end handles.
+        if win.tool in ('fill', 'transp') and len(sel) == 1 and not sel[0].o.get('locked'):
+            it = sel[0]; o = it.o; key = 'grad' if win.tool == 'fill' else 'agrad'
+            g = o.get(key)
+            if g and all(k in g for k in ('x0', 'y0', 'x1', 'y1')):
+                a = it.mapToScene(QPointF(g['x0'] * o['w'], g['y0'] * o['h']))
+                b = it.mapToScene(QPointF(g['x1'] * o['w'], g['y1'] * o['h']))
+                pn = QPen(QColor('#1a9cff'), 1.6); pn.setCosmetic(True); p.setPen(pn)
+                p.drawLine(a, b)
+                s = 5 / self.zoom
+                ca = QColor(g.get('c1', '#ffffff')) if key == 'grad' else QColor('#ffffff')
+                cb = QColor(g.get('c2', '#000000')) if key == 'grad' else QColor('#1a9cff')
+                p.setBrush(ca); p.drawEllipse(a, s, s); p.setBrush(cb); p.drawEllipse(b, s, s)
 
     # -- hit testing
     def handle_at(self, vpos):
@@ -6853,6 +6914,23 @@ class Canvas(QGraphicsView):
         for k, pt in self.handle_points(sel[0]).items():
             v = self.mapFromScene(pt)
             if abs(v.x() - vpos.x()) <= 6 and abs(v.y() - vpos.y()) <= 6: return k
+        return None
+
+    def crop_handle_points(self, it):
+        """Scene points of the 8 crop handles for a picture, placed on the CURRENT
+        (cropped) frame outline so you grab the visible edges."""
+        o = it.o; c = o.get('crop') or {}
+        x0 = o['w'] * c.get('l', 0.0); y0 = o['h'] * c.get('t', 0.0)
+        x1 = o['w'] * (1 - c.get('r', 0.0)); y1 = o['h'] * (1 - c.get('b', 0.0))
+        mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+        pts = {'nw': (x0, y0), 'n': (mx, y0), 'ne': (x1, y0), 'e': (x1, my),
+               'se': (x1, y1), 's': (mx, y1), 'sw': (x0, y1), 'w': (x0, my)}
+        return {k: it.mapToScene(QPointF(px, py)) for k, (px, py) in pts.items()}
+
+    def crop_handle_at(self, vpos, it):
+        for k, pt in self.crop_handle_points(it).items():
+            v = self.mapFromScene(pt)
+            if abs(v.x() - vpos.x()) <= 7 and abs(v.y() - vpos.y()) <= 7: return k
         return None
 
     def obj_at(self, vpos, include_master=True):
@@ -7017,6 +7095,37 @@ class Canvas(QGraphicsView):
             else:
                 win.hint('Click a picture to crop it.')
             return
+        if win.tool in ('cropsq',):
+            # Interactive on-canvas crop (Square / Irregular-free with Shift). Grab a crop
+            # handle on the selected picture, else select the picture under the cursor.
+            it = self.obj_at(vpos)
+            cur = win.sel_items()
+            if cur and cur[0].o.get('type') == 'picture':
+                hk = self.crop_handle_at(vpos, cur[0])
+                if hk:
+                    self.drag = dict(mode='cropsq', item=cur[0], dir=hk, start=dict(cur[0].o),
+                                     crop=dict(cur[0].o.get('crop') or {}), pt=sp,
+                                     snap=win.snapshot(), moved=False,
+                                     free=bool(e.modifiers() & Qt.ShiftModifier)); return
+            if it and it.o['type'] == 'picture' and not it.o.get('locked'):
+                win.select([it.o['id']]); self.viewport().update()
+                win.hint('Drag the square handles on the picture edges/corners to crop it (non-destructive). Hold Shift while dragging a corner for a free (irregular) crop.')
+            else:
+                win.hint('Click a picture, then drag its crop handles.')
+            return
+        if win.tool == 'cropshape':
+            win.crop_to_shape(); return
+        if win.tool in ('fill', 'transp'):
+            it = self.obj_at(vpos)
+            if it and not it.master and not it.o.get('locked'):
+                win.select([it.o['id']])
+                key = 'grad' if win.tool == 'fill' else 'agrad'
+                self.drag = dict(mode='gradpath', item=it, key=key, pt=sp,
+                                 snap=win.snapshot(), moved=False)
+            else:
+                win.hint('Click an object, then drag to set its '
+                         + ('gradient fill path.' if win.tool == 'fill' else 'transparency path.'))
+            return
         hk = self.handle_at(vpos)
         if hk and win.tool == 'pointer':
             it = win.sel_items()[0]
@@ -7166,6 +7275,37 @@ class Canvas(QGraphicsView):
             win.set_page_height(newh)
             W = win.site['width']; self.scene().setSceneRect(QRectF(-300, -200, W + 600, newh + 400))
             win.live_update()
+        elif d['mode'] == 'cropsq':
+            if not d['moved']: win.push_undo(d['snap']); d['moved'] = True
+            it, s0, k = d['item'], d['start'], d['dir']
+            o = it.o; w, h = max(1.0, s0['w']), max(1.0, s0['h'])
+            a = math.radians(-s0.get('rot', 0))
+            lx, ly = dx * math.cos(a) - dy * math.sin(a), dx * math.sin(a) + dy * math.cos(a)
+            c = dict(d['crop']); cl = c.get('l', 0.0); ct = c.get('t', 0.0); cr = c.get('r', 0.0); cb = c.get('b', 0.0)
+            if 'w' in k: cl = min(0.9, max(0.0, c.get('l', 0.0) + lx / w))
+            if 'e' in k: cr = min(0.9, max(0.0, c.get('r', 0.0) - lx / w))
+            if 'n' in k: ct = min(0.9, max(0.0, c.get('t', 0.0) + ly / h))
+            if 's' in k: cb = min(0.9, max(0.0, c.get('b', 0.0) - ly / h))
+            if cl + cr > 0.95: cl = c.get('l', 0.0); cr = c.get('r', 0.0)
+            if ct + cb > 0.95: ct = c.get('t', 0.0); cb = c.get('b', 0.0)
+            o['crop'] = {'l': round(cl, 4), 't': round(ct, 4), 'r': round(cr, 4), 'b': round(cb, 4)}
+            if not d.get('free'): o.pop('crop_path', None)   # a plain square crop clears any irregular clip
+            it.sync(); win.live_update(); self.viewport().update()
+        elif d['mode'] == 'gradpath':
+            if not d['moved']: win.push_undo(d['snap']); d['moved'] = True
+            it = d['item']; o = it.o
+            p0 = it.mapFromScene(d['pt']); p1 = it.mapFromScene(sp)
+            w = max(1.0, o['w']); h = max(1.0, o['h'])
+            g = dict(o.get(d['key']) or {})
+            g['x0'] = round(p0.x() / w, 4); g['y0'] = round(p0.y() / h, 4)
+            g['x1'] = round(p1.x() / w, 4); g['y1'] = round(p1.y() / h, 4)
+            g['path'] = True
+            if d['key'] == 'grad':
+                g.setdefault('type', 'linear')
+                g.setdefault('c1', o.get('fill') or '#ffffff'); g.setdefault('c2', '#000000')
+            else:
+                g.setdefault('a1', 100); g.setdefault('a2', 0)
+            o[d['key']] = g; it.sync(); win.live_update(); self.viewport().update()
         elif d['mode'] in ('marq', 'create'):
             r_ = QRectF(d['pt'], sp).normalized()
             if d['mode'] == 'create' and e.modifiers() & Qt.ShiftModifier and d['tool'] in ('rect', 'ellipse', 'picture'):
@@ -7929,6 +8069,20 @@ class DevicePreviewDialog(QDialog):
 STANDARD = ['#000000', '#3a3a3a', '#757575', '#b0b0b0', '#e0e0e0', '#ffffff', '#7f1d1d', '#c0392b', '#e67e22', '#f1c40f',
             '#27ae60', '#16a085', '#2980b9', '#2c3e50', '#8e44ad', '#d35400', '#f5e6c8', '#dfe8e1']
 
+# Built-in PagePlus-style colour schemes (5 scheme colours each) shown in the Schemes
+# studio tab when no template catalogue schemes are available. Clicking one remaps the
+# publication's colours via apply_scheme (same engine the Colour Scheme dialog uses).
+BUILTIN_SCHEMES = {
+    'Harbour':   ['#1f4e6e', '#2c6a8f', '#e8dcc4', '#c2703d', '#13324a'],
+    'Meadow':    ['#2f5d3a', '#6a9a4f', '#cfe0c3', '#e3b23c', '#1b3a24'],
+    'Slate':     ['#2c3e50', '#34495e', '#95a5a6', '#e74c3c', '#ecf0f1'],
+    'Berry':     ['#6d214f', '#b33771', '#f8c291', '#2c2c54', '#f5f3ce'],
+    'Citrus':    ['#d35400', '#f39c12', '#f1c40f', '#27ae60', '#2c3e50'],
+    'Mono':      ['#111111', '#444444', '#888888', '#bbbbbb', '#f2f2f2'],
+    'Ocean':     ['#013a63', '#2a6f97', '#61a5c2', '#a9d6e5', '#012a4a'],
+    'Terracotta':['#7f4f24', '#b08968', '#e6ccb2', '#936639', '#582f0e'],
+}
+
 
 from PySide6.QtWidgets import QScrollArea
 
@@ -8193,6 +8347,12 @@ class MainWindow(QMainWindow):
 
     def master_of(self, p):
         return next((m for m in self.site['masters'] if m['id'] == p.get('master')), self.site['masters'][0])
+
+    def master_letter(self, mid):
+        """The A/B/C… identifier for a master page (its position in the list)."""
+        for i, m in enumerate(self.site['masters']):
+            if m['id'] == mid: return chr(65 + i) if i < 26 else str(i + 1)
+        return '?'
 
     def cur_master(self):
         return next((m for m in self.site['masters'] if m['id'] == self.edit_master), None) if self.edit_master else None
@@ -8482,9 +8642,15 @@ class MainWindow(QMainWindow):
             ('right', 'Align Right Edges', 'align-horizontal-right'), ('top', 'Align Top Edges', 'align-vertical-top'),
             ('vcenter', 'Align Middles Vertically', 'align-vertical-center'), ('bottom', 'Align Bottom Edges', 'align-vertical-bottom'),
             ('page', 'Centre on Page Horizontally', 'align-horizontal-center'))]
+        al += [None,
+               self.act('Space Evenly Across', lambda: self.distribute('h'), None, ['distribute-horizontal-center', 'align-horizontal-center']),
+               self.act('Space Evenly Down', lambda: self.distribute('v'), None, ['distribute-vertical-center', 'align-vertical-center'])]
         self.a['lock'] = self.act('&Lock / Unlock', self.toggle_lock, 'Ctrl+L', ['object-locked', 'lock'])
+        self.a['group'] = self.act('&Group', self.group_sel, 'Ctrl+G', ['object-group', 'merge'])
+        self.a['ungroup'] = self.act('&Ungroup', self.ungroup_sel, 'Ctrl+Shift+G', ['object-ungroup', 'split'])
         self.a['tomaster'] = self.act('Move Repeated Objects to &Master Page…', self.move_common_to_master, None, ['document-multiple', 'edit-copy'])
-        menu('&Arrange', [a['front'], a['fwd'], a['back1'], a['back'], None, ('Align', al), None, self.a['lock'], None, self.a['tomaster']])
+        menu('&Arrange', [a['front'], a['fwd'], a['back1'], a['back'], None, ('Align', al), None,
+                          self.a['group'], self.a['ungroup'], None, self.a['lock'], None, self.a['tomaster']])
         # Export to PDF sits on the menu bar as a clickable item (text, no icon).
         mb.addAction(self.act('Export PDF…', self.export_pdf, 'Ctrl+E', None))
         mb.addAction(self.act('Export eBook…', self.export_ebook, None, None))
@@ -8585,8 +8751,16 @@ class MainWindow(QMainWindow):
         for tid, label, names, glyph, tip in (
             ('rotate', 'Rotate', ['object-rotate-right', 'transform-rotate'], '⟳',
              'Click an object and drag to turn it. (Hold Shift to snap to 15°. You can also drag the round handle above any selected object.)'),
-            ('crop', 'Crop Picture', ['transform-crop', 'image-crop'], '⌗',
-             'Click a picture, then drag out the part you want to keep.')):
+            ('crop', 'Crop Picture (dialog)', ['transform-crop', 'image-crop'], '⌗',
+             'Click a picture, then drag out the part you want to keep.'),
+            ('cropsq', 'Square Crop', ['transform-crop', 'image-crop'], '⊡',
+             'Click a picture, then drag the edge/corner handles on the page to crop it non-destructively. Shift-drag for irregular (free) crop.'),
+            ('cropshape', 'Crop to Shape', ['image-crop', 'draw-path'], '◈',
+             'Select a picture and an overlapping shape, then pick this tool to clip the picture to the shape.'),
+            ('fill', 'Fill Tool', ['fill-color', 'color-gradient', 'fill-gradient-linear'], '◧',
+             'Drag across an object to set its gradient fill path. Drag the start/end handles to adjust.'),
+            ('transp', 'Transparency Tool', ['fill-gradient-linear', 'color-gradient'], '◪',
+             'Drag across an object to set a transparency path (solid → clear). Drag the handles to adjust.')):
             a = QAction(ticon(names, glyph), label, self); a.setCheckable(True); a.setToolTip(f'{label}\n{tip}')
             a.triggered.connect(lambda _=False, tid=tid: self.set_tool(tid))
             self.tool_group.addAction(a); tt.addAction(a); self.tool_actions[tid] = a
@@ -9037,6 +9211,20 @@ class MainWindow(QMainWindow):
         mtb.addAction(self.act('Master properties', self.master_props, None, 'document-properties'))
         mtb.addAction(self.act('Delete master page', self.delete_master, None, 'edit-delete'))
         sl.addWidget(mtb)
+        # Per-page master assignment (A/B/C… identifiers) and a Promote control bar.
+        arow = QHBoxLayout(); arow.setContentsMargins(0, 2, 0, 0); arow.setSpacing(5)
+        arow.addWidget(QLabel('This page uses:'))
+        self.master_assign = QComboBox()
+        self.master_assign.setToolTip('Choose which master page this page (or the selected pages) uses.')
+        self.master_assign.activated.connect(self._assign_master_from_combo)
+        arow.addWidget(self.master_assign, 1)
+        sl.addLayout(arow)
+        mbar = QToolBar(); mbar.setIconSize(QSize(16, 16))
+        mbar.addAction(self.act('Apply to all pages', self.assign_master_all, None, ['edit-copy', 'document-multiple']))
+        mbar.addAction(self.act('Apply to odd pages', lambda: self.assign_master_parity('odd'), None, None))
+        mbar.addAction(self.act('Apply to even pages', lambda: self.assign_master_parity('even'), None, None))
+        mbar.addAction(self.act('Promote page objects to master', self.promote_to_master, None, ['go-up', 'document-export']))
+        sl.addWidget(mbar)
         self.d_site = self.dock('Pages', sw, 'site')
         # Keep the 'Site' windowTitle so its TAB reads 'Site' (not a blank blue square),
         # but still suppress the untabbed title strip with an empty title-bar widget.
@@ -9061,6 +9249,9 @@ class MainWindow(QMainWindow):
             b.clicked.connect(lambda _=False, c=c: self.apply_swatch(c)); sg.addWidget(b, i // 7, i % 7)
         cb = QPushButton('Custom colour…'); cb.clicked.connect(self.custom_swatch); cl.addWidget(cb)
         ab = QPushButton('Add selected colour to site palette'); ab.clicked.connect(self.add_to_palette); cl.addWidget(ab)
+        spb = QPushButton('Add spot colour…')
+        spb.setToolTip('Name the current mixer colour as a named spot colour (stored with CMYK for print hand-off).')
+        spb.clicked.connect(self.add_spot_colour); cl.addWidget(spb)
         cl.addStretch()
         self.d_swatch = self.dock('Swatches', cw, 'swatches')
 
@@ -9074,11 +9265,11 @@ class MainWindow(QMainWindow):
             b = QToolButton(); b.setText(lbl); b.setCheckable(True); b.setChecked(k == 'fill'); b.setToolButtonStyle(Qt.ToolButtonTextOnly)
             self.col_group.addButton(b, i); crow.addWidget(b)
         self.col_group.idClicked.connect(lambda i: self.set_sw_mode(('fill', 'line', 'text')[i]))
-        self.col_mode = QComboBox(); self.col_mode.addItems(['RGB', 'HSL']); self.col_mode.currentIndexChanged.connect(self.col_mode_changed)
+        self.col_mode = QComboBox(); self.col_mode.addItems(['RGB', 'HSL', 'CMYK']); self.col_mode.currentIndexChanged.connect(self.col_mode_changed)
         crow.addStretch(); crow.addWidget(self.col_mode); co.addLayout(crow)
         self.col_labels, self.col_sliders, self.col_spins = [], [], []
         cgrid = QGridLayout(); cgrid.setSpacing(5)
-        for r in range(3):
+        for r in range(4):   # 4 rows: RGB/HSL use the first three; CMYK uses all four
             lab = QLabel(); s = QSlider(Qt.Horizontal); s.setRange(0, 255); sp = QSpinBox(); sp.setRange(0, 255); sp.setFixedWidth(56)
             s.valueChanged.connect(sp.setValue); sp.valueChanged.connect(s.setValue)
             s.valueChanged.connect(self.col_from_sliders)
@@ -9220,8 +9411,8 @@ class MainWindow(QMainWindow):
         # The tab bar scrolls (◀ ▶) when narrowed; drag the splitter to resize, like the left.
         self.resizeDocks([self.d_site], [280], Qt.Horizontal)
         self.view_menu.addSeparator()
-        sm = self.view_menu.addMenu('Studio')
-        for d, lbl in ((self.d_site, 'Site'), (self.d_assets, 'Assets'), (self.d_swatch, 'Swatches'),
+        sm = self.view_menu.addMenu('Studio'); self._studio_menu = sm
+        for d, lbl in ((self.d_site, 'Pages'), (self.d_assets, 'Assets'), (self.d_swatch, 'Swatches'),
                        (self.d_colour, 'Colour'), (self.d_line, 'Line'), (self.d_trans, 'Transparency'),
                        (self.d_xform, 'Transform'), (self.d_layers, 'Layers'), (self.d_fonts, 'Fonts')):
             a = d.toggleViewAction()
@@ -9238,7 +9429,202 @@ class MainWindow(QMainWindow):
             w = self._std_toolbar.widgetForAction(assets_toggle)
             if w: w.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.resizeDocks([self.d_site], [300], Qt.Horizontal)
+        self.build_x9_studio()
         self.build_autohide()
+
+    def build_x9_studio(self):
+        """The PagePlus X9 right-hand Studio tabs that most logic already backs:
+        Schemes, Text Styles, Paragraph, Align (with Space Evenly), and Preflight.
+        Each is a QDockWidget tabified into the right studio group."""
+        # ---- Schemes tab (swatch-strip list; clicking re-colours the publication) ----
+        schw = QWidget(); scl = QVBoxLayout(schw); scl.setContentsMargins(6, 10, 6, 6); scl.setSpacing(6)
+        scl.addWidget(QLabel('<b>Colour schemes</b>'))
+        scl.addWidget(QLabel('<span style="color:gray">Click a scheme to re-colour the whole publication.</span>'))
+        self.schemes_list = QListWidget(); self._plainify(self.schemes_list); self._enable_hdrag(self.schemes_list)
+        self.schemes_list.itemClicked.connect(self._apply_scheme_from_tab)
+        scl.addWidget(self.schemes_list, 1)
+        edit_sch = QPushButton('Edit scheme colours…'); edit_sch.clicked.connect(self.scheme_dialog)
+        scl.addWidget(edit_sch)
+        self.d_schemes = self.dock('Schemes', schw, 'schemes'); self.d_schemes.setTitleBarWidget(QWidget())
+
+        # ---- Text Styles tab ----
+        tsw = QWidget(); tsl = QVBoxLayout(tsw); tsl.setContentsMargins(6, 10, 6, 6); tsl.setSpacing(6)
+        tsl.addWidget(QLabel('<b>Text styles</b>'))
+        self.styles_list = QListWidget(); self._plainify(self.styles_list); self._enable_hdrag(self.styles_list)
+        for n in TEXT_STYLE_PRESETS: self.styles_list.addItem(QListWidgetItem(n))
+        self.styles_list.itemDoubleClicked.connect(lambda it: self.apply_text_style(it.text()))
+        self.styles_list.setToolTip('Double-click a style to apply it to the selected text / frame.')
+        tsl.addWidget(self.styles_list, 1)
+        apply_st = QPushButton('Apply to selection'); apply_st.clicked.connect(
+            lambda: self.styles_list.currentItem() and self.apply_text_style(self.styles_list.currentItem().text()))
+        tsl.addWidget(apply_st)
+        self.d_styles = self.dock('Text Styles', tsw, 'textstyles'); self.d_styles.setTitleBarWidget(QWidget())
+
+        # ---- Paragraph tab ----
+        pw = QWidget(); pfl = QFormLayout(pw); pfl.setContentsMargins(8, 14, 8, 8); pfl.setVerticalSpacing(10)
+        self.para_align = QComboBox(); self.para_align.addItems(['Left', 'Centre', 'Right', 'Justify'])
+        self.para_align.activated.connect(lambda i: self.set_prop('align', ['left', 'center', 'right', 'justify'][i]))
+        pfl.addRow('Alignment:', self.para_align)
+        self.para_lh = QDoubleSpinBox(); self.para_lh.setRange(0.8, 4.0); self.para_lh.setSingleStep(0.05); self.para_lh.setValue(1.4)
+        self.para_lh.valueChanged.connect(lambda v: self.set_prop('lh', round(v, 2)))
+        pfl.addRow('Line spacing:', self.para_lh)
+        self.para_after = QDoubleSpinBox(); self.para_after.setRange(0.0, 3.0); self.para_after.setSingleStep(0.1); self.para_after.setValue(0.6)
+        self.para_after.setToolTip('Gap after each paragraph, as a fraction of the text size.')
+        self.para_after.valueChanged.connect(lambda v: self.set_prop('pgap', round(v, 2)))
+        pfl.addRow('Space after (×size):', self.para_after)
+        self.para_snap = QCheckBox('Align to baseline grid')
+        self.para_snap.toggled.connect(lambda v: self.set_prop('snapbaseline', bool(v)))
+        pfl.addRow('', self.para_snap)
+        self.para_hyphen = QCheckBox('Auto-hyphenate')
+        self.para_hyphen.toggled.connect(lambda v: self.set_prop('hyphenate', bool(v)))
+        pfl.addRow('', self.para_hyphen)
+        self.d_para = self.dock('Paragraph', pw, 'paragraph'); self.d_para.setTitleBarWidget(QWidget())
+
+        # ---- Align tab (align + Space Evenly / distribute) ----
+        aw = QWidget(); avl = QVBoxLayout(aw); avl.setContentsMargins(8, 12, 8, 8); avl.setSpacing(8)
+        avl.addWidget(QLabel('<b>Align</b>'))
+        ag = QGridLayout(); ag.setSpacing(4)
+        for i, (k, lbl, ic) in enumerate((
+                ('left', 'Left edges', 'align-horizontal-left'), ('hcenter', 'Centres (H)', 'align-horizontal-center'),
+                ('right', 'Right edges', 'align-horizontal-right'), ('top', 'Top edges', 'align-vertical-top'),
+                ('vcenter', 'Middles (V)', 'align-vertical-center'), ('bottom', 'Bottom edges', 'align-vertical-bottom'))):
+            b = QToolButton(); b.setIcon(ticon([ic], '≡')); b.setToolTip(lbl); b.setAutoRaise(True)
+            b.clicked.connect(lambda _=False, k=k: self.align(k)); ag.addWidget(b, i // 3, i % 3)
+        avl.addLayout(ag)
+        avl.addWidget(QLabel('<b>Space evenly</b>'))
+        dr = QHBoxLayout()
+        bx = QPushButton(ticon(['distribute-horizontal-center', 'align-horizontal-center'], '↔'), ' Across')
+        bx.setToolTip('Space the selected objects evenly across (equal horizontal gaps)')
+        bx.clicked.connect(lambda: self.distribute('h')); dr.addWidget(bx)
+        by = QPushButton(ticon(['distribute-vertical-center', 'align-vertical-center'], '↕'), ' Down')
+        by.setToolTip('Space the selected objects evenly down (equal vertical gaps)')
+        by.clicked.connect(lambda: self.distribute('v')); dr.addWidget(by)
+        avl.addLayout(dr)
+        cp = QPushButton('Centre on page'); cp.clicked.connect(lambda: self.align('page')); avl.addWidget(cp)
+        avl.addStretch()
+        self.d_align = self.dock('Align', aw, 'align'); self.d_align.setTitleBarWidget(QWidget())
+
+        # ---- Preflight tab (dockable results list + Check / Locate / Fix) ----
+        prw = QWidget(); prl = QVBoxLayout(prw); prl.setContentsMargins(6, 10, 6, 6); prl.setSpacing(6)
+        prl.addWidget(QLabel('<b>Preflight</b>'))
+        orow = QHBoxLayout(); orow.addWidget(QLabel('For:'))
+        self.preflight_target = QComboBox(); self.preflight_target.addItems(['Print / PDF', 'eBook / EPUB'])
+        orow.addWidget(self.preflight_target, 1); prl.addLayout(orow)
+        self.preflight_list = QListWidget(); self._plainify(self.preflight_list)
+        self.preflight_list.itemDoubleClicked.connect(self._preflight_locate)
+        prl.addWidget(self.preflight_list, 1)
+        prbtn = QHBoxLayout()
+        b_chk = QPushButton('Check'); b_chk.clicked.connect(self.run_preflight_tab); prbtn.addWidget(b_chk)
+        b_loc = QPushButton('Locate'); b_loc.clicked.connect(lambda: self._preflight_locate(self.preflight_list.currentItem())); prbtn.addWidget(b_loc)
+        prl.addLayout(prbtn)
+        self.d_preflight = self.dock('Preflight', prw, 'preflighttab'); self.d_preflight.setTitleBarWidget(QWidget())
+
+        # Tabify the new docks into the right studio group and register View-menu toggles.
+        new_docks = [self.d_schemes, self.d_styles, self.d_para, self.d_align, self.d_preflight]
+        for d in new_docks:
+            self.tabifyDockWidget(self.d_site, d)
+        self.d_site.raise_()
+        sm = getattr(self, '_studio_menu', None)
+        if sm is not None:
+            sm.addSeparator()
+            for d, lbl in ((self.d_schemes, 'Schemes'), (self.d_styles, 'Text Styles'),
+                           (self.d_para, 'Paragraph'), (self.d_align, 'Align'), (self.d_preflight, 'Preflight')):
+                a = d.toggleViewAction(); a.setText(lbl); sm.addAction(a)
+        self._x9_docks = new_docks
+        self.refresh_schemes_tab()
+
+    def refresh_schemes_tab(self):
+        """Populate the Schemes tab with swatch-strip previews of the offered schemes."""
+        if not hasattr(self, 'schemes_list'): return
+        self.schemes_list.clear()
+        offered = {}
+        try:
+            cat = serif_catalogue()
+            serif = self.site.get('serif') if isinstance(self.site.get('serif'), dict) else None
+            names = []
+            if serif:
+                row = serif_row(serif.get('key'))
+                names = serif_schemes(row) if row else list(cat.get('generic_schemes') or [])
+            if not names:
+                names = list(cat.get('generic_schemes') or [])
+            for nm in names:
+                cols = [c for c in (cat.get('schemes', {}).get(nm) or []) if norm_hex(c)][:6]
+                if cols: offered[nm] = cols
+        except Exception:
+            pass
+        # Always offer the built-in PagePlus-style schemes too (so the tab is never empty).
+        for nm, cols in BUILTIN_SCHEMES.items():
+            offered.setdefault(nm, cols)
+        from PySide6.QtGui import QPainter as _QP
+        for nm, cols in offered.items():
+            cols = [c for c in cols if norm_hex(c)][:6]
+            if not cols: continue
+            it = QListWidgetItem('  ' + nm); it.setData(Qt.UserRole, nm)
+            pm = QPixmap(72, 18); pm.fill(Qt.transparent)
+            pr = _QP(pm)
+            for i, c in enumerate(cols): pr.fillRect(i * 12, 0, 12, 18, QColor(c))
+            pr.end(); it.setIcon(QIcon(pm))
+            self.schemes_list.addItem(it)
+
+    def _apply_scheme_from_tab(self, it):
+        nm = it.data(Qt.UserRole)
+        if not nm: return
+        cols = None
+        try:
+            cols = serif_catalogue().get('schemes', {}).get(nm)
+        except Exception:
+            cols = None
+        if not cols: cols = BUILTIN_SCHEMES.get(nm)
+        if cols:
+            self.commit(); apply_scheme(self.site, cols, nm); self.refresh()
+            self.hint(f'Applied the “{nm}” colour scheme to the whole publication.')
+        else:
+            self.scheme_dialog()
+
+    def run_preflight_tab(self):
+        """Populate the Preflight dock list. Reuses preflight_issues() if present, else a
+        small built-in set of common DTP checks."""
+        self.preflight_list.clear()
+        issues = []
+        try:
+            issues = self.preflight_issues() if hasattr(self, 'preflight_issues') else []
+        except Exception:
+            issues = []
+        if not issues:
+            issues = self._basic_preflight()
+        if not issues:
+            self.preflight_list.addItem(QListWidgetItem('✓ No problems found.'))
+            return
+        for msg, oid, pid in issues:
+            it = QListWidgetItem('⚠ ' + msg)
+            it.setData(Qt.UserRole, (oid, pid)); self.preflight_list.addItem(it)
+
+    def _basic_preflight(self):
+        """Lightweight preflight: empty picture frames, off-page objects, missing text.
+        Returns (message, object_id, page_id) tuples."""
+        out = []
+        for p in self.site['pages']:
+            W = self.site['width']; Hh = p.get('height') or self.site['height']
+            for o in p.get('objects', []):
+                if o.get('type') == 'picture' and not o.get('src'):
+                    out.append((f"Empty picture frame on “{p['title']}”.", o['id'], p['id']))
+                if o['x'] + o['w'] < 0 or o['y'] + o['h'] < 0 or o['x'] > W or o['y'] > Hh:
+                    out.append((f"Object off the page on “{p['title']}”.", o['id'], p['id']))
+                if o.get('type') == 'text' and o.get('flow_next') and o.get('_overflow'):
+                    out.append((f"Text overflow on “{p['title']}”.", o['id'], p['id']))
+        return out
+
+    def _preflight_locate(self, it):
+        if not it: return
+        data = it.data(Qt.UserRole)
+        if not data: return
+        oid, pid = data
+        if pid and pid != self.cur_page:
+            self.cur_page = pid; self.edit_master = None; self.refresh()
+        if oid:
+            self.select([oid])
+            its = self.sel_items()
+            if its: self.view.centerOn(its[0])
 
     def build_autohide(self):
         """Wire the pinnable auto-hide helper to each side, add the pin buttons and View-menu
@@ -9246,7 +9632,8 @@ class MainWindow(QMainWindow):
         to before — the strips/animations only ever appear once a side is unpinned."""
         left_docks = [self.d_assets]
         right_docks = [self.d_colour, self.d_site, self.d_swatch, self.d_line,
-                       self.d_trans, self.d_xform, self.d_layers, self.d_fonts]
+                       self.d_trans, self.d_xform, self.d_layers, self.d_fonts,
+                       self.d_schemes, self.d_styles, self.d_para, self.d_align, self.d_preflight]
         self.ah_left = AutoHidePanels(self, left_docks, Qt.LeftDockWidgetArea, 'left', self._autohide_changed)
         self.ah_right = AutoHidePanels(self, right_docks, Qt.RightDockWidgetArea, 'right', self._autohide_changed)
         # View-menu toggles (checked = PINNED = stays open; uncheck = auto-hide to the edge strip).
@@ -9519,6 +9906,8 @@ class MainWindow(QMainWindow):
                 cur = o.get('shape', 'rect'); cb.setCurrentIndex(QS_KEYS.index(cur) if cur in QS_KEYS else 0)
                 cb.setToolTip('QuickShape — morph this shape')
                 cb.activated.connect(lambda i, cb=cb: self.set_prop('shape', cb.itemData(i))); add(cb)
+                btn(['insert-image', 'image-crop'], 'Convert to Picture Frame — turn this shape into an empty frame for a photo',
+                    self.convert_to_picture_frame, glyph='▣')
             if t in ('shape', 'button', 'picture', 'text'):
                 rd = QSpinBox(); rd.setRange(0, 400); rd.setValue(int(o.get('radius', 0))); rd.setPrefix('Corners '); rd.setSuffix(' px')
                 rd.editingFinished.connect(lambda: self.set_prop('radius', rd.value())); add(rd)
@@ -9527,6 +9916,32 @@ class MainWindow(QMainWindow):
                     lambda: self.set_prop('dropcap', not o.get('dropcap')), checked=bool(o.get('dropcap')), glyph='¶')
                 btn(['view-grid', 'format-line-spacing-triple'], 'Align to baseline grid — snap lines onto the publication baseline grid (View ▸ Baseline Grid)',
                     lambda: self.set_prop('snapbaseline', not o.get('snapbaseline')), checked=bool(o.get('snapbaseline')), glyph='≡')
+                # On-frame LINK button with red/green overflow state + AutoFlow.
+                overflow = self._frame_overflows(o)
+                link_icon = ['insert-link', 'text-frame-link'] if not overflow else ['insert-link', 'dialog-warning']
+                link_glyph = '⛓' if not overflow else '⚠'
+                la = btn(link_icon, 'Link this frame to another frame (chain the text). '
+                         + ('⚠ This frame OVERFLOWS — link it or AutoFlow.' if overflow else '✓ No overflow.'),
+                         self.frame_link_button, glyph=link_glyph)
+                lw = tb.widgetForAction(la) if la else None
+                if lw:
+                    lw.setStyleSheet('QToolButton{color:%s; font-weight:bold;}' % ('#c0392b' if overflow else '#27ae60'))
+                btn(['format-text-flow', 'go-next'], 'AutoFlow — spill overflow into new frames/pages', self.autoflow_text, glyph='⤵')
+                # AutoFit flyout: No AutoFit / Shrink Text / AutoFit / Auto-Frame + one-off Fit/Enlarge/Shrink.
+                from PySide6.QtWidgets import QToolButton as _QTB, QMenu as _QM
+                afb = _QTB(); afb.setText('AutoFit'); afb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+                afb.setIcon(ticon(['zoom-fit-best', 'format-text-flow'], '⤢'))
+                afb.setPopupMode(_QTB.InstantPopup); afm = _QM(afb)
+                cur_af = o.get('autofit', 'none')
+                for key, lbl in (('none', 'No AutoFit'), ('shrink', 'Shrink Text on Overflow'),
+                                 ('fit', 'AutoFit (grow/shrink to frame)'), ('frame', 'Auto-Frame (new frames/pages)')):
+                    a = afm.addAction(lbl); a.setCheckable(True); a.setChecked(cur_af == key)
+                    a.triggered.connect(lambda _=False, k=key: self.set_autofit(k))
+                afm.addSeparator()
+                afm.addAction('Fit Text to Frame now', lambda: self.fit_text_to_frame('fit'))
+                afm.addAction('Enlarge Text to Frame', lambda: self.fit_text_to_frame('enlarge'))
+                afm.addAction('Shrink Text to Frame', lambda: self.fit_text_to_frame('shrink'))
+                afb.setMenu(afm); tb.addWidget(afb)
             if t == 'picture':
                 btn(['insert-image', 'document-open'], 'Replace Picture…', lambda: self.pick_picture(o))
                 btn(['edit-cut', 'tools-wizard', 'image-crop'], 'Cutout Studio — remove the background…',
@@ -9543,6 +9958,10 @@ class MainWindow(QMainWindow):
                 ft.setValue(int(o.get('crop_feather', 0)))
                 ft.setToolTip('Softly fade the picture edges inward (0 = hard edge)')
                 ft.editingFinished.connect(lambda ft=ft: self.set_prop('crop_feather', ft.value())); add(ft)
+                if o.get('crop') or o.get('crop_path'):
+                    btn(['edit-undo', 'transform-crop'], 'Reset Crop — show the whole picture again', self.reset_crop, glyph='⟲')
+                btn(['document-properties', 'image-crop'], 'Frame Properties — frame, picture position & effects…',
+                    lambda: self.frame_properties(o), glyph='▦')
             if t == 'line':
                 btn(['object-flip-vertical'], 'Flip line', lambda: self.set_prop('flip', not o.get('flip')), glyph='⇅')
                 acb = QComboBox(); acb.addItems(['No arrows', 'Arrow at end', 'Arrow at start', 'Arrows both ends'])
@@ -9729,9 +10148,24 @@ class MainWindow(QMainWindow):
         self.mlist.clear()
         for m in self.site['masters']:
             n = sum(1 for p in self.site['pages'] if p['master'] == m['id'])
-            it = QListWidgetItem(ticon(['document-multiple', 'edit-copy'], ''), f"{m['name']}  ({n} page{'s' if n != 1 else ''})")
+            lett = self.master_letter(m['id'])
+            it = QListWidgetItem(ticon(['document-multiple', 'edit-copy'], ''), f"{lett} · {m['name']}  ({n} page{'s' if n != 1 else ''})")
             it.setData(Qt.UserRole, m['id']); self.mlist.addItem(it)
             if m['id'] == self.edit_master: self.mlist.setCurrentItem(it)
+        # Keep the per-page 'assign master' combo in sync with the current page/master set.
+        if getattr(self, 'master_assign', None) is not None:
+            self.master_assign.blockSignals(True)
+            self.master_assign.clear()
+            for m in self.site['masters']:
+                self.master_assign.addItem(f"{self.master_letter(m['id'])} · {m['name']}", m['id'])
+            if not self.edit_master:
+                cur_mid = self.page().get('master')
+                idx = self.master_assign.findData(cur_mid)
+                if idx >= 0: self.master_assign.setCurrentIndex(idx)
+                self.master_assign.setEnabled(True)
+            else:
+                self.master_assign.setEnabled(False)
+            self.master_assign.blockSignals(False)
 
     def refresh_palette(self):
         while self.pal_grid.count():
@@ -9780,6 +10214,12 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ selection & tools
     def select(self, ids, from_layers=False):
+        # Grouping: selecting any member of a group selects the whole group (so it
+        # moves/scales as one), unless a group is being entered for direct edit.
+        if ids and not getattr(self, '_enter_group', False):
+            groups = {o['group'] for o in self.layer() if o['id'] in ids and o.get('group')}
+            if groups:
+                ids = list(dict.fromkeys(ids + [o['id'] for o in self.layer() if o.get('group') in groups]))
         self.sel = ids
         self.view.viewport().update()
         if from_layers:
@@ -9794,6 +10234,7 @@ class MainWindow(QMainWindow):
         self.view.viewport().setCursor({'pointer': Qt.ArrowCursor, 'hand': Qt.OpenHandCursor, 'zoom': Qt.PointingHandCursor}.get(tid, Qt.CrossCursor))
         if tid in ('artistic', 'text') and getattr(self, 'd_fonts', None):
             self.d_fonts.show(); self.d_fonts.raise_()   # bring the Fonts panel forward when a text tool is picked
+        self.view.viewport().update()   # crop / fill / transparency overlays appear or clear
         self.update_hint()
 
     def select_all(self):
@@ -9836,7 +10277,51 @@ class MainWindow(QMainWindow):
         o['x'] = self.view.snap(max(0, c.x() - o['w'] / 2)); o['y'] = self.view.snap(max(0, c.y() - o['h'] / 2))
         self.add_object(o); self.set_tool('pointer')
 
+    TABLE_AUTOFORMATS = {
+        'Plain':      dict(fill='#ffffff', head='#f0f0f0', stroke='#c9d1d6', color='#2b2b2b'),
+        'Classic':    dict(fill='#ffffff', head='#2c3e50', stroke='#2c3e50', color='#2b2b2b', headink='#ffffff'),
+        'Blue banded':dict(fill='#eef4fb', head='#2980b9', stroke='#aecbe6', color='#1f2a30', headink='#ffffff'),
+        'Green':      dict(fill='#eef7ee', head='#27ae60', stroke='#bfe3c6', color='#1f2a30', headink='#ffffff'),
+        'Warm':       dict(fill='#fbf3e8', head='#c2703d', stroke='#e4cdb0', color='#3a2a1a', headink='#ffffff'),
+        'Minimal':    dict(fill='#ffffff', head='#ffffff', stroke='#e0e0e0', color='#2b2b2b'),
+    }
+
+    def create_table_dialog(self):
+        """PagePlus Create Table dialog: rows × columns + an AutoFormat preset."""
+        dlg = QDialog(self); dlg.setWindowTitle('Create Table'); dlg.resize(340, 260)
+        v = QVBoxLayout(dlg); form = QFormLayout()
+        rows = QSpinBox(); rows.setRange(1, 60); rows.setValue(3)
+        cols = QSpinBox(); cols.setRange(1, 30); cols.setValue(3)
+        header = QCheckBox('First row is a header'); header.setChecked(True)
+        fmt = QComboBox(); fmt.addItems(list(self.TABLE_AUTOFORMATS.keys()))
+        form.addRow('Rows:', rows); form.addRow('Columns:', cols)
+        form.addRow('', header); form.addRow('AutoFormat:', fmt)
+        v.addLayout(form)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel); v.addWidget(bb)
+        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject)
+        if not dlg.exec(): return
+        nr, nc = rows.value(), cols.value()
+        af = self.TABLE_AUTOFORMATS[fmt.currentText()]
+        cells = []
+        for r in range(nr):
+            if r == 0 and header.isChecked():
+                cells.append(['Heading'] * nc)
+            else:
+                cells.append(['Cell'] * nc)
+        c = self.view.mapToScene(self.view.viewport().rect().center())
+        o = mk('table', 0, 0)
+        o['cells'] = cells
+        o['w'] = max(120, 120 * nc); o['h'] = max(80, 30 * nr)
+        o['fill'] = af['fill']; o['head'] = af['head']; o['stroke'] = af['stroke']; o['color'] = af['color']
+        if af.get('headink'): o['headink'] = af['headink']
+        o['autoformat'] = fmt.currentText()
+        o['x'] = self.view.snap(max(0, c.x() - o['w'] / 2)); o['y'] = self.view.snap(max(0, c.y() - o['h'] / 2))
+        self.add_object(o); self.set_tool('pointer')
+        self.hint(f'Inserted a {nr}×{nc} table ({fmt.currentText()}). Double-click to edit its cells.')
+
     def insert_default(self, tool):
+        if tool == 'table':
+            self.create_table_dialog(); return
         c = self.view.mapToScene(self.view.viewport().rect().center())
         kind = {'rect': 'shape', 'ellipse': 'shape'}.get(tool, tool)
         o = mk(kind, 0, 0)
@@ -10195,6 +10680,120 @@ class MainWindow(QMainWindow):
         tail = 'but it still overflows (frame limit reached)' if res.get('overflow') else 'the story now fits'
         self.hint(f"Autoflowed into {res['added']} new frame{'s' if res['added'] != 1 else ''}{pp} — {tail}.")
 
+    def _frame_overflows(self, o):
+        """True if a text frame's story doesn't fit in its chain (red link state)."""
+        if not o or o.get('type') != 'text': return False
+        try:
+            head = flow_chain(None, o, self.site)[0]
+            return make_doc(head).size().height() > _chain_capacity(flow_chain(None, head, self.site)) + 1
+        except Exception:
+            return False
+
+    def frame_link_button(self):
+        """On-frame Link button: if two+ frames are selected, link them; otherwise start
+        the pick-a-frame-to-link-to flow (or unlink if already linked)."""
+        objs = [o for o in self.sel_objs() if o.get('type') == 'text']
+        if len(objs) >= 2:
+            self.link_text_frames(); return
+        if len(objs) == 1 and objs[0].get('flow_next'):
+            if QMessageBox.question(self, 'Unlink', 'This frame is linked. Unlink the text chain?') == QMessageBox.Yes:
+                self.unlink_text_frames()
+            return
+        # One frame, not yet linked: enter link-pick mode if the engine supports it, else hint.
+        if hasattr(self, 'start_link_pick'):
+            self.start_link_pick()
+        else:
+            self.hint('Select this frame and the next frame together, then press the Link button to chain them.')
+
+    def set_autofit(self, mode):
+        """Per-frame continuous AutoFit mode: none / shrink / fit / frame (Auto-Frame)."""
+        objs = [o for o in self.sel_objs() if o.get('type') == 'text']
+        if not objs: self.hint('Select a text frame first.'); return
+        self.commit()
+        for o in objs: o['autofit'] = mode
+        # Apply the one-off effect immediately for shrink/fit so the user sees it.
+        if mode in ('shrink', 'fit'):
+            self.fit_text_to_frame('fit', commit=False)
+        elif mode == 'frame':
+            self.build_ctx(); self.autoflow_text(objs[0]); return
+        self.refresh()
+        labels = {'none': 'No AutoFit', 'shrink': 'Shrink Text on Overflow', 'fit': 'AutoFit', 'frame': 'Auto-Frame'}
+        self.hint(f'AutoFit set to “{labels.get(mode, mode)}”.')
+
+    def fit_text_to_frame(self, how='fit', commit=True):
+        """One-off Fit / Enlarge / Shrink Text: scale the frame's font size so the text
+        exactly fills (or fits) the frame height."""
+        objs = [o for o in self.sel_objs() if o.get('type') in ('text', 'artistic')]
+        if not objs: self.hint('Select a text frame first.'); return
+        if commit: self.commit()
+        for o in objs:
+            pad = o.get('pad', 8) if o['type'] == 'text' else 0
+            target_h = max(1, o['h'] - 2 * pad)
+            size = max(4, int(o.get('size', 16)))
+            # Binary-search the size that best fills the frame.
+            def fits(sz):
+                probe = dict(o, size=sz)
+                probe['html'] = clear_text_format(probe, ['size']) if o.get('html') else o.get('html', '')
+                return make_doc(probe).size().height() <= target_h
+            lo, hi = 4, 400
+            if how == 'shrink' and fits(size):
+                continue   # already fits; shrink only when overflowing
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if fits(mid): lo = mid
+                else: hi = mid - 1
+            new_size = lo
+            if how == 'shrink': new_size = min(size, new_size)
+            if how == 'enlarge': new_size = max(size, new_size)
+            o['size'] = new_size
+            if o.get('html'): o['html'] = clear_text_format(o, ['size'])
+        self.refresh()
+        self.hint('Text fitted to the frame.')
+
+    def frame_properties(self, o):
+        """3-tab Frame Properties for a picture frame: General (padding/fit/frame shape),
+        Picture (pan/zoom/feather) and Effects (corner radius, stroke)."""
+        if not o or o.get('type') != 'picture': return
+        from PySide6.QtWidgets import QTabWidget as _QTab
+        dlg = QDialog(self); dlg.setWindowTitle('Frame Properties'); dlg.resize(380, 360)
+        v = QVBoxLayout(dlg); tabs = _QTab(); v.addWidget(tabs, 1)
+        # -- General
+        g = QWidget(); gf = QFormLayout(g)
+        fit = QComboBox(); fit.addItems(['Fill frame (crop)', 'Fit inside frame', 'Stretch'])
+        fit.setCurrentIndex(['cover', 'contain', 'stretch'].index(o.get('fit', 'cover')))
+        gf.addRow('Picture fit:', fit)
+        shp = QComboBox()
+        for k, lbl in QUICKSHAPES: shp.addItem(lbl, k)
+        cur_fs = o.get('frameshape', 'rect'); shp.setCurrentIndex(QS_KEYS.index(cur_fs) if cur_fs in QS_KEYS else 0)
+        gf.addRow('Frame shape:', shp)
+        tabs.addTab(g, 'General')
+        # -- Picture
+        pic = QWidget(); pf = QFormLayout(pic)
+        zoom = QDoubleSpinBox(); zoom.setRange(0.1, 8.0); zoom.setSingleStep(0.05); zoom.setValue(float(o.get('img_zoom', 1.0)))
+        pf.addRow('Zoom:', zoom)
+        panx = QDoubleSpinBox(); panx.setRange(-1.0, 1.0); panx.setSingleStep(0.05); panx.setValue(float(o.get('pan_x', 0.0)))
+        pany = QDoubleSpinBox(); pany.setRange(-1.0, 1.0); pany.setSingleStep(0.05); pany.setValue(float(o.get('pan_y', 0.0)))
+        pf.addRow('Pan X:', panx); pf.addRow('Pan Y:', pany)
+        feat = QSpinBox(); feat.setRange(0, 200); feat.setSuffix(' px'); feat.setValue(int(o.get('crop_feather', 0)))
+        pf.addRow('Feather:', feat)
+        tabs.addTab(pic, 'Picture')
+        # -- Effects
+        fx = QWidget(); ff = QFormLayout(fx)
+        rad = QSpinBox(); rad.setRange(0, 400); rad.setSuffix(' px'); rad.setValue(int(o.get('radius', 0)))
+        ff.addRow('Corner radius:', rad)
+        sw = QSpinBox(); sw.setRange(0, 60); sw.setSuffix(' px'); sw.setValue(int(o.get('strokeW', 0)))
+        ff.addRow('Border width:', sw)
+        tabs.addTab(fx, 'Effects')
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel); v.addWidget(bb)
+        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject)
+        if not dlg.exec(): return
+        self.commit()
+        o['fit'] = ['cover', 'contain', 'stretch'][fit.currentIndex()]
+        o['frameshape'] = shp.currentData()
+        o['img_zoom'] = round(zoom.value(), 3); o['pan_x'] = round(panx.value(), 3); o['pan_y'] = round(pany.value(), 3)
+        o['crop_feather'] = feat.value(); o['radius'] = rad.value(); o['strokeW'] = sw.value()
+        self.refresh(); self.hint('Frame properties updated.')
+
     def start_edit(self, o, select_all=False):
         o = self.flow_head_obj(o)        # edit a linked story at its head frame
         it = self.items.get(o['id'])
@@ -10392,18 +10991,31 @@ class MainWindow(QMainWindow):
     def _col_is_hsl(self):
         return self.col_mode.currentText() == 'HSL'
 
+    def _col_is_cmyk(self):
+        return self.col_mode.currentText() == 'CMYK'
+
     def col_mode_changed(self, *_):
         self._updating_col = True
-        caps = ('H', 'S', 'L') if self._col_is_hsl() else ('R', 'G', 'B')
-        rng = (359, 100, 100) if self._col_is_hsl() else (255, 255, 255)
-        for lab, cap, s, sp, hi in zip(self.col_labels, caps, self.col_sliders, self.col_spins, rng):
-            lab.setText(cap); s.setRange(0, hi); sp.setRange(0, hi)
+        if self._col_is_cmyk():
+            caps = ('C', 'M', 'Y', 'K'); rng = (100, 100, 100, 100)
+        elif self._col_is_hsl():
+            caps = ('H', 'S', 'L'); rng = (359, 100, 100)
+        else:
+            caps = ('R', 'G', 'B'); rng = (255, 255, 255)
+        for i, (lab, s, sp) in enumerate(zip(self.col_labels, self.col_sliders, self.col_spins)):
+            on = i < len(caps)
+            lab.setVisible(on); s.setVisible(on); sp.setVisible(on)
+            if on:
+                lab.setText(caps[i]); s.setRange(0, rng[i]); sp.setRange(0, rng[i])
         self._updating_col = False
         self.refresh_colour()
 
     def _set_sliders_from(self, c):
         self._updating_col = True
-        if self._col_is_hsl():
+        if self._col_is_cmyk():
+            cy = c.toCmyk(); vals = [round(cy.cyanF() * 100), round(cy.magentaF() * 100),
+                                     round(cy.yellowF() * 100), round(cy.blackF() * 100)]
+        elif self._col_is_hsl():
             vals = [max(0, c.hslHue()), round(c.hslSaturation() * 100 / 255), round(c.lightness() * 100 / 255)]
         else:
             vals = [c.red(), c.green(), c.blue()]
@@ -10413,8 +11025,12 @@ class MainWindow(QMainWindow):
         self.col_preview.setStyleSheet(f'background:{c.name()}; border:1px solid #888;')
 
     def _sliders_colour(self):
-        a, b, c = [s.value() for s in self.col_sliders]
-        return QColor.fromHsl(a, round(b * 255 / 100), round(c * 255 / 100)) if self._col_is_hsl() else QColor(a, b, c)
+        v = [s.value() for s in self.col_sliders]
+        if self._col_is_cmyk():
+            return QColor.fromCmykF(v[0] / 100, v[1] / 100, v[2] / 100, v[3] / 100)
+        if self._col_is_hsl():
+            return QColor.fromHsl(v[0], round(v[1] * 255 / 100), round(v[2] * 255 / 100))
+        return QColor(v[0], v[1], v[2])
 
     def col_from_sliders(self, *_):
         if self._updating_col: return
@@ -10511,6 +11127,26 @@ class MainWindow(QMainWindow):
         if c and c not in self.site['palette']:
             self.commit(); self.site['palette'].append(c); self.refresh()
 
+    def add_spot_colour(self):
+        """Name the current mixer colour as a named SPOT colour. Stored in site['spots']
+        with its CMYK breakdown for print hand-off, and added to the palette for reuse."""
+        hexc = self.col_hex.text().strip() or '#000000'
+        c = QColor(hexc)
+        if not c.isValid(): self.hint('Pick a valid colour first.'); return
+        name, ok = QInputDialog.getText(self, 'Add Spot Colour', 'Spot colour name:')
+        if not ok or not name.strip(): return
+        cy = c.toCmyk()
+        spot = {'name': name.strip(), 'hex': c.name(),
+                'cmyk': [round(cy.cyanF() * 100), round(cy.magentaF() * 100),
+                         round(cy.yellowF() * 100), round(cy.blackF() * 100)]}
+        self.commit()
+        spots = self.site.setdefault('spots', [])
+        spots[:] = [s for s in spots if s.get('name') != spot['name']] + [spot]
+        if c.name() not in self.site['palette']: self.site['palette'].append(c.name())
+        self.site.setdefault('swatchnames', {})[c.name()] = name.strip()
+        self.refresh()
+        self.hint(f'Spot colour “{name.strip()}” added (CMYK {spot["cmyk"][0]}/{spot["cmyk"][1]}/{spot["cmyk"][2]}/{spot["cmyk"][3]}).')
+
     # ------------------------------------------------------------ dialogs for objects
     def pick_picture(self, o):
         # Offer a file OR an AI-generated image.
@@ -10562,6 +11198,68 @@ class MainWindow(QMainWindow):
         o['h'] = max(8, round(o['w'] * cr.height() / cr.width()))
         self.set_tool('pointer'); self.refresh()
         self.hint('Picture cropped. Drag its handles to resize, or the round handle to turn it.')
+
+    def reset_crop(self):
+        """Clear any non-destructive crop (square / irregular / shape clip) on the selection."""
+        objs = [o for o in self.sel_objs() if o.get('type') == 'picture']
+        if not objs: self.hint('Select a cropped picture first.'); return
+        self.commit()
+        for o in objs:
+            o.pop('crop', None); o.pop('crop_path', None)
+        self.refresh(); self.hint('Crop reset — the whole picture shows again.')
+
+    def crop_to_shape(self):
+        """Crop-to-Shape: clip the selected picture to an overlapping shape's outline.
+        Select a picture and a shape (rect / ellipse / QuickShape), then run this. The
+        picture's crop_path is stored in frame-relative (0..1) coordinates and the shape
+        is removed (its outline now masks the picture)."""
+        objs = self.sel_objs()
+        pics = [o for o in objs if o.get('type') == 'picture']
+        shapes = [o for o in objs if o.get('type') in ('shape',)]
+        if len(pics) != 1 or not shapes:
+            self.hint('Select one picture and an overlapping shape, then use Crop to Shape.')
+            self.set_tool('pointer'); return
+        pic = pics[0]; shp = shapes[0]
+        w = max(1.0, pic['w']); h = max(1.0, pic['h'])
+        # Build the shape's outline in the picture's local coordinates (0..1 fractions).
+        sh = shp.get('shape', 'rect'); sw = shp['w']; shh = shp['h']
+        local = QPainterPath()
+        if sh == 'ellipse':
+            local.addEllipse(QRectF(0, 0, sw, shh))
+        elif sh in QS_KEYS:
+            local = quickshape_path(sh, sw, shh)
+        else:
+            rad = shp.get('radius', 0)
+            local.addRoundedRect(QRectF(0, 0, sw, shh), rad, rad) if rad else local.addRect(QRectF(0, 0, sw, shh))
+        poly = local.toFillPolygon()
+        pts = []
+        for i in range(poly.count()):
+            sp = poly.at(i)
+            # shape-local → scene → picture-local (fractions). Ignores rotation of either
+            # (approximate but faithful for the common unrotated case).
+            scene_x = shp['x'] + sp.x(); scene_y = shp['y'] + sp.y()
+            pts.append((round((scene_x - pic['x']) / w, 4), round((scene_y - pic['y']) / h, 4)))
+        if len(pts) < 3:
+            self.hint('That shape is too small to crop to.'); self.set_tool('pointer'); return
+        self.commit()
+        pic['crop_path'] = pts
+        pic.pop('crop', None)
+        self.layer().remove(shp)
+        self.sel = [pic['id']]
+        self.set_tool('pointer'); self.refresh()
+        self.hint('Picture cropped to the shape. Use the Crop tool handles or Reset Crop to change it.')
+
+    def convert_to_picture_frame(self):
+        """Convert a selected plain shape into an empty Picture Frame (decorative frame),
+        so a photo can be dropped into it. Keeps size/position; switches type to 'picture'."""
+        objs = [o for o in self.sel_objs() if o.get('type') == 'shape']
+        if not objs: self.hint('Select a shape to convert to a picture frame.'); return
+        self.commit()
+        for o in objs:
+            o['type'] = 'picture'; o.setdefault('fit', 'cover'); o.setdefault('src', None)
+            o['frameshape'] = o.get('shape', 'rect')   # remember the outline for the frame
+        self.refresh()
+        self.hint('Converted to a picture frame — double-click to drop a photo in, then pan/zoom it within the frame.')
 
     def _selected_picture(self):
         """The single selected picture object that has an image, or None (with a hint)."""
@@ -10804,7 +11502,7 @@ class MainWindow(QMainWindow):
         instead. Returns the raw bytes (capped at 25 MB), or None on any error/timeout."""
         import urllib.request
         try:
-            req = urllib.request.Request(url, headers={'User-Agent': 'WEBcreator'})
+            req = urllib.request.Request(url, headers={'User-Agent': 'PAGEdesigner'})
             with urllib.request.urlopen(req, timeout=15) as resp:
                 return resp.read(25 * 1024 * 1024) or None
         except Exception:
@@ -11313,7 +12011,7 @@ class MainWindow(QMainWindow):
             if docs.findData(k) < 0: docs.addItem(os.path.basename(path), k)
             docs.setCurrentIndex(docs.findData(k)); rbs['file'].setChecked(True)
         add.clicked.connect(add_file)
-        rows = (('none', 'No link', None), ('page', 'A page in this site', pages), ('url', 'A website', url),
+        rows = (('none', 'No link', None), ('page', 'A page in this publication', pages), ('url', 'A website', url),
                 ('file', 'A document (PDF, Word…)', docrow), ('email', 'An email address', mail))
         for i, (k, lbl, w) in enumerate(rows):
             rb = QRadioButton(lbl); grp.addButton(rb); rbs[k] = rb; form.addWidget(rb, i, 0)
@@ -11545,7 +12243,7 @@ class MainWindow(QMainWindow):
                     u = queue.pop(0); live[0] += 1
                     req = QNetworkRequest(QUrl(u)); req.setTransferTimeout(15000)
                     req.setAttribute(QNetworkRequest.RedirectPolicyAttribute, QNetworkRequest.NoLessSafeRedirectPolicy)
-                    req.setRawHeader(b'User-Agent', b'Mozilla/5.0 (X11; Linux x86_64) WEBcreator-link-check')
+                    req.setRawHeader(b'User-Agent', b'Mozilla/5.0 (X11; Linux x86_64) PAGEdesigner-link-check')
                     rep_ = nam.get(req); rep_.setProperty('u', u)
                     rep_.metaDataChanged.connect(lambda r_=rep_: r_.attribute(QNetworkRequest.HttpStatusCodeAttribute) and r_.abort())
                     rep_.finished.connect(lambda r_=rep_: done(r_))
@@ -11765,7 +12463,7 @@ class MainWindow(QMainWindow):
 
     def insert_page_dialog(self):
         title = QLineEdit('New Page')
-        pos = QComboBox(); pos.addItems(['After the current page', 'Before the current page', 'At the end of the site'])
+        pos = QComboBox(); pos.addItems(['After the current page', 'Before the current page', 'At the end of the publication'])
         sub = QCheckBox('Make it a sub-page (shows in a drop-down menu)')
         mas = QComboBox(); [mas.addItem(m['name'], m['id']) for m in self.site['masters']]
         mas.setCurrentIndex(max(0, mas.findData(self.page()['master'])))
@@ -12694,9 +13392,16 @@ class MainWindow(QMainWindow):
             else:                                          # custom → just swap width/height
                 a, b = wmm.value(), hmm.value(); wmm.setValue(b); hmm.setValue(a)
         land.toggled.connect(lambda *_: on_orient())
+        intent = QComboBox(); intent.addItems(['Print / PDF', 'eBook / Web'])
+        intent.setCurrentIndex(0 if self.site.get('intent', 'print') == 'print' else 1)
+        intent.setToolTip('Destination for this publication. Print/PDF composes for paper; eBook/Web for screens.')
+        colmode = QComboBox(); colmode.addItems(['RGB', 'CMYK'])
+        colmode.setCurrentIndex(1 if self.site.get('colormode', 'rgb') == 'cmyk' else 0)
+        colmode.setToolTip('Primary colour mode. CMYK is an approximate on-screen preview — the PDF '
+                           'writer still emits RGB (labelled honestly); hand off to a RIP for true separations.')
         dlg = form_dialog(self, 'Document Setup',
                           [('Page size:', combo), ('Width:', wmm), ('Height:', hmm), ('', land),
-                           ('Margin guide:', marg)],
+                           ('Margin guide:', marg), ('Intent:', intent), ('Primary colour mode:', colmode)],
                           QLabel('Applies to the whole document. Objects keep their positions;\n'
                                  'a bigger page gives more room, a smaller one may clip edges.\n'
                                  'The margin guide is a non-printing on-screen guide only.'))
@@ -12708,6 +13413,8 @@ class MainWindow(QMainWindow):
         self.commit()
         self.site['width'], self.site['height'] = w, h
         self.site['margin_mm'] = marg.value()
+        self.site['intent'] = 'print' if intent.currentIndex() == 0 else 'ebook'
+        self.site['colormode'] = 'cmyk' if colmode.currentIndex() == 1 else 'rgb'
         for p in self.site['pages']:
             if p.get('height'):
                 p['height'] = max(p['height'], h)
@@ -12932,6 +13639,50 @@ class MainWindow(QMainWindow):
         m = dict(id=uid(), name=f'Master {chr(65 + n % 26)}', bg='#ffffff', objects=[])
         self.site['masters'].append(m); self.goto_master(m['id'])
 
+    def _assign_master_from_combo(self, _idx):
+        mid = self.master_assign.currentData()
+        if not mid or self.edit_master: return
+        # Assign to all selected pages in the tree if several are selected, else the current page.
+        sel = [it.data(0, Qt.UserRole) for it in self.tree.selectedItems()]
+        pages = [p for p in self.site['pages'] if p['id'] in sel] or [self.page()]
+        self.commit()
+        for p in pages: p['master'] = mid
+        self.refresh()
+        self.hint(f'Master {self.master_letter(mid)} applied to {len(pages)} page' + ('s.' if len(pages) != 1 else '.'))
+
+    def assign_master_all(self):
+        mid = self.master_assign.currentData()
+        if not mid: return
+        self.commit()
+        for p in self.site['pages']: p['master'] = mid
+        self.refresh(); self.hint(f'Master {self.master_letter(mid)} applied to every page.')
+
+    def assign_master_parity(self, which):
+        mid = self.master_assign.currentData()
+        if not mid: return
+        self.commit(); n = 0
+        for i, p in enumerate(self.site['pages']):
+            # page 1 is "odd" (1-based)
+            is_odd = (i % 2 == 0)
+            if (which == 'odd' and is_odd) or (which == 'even' and not is_odd):
+                p['master'] = mid; n += 1
+        self.refresh(); self.hint(f'Master {self.master_letter(mid)} applied to {n} {which} page' + ('s.' if n != 1 else '.'))
+
+    def promote_to_master(self):
+        """Promote the selected page objects onto the page's master (so they repeat on every
+        page that uses that master). Thin wrapper over the existing move-to-master flow."""
+        if self.edit_master: self.hint('Already editing a master page.'); return
+        objs = [o for o in self.sel_objs() if not o.get('locked')]
+        if not objs:
+            self.hint('Select the page objects to promote to the master page first.'); return
+        m = self.master_of(self.page())
+        self.commit()
+        for o in objs:
+            self.page()['objects'].remove(o); m['objects'].append(o)
+        self.sel = []
+        self.refresh()
+        self.hint(f'{len(objs)} object(s) promoted to master “{m["name"]}”. Edit the master to move them.')
+
     def master_props(self):
         it = self.mlist.currentItem()
         m = next((x for x in self.site['masters'] if it and x['id'] == it.data(Qt.UserRole)), None)
@@ -13015,6 +13766,27 @@ class MainWindow(QMainWindow):
                 if i > 0: L[i], L[i - 1] = L[i - 1], L[i]
         self.refresh()
 
+    def group_sel(self):
+        """Group the selected objects so they move/scale as one (Arrange ▸ Group)."""
+        objs = self.sel_objs()
+        if len(objs) < 2:
+            self.hint('Select two or more objects to group them.'); return
+        self.commit()
+        gid = uid()
+        for o in objs: o['group'] = gid
+        self.refresh()
+        self.hint(f'{len(objs)} objects grouped. Select any one to move them together; Ungroup (Ctrl+Shift+G) to split.')
+
+    def ungroup_sel(self):
+        """Ungroup the selected group(s) (Arrange ▸ Ungroup)."""
+        objs = [o for o in self.sel_objs() if o.get('group')]
+        if not objs:
+            self.hint('Select a group to ungroup.'); return
+        self.commit()
+        for o in objs: o.pop('group', None)
+        self.refresh()
+        self.hint('Ungrouped.')
+
     def align(self, how):
         objs = [o for o in self.sel_objs() if not o.get('locked')]
         if not objs: return
@@ -13039,6 +13811,33 @@ class MainWindow(QMainWindow):
                 elif how == 'bottom': o['y'] = b - o['h']
                 elif how == 'vcenter': o['y'] = round((t + b - o['h']) / 2)
         self.refresh()
+
+    def distribute(self, axis):
+        """Space Evenly: equalise the gaps between three or more selected objects along
+        the given axis ('h' = across, 'v' = down). Edge objects stay put; the rest are
+        spread so the gaps between them are equal (PagePlus Align tab ▸ Space Evenly)."""
+        objs = [o for o in self.sel_objs() if not o.get('locked')]
+        if len(objs) < 3:
+            self.hint('Select three or more objects to space them evenly.'); return
+        self.commit()
+        if axis == 'h':
+            objs.sort(key=lambda o: o['x'])
+            lo = objs[0]['x']; hi = objs[-1]['x'] + objs[-1]['w']
+            total_w = sum(o['w'] for o in objs)
+            gap = (hi - lo - total_w) / (len(objs) - 1)
+            x = lo
+            for o in objs:
+                o['x'] = round(x); x += o['w'] + gap
+        else:
+            objs.sort(key=lambda o: o['y'])
+            lo = objs[0]['y']; hi = objs[-1]['y'] + objs[-1]['h']
+            total_h = sum(o['h'] for o in objs)
+            gap = (hi - lo - total_h) / (len(objs) - 1)
+            y = lo
+            for o in objs:
+                o['y'] = round(y); y += o['h'] + gap
+        self.refresh()
+        self.hint('Objects spaced evenly.')
 
     def anchor_toggled(self, v):
         if self._updating: return
