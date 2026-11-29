@@ -12,9 +12,9 @@ try:
                                    QListWidget, QListWidgetItem, QLineEdit, QInputDialog,
                                    QGridLayout, QSlider, QFormLayout, QDoubleSpinBox, QToolButton,
                                    QButtonGroup, QRadioButton, QCheckBox, QDialogButtonBox, QFrame,
-                                   QSizePolicy)
+                                   QSizePolicy, QTabBar)
     from PySide6.QtGui import (QImage, QPainter, QPen, QColor, QBrush, QPixmap, QAction, QIcon,
-                               QKeySequence, QFont, QFontMetricsF, QPainterPath, QActionGroup, QPolygonF,
+                               QKeySequence, QFont, QFontMetrics, QFontMetricsF, QPainterPath, QActionGroup, QPolygonF,
                                QLinearGradient, QRadialGradient, QPdfWriter, QPageSize, QPageLayout, QTransform,
                                QCursor, QTextDocument, QTextOption, QTextCursor, QTextBlockFormat,
                                QAbstractTextDocumentLayout)
@@ -29,7 +29,7 @@ except ImportError:
 
 APP = "just a... DRAWmaster"
 ORG = "justadrawmaster"
-VERSION = "1.22-00"
+VERSION = "1.23-00"
 
 
 # ===================================================================== font grouping
@@ -1077,6 +1077,291 @@ BRUSHES = [
     ('Calligraphy',            dict(texture='ink',      wmul=1.2,  profile='Taper Both', soft=0.0,  jitter=0.0)),
 ]
 BRUSHES_BY_NAME = {n: p for n, p in BRUSHES}
+
+
+# ============================================================ Built-in clip art (A)
+# A self-contained, PROCEDURALLY DRAWN sample library for the Assets / Gallery panel.
+# Every motif is a plain Python function that returns a list of vector-object dicts laid
+# out in a 0..100 x 0..100 local box, using the SAME object model the rest of the app
+# edits (rect/ellipse/poly shapes with fill/stroke/sw). _insert_clipart() scales that box
+# onto the page and groups the parts, so each dropped sample is a fully editable vector
+# drawing — no bitmaps, no downloads.
+_CA_LINE = '#2b2b2b'   # default outline colour shared by the motifs
+
+def _ca_rect(x, y, w, h, fill, stroke=_CA_LINE, sw=1.5):
+    return dict(type='rect', x=x, y=y, w=w, h=h, fill=fill, stroke=stroke, sw=sw)
+
+def _ca_ell(x, y, w, h, fill, stroke=_CA_LINE, sw=1.5):
+    return dict(type='ellipse', x=x, y=y, w=w, h=h, fill=fill, stroke=stroke, sw=sw)
+
+def _ca_poly(pts, fill, stroke=_CA_LINE, sw=1.5, closed=True):
+    return dict(type='poly', pts=[(float(a), float(b)) for a, b in pts],
+                closed=closed, fill=fill, stroke=stroke, sw=sw)
+
+def _ca_line(pts, stroke=_CA_LINE, sw=2.0):
+    return dict(type='line', pts=[(float(a), float(b)) for a, b in pts],
+                closed=False, fill=None, stroke=stroke, sw=sw)
+
+def _ca_circle_pts(cx, cy, r, n=28):
+    return [(cx + r * math.cos(2 * math.pi * k / n), cy + r * math.sin(2 * math.pi * k / n)) for k in range(n)]
+
+def _ca_star_pts(cx, cy, rout, rin, points=5, rot=-math.pi / 2):
+    out = []
+    for k in range(points * 2):
+        ang = rot + k * math.pi / points
+        r = rout if k % 2 == 0 else rin
+        out.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
+    return out
+
+# ---- Christmas ------------------------------------------------------------------
+def _ca_tree():
+    g = '#2e7d4f'; t = '#8d5a2b'
+    return [_ca_poly([(15, 86), (85, 86), (50, 10)], g),           # a broad conifer
+            _ca_poly([(20, 60), (80, 60), (50, 24)], g),
+            _ca_rect(44, 86, 12, 10, t),
+            _ca_poly(_ca_star_pts(50, 10, 7, 3, 5), '#f2c14e')]
+
+def _ca_snowflake():
+    s = []
+    for k in range(6):
+        ang = k * math.pi / 3
+        dx, dy = math.cos(ang), math.sin(ang)
+        s.append(_ca_line([(50, 50), (50 + 40 * dx, 50 + 40 * dy)], stroke='#4aa3df', sw=3))
+        # side branches
+        for f, off in ((0.55, 12), (0.75, 9)):
+            bx, by = 50 + 40 * f * dx, 50 + 40 * f * dy
+            px, py = -dy, dx
+            s.append(_ca_line([(bx, by), (bx + off * (dx * .6 + px), by + off * (dy * .6 + py))], stroke='#4aa3df', sw=2))
+            s.append(_ca_line([(bx, by), (bx + off * (dx * .6 - px), by + off * (dy * .6 - py))], stroke='#4aa3df', sw=2))
+    return s
+
+def _ca_bauble():
+    return [_ca_rect(45, 6, 10, 8, '#d4af37'),
+            _ca_line([(50, 2), (50, 8)], stroke='#d4af37', sw=2),
+            _ca_ell(20, 14, 60, 60, '#c62828'),
+            _ca_poly([(24, 36), (76, 30), (76, 40), (24, 46)], '#f2c14e', stroke=None, sw=0)]
+
+def _ca_gift():
+    return [_ca_rect(18, 40, 64, 52, '#c62828'),
+            _ca_rect(44, 40, 12, 52, '#f2c14e', stroke=None, sw=0),
+            _ca_rect(18, 60, 64, 10, '#f2c14e', stroke=None, sw=0),
+            _ca_rect(18, 36, 64, 8, '#a51f1f'),
+            _ca_poly([(50, 36), (34, 16), (50, 30)], '#f2c14e'),
+            _ca_poly([(50, 36), (66, 16), (50, 30)], '#f2c14e')]
+
+def _ca_star():
+    return [_ca_poly(_ca_star_pts(50, 50, 44, 18, 5), '#f2c14e')]
+
+def _ca_candycane():
+    r = '#d22'
+    pts = []
+    for k in range(21):
+        a = math.pi * k / 20
+        pts.append((50 - 22 * math.cos(a), 30 - 22 * math.sin(a)))
+    hook = _ca_line(pts, stroke=r, sw=9)
+    shaft = _ca_line([(72, 30), (72, 92)], stroke=r, sw=9)
+    stripes = [_ca_line([(66, 40 + i * 14), (78, 34 + i * 14)], stroke='#fff', sw=3) for i in range(4)]
+    return [hook, shaft] + stripes
+
+# ---- Easter ---------------------------------------------------------------------
+def _ca_egg():
+    return [_ca_poly(
+                [(50, 8)] + [(50 + 34 * math.sin(math.pi * k / 24),
+                             52 - 44 * math.cos(math.pi * k / 24) + 0) for k in range(1, 48)],
+                '#f6c7d6'),
+            _ca_line([(22, 46), (78, 54)], stroke='#7e57c2', sw=3),
+            _ca_line([(24, 62), (76, 70)], stroke='#4aa3df', sw=3),
+            _ca_poly(_ca_star_pts(50, 30, 6, 2.5, 4, 0), '#fff176')]
+
+def _ca_bunny():
+    w = '#f3eee8'
+    return [_ca_ell(38, 8, 10, 34, w),                 # ears
+            _ca_ell(52, 8, 10, 34, w),
+            _ca_ell(40, 12, 5, 24, '#f6c7d6', stroke=None, sw=0),
+            _ca_ell(54, 12, 5, 24, '#f6c7d6', stroke=None, sw=0),
+            _ca_ell(30, 38, 40, 40, w),                # head
+            _ca_ell(40, 52, 5, 5, '#2b2b2b', stroke=None, sw=0),
+            _ca_ell(55, 52, 5, 5, '#2b2b2b', stroke=None, sw=0),
+            _ca_ell(47, 60, 6, 4, '#e59', stroke=None, sw=0),
+            _ca_ell(40, 78, 20, 18, w)]                # muzzle/cheeks hint
+
+def _ca_chick():
+    y = '#ffd54f'
+    return [_ca_ell(26, 40, 48, 48, y),                # body
+            _ca_ell(40, 16, 30, 30, y),                # head
+            _ca_poly([(50, 28), (62, 33), (50, 38)], '#f57f17'),   # beak
+            _ca_ell(48, 24, 5, 5, '#2b2b2b', stroke=None, sw=0),
+            _ca_poly([(24, 60), (10, 66), (24, 70)], '#f9a825'),   # wing/tail
+            _ca_line([(42, 88), (42, 96)], stroke='#f57f17', sw=3),
+            _ca_line([(56, 88), (56, 96)], stroke='#f57f17', sw=3)]
+
+def _ca_basket():
+    br = '#b5742f'
+    slats = [_ca_line([(22 + i * 8, 52), (22 + i * 8, 90)], stroke='#9c5a1f', sw=2) for i in range(8)]
+    return [_ca_poly([(18, 52), (82, 52), (74, 92), (26, 92)], br)] + slats + [
+            _ca_rect(16, 48, 68, 8, '#9c5a1f'),
+            dict(type='nodes', nodes=[
+                dict(x=22, y=50, hin=[0, 0], hout=[0, -40]),
+                dict(x=78, y=50, hin=[0, -40], hout=[0, 0])],
+                closed=False, fill=None, stroke='#9c5a1f', sw=4),
+            _ca_ell(30, 40, 16, 16, '#f6c7d6'),
+            _ca_ell(46, 38, 16, 16, '#aed581'),
+            _ca_ell(58, 42, 16, 16, '#4aa3df')]
+
+# ---- Birthday -------------------------------------------------------------------
+def _ca_balloon():
+    return [_ca_ell(28, 6, 44, 54, '#e53935'),
+            _ca_poly([(50, 60), (45, 66), (55, 66)], '#c62828'),
+            dict(type='nodes', nodes=[
+                dict(x=50, y=66, hin=[0, 0], hout=[12, 14]),
+                dict(x=50, y=96, hin=[-12, -12], hout=[0, 0])],
+                closed=False, fill=None, stroke='#777', sw=1.5)]
+
+def _ca_cake():
+    return [_ca_rect(18, 54, 64, 36, '#f6c7d6'),       # bottom tier
+            _ca_rect(28, 36, 44, 20, '#fff3e0'),       # top tier
+            _ca_line([(18, 64), (82, 64)], stroke='#e59', sw=3),
+            _ca_rect(48, 20, 4, 16, '#ffd54f'),        # candle
+            _ca_poly(_ca_star_pts(50, 16, 5, 2, 4, 0), '#ff7043'),  # flame
+            _ca_ell(26, 48, 6, 6, '#e53935', stroke=None, sw=0),
+            _ca_ell(46, 48, 6, 6, '#4aa3df', stroke=None, sw=0),
+            _ca_ell(66, 48, 6, 6, '#aed581', stroke=None, sw=0)]
+
+def _ca_partyhat():
+    return [_ca_poly([(50, 8), (26, 88), (74, 88)], '#7e57c2'),
+            _ca_line([(34, 60), (66, 60)], stroke='#ffd54f', sw=3),
+            _ca_line([(40, 40), (60, 40)], stroke='#ffd54f', sw=3),
+            _ca_ell(42, 0, 16, 16, '#ff7043'),
+            _ca_rect(24, 86, 52, 8, '#5e35b1')]
+
+def _ca_present():
+    return [_ca_rect(20, 38, 60, 54, '#4aa3df'),
+            _ca_rect(44, 38, 12, 54, '#ffd54f', stroke=None, sw=0),
+            _ca_rect(20, 34, 60, 8, '#2e86c1'),
+            _ca_ell(38, 20, 14, 16, None, stroke='#ffd54f', sw=3),
+            _ca_ell(48, 20, 14, 16, None, stroke='#ffd54f', sw=3)]
+
+def _ca_bunting():
+    cols = ['#e53935', '#ffd54f', '#43a047', '#4aa3df', '#ab47bc']
+    out = [dict(type='nodes', nodes=[
+            dict(x=6, y=20, hin=[0, 0], hout=[25, 18]),
+            dict(x=94, y=20, hin=[-25, 18], hout=[0, 0])],
+            closed=False, fill=None, stroke='#777', sw=2)]
+    for i, c in enumerate(cols):
+        x = 12 + i * 16
+        out.append(_ca_poly([(x, 30), (x + 12, 30), (x + 6, 50)], c))
+    return out
+
+# ---- Congratulations / New job --------------------------------------------------
+def _ca_trophy():
+    g = '#f2c14e'
+    return [_ca_poly([(34, 14), (66, 14), (62, 46), (38, 46)], g),   # cup
+            dict(type='nodes', nodes=[dict(x=34, y=18, hin=[0, 0], hout=[-18, 0]),
+                                      dict(x=34, y=34, hin=[-18, 0], hout=[0, 0])],
+                 closed=False, fill=None, stroke='#caa23a', sw=4),   # left handle
+            dict(type='nodes', nodes=[dict(x=66, y=18, hin=[0, 0], hout=[18, 0]),
+                                      dict(x=66, y=34, hin=[18, 0], hout=[0, 0])],
+                 closed=False, fill=None, stroke='#caa23a', sw=4),   # right handle
+            _ca_rect(46, 46, 8, 18, g),                              # stem
+            _ca_rect(34, 64, 32, 8, '#caa23a'),                      # base top
+            _ca_rect(30, 72, 40, 14, '#8d5a2b'),                     # plinth
+            _ca_poly(_ca_star_pts(50, 30, 8, 3, 5), '#fff3b0')]
+
+def _ca_medal():
+    return [_ca_poly([(38, 6), (50, 30), (44, 34), (32, 12)], '#4aa3df'),  # ribbon
+            _ca_poly([(62, 6), (50, 30), (56, 34), (68, 12)], '#e53935'),
+            _ca_ell(32, 34, 36, 36, '#f2c14e'),
+            _ca_ell(40, 42, 20, 20, '#f9e79f', stroke='#caa23a'),
+            _ca_poly(_ca_star_pts(50, 52, 9, 3.5, 5), '#e59f00')]
+
+def _ca_ribbon_banner():
+    return [_ca_poly([(10, 36), (90, 36), (90, 60), (10, 60)], '#c62828'),
+            _ca_poly([(10, 36), (0, 42), (10, 48)], '#8e1a1a'),      # left tail notch
+            _ca_poly([(90, 36), (100, 42), (90, 48)], '#8e1a1a'),
+            _ca_poly([(10, 60), (2, 78), (18, 66)], '#a51f1f'),      # hanging tails
+            _ca_poly([(90, 60), (98, 78), (82, 66)], '#a51f1f'),
+            _ca_line([(16, 48), (84, 48)], stroke='#fff', sw=2)]
+
+def _ca_briefcase():
+    return [_ca_rect(44, 24, 12, 10, None, stroke='#5d4037', sw=3),  # handle
+            _ca_rect(14, 34, 72, 50, '#6d4c41'),
+            _ca_rect(14, 34, 72, 50, None, stroke='#4e342e', sw=2),
+            _ca_rect(40, 52, 20, 10, '#d7ccc8'),                     # latch
+            _ca_line([(14, 50), (86, 50)], stroke='#4e342e', sw=2)]
+
+# ---- Certifications --------------------------------------------------------------
+def _ca_rosette():
+    petals = []
+    for k in range(12):
+        ang = 2 * math.pi * k / 12
+        petals.append(_ca_ell(50 + 26 * math.cos(ang) - 7, 36 + 26 * math.sin(ang) - 7, 14, 14, '#3f6fb5', stroke='#2f5590'))
+    return petals + [_ca_ell(34, 20, 32, 32, '#f2c14e', stroke='#caa23a'),
+            _ca_poly(_ca_star_pts(50, 36, 9, 3.5, 5), '#e59f00'),
+            _ca_poly([(40, 58), (36, 92), (50, 80)], '#3f6fb5'),     # tails
+            _ca_poly([(60, 58), (64, 92), (50, 80)], '#2f5590')]
+
+def _ca_laurel():
+    out = []
+    for side in (-1, 1):
+        for k in range(7):
+            t = k / 6.0
+            ang = math.radians(210 - side * 120 * t) if side < 0 else math.radians(-30 + 120 * t)
+            cx = 50 + side * (18 + 20 * math.sin(t * math.pi))
+            cy = 80 - 64 * t
+            out.append(_ca_ell(cx - 5, cy - 9, 10, 18, '#4caf50', stroke='#2e7d32', sw=1))
+    out.append(dict(type='nodes', nodes=[
+        dict(x=30, y=82, hin=[0, 0], hout=[-6, -40]),
+        dict(x=50, y=14, hin=[-14, 12], hout=[14, 12]),
+        dict(x=70, y=82, hin=[6, -40], hout=[0, 0])],
+        closed=False, fill=None, stroke='#2e7d32', sw=1))
+    return out
+
+def _ca_badge():
+    return [_ca_poly(_ca_circle_pts(50, 46, 40, 16), '#3f6fb5'),     # scalloped seal
+            _ca_ell(18, 14, 64, 64, '#5c8ad0', stroke='#2f5590'),
+            _ca_ell(28, 24, 44, 44, '#f2c14e', stroke='#caa23a'),
+            _ca_poly(_ca_star_pts(50, 46, 14, 6, 5), '#e59f00')]
+
+def _ca_scroll():
+    return [_ca_rect(24, 20, 52, 60, '#f7f0dd'),
+            _ca_ell(16, 14, 16, 16, '#d7c9a0', stroke='#9c8a55'),    # top roll
+            _ca_ell(68, 14, 16, 16, '#d7c9a0', stroke='#9c8a55'),
+            _ca_ell(16, 74, 16, 16, '#d7c9a0', stroke='#9c8a55'),    # bottom roll
+            _ca_ell(68, 74, 16, 16, '#d7c9a0', stroke='#9c8a55'),
+            _ca_line([(32, 36), (68, 36)], stroke='#9c8a55', sw=2),
+            _ca_line([(32, 48), (68, 48)], stroke='#9c8a55', sw=2),
+            _ca_line([(32, 60), (60, 60)], stroke='#9c8a55', sw=2)]
+
+# ---- Seasonal --------------------------------------------------------------------
+def _ca_sun():
+    rays = []
+    for k in range(12):
+        ang = 2 * math.pi * k / 12
+        rays.append(_ca_line([(50 + 30 * math.cos(ang), 50 + 30 * math.sin(ang)),
+                              (50 + 44 * math.cos(ang), 50 + 44 * math.sin(ang))], stroke='#f9a825', sw=4))
+    return rays + [_ca_ell(24, 24, 52, 52, '#ffd54f', stroke='#f9a825')]
+
+def _ca_heart():
+    return [dict(type='nodes', closed=True, fill='#e53935', stroke='#b71c1c', sw=1.5, nodes=[
+        dict(x=50, y=30, hin=[-16, -18], hout=[16, -18]),
+        dict(x=86, y=30, hin=[6, -22], hout=[-2, 24]),
+        dict(x=50, y=86, hin=[22, -10], hout=[-22, -10]),
+        dict(x=14, y=30, hin=[2, 24], hout=[-6, -22])])]
+
+# (category label, [(motif label, builder-fn), ...])
+CLIPART_LIBRARY = [
+    ('Christmas', [('Tree', _ca_tree), ('Snowflake', _ca_snowflake), ('Bauble', _ca_bauble),
+                   ('Gift', _ca_gift), ('Star', _ca_star), ('Candy cane', _ca_candycane)]),
+    ('Easter', [('Egg', _ca_egg), ('Bunny', _ca_bunny), ('Chick', _ca_chick), ('Basket', _ca_basket)]),
+    ('Birthday', [('Balloon', _ca_balloon), ('Cake', _ca_cake), ('Party hat', _ca_partyhat),
+                  ('Present', _ca_present), ('Bunting', _ca_bunting)]),
+    ('Congratulations / New job', [('Trophy', _ca_trophy), ('Medal', _ca_medal),
+                                   ('Ribbon banner', _ca_ribbon_banner), ('Briefcase', _ca_briefcase)]),
+    ('Certifications', [('Award rosette', _ca_rosette), ('Laurel wreath', _ca_laurel),
+                        ('Badge', _ca_badge), ('Scroll', _ca_scroll)]),
+    ('Seasonal', [('Sun', _ca_sun), ('Heart', _ca_heart)]),
+]
+
 
 # Startup-Assistant / New-Drawing page presets (name, width-px, height-px).
 PAGE_PRESETS = [
@@ -2407,6 +2692,43 @@ class Canvas(QWidget):
         if self.redo: self.undo.append(copy.deepcopy(self.objs)); self.objs = self.redo.pop(); self.sel = None; self.sels = []; self.update()
 
     def set_zoom(self, z): self.zoom = max(0.1, min(16, z)); self._fit()
+
+    def wheelEvent(self, ev):
+        """Mouse-wheel over the canvas zooms the document, centred on the cursor
+        (A: wheel-zoom). Plain wheel = zoom in/out; Shift+wheel is left to the parent
+        QScrollArea so horizontal scrolling still works. The point under the cursor is
+        kept fixed by nudging the scroll bars after the zoom, and the zoom is clamped to
+        set_zoom's existing 0.1..16 range."""
+        if ev.modifiers() & Qt.ShiftModifier:
+            ev.ignore(); return   # let the scroll area pan horizontally
+        delta = ev.angleDelta().y()
+        if delta == 0:
+            ev.ignore(); return
+        # Scroll area whose scrollbars we must adjust to keep the cursor anchored.
+        sa = self.parentWidget()
+        while sa is not None and not isinstance(sa, QScrollArea):
+            sa = sa.parentWidget()
+        try:
+            pos = ev.position()          # cursor in this widget's (scaled) coords
+            cx, cy = pos.x(), pos.y()
+        except Exception:
+            cx = cy = 0.0
+        old = self.zoom
+        doc_x = cx / old; doc_y = cy / old   # document point under the cursor
+        factor = 1.25 if delta > 0 else 1 / 1.25
+        self.set_zoom(old * factor)
+        new = self.zoom
+        if sa is not None and abs(new - old) > 1e-6:
+            hb = sa.horizontalScrollBar(); vb = sa.verticalScrollBar()
+            # Keep the viewport pixel that was under the cursor under it after rescale.
+            vx = cx - hb.value(); vy = cy - vb.value()
+            hb.setValue(int(round(doc_x * new - vx)))
+            vb.setValue(int(round(doc_y * new - vy)))
+        try:
+            self.win.sync_zoom_ui()
+        except Exception:
+            pass
+        ev.accept()
 
     # ---------------------------------------------------------------- layers / z-order
     def _layer_ids(self):
@@ -5053,6 +5375,12 @@ class Main(QMainWindow):
         # HintLine starts with the default (Select) tool's hint.
         self.statusBar().showMessage(self.TOOL_HINTS.get('select', ''))
 
+    def showEvent(self, e):
+        # Tab bars only have real widths once the window is shown, so (re-)scan and relabel
+        # the studio tabs when the window first appears.
+        super().showEvent(e)
+        QTimer.singleShot(0, self._install_adaptive_tabs)
+
     def load_bundled_fonts(self):
         """Register the display/script fonts shipped in fonts/ (shared with the rest of
         the just a... suite) so they're available desktop-wide."""
@@ -5080,6 +5408,147 @@ class Main(QMainWindow):
         d.setTitleBarWidget(QWidget())
         return d
 
+    # ---- Adaptive studio tab labels (A) -------------------------------------------
+    # The studio property panels are tabified QDockWidgets; Qt lays their labels out in a
+    # QTabBar. On a wide window we show the full text labels. When the window is narrowed so
+    # the text no longer fits, each tab collapses to a compact ICON (with the panel name in
+    # its tooltip) so every tab stays reachable; only when even the icons overflow does Qt's
+    # native scroll arrows appear.
+    def _studio_tab_icon(self, title, size=18):
+        """A representative flat icon for a studio panel title, drawn procedurally so it
+        reads at tab size on both light and dark themes."""
+        from PySide6.QtGui import QPalette
+        app = QApplication.instance()
+        fg = app.palette().color(QPalette.ButtonText) if app else QColor('#303030')
+        pm = QPixmap(size, size); pm.fill(Qt.transparent)
+        p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+        s = size; m = s * 0.14
+        def pen(w=1.4): p.setPen(QPen(fg, w)); p.setBrush(Qt.NoBrush)
+        if title == 'Colour':
+            p.setPen(QPen(fg, 1)); p.setBrush(QColor('#4a90d9'))
+            p.drawRect(QRectF(m, m, s - 2 * m, s - 2 * m))
+        elif title == 'Swatches':          # palette (blob with thumb hole + dabs)
+            p.setPen(Qt.NoPen); p.setBrush(QColor('#d9c37a'))
+            p.drawEllipse(QRectF(m, m, s - 2 * m, s - 2 * m))
+            p.setBrush(QColor(fg)); p.drawEllipse(QRectF(s * 0.6, s * 0.55, s * 0.22, s * 0.22))
+            for c, (dx, dy) in (('#e05a5a', (0.28, 0.3)), ('#4a90d9', (0.5, 0.26)), ('#5aa15a', (0.3, 0.55))):
+                p.setBrush(QColor(c)); p.drawEllipse(QRectF(s * dx, s * dy, s * 0.14, s * 0.14))
+        elif title == 'Line':               # diagonal line
+            pen(2); p.drawLine(QPointF(m, s - m), QPointF(s - m, m))
+        elif title == 'Transparency':       # checkerboard
+            p.setPen(Qt.NoPen)
+            n = 4; cell = (s - 2 * m) / n
+            for i in range(n):
+                for j in range(n):
+                    p.setBrush(QColor('#9aa0a6') if (i + j) & 1 else QColor('#e6e8ea'))
+                    p.drawRect(QRectF(m + i * cell, m + j * cell, cell, cell))
+        elif title == 'Transform':          # resize arrows (diagonal double-arrow)
+            pen(1.4); p.drawLine(QPointF(m, m), QPointF(s - m, s - m))
+            p.drawLine(QPointF(m, m), QPointF(m + s * 0.28, m)); p.drawLine(QPointF(m, m), QPointF(m, m + s * 0.28))
+            p.drawLine(QPointF(s - m, s - m), QPointF(s - m - s * 0.28, s - m)); p.drawLine(QPointF(s - m, s - m), QPointF(s - m, s - m - s * 0.28))
+        elif title == 'Arrange':            # stacked (offset) rectangles
+            p.setPen(QPen(fg, 1)); p.setBrush(QColor('#c9d6e0'))
+            p.drawRect(QRectF(m, s * 0.42, s * 0.5, s * 0.42))
+            p.setBrush(QColor('#8fb4d0')); p.drawRect(QRectF(s * 0.34, m, s * 0.5, s * 0.42))
+        elif title == 'Styles':             # star
+            p.setPen(Qt.NoPen); p.setBrush(QColor('#e0b84a'))
+            p.save(); p.translate(s / 2, s / 2)
+            path = QPainterPath(); R = s * 0.42; r = R * 0.45
+            for k in range(10):
+                ang = -math.pi / 2 + k * math.pi / 5; rad = R if k % 2 == 0 else r
+                pt = QPointF(math.cos(ang) * rad, math.sin(ang) * rad)
+                path.moveTo(pt) if k == 0 else path.lineTo(pt)
+            path.closeSubpath(); p.drawPath(path); p.restore()
+        elif title == 'Layers':             # stacked layers (three parallelograms)
+            p.setPen(QPen(fg, 1))
+            for k, c in enumerate(('#8fb4d0', '#b7cedd', '#dbe6ee')):
+                y = m + k * (s * 0.24); p.setBrush(QColor(c))
+                poly = QPolygonF([QPointF(s / 2, y), QPointF(s - m, y + s * 0.12),
+                                  QPointF(s / 2, y + s * 0.24), QPointF(m, y + s * 0.12)])
+                p.drawPolygon(poly)
+        elif title == 'Text':               # a "T"
+            f = QFont('Noto Sans'); f.setPixelSize(int(s * 0.8)); f.setBold(True)
+            p.setPen(fg); p.setFont(f); p.drawText(pm.rect(), Qt.AlignCenter, 'T')
+        elif title == 'Brushes':            # tapered brush stroke
+            p.setPen(Qt.NoPen); p.setBrush(QColor(fg))
+            path = QPainterPath(QPointF(m, s - m))
+            path.cubicTo(QPointF(s * 0.4, s * 0.1), QPointF(s * 0.6, s * 0.9), QPointF(s - m, m))
+            stk = QPen(QColor(fg), 2); stk.setCapStyle(Qt.RoundCap)
+            p.setPen(stk); p.drawPath(path)
+        elif title == 'Pressure':           # taper curve (thick→thin wedge)
+            p.setPen(Qt.NoPen); p.setBrush(QColor(fg))
+            poly = QPolygonF([QPointF(m, s * 0.3), QPointF(s - m, s / 2 - s * 0.04),
+                              QPointF(s - m, s / 2 + s * 0.04), QPointF(m, s * 0.7)])
+            p.drawPolygon(poly)
+        elif title == 'Align':              # align bars (left-aligned rows)
+            p.setPen(Qt.NoPen); p.setBrush(QColor(fg))
+            for k, wf in enumerate((0.7, 0.45, 0.6)):
+                p.drawRect(QRectF(m, m + k * (s * 0.28), (s - 2 * m) * wf, s * 0.14))
+        elif title == 'Navigator':          # compass (circle + needle)
+            pen(1.4); p.drawEllipse(QRectF(m, m, s - 2 * m, s - 2 * m))
+            p.setPen(Qt.NoPen); p.setBrush(QColor('#e05a5a'))
+            p.drawPolygon(QPolygonF([QPointF(s / 2, m + s * 0.08), QPointF(s * 0.6, s / 2), QPointF(s * 0.4, s / 2)]))
+            p.setBrush(QColor('#9aa0a6'))
+            p.drawPolygon(QPolygonF([QPointF(s / 2, s - m - s * 0.08), QPointF(s * 0.6, s / 2), QPointF(s * 0.4, s / 2)]))
+        else:
+            p.end(); return glyph_icon(title[:1], size)
+        p.end(); return QIcon(pm)
+
+    def _install_adaptive_tabs(self):
+        """Find the tab bar(s) of the tabified studio group and install a resize eventFilter
+        so labels adapt (full text ↔ icon-only) to the available width."""
+        for tb in getattr(self, '_studio_tabbars', []):
+            try: tb.removeEventFilter(self)
+            except Exception: pass
+        self._studio_tabbars = []
+        docks = set(getattr(self, '_studio_docks', []))
+        for tb in self.findChildren(QTabBar):
+            titles = {tb.tabText(i) for i in range(tb.count())}
+            names = {d.windowTitle() for d in docks}
+            if titles & names:               # a tab bar that hosts our studio docks
+                tb.setUsesScrollButtons(True)   # native scroll arrows only when icons overflow
+                tb.installEventFilter(self)
+                self._studio_tabbars.append(tb)
+                self._relabel_tabbar(tb)
+
+    def _relabel_tabbar(self, tb):
+        """Show full text labels if they all fit the tab-bar width; otherwise collapse every
+        tab to its icon (name kept in the tooltip). Stores each tab's full name in UserRole."""
+        n = tb.count()
+        if n == 0: return
+        # Capture the full panel name for each tab once (it may already be icon-only).
+        names = []
+        for i in range(n):
+            full = tb.tabData(i)
+            if not isinstance(full, str) or not full:
+                full = tb.tabText(i) or (self._studio_docks[i].windowTitle() if i < len(self._studio_docks) else '')
+                tb.setTabData(i, full)
+            names.append(full)
+        fm = QFontMetrics(tb.font())
+        # Width the full text labels would need (text + Qt's per-tab chrome/padding).
+        pad = 34
+        text_w = sum(fm.horizontalAdvance(nm) + pad for nm in names)
+        fits = text_w <= max(1, tb.width())
+        for i in range(n):
+            tb.setTabToolTip(i, names[i])
+            if fits:
+                tb.setTabText(i, names[i]); tb.setTabIcon(i, QIcon())
+            else:
+                tb.setTabText(i, '')
+                tb.setTabIcon(i, self._studio_tab_icon(names[i]))
+        tb.setIconSize(QSize(18, 18))
+
+    def eventFilter(self, obj, ev):
+        """Adapt studio tab labels when their tab bar is resized. If the bar that resized is
+        not (yet) one we track, re-scan — Qt may have rebuilt the tab bar when docks were
+        re-tabified."""
+        if isinstance(obj, QTabBar) and ev.type() == QEvent.Resize:
+            if obj in getattr(self, '_studio_tabbars', []):
+                self._relabel_tabbar(obj)
+            else:
+                QTimer.singleShot(0, self._install_adaptive_tabs)
+        return super().eventFilter(obj, ev)
+
     def build_studio(self):
         self.d_colour = self._dock('Colour', self._colour_panel())
         self.d_swatch = self._dock('Swatches', self._swatch_panel())
@@ -5105,6 +5574,11 @@ class Main(QMainWindow):
         for d in right[2:]:
             self.tabifyDockWidget(self.d_swatch, d)
         self.d_swatch.raise_()
+        # A (adaptive tabs): remember the tabified studio docks and give each a
+        # representative icon, so a narrow tab bar can fall back to icon-only labels.
+        self._studio_docks = right[1:]   # everything in the tabified group (not Colour)
+        self._studio_tabbars = []
+        self._install_adaptive_tabs()
         # Assets / clipart Gallery on the left (resizable), beside the tool palette
         self.d_assets = self._dock('Gallery', self._assets_panel())
         self.addDockWidget(Qt.LeftDockWidgetArea, self.d_assets)
@@ -5536,8 +6010,77 @@ class Main(QMainWindow):
             b = QToolButton(); b.setToolTip(label); b.setIconSize(QSize(40, 40)); b.setAutoRaise(True)
             b.setIcon(QIcon(self._clip_thumb(key))); b.clicked.connect(lambda _=0, k=key: self._insert_clip(k))
             grid.addWidget(b, i // 3, i % 3)
-        v.addWidget(host); v.addStretch(1)
+        v.addWidget(host)
+        # ---- Built-in Clip Art / Samples (A): procedurally drawn, themed, editable vectors.
+        sep = QFrame(); sep.setFrameShape(QFrame.HLine); sep.setFrameShadow(QFrame.Sunken)
+        v.addWidget(sep)
+        hdr = QLabel('<b>Clip Art / Samples</b>'); v.addWidget(hdr)
+        v.addWidget(QLabel('Click a sample to drop it as an editable vector:'))
+        for cat, motifs in CLIPART_LIBRARY:
+            lbl = QLabel(cat); lbl.setStyleSheet('font-weight:600; margin-top:4px;')
+            v.addWidget(lbl)
+            cw = QWidget(); cg = QGridLayout(cw); cg.setSpacing(5); cg.setContentsMargins(0, 0, 0, 0)
+            for i, (name, fn) in enumerate(motifs):
+                b = QToolButton(); b.setToolTip(f'{cat} — {name}')
+                b.setText(name); b.setIcon(QIcon(self._clipart_thumb(fn)))
+                b.setIconSize(QSize(46, 46)); b.setAutoRaise(True)
+                b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+                b.setFixedWidth(84)
+                b.clicked.connect(lambda _=0, f=fn, nm=name: self._insert_clipart(f, nm))
+                cg.addWidget(b, i // 2, i % 2)
+            v.addWidget(cw)
+        v.addStretch(1)
         return sa
+
+    def _clipart_thumb(self, fn, size=48):
+        """Render a clip-art motif (its 0..100 local box) into a labelled thumbnail pixmap."""
+        objs = fn()
+        pm = QPixmap(size, size); pm.fill(Qt.transparent)
+        p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+        pad = 3; sc = (size - 2 * pad) / 100.0
+        p.translate(pad, pad); p.scale(sc, sc)
+        for o in objs:
+            paint_object(p, o)
+        p.end()
+        return pm
+
+    def _insert_clipart(self, fn, name=''):
+        """Drop a themed clip-art motif onto the page as a GROUP of editable vector objects.
+        The motif's 0..100 box is scaled to a sensible size and centred on the page."""
+        c = self.canvas; c.snapshot()
+        box = 220.0
+        sc = box / 100.0
+        x0 = (c.W - box) / 2; y0 = (c.H - box) / 2
+        gid = c._next_gid; c._next_gid += 1
+        placed = []
+        for o in fn():
+            o = copy.deepcopy(o)
+            self._scale_clip_obj(o, sc, x0, y0)
+            o['layer'] = c.active_layer
+            o['gid'] = gid
+            c.objs.append(o); placed.append(o)
+        c.set_selection(placed)
+        c.tool = 'select'
+        if 'select' in getattr(self, 'tool_acts', {}):
+            self.tool_acts['select'].setChecked(True)
+        c.update(); self.refresh_layers()
+
+    def _scale_clip_obj(self, o, sc, x0, y0):
+        """Map one clip-art object from its 0..100 local box onto the page (scale + offset)."""
+        t = o.get('type')
+        def sx(x): return x0 + x * sc
+        def sy(y): return y0 + y * sc
+        if t in ('rect', 'ellipse'):
+            o['x'] = sx(o['x']); o['y'] = sy(o['y']); o['w'] = o['w'] * sc; o['h'] = o['h'] * sc
+        elif t in ('line', 'poly', 'path'):
+            o['pts'] = [(sx(px), sy(py)) for px, py in o['pts']]
+        elif t == 'nodes':
+            for nd in o['nodes']:
+                nd['x'] = sx(nd['x']); nd['y'] = sy(nd['y'])
+                nd['hin'] = [nd['hin'][0] * sc, nd['hin'][1] * sc]
+                nd['hout'] = [nd['hout'][0] * sc, nd['hout'][1] * sc]
+        if o.get('sw'):
+            o['sw'] = max(0.5, o['sw'] * sc)
 
     def _clip_thumb(self, key):
         pm = QPixmap(44, 44); pm.fill(Qt.transparent)
@@ -5683,6 +6226,17 @@ class Main(QMainWindow):
         viewport rectangle that pans the main QScrollArea."""
         self.navigator = NavigatorWidget(self)
         return self.navigator
+
+    def sync_zoom_ui(self):
+        """Refresh zoom-dependent UI after a programmatic zoom change (e.g. wheel-zoom
+        over the canvas). Repaints the Navigator viewport rectangle; safe to call before
+        the Navigator exists."""
+        nav = getattr(self, 'navigator', None)
+        if nav is not None:
+            try:
+                nav.update()
+            except Exception:
+                pass
 
     # ---- keep the panels in step with the current selection -----------------------
     def _sync_studio(self):
