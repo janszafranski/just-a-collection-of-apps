@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=just a... DIGITALartist
+Comment=A natural-media painting studio — oil, watercolour, pencil, palette knife on real canvas
+Exec=digitalartist %f
+Icon=digitalartist
+Terminal=false
+Categories=Graphics;2DGraphics;RasterGraphics;

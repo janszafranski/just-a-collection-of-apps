@@ -45,6 +45,8 @@ APPS = [
          desc='Design print documents page by page, then export them as PDF.'),
     dict(key='paint', dir='apps/paint', name='just a... PAINTcanvas',
          desc='Edit and paint images — brush, shapes, fill and text — then save a PNG or JPG.'),
+    dict(key='digitalartist', dir='apps/digitalartist', name='just a... DIGITALartist',
+         desc='Paint with natural media — oil, watercolour, pencil and palette knife on real canvas.'),
     dict(key='draw', dir='apps/draw', name='just a... DRAWmaster',
          desc='Draw with vectors — shapes, lines and paths — and save a scalable SVG.'),
     dict(key='drawartist', dir='apps/drawartist', name='just a... DRAWartist',
@@ -64,13 +66,14 @@ RECENTS_FILE = os.path.join(HOME, '.local/share/justapps/recents.json')
 # which file extensions belong to which app, and the reverse
 APP_EXTS = {'webcreator': ['.webc'], 'pagecreator': ['.pagc'],
             'draw': ['.svg'], 'paint': ['.png', '.jpg', '.jpeg'],
-            'movie': ['.movp', '.mp4']}
+            'digitalartist': ['.ardigital'], 'movie': ['.movp', '.mp4']}
 EXT_APP = {e: k for k, exts in APP_EXTS.items() for e in exts}
 APP_LABELS = {a['key']: a['name'] for a in APPS}
 # badge glyph + colour for non-image files (image files show a real thumbnail)
 APP_BADGE = {'webcreator': ('W', '#1f6f63'), 'pagecreator': ('P', '#9e2f2f'),
              'draw': ('D', '#3a6ea5'), 'drawartist': ('✒', '#6a4ea5'),
-             'paint': ('A', '#b5651d'), 'movie': ('M', '#e67e22')}
+             'paint': ('A', '#b5651d'), 'digitalartist': ('✦', '#8e5bb0'),
+             'movie': ('M', '#e67e22')}
 IMG_EXTS = ('.png', '.jpg', '.jpeg', '.bmp', '.gif', '.webp')
 
 
