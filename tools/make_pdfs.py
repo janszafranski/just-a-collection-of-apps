@@ -23,6 +23,7 @@ APPS = {
     "webcreator": ("WEBcreator", "#2a7d6b"),
     "paint":      ("PAINTcanvas", "#2a7d6b"),
     "draw":       ("DRAWmaster", "#2a7d6b"),
+    "drawartist": ("DRAWartist", "#2a7d6b"),
     "pagecreator": ("PAGEdesigner", "#2a7d6b"),
     "movie":      ("MOVIEeditor", "#2a7d6b"),
 }

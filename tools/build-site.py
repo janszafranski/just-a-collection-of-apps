@@ -24,6 +24,9 @@ import sys
 from datetime import date
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from site_features import FEATURES  # noqa: E402  structured per-app feature catalogues
+
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "apps" / "webcreator" / "webcreator.py"
 DOCS = ROOT / "docs"
@@ -48,6 +51,9 @@ DESC = {
         "adjustments and filters, in the spirit of PhotoPlus. Saves PNG and JPEG.",
     "drawmaster.html": "A vector drawing editor for Linux — shapes, freehand, a QuickShapes gallery "
         "and effects — saved as editable, scalable SVG.",
+    "drawartist.html": "A draughtsman-grade vector drawing editor for Linux — professional transforms "
+        "with shear, a pro Bézier pen, on-canvas gradient fills, stylus pressure and tilt, and "
+        "non-destructive crop — in the spirit of DrawPlus. Saves editable SVG.",
     "movieeditor.html": "A home-video editor for Linux — a multi-track timeline with trimming, "
         "transitions, titles, slow-motion, picture-in-picture and chroma key, in the spirit of "
         "MoviePlus. Renders an MP4 with ffmpeg.",
@@ -56,7 +62,8 @@ DESC = {
 CATEGORY = {
     "creatorsuite.html": "UtilitiesApplication", "webcreator.html": "DesignApplication",
     "pagedesigner.html": "DesignApplication", "paintcanvas.html": "DesignApplication",
-    "drawmaster.html": "DesignApplication", "movieeditor.html": "MultimediaApplication",
+    "drawmaster.html": "DesignApplication", "drawartist.html": "DesignApplication",
+    "movieeditor.html": "MultimediaApplication",
 }
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -355,6 +362,29 @@ APPS_META = [
                   ("shot-quickshapes.png", "The QuickShapes gallery: twenty ready-made shapes to drag "
                    "straight onto the page.")],
          deps="sudo pacman -S --needed pyside6"),
+    dict(key="drawartist", slug="drawartist.html", title="DRAWartist",
+         banner="banner-drawartist.png", tag="Vector drawing & draughting", ext=".svg",
+         blurb="A draughtsman-grade vector editor — professional transforms, a precise Bézier pen, "
+               "on-canvas fill and gradient tools, pressure-and-tilt stylus support and non-destructive "
+               "crop — saved as editable, scalable SVG. The flagship drawing app, in the spirit of DrawPlus.",
+         feats=["Professional transforms including shear/skew; group transforms with connectors that stay attached",
+                "Pro Bézier Pen with full node editing (add/delete/convert); B-Spline smooth curves",
+                "Wacom stylus support — pressure and tilt drive brush width and nib angle",
+                "On-canvas Fill and Transparency tools; linear, radial, conical and elliptical gradients",
+                "Non-destructive Crop; rulers, isometric grid and guides; Format Painter copies look between objects",
+                "Booleans (union/subtract/intersect), Blend, Perspective and Envelope mesh warp",
+                "Cutout Studio, PhotoLab, AutoTrace and Instant 3D extrude",
+                "Insert pictures; natural-media pressure brushes; QuickShapes gallery; effects (shadow/glow/bevel/reflection)",
+                "Exports SVG, PNG and vector PDF — re-opens its own SVGs losslessly"],
+         based="DrawPlus",
+         grid=dict(dir="draw", heading="The QuickShapes",
+                   note="Twenty ready-made shapes, each one drawn by the app itself. Drag a shape onto "
+                        "the page, then shear, recolour, crop and add effects.",
+                   ph="Filter shapes by name…"),
+         gallery=[("shot-drawartist.png", "On-canvas gradient Fill tool dragging an axis across a shape, "
+                   "with rulers, the tool palette down the left and a crop in progress — the professional "
+                   "end of the drawing bench.")],
+         deps="sudo pacman -S --needed pyside6"),
     dict(key="movie", slug="movieeditor.html", title="MOVIEeditor",
          banner="banner-movie.png", tag="Home-video editor", ext=".movp",
          shot="shot-movie.png",
@@ -446,6 +476,7 @@ apps/webcreator/install.sh
 apps/pagecreator/install.sh
 apps/paint/install.sh
 apps/draw/install.sh
+apps/drawartist/install.sh
 apps/movie/install.sh</code></pre>
 <p class="mute small">Each app checks the repository for a newer version of itself (and the
 launcher shows an Update button), and each has an <code>uninstall.sh</code> beside its installer.</p>
@@ -529,9 +560,63 @@ def _app_body(m):
 {_grid_section(m)}
 <h2>What it does</h2>
 <ul>{feats}</ul>
+{feature_link(m)}
 {_install_block(m)}
 <p class="small mute"><a href="index.html">&lsaquo; Back to all the apps</a></p>
 """
+
+
+def feature_slug(m):
+    """The full-feature-list page slug for an app, or None if it has no catalogue."""
+    if m["key"] not in FEATURES:
+        return None
+    return "features-" + m["key"] + ".html"
+
+
+def feature_link(m, *, cls="small"):
+    """A prominent 'Full feature list' link for an app's detail page."""
+    slug = feature_slug(m)
+    if not slug:
+        return ""
+    return (f'<p class="{cls}" style="margin:.2em 0 1.4em">'
+            f'<a href="{slug}"><b>Full feature list &rarr;</b></a> '
+            f'<span class="mute">&mdash; every tool, panel and effect, grouped by category.</span></p>')
+
+
+def build_feature_pages():
+    """One comprehensive 'Full feature list' page per app, from site_features.FEATURES."""
+    by_key = {m["key"]: m for m in APPS_META + [HUB_META]}
+    for key, cats in FEATURES.items():
+        m = by_key.get(key)
+        if not m:
+            continue
+        e = html.escape
+        total = sum(len(v) for v in cats.values())
+        based = (f' &mdash; in the spirit of Serif&rsquo;s <b>{e(m["based"])}</b>'
+                 if m.get("based") else "")
+        sections = []
+        for cat, items in cats.items():
+            # feature strings may carry HTML entities (&amp; &deg; …) on purpose — emit raw
+            lis = "".join(f"<li>{it}</li>" for it in items)
+            sections.append(
+                f'<h2>{e(cat)} <span class="mute small" style="font-weight:400">'
+                f'&middot; {len(items)}</span></h2>\n<ul>{lis}</ul>')
+        body = f"""<nav class="crumbs mute"><a href="index.html">{e(SITE)}</a> &rsaquo;
+<a href="{m['slug']}">just a&hellip; {e(m['title'])}</a> &rsaquo; Full feature list</nav>
+<h2 style="margin-top:0">just a&hellip; {e(m['title'])} &mdash; full feature list</h2>
+<p class="lede">Everything {e(m['title'])} can do{based}, grouped by category.
+<span class="mute">{total} features in {len(cats)} groups.</span></p>
+<p class="small"><a href="{m['slug']}">&lsaquo; Back to the {e(m['title'])} page</a></p>
+{''.join(sections)}
+<p class="small mute" style="margin-top:2em"><a href="{m['slug']}">&lsaquo; Back to the
+{e(m['title'])} page</a> &middot; <a href="index.html">all the apps</a></p>"""
+        slug = feature_slug(m)
+        name = f"just a... {m['title']} — full feature list"
+        desc = (f"The complete feature list for just a… {m['title']}: {total} tools, panels, "
+                f"effects and export options, grouped by category.")
+        (DOCS / slug).write_text(
+            page(name, body, slug=slug, og_image=_og_for(m), desc=desc),
+            encoding="utf-8")
 
 
 def build_app_pages(counts):
@@ -659,6 +744,7 @@ purpose.</p>
 <tr><th>Publish</th><td>Plain HTML and CSS into a folder, with your own filenames. No build step, nothing to host but files</td></tr>
 <tr><th>Opens</th><td>Its own <code>.webc</code> sites, a website folder, and a Serif <strong>WebPlus</strong> <code>.wpp</code> publication &mdash; read-only on your original</td></tr>
 </table>
+{feature_link(next(x for x in APPS_META if x['key'] == 'webcreator'))}
 
 <h2>Install</h2>
 <p class="small mute">Install the dependencies for your distribution, then clone and run the
@@ -761,7 +847,8 @@ def main(argv=None):
     if favicon_src.exists():
         shutil.copy2(favicon_src, DOCS / "assets" / "icon.png")
     # each app's banner becomes its card header / page hero
-    for key in ("collectionofapps", "webcreator", "pagecreator", "paint", "draw", "movie"):
+    for key in ("collectionofapps", "webcreator", "pagecreator", "paint", "draw",
+                "drawartist", "movie"):
         src = ROOT / "apps" / key / "banner.png"
         if src.exists():
             shutil.copy2(src, DOCS / "assets" / f"banner-{key}.png")
@@ -772,6 +859,7 @@ def main(argv=None):
     build_index(counts)
     build_app_pages(counts)
     build_webcreator(tiles)
+    build_feature_pages()
 
     # sitemap.xml + robots.txt
     pages = sorted(p.name for p in DOCS.glob("*.html"))
@@ -788,6 +876,7 @@ def main(argv=None):
         f"User-agent: *\nAllow: /\nSitemap: {BASE}sitemap.xml\n", encoding="utf-8")
 
     print(f":: {len(tiles)} templates, {len(APPS_META)} app pages, "
+          f"{len(FEATURES)} full-feature-list pages, "
           f"{len(pages)} pages + sitemap/robots -> {DOCS}")
     return 0
 
