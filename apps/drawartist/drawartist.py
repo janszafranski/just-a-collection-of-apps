@@ -29,7 +29,7 @@ except ImportError:
 
 APP = "just a... DRAWartist"
 ORG = "justadrawartist"
-VERSION = "1.2-00"
+VERSION = "1.3-00"
 
 
 # ===================================================================== font grouping
@@ -6423,6 +6423,10 @@ class Main(QMainWindow):
 
     def __init__(self, no_assistant=False):
         super().__init__()
+        # DrawPlus-style flexible docking: panels can be nested on left AND right, tabbed together,
+        # or torn off to float; whole tab-groups drag as one.
+        self.setDockOptions(QMainWindow.AllowNestedDocks | QMainWindow.AllowTabbedDocks
+                            | QMainWindow.AnimatedDocks | QMainWindow.GroupedDragging)
         self.settings = QSettings(ORG, 'DRAWartist')
         self.path = None
         self._pdf_profile = 'print'
@@ -6475,13 +6479,13 @@ class Main(QMainWindow):
     # a panel off, or re-tab it — exactly like PAGEdesigner & WEBcreator.
     def _dock(self, title, widget):
         d = QDockWidget(title, self)
-        # Match PAGEdesigner/WEBcreator: hide Qt's native dock title bar (no float "diamond" or
-        # close button — those let panels accidentally pop into a floating window) by giving it an
-        # empty title-bar widget. The windowTitle is kept so the tabified group still labels its
-        # tabs. Panels stay re-dockable via the tab bar but can't float or be closed.
-        d.setFeatures(QDockWidget.DockWidgetMovable)
+        # DrawPlus-style studio panels: grab the title bar (or drag a tab) to TEAR a panel OFF
+        # and float it, drop it on the LEFT or RIGHT edge, re-dock, re-tab, or close it — the full
+        # Serif "Studio tab" behaviour. Floatable + closable + movable, allowed in every dock area.
+        d.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable
+                      | QDockWidget.DockWidgetClosable)
+        d.setAllowedAreas(Qt.AllDockWidgetAreas)
         d.setWidget(widget)
-        d.setTitleBarWidget(QWidget())
         return d
 
     # ---- Adaptive studio tab labels (A) -------------------------------------------
