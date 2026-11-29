@@ -29,7 +29,67 @@ except ImportError:
 
 APP = "just a... DRAWartist"
 ORG = "justadrawartist"
-VERSION = "1.3-01"
+VERSION = "1.4-00"
+
+# ---- Silver DrawPlus X8 chrome theme ------------------------------------------------
+# A light "silver" stylesheet approximating DrawPlus X8's look: subtle grey gradients on
+# the menu bar and toolbars, thin panel borders, compact spacing. Kept tasteful so it reads
+# like the real thing rather than flat default-Qt.
+SILVER_QSS = """
+QMenuBar {
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #fbfcfd, stop:1 #dfe3e8);
+    border-bottom: 1px solid #b9bfc7; padding: 1px;
+}
+QMenuBar::item { padding: 3px 9px; background: transparent; }
+QMenuBar::item:selected { background: #cfdbe8; border: 1px solid #9fb4cc; border-radius: 3px; }
+QMenu { background: #f6f7f9; border: 1px solid #a9afb7; }
+QMenu::item:selected { background: #cfdbe8; }
+QToolBar {
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #f4f6f8, stop:1 #dde1e6);
+    border: none; border-bottom: 1px solid #c2c7ce; spacing: 2px; padding: 1px 3px;
+}
+QToolBar::separator { background: #bcc2ca; width: 1px; margin: 3px 4px; }
+QToolButton {
+    border: 1px solid transparent; border-radius: 3px; padding: 2px; margin: 0px;
+}
+QToolButton:hover { background: #e4ecf4; border: 1px solid #a8bdd4; }
+QToolButton:checked, QToolButton:pressed {
+    background: #c9dbec; border: 1px solid #8fb0d0;
+}
+QStatusBar {
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #eef1f4, stop:1 #d8dce1);
+    border-top: 1px solid #c2c7ce;
+}
+QStatusBar QLabel { padding: 0 4px; }
+QDockWidget {
+    titlebar-close-icon: none;
+    font-size: 11px;
+}
+QDockWidget::title {
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #e9edf2, stop:1 #d4d9df);
+    padding: 3px 6px; border: 1px solid #c2c7ce;
+}
+QDockWidget > QWidget { border: 1px solid #c2c7ce; }
+QTabBar::tab {
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #eef1f4, stop:1 #dce0e5);
+    border: 1px solid #bcc2ca; border-bottom: none;
+    padding: 3px 8px; margin-right: 1px;
+    border-top-left-radius: 3px; border-top-right-radius: 3px;
+}
+QTabBar::tab:selected {
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #fbfcfd, stop:1 #e7ecf2);
+}
+QPushButton {
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #fafbfc, stop:1 #e2e6eb);
+    border: 1px solid #b4bac2; border-radius: 3px; padding: 2px 8px;
+}
+QPushButton:hover { border: 1px solid #8fb0d0; background: #eef3f8; }
+QPushButton:pressed { background: #d6e2ee; }
+QSpinBox, QDoubleSpinBox, QComboBox, QLineEdit {
+    background: #ffffff; border: 1px solid #b4bac2; border-radius: 3px; padding: 1px 3px;
+}
+QScrollArea { border: none; }
+"""
 
 
 # ===================================================================== font grouping
@@ -2877,7 +2937,7 @@ class Canvas(QWidget):
         self.show_grid = False
         self.grid = 20
         self.snap = True
-        self.unit = 'px'        # measurement unit for the readout & dimension labels
+        self.unit = 'mm'        # measurement unit for the readout & dimension labels (DrawPlus default)
         self._next_cid = 1      # next connector-anchor id to hand out
         self.guides_h = []       # horizontal guide y-positions
         self.guides_v = []       # vertical guide x-positions
@@ -6549,10 +6609,49 @@ class Main(QMainWindow):
         self.build_menu(); self.build_tools()
         self.build_studio()
         self.setWindowTitle(APP); self.resize(1320, 860)
-        self.pos_lbl = QLabel('  '); self.statusBar().addPermanentWidget(self.pos_lbl)
+        self.build_statusbar()
         self.refresh_layers(); self.sync_props()
         # HintLine starts with the default (Select) tool's hint.
         self.statusBar().showMessage(self.TOOL_HINTS.get('select', ''))
+
+    def build_statusbar(self):
+        """DrawPlus X8 HintLine status bar: tool-hint messages on the left, then a page
+        indicator and a zoom control on the right."""
+        sb = self.statusBar()
+        self.pos_lbl = QLabel('  '); sb.addPermanentWidget(self.pos_lbl)
+        # Page indicator
+        self.page_lbl = QLabel(' 1 / 1 '); self.page_lbl.setToolTip('Current page / total pages')
+        sb.addPermanentWidget(self.page_lbl)
+        # Zoom control
+        sb.addPermanentWidget(QLabel(' Zoom '))
+        self.zoom_combo = QComboBox(); self.zoom_combo.setEditable(True)
+        self.zoom_combo.setToolTip('Zoom level')
+        for z in ('25%', '50%', '75%', '100%', '150%', '200%', '400%', 'Fit'):
+            self.zoom_combo.addItem(z)
+        self.zoom_combo.setCurrentText('100%')
+        self.zoom_combo.setFixedWidth(84)
+        self.zoom_combo.activated.connect(self._status_zoom_changed)
+        self.zoom_combo.lineEdit().returnPressed.connect(
+            lambda: self._status_zoom_changed(self.zoom_combo.currentIndex()))
+        sb.addPermanentWidget(self.zoom_combo)
+        self._update_status_zoom()
+
+    def _status_zoom_changed(self, _i):
+        txt = self.zoom_combo.currentText().strip().lower().replace('%', '')
+        if txt in ('fit', ''):
+            self.canvas._fit(); self._update_status_zoom(); return
+        try:
+            pct = float(txt)
+        except ValueError:
+            self._update_status_zoom(); return
+        self.canvas.set_zoom(pct / 100.0)
+        self._update_status_zoom()
+
+    def _update_status_zoom(self):
+        if not hasattr(self, 'zoom_combo'): return
+        self.zoom_combo.blockSignals(True)
+        self.zoom_combo.setCurrentText(f'{round(self.canvas.zoom * 100)}%')
+        self.zoom_combo.blockSignals(False)
 
     def showEvent(self, e):
         # Tab bars only have real widths once the window is shown, so (re-)scan and relabel
@@ -6729,53 +6828,72 @@ class Main(QMainWindow):
         return super().eventFilter(obj, ev)
 
     def build_studio(self):
+        # DrawPlus X8 "Studio" = THREE vertically-stacked tab-groups on the right edge.
+        #   TOP    : Colour · Swatches · Line · Transparency   (Colour keeps the wheel)
+        #   MIDDLE : Brushes · Styles · Gallery · Stencils      (Gallery = the clip-art library)
+        #   BOTTOM : Layers · Pages · Arrange · Align · Transform
+        # Each group is built by tabifying its docks together; the three groups are then
+        # stacked with splitDockWidget(..., Qt.Vertical). All panels stay tear-off/floatable.
         self.d_colour = self._dock('Colour', self._colour_panel())
         self.d_swatch = self._dock('Swatches', self._swatch_panel())
         self.d_line   = self._dock('Line', self._line_panel())
         self.d_trans  = self._dock('Transparency', self._transparency_panel())
-        self.d_xform  = self._dock('Transform', self._transform_panel())
-        self.d_arr    = self._dock('Arrange', self._arrange_panel())
-        self.d_styles = self._dock('Styles', self._styles_panel())
         self.d_brush  = self._dock('Brushes', self._brush_panel())       # A1
-        self.d_press  = self._dock('Pressure', self._pressure_panel())   # A2
-        self.d_align  = self._dock('Align', self._align_panel())         # A5
-        self.d_nav    = self._dock('Navigator', self._navigator_panel()) # A4
+        self.d_styles = self._dock('Styles', self._styles_panel())
+        self.d_assets = self._dock('Gallery', self._assets_panel())      # clip-art / samples
+        self.d_stencils = self._dock('Stencils', self._stencils_panel())
         self.d_layers = self._dock('Layers', self._layers_panel())
+        self.d_pages  = self._dock('Pages', self._pages_panel())
+        self.d_arr    = self._dock('Arrange', self._arrange_panel())
+        self.d_align  = self._dock('Align', self._align_panel())         # A5
+        self.d_xform  = self._dock('Transform', self._transform_panel())
+        # kept for extra panels that still exist but aren't in the three default groups
+        self.d_press  = self._dock('Pressure', self._pressure_panel())   # A2
+        self.d_nav    = self._dock('Navigator', self._navigator_panel()) # A4
         self.d_fonts  = self._dock('Text', self._fonts_panel())
         self.layers_dock = self.d_layers           # kept for the View menu + older refs
-        right = [self.d_colour, self.d_swatch, self.d_line, self.d_trans,
-                 self.d_xform, self.d_arr, self.d_styles, self.d_brush, self.d_press,
-                 self.d_align, self.d_nav, self.d_layers, self.d_fonts]
-        for d in right:
-            self.addDockWidget(Qt.RightDockWidgetArea, d)
-        # Colour sits on its own above the tabbed group
-        self.splitDockWidget(self.d_colour, self.d_swatch, Qt.Vertical)
-        for d in right[2:]:
-            self.tabifyDockWidget(self.d_swatch, d)
-        self.d_swatch.raise_()
-        # A (adaptive tabs): remember the tabified studio docks and give each a
-        # representative icon, so a narrow tab bar can fall back to icon-only labels.
-        self._studio_docks = right[1:]   # everything in the tabified group (not Colour)
+
+        top_group    = [self.d_colour, self.d_swatch, self.d_line, self.d_trans]
+        middle_group = [self.d_brush, self.d_styles, self.d_assets, self.d_stencils]
+        bottom_group = [self.d_layers, self.d_pages, self.d_arr, self.d_align, self.d_xform]
+        # extra panels tab into the bottom group so they stay reachable (Text/Pressure/Navigator)
+        extras       = [self.d_fonts, self.d_press, self.d_nav]
+        all_right = top_group + middle_group + bottom_group + extras
+        # Add only the three group HEADS first, then STACK them vertically so Qt creates three
+        # distinct dock areas. Tabifying members into each head afterwards keeps them separate.
+        self.addDockWidget(Qt.RightDockWidgetArea, top_group[0])
+        self.addDockWidget(Qt.RightDockWidgetArea, middle_group[0])
+        self.addDockWidget(Qt.RightDockWidgetArea, bottom_group[0])
+        self.splitDockWidget(top_group[0], middle_group[0], Qt.Vertical)
+        self.splitDockWidget(middle_group[0], bottom_group[0], Qt.Vertical)
+        # Now tabify the remaining members INTO their group head (each head is in its own area).
+        for g in (top_group, middle_group, bottom_group + extras):
+            for d in g[1:]:
+                self.tabifyDockWidget(g[0], d)
+        self.d_colour.raise_(); self.d_brush.raise_(); self.d_layers.raise_()
+        # Adaptive tabs: remember every tabified studio dock so narrow tab bars fall back to icons.
+        self._studio_docks = all_right
         self._studio_tabbars = []
         self._install_adaptive_tabs()
-        # Assets / clipart Gallery on the left (resizable), beside the tool palette
-        self.d_assets = self._dock('Gallery', self._assets_panel())
-        self.addDockWidget(Qt.LeftDockWidgetArea, self.d_assets)
         try:
-            self.resizeDocks([self.d_assets, self.d_colour], [210, 250], Qt.Horizontal)
-            self.resizeDocks([self.d_colour], [150], Qt.Vertical)
+            self.resizeDocks([self.d_colour, self.d_brush, self.d_layers],
+                             [300, 260, 300], Qt.Vertical)
         except Exception:
             pass
+        self._populate_window_menu()
         self.build_autohide()
 
     def build_autohide(self):
         """Wire the pinnable auto-hide helper to each side, add the pin buttons and View-menu
         toggles. Default is BOTH SIDES PINNED, so nothing collapses and the window is byte-identical
         to before — the strips/animations only ever appear once a side is unpinned."""
-        left_docks = [self.d_assets]
+        # The Gallery now lives in the right-hand Studio, so the left edge is just the tool
+        # rail — there are no left studio docks to auto-hide.
+        left_docks = []
         right_docks = [self.d_colour, self.d_swatch, self.d_line, self.d_trans,
-                       self.d_xform, self.d_arr, self.d_styles, self.d_brush, self.d_press,
-                       self.d_align, self.d_nav, self.d_layers, self.d_fonts]
+                       self.d_brush, self.d_styles, self.d_assets, self.d_stencils,
+                       self.d_layers, self.d_pages, self.d_arr, self.d_align, self.d_xform,
+                       self.d_fonts, self.d_press, self.d_nav]
         self.ah_left = AutoHidePanels(self, left_docks, Qt.LeftDockWidgetArea, 'left', self._autohide_changed)
         self.ah_right = AutoHidePanels(self, right_docks, Qt.RightDockWidgetArea, 'right', self._autohide_changed)
         # View-menu toggles (checked = PINNED = stays open; uncheck = auto-hide to the edge strip).
@@ -6787,17 +6905,17 @@ class Main(QMainWindow):
         self.act_pin_right.setToolTip('Uncheck to auto-hide the studio panels to a thin strip (small screens)')
         self.act_pin_right.triggered.connect(lambda: self.ah_right.toggle_pinned())
         self.act_pin_left.setChecked(True); self.act_pin_right.setChecked(True)
+        self.act_pin_left.setVisible(False)   # no left studio docks any more
         if vm is not None:
-            vm.addSeparator(); vm.addAction(self.act_pin_left); vm.addAction(self.act_pin_right)
-        # Little 📌 pin buttons on the Style toolbar — a discoverable, always-visible control.
+            vm.addSeparator(); vm.addAction(self.act_pin_right)
+        # Little 📌 pin button on the Style toolbar — a discoverable, always-visible control.
         tb = getattr(self, '_style_toolbar', None)
         if tb is not None:
             tb.addSeparator()
-            tb.addAction(self.act_pin_left); tb.addAction(self.act_pin_right)
-            for a in (self.act_pin_left, self.act_pin_right):
-                w = tb.widgetForAction(a)
-                if w:
-                    a.setText('📌'); w.setToolButtonStyle(Qt.ToolButtonTextOnly)
+            tb.addAction(self.act_pin_right)
+            w = tb.widgetForAction(self.act_pin_right)
+            if w:
+                self.act_pin_right.setText('📌'); w.setToolButtonStyle(Qt.ToolButtonTextOnly)
         # Restore each side's persisted pin state (default True = pinned). Deferred so it runs
         # after the docks are realised.
         QTimer.singleShot(0, self._apply_autohide_settings)
@@ -7464,6 +7582,44 @@ class Main(QMainWindow):
         self.navigator = NavigatorWidget(self)
         return self.navigator
 
+    # ---- Stencils panel (DrawPlus "Stencils" studio tab) --------------------------
+    def _stencils_panel(self):
+        """A small library of ready-made stencil outlines. Each entry drops a QuickShape /
+        clip-art motif onto the page, mirroring DrawPlus's Stencils tab of parametric shapes."""
+        sa, v = self._panel()
+        v.addWidget(QLabel('Click a stencil to drop it on the page:'))
+        host = QWidget(); grid = QGridLayout(host); grid.setSpacing(5)
+        # Reuse the QuickShape outlines as stencils (they are editable vectors once dropped).
+        for i, (key, label) in enumerate(QUICKSHAPES):
+            b = QToolButton(); b.setToolTip(label); b.setIconSize(QSize(38, 38)); b.setAutoRaise(True)
+            b.setIcon(QIcon(self._clip_thumb(key)))
+            b.clicked.connect(lambda _=0, k=key: self._insert_clip(k))
+            grid.addWidget(b, i // 4, i % 4)
+        v.addWidget(host)
+        v.addStretch(1)
+        return sa
+
+    # ---- Pages panel (DrawPlus "Pages" studio tab) --------------------------------
+    def _pages_panel(self):
+        """A simple single-page panel (DRAWartist is a one-page document) showing the current
+        page and its size, with a thumbnail. Kept minimal, like DrawPlus's Pages tab for a
+        one-page drawing."""
+        sa, v = self._panel()
+        v.addWidget(QLabel('<b>Pages</b>'))
+        self.pages_list = QListWidget()
+        it = QListWidgetItem('Page 1'); self.pages_list.addItem(it)
+        self.pages_list.setCurrentRow(0)
+        self.pages_list.setMaximumHeight(90)
+        v.addWidget(self.pages_list)
+        self.page_size_lbl = QLabel('—'); self.page_size_lbl.setStyleSheet('color:gray')
+        v.addWidget(self.page_size_lbl)
+        row = QHBoxLayout()
+        b = QPushButton('Page size…'); b.setToolTip('Create a new drawing / change the page size')
+        b.clicked.connect(self.new); row.addWidget(b); row.addStretch(1)
+        v.addLayout(row)
+        v.addStretch(1)
+        return sa
+
     def sync_zoom_ui(self):
         """Refresh zoom-dependent UI after a programmatic zoom change (e.g. wheel-zoom
         over the canvas). Repaints the Navigator viewport rectangle; safe to call before
@@ -7474,12 +7630,14 @@ class Main(QMainWindow):
                 nav.update()
             except Exception:
                 pass
+        self._update_status_zoom()
 
     # ---- keep the panels in step with the current selection -----------------------
     def _sync_studio(self):
         o = self.canvas.sel
         widgets = [getattr(self, n, None) for n in
                    ('op_slider', 'blend_cb', 'tf_x', 'tf_y', 'tf_w', 'tf_h', 'tf_r', 'tf_sh',
+                    'hl_x', 'hl_y', 'hl_w', 'hl_h', 'hl_r', 'hl_sh',
                     'ln_w', 'ln_dash', 'ln_calli', 'ln_nib', 'ln_hair', 'font_combo', 'font_size', 'font_bold', 'font_italic',
                     'font_track', 'font_smallcaps')]
         for w in widgets:
@@ -7498,6 +7656,12 @@ class Main(QMainWindow):
                     self.tf_w.setValue(max(1, r.width())); self.tf_h.setValue(max(1, r.height()))
                     self.tf_r.setValue(obj_rot(o))
                     self.tf_sh.setValue(obj_shear(o)[0])
+                if hasattr(self, 'hl_x'):
+                    r = obj_rect(o)
+                    k = UNIT_PER_PX.get(self.canvas.unit, 1.0)
+                    self.hl_x.setValue(r.left() * k); self.hl_y.setValue(r.top() * k)
+                    self.hl_w.setValue(max(0.1, r.width() * k)); self.hl_h.setValue(max(0.1, r.height() * k))
+                    self.hl_r.setValue(obj_rot(o)); self.hl_sh.setValue(obj_shear(o)[0])
                 if hasattr(self, 'ln_w'): self.ln_w.setValue(int(o.get('sw', 2)))
                 if hasattr(self, 'ln_calli'):
                     self.ln_calli.setChecked(o.get('linestyle') == 'calligraphic')
@@ -7579,25 +7743,37 @@ class Main(QMainWindow):
         # reusing the existing slots. Sits on its own top row above the Style/context toolbar.
         std = QToolBar('Standard'); std.setIconSize(QSize(20, 20))
         self.addToolBar(Qt.TopToolBarArea, std); self._std_toolbar = std
+        # DrawPlus X8 Standard toolbar: New · Open · Save · Print | Cut · Copy · Paste |
+        # Undo · Redo | Zoom in/out/fit — all icon QActions, reusing the existing slots.
         for glyph, label, slot, sc in (
                 ('🗋', 'New…', self.new, QKeySequence.New),
                 ('📂', 'Open SVG…', self.open_svg, QKeySequence.Open),
                 ('💾', 'Save as SVG…', self.save_svg, QKeySequence.Save),
+                ('⎙', 'Print…', self.print_drawing, QKeySequence.Print),
+                (None, None, None, None),
+                ('✂', 'Cut', self.cut_sel, QKeySequence.Cut),
+                ('⧉', 'Copy', self.copy_sel, QKeySequence.Copy),
+                ('📋', 'Paste', self.paste_sel, QKeySequence.Paste),
                 (None, None, None, None),
                 ('↶', 'Undo', self.canvas.do_undo, QKeySequence.Undo),
                 ('↷', 'Redo', self.canvas.do_redo, QKeySequence.Redo),
                 (None, None, None, None),
-                ('⎙', 'Print…', self.print_drawing, QKeySequence.Print),
-                (None, None, None, None),
                 ('🔍', 'Zoom in', lambda: self.canvas.set_zoom(self.canvas.zoom * 1.25), None),
                 ('🔎', 'Zoom out', lambda: self.canvas.set_zoom(self.canvas.zoom / 1.25), None),
-                ('1:1', 'Zoom 100%', lambda: self.canvas.set_zoom(1.0), None)):
+                ('1:1', 'Zoom 100%', lambda: self.canvas.set_zoom(1.0), None),
+                ('⛶', 'Zoom to fit', lambda: self.canvas._fit(), None)):
             if glyph is None:
                 std.addSeparator(); continue
             a = QAction(glyph_icon(glyph, 20), label, self); a.setToolTip(label)
             if sc: a.setShortcut(sc)
             a.triggered.connect(slot); std.addAction(a)
-        self.addToolBarBreak(Qt.TopToolBarArea)   # put the Style/context bar on the row below
+        # ---- Row 2: persistent HintLine / context bar (DrawPlus X8) ----
+        # Numeric X/Y/W/H + Rotation/Shear fields two-way bound to the selection, followed by a
+        # dense block of icon buttons: align, distribute, group/ungroup, boolean combine, z-order.
+        self.addToolBarBreak(Qt.TopToolBarArea)
+        self._build_hintline_bar()
+        # ---- Row 3: Style bar (fill/line/effects) ----
+        self.addToolBarBreak(Qt.TopToolBarArea)
         top = QToolBar('Style'); top.setIconSize(QSize(18, 18)); self.addToolBar(Qt.TopToolBarArea, top)
         self._style_toolbar = top          # kept so build_autohide can add the 📌 pin buttons
         self.fill_btn = QPushButton('Fill'); self.fill_btn.clicked.connect(self.pick_fill); top.addWidget(self.fill_btn)
@@ -7606,37 +7782,103 @@ class Main(QMainWindow):
         self.sw_spin = QSpinBox(); self.sw_spin.setRange(0, 80); self.sw_spin.setValue(self.canvas.sw); self.sw_spin.setSuffix(' px')
         self.sw_spin.valueChanged.connect(self.set_sw); top.addWidget(self.sw_spin)
         top.addSeparator()
-        top.addSeparator()
         top.addWidget(QLabel(' Shape '))
         self.shape_cb = QComboBox()
         for k, lbl in QUICKSHAPES: self.shape_cb.addItem(lbl, k)
         self.shape_cb.setToolTip('QuickShape to draw — then drag on the canvas')
         self.shape_cb.activated.connect(self.pick_quickshape); top.addWidget(self.shape_cb)
-        self.fx_btn = QPushButton('Effects…'); self.fx_btn.setToolTip('Drop shadow & glow on the selected object')
-        self.fx_btn.clicked.connect(self.effects_dialog); top.addWidget(self.fx_btn)
-        self.grad_btn = QPushButton('Gradient…'); self.grad_btn.setToolTip('Linear or radial gradient fill for the selected shape')
-        self.grad_btn.clicked.connect(self.gradient_dialog); top.addWidget(self.grad_btn)
-        self.photolab_btn = QPushButton('PhotoLab…'); self.photolab_btn.setToolTip('PhotoLab — brightness/contrast/colour adjustments for the selected picture')
-        self.photolab_btn.clicked.connect(self.photolab); top.addWidget(self.photolab_btn)
-        self.cutout_btn = QPushButton('Cutout…'); self.cutout_btn.setToolTip('Cutout Studio — remove the background from the selected picture')
-        self.cutout_btn.clicked.connect(self.cutout_studio); top.addWidget(self.cutout_btn)
-        self.trace_btn = QPushButton('AutoTrace…'); self.trace_btn.setToolTip('AutoTrace / Vectorise — trace the selected picture into editable vector paths')
-        self.trace_btn.clicked.connect(self.auto_trace); top.addWidget(self.trace_btn)
-        self.fmt_btn = QPushButton('Format Painter'); self.fmt_btn.setCheckable(True)
-        self.fmt_btn.setToolTip('Copy the line + fill formatting of the selected object, then click '
-                                'objects to paint it onto (Shift-click to paint several).')
-        self.fmt_btn.clicked.connect(self.toggle_format_painter); top.addWidget(self.fmt_btn)
         top.addSeparator()
-        for txt, slot in (('Zoom +', lambda: self.canvas.set_zoom(self.canvas.zoom * 1.25)),
-                          ('Zoom −', lambda: self.canvas.set_zoom(self.canvas.zoom / 1.25)),
-                          ('100%', lambda: self.canvas.set_zoom(1.0))):
-            b = QPushButton(txt); b.clicked.connect(slot); top.addWidget(b)
+        # Effects / Gradient / PhotoLab / Cutout / AutoTrace / Format-Painter as compact ICON buttons.
+        def _sbtn(glyph, label, slot, checkable=False):
+            b = QToolButton(); b.setIcon(glyph_icon(glyph, 18)); b.setToolTip(label); b.setAutoRaise(True)
+            b.setCheckable(checkable); b.clicked.connect(slot); top.addWidget(b); return b
+        _sbtn('✨', 'Effects — drop shadow & glow on the selected object', self.effects_dialog)
+        _sbtn('▦', 'Gradient — linear or radial gradient fill for the selected shape', self.gradient_dialog)
+        _sbtn('☀', 'PhotoLab — brightness/contrast/colour adjustments for the selected picture', self.photolab)
+        _sbtn('✁', 'Cutout Studio — remove the background from the selected picture', self.cutout_studio)
+        _sbtn('⌁', 'AutoTrace / Vectorise — trace the selected picture into editable vector paths', self.auto_trace)
+        self.fmt_btn = _sbtn('🖌', 'Format Painter — copy line + fill formatting, then click objects to paint it on '
+                             '(Shift-click to paint several).', self.toggle_format_painter, checkable=True)
         self._paint_btns()
-        # ---- per-tool context (HintLine) toolbar — explicit labelled buttons ----
+        # ---- Row 4: per-tool context toolbar — explicit labelled buttons ----
         self.addToolBarBreak(Qt.TopToolBarArea)
         ctx = QToolBar('Context'); ctx.setIconSize(QSize(18, 18))
         self.addToolBar(Qt.TopToolBarArea, ctx); self._ctx_toolbar = ctx
         self._build_context_bar()
+
+    def _build_hintline_bar(self):
+        """Row-2 HintLine/context bar: numeric X/Y/W/H + Rotation/Shear spin fields (two-way
+        bound to the selection) plus a dense set of icon buttons for align / distribute /
+        group / boolean-combine / z-order — the DrawPlus X8 context toolbar."""
+        hl = QToolBar('HintLine'); hl.setIconSize(QSize(18, 18))
+        self.addToolBar(Qt.TopToolBarArea, hl); self._hintline_toolbar = hl
+        u = self.canvas.unit
+        def mkspin(mn, mx, suffix, dec, tip):
+            s = QDoubleSpinBox(); s.setRange(mn, mx); s.setDecimals(dec); s.setSuffix(suffix)
+            s.setToolTip(tip); s.setMaximumWidth(78); s.setKeyboardTracking(False)
+            return s
+        # X/Y/W/H shown in the document unit (default mm); internally the engine is px, so
+        # these are the same values the Transform dock edits — we convert on the way in/out.
+        self.hl_x  = mkspin(-100000, 100000, ' ' + u, 1, 'X position of the selection (top-left)')
+        self.hl_y  = mkspin(-100000, 100000, ' ' + u, 1, 'Y position of the selection (top-left)')
+        self.hl_w  = mkspin(0.1, 100000, ' ' + u, 1, 'Width of the selection')
+        self.hl_h  = mkspin(0.1, 100000, ' ' + u, 1, 'Height of the selection')
+        self.hl_r  = mkspin(-360, 360, '°', 1, 'Rotation angle')
+        self.hl_sh = mkspin(-85, 85, '°', 1, 'Shear / skew angle')
+        for lbl, w in (('X', self.hl_x), ('Y', self.hl_y), ('W', self.hl_w), ('H', self.hl_h),
+                       ('Rotation', self.hl_r), ('Shear', self.hl_sh)):
+            l = QLabel(' ' + lbl + ' '); hl.addWidget(l); hl.addWidget(w)
+        for w in (self.hl_x, self.hl_y, self.hl_w, self.hl_h, self.hl_r, self.hl_sh):
+            w.editingFinished.connect(self._apply_hintline_transform)
+        hl.addSeparator()
+        def ibtn(glyph, tip, slot):
+            b = QToolButton(); b.setIcon(glyph_icon(glyph, 18)); b.setToolTip(tip)
+            b.setAutoRaise(True); b.clicked.connect(slot); hl.addWidget(b); return b
+        # Align
+        ibtn('⊢', 'Align left', lambda: self.canvas.align_selection('left'))
+        ibtn('≡', 'Align centres (horizontal)', lambda: self.canvas.align_selection('hcenter'))
+        ibtn('⊣', 'Align right', lambda: self.canvas.align_selection('right'))
+        ibtn('⊤', 'Align top', lambda: self.canvas.align_selection('top'))
+        ibtn('⊟', 'Align middles (vertical)', lambda: self.canvas.align_selection('vcenter'))
+        ibtn('⊥', 'Align bottom', lambda: self.canvas.align_selection('bottom'))
+        hl.addSeparator()
+        # Distribute
+        ibtn('↔', 'Distribute horizontally', lambda: self.canvas.distribute_selection('h'))
+        ibtn('↕', 'Distribute vertically', lambda: self.canvas.distribute_selection('v'))
+        hl.addSeparator()
+        # Group / ungroup
+        ibtn('⊞', 'Group', self.canvas.group_selection)
+        ibtn('⊠', 'Ungroup', self.canvas.ungroup_selection)
+        hl.addSeparator()
+        # Boolean combine
+        ibtn('∪', 'Union (Add)', lambda: self.combine('union'))
+        ibtn('∖', 'Subtract (front from back)', lambda: self.combine('subtract'))
+        ibtn('∩', 'Intersect', lambda: self.combine('intersect'))
+        hl.addSeparator()
+        # Z-order
+        ibtn('⤒', 'Bring to front', lambda: self.canvas.z_order('front'))
+        ibtn('⤓', 'Send to back', lambda: self.canvas.z_order('back'))
+
+    def _apply_hintline_transform(self):
+        """Commit the row-2 X/Y/W/H/Rotation/Shear fields onto the selection (same logic as the
+        Transform dock's _apply_transform, but reading the HintLine fields and converting the
+        document unit back to px)."""
+        o = self.canvas.sel
+        if o is None: return
+        k = UNIT_PER_PX.get(self.canvas.unit, 1.0) or 1.0
+        r = obj_rect(o)
+        nx = self.hl_x.value() / k; ny = self.hl_y.value() / k
+        nw = self.hl_w.value() / k; nh = self.hl_h.value() / k
+        self.canvas.snapshot()
+        self.canvas._shift_obj(o, nx - r.left(), ny - r.top())
+        sx = nw / (r.width() or 1); sy = nh / (r.height() or 1)
+        if abs(sx - 1) > 1e-6 or abs(sy - 1) > 1e-6:
+            self.canvas._scale_obj(o, nx, ny, sx, sy)
+        o['rot'] = self.hl_r.value() if abs(self.hl_r.value()) > 1e-6 else None
+        if o['rot'] is None: o.pop('rot', None)
+        o['shear'] = self.hl_sh.value() if abs(self.hl_sh.value()) > 1e-6 else None
+        if o['shear'] is None: o.pop('shear', None)
+        self.canvas.update(); self.sync_props()
 
     def _build_context_bar(self):
         """Rebuild the per-tool context toolbar with explicit labelled buttons for the
@@ -8656,6 +8898,48 @@ class Main(QMainWindow):
             return
         self.canvas.duplicate_selection(); self.refresh_layers()
 
+    # ---- Clipboard (cut / copy / paste) -------------------------------------------
+    def copy_sel(self):
+        sel = self.canvas._selection()
+        if not sel:
+            self.statusBar().showMessage('Nothing to copy — select an object first.', 3000); return
+        self._clipboard = [copy.deepcopy(o) for o in sel]
+        self.statusBar().showMessage(f'Copied {len(sel)} object(s).', 3000)
+
+    def cut_sel(self):
+        sel = self.canvas._selection()
+        if not sel:
+            self.statusBar().showMessage('Nothing to cut — select an object first.', 3000); return
+        self._clipboard = [copy.deepcopy(o) for o in sel]
+        self.canvas.snapshot()
+        self.canvas.objs = [o for o in self.canvas.objs if o not in sel]
+        self.canvas.sel = None; self.canvas.sels = []
+        self.canvas.update(); self.refresh_layers(); self.sync_props()
+        self.statusBar().showMessage(f'Cut {len(sel)} object(s).', 3000)
+
+    def paste_sel(self):
+        clip = getattr(self, '_clipboard', None)
+        if not clip:
+            self.statusBar().showMessage('Clipboard is empty.', 3000); return
+        c = self.canvas; c.snapshot()
+        gid_map = {}; placed = []
+        for o in clip:
+            n = copy.deepcopy(o)
+            g = n.get('gid')
+            if g is not None:
+                if g not in gid_map:
+                    gid_map[g] = c._next_gid; c._next_gid += 1
+                n['gid'] = gid_map[g]
+            if n.get('cid') is not None:
+                n['cid'] = c._next_cid; c._next_cid += 1
+            c._shift_obj(n, 18, 18)
+            n['layer'] = c.active_layer
+            c.objs.append(n); placed.append(n)
+        c.set_selection(placed); c.tool = 'select'
+        if 'select' in self.tool_acts: self.tool_acts['select'].setChecked(True)
+        c.update(); self.refresh_layers(); self.sync_props()
+        self.statusBar().showMessage(f'Pasted {len(placed)} object(s).', 3000)
+
     def replicate_dialog(self):
         """Replicate tool (B3): clone the selection into a grid of rows × cols with
         controllable x/y gaps. Reuses the duplicate() offset/clone logic per cell."""
@@ -8692,6 +8976,11 @@ class Main(QMainWindow):
         # restyle any selected dimension line to the new unit's label
         for o in self.canvas._selection():
             if o.get('type') == 'dim': o['unit'] = unit
+        # keep the HintLine X/Y/W/H suffixes + values in the new unit
+        if hasattr(self, 'hl_x'):
+            for w in (self.hl_x, self.hl_y, self.hl_w, self.hl_h):
+                w.setSuffix(' ' + unit)
+            self.sync_props()
         self.canvas.update(); self.update_rulers()
 
     # ---------------------------------------------------------------- curves / combine
@@ -8866,34 +9155,31 @@ class Main(QMainWindow):
         p.end()
 
     def build_menu(self):
+        # DrawPlus X8 menu bar: File · Edit · View · Insert · Format · Tools · Arrange · Window · Help
         m = self.menuBar()
         f = m.addMenu('&File')
         f.addAction(self.act('&New…', self.new, QKeySequence.New))
         f.addAction(self.act('&Open SVG…', self.open_svg, QKeySequence.Open))
         f.addAction(self.act('&Save as SVG…', self.save_svg, QKeySequence.Save))
+        f.addSeparator()
         f.addAction(self.act('Export as &Picture…', self.export_picture_dialog, 'Ctrl+Shift+E'))
         f.addAction(self.act('&Export PNG (quick)…', self.export_png))
         f.addAction(self.act('Export P&DF…', self.export_pdf))
-        f.addAction(self.act('Insert &Picture…', self.import_image))
+        f.addSeparator()
         f.addAction(self.act('&Print…', self.print_drawing, QKeySequence.Print))
         f.addAction(self.act('Edit in &PAINTcanvas…', self.edit_in_paint))
         f.addSeparator(); f.addAction(self.act('&Quit', self.close, QKeySequence.Quit))
+
         e = m.addMenu('&Edit')
         e.addAction(self.act('&Undo', self.canvas.do_undo, QKeySequence.Undo))
         e.addAction(self.act('&Redo', self.canvas.do_redo, QKeySequence.Redo))
         e.addSeparator()
+        e.addAction(self.act('Cu&t', self.cut_sel, QKeySequence.Cut))
+        e.addAction(self.act('&Copy', self.copy_sel, QKeySequence.Copy))
+        e.addAction(self.act('&Paste', self.paste_sel, QKeySequence.Paste))
+        e.addSeparator()
         e.addAction(self.act('&Duplicate', self.duplicate, QKeySequence('Ctrl+D')))
         e.addAction(self.act('&Replicate (grid of copies)…', self.replicate_dialog, QKeySequence('Ctrl+Shift+D')))
-        e.addSeparator()
-        e.addAction(self.act('Edit &Text…', self.edit_text))
-        e.addAction(self.act('Edit &Frame Text…', self.edit_ftext))
-        e.addAction(self.act('&Gradient Fill…', self.gradient_dialog))
-        e.addAction(self.act('Te&xture / Pattern Fill…', self.texture_fill_dialog))
-        e.addAction(self.act('&Effects (Shadow, Glow, Reflection…)…', self.effects_dialog))
-        e.addAction(self.act('Trans&parency Gradient…', self.transparency_gradient_dialog))
-        e.addAction(self.act('&Opacity…', self.opacity_dialog))
-        e.addAction(self.act('&Line Style (Dashes & Arrows)…', self.line_style_dialog))
-        e.addAction(self.act('&Pressure Studio (brush profile)…', self.pressure_studio))
         e.addSeparator()
         e.addAction(self.act('Convert to &Curves', self.convert_to_curves, QKeySequence('Ctrl+Shift+C')))
         nm = e.addMenu('&Node')
@@ -8903,19 +9189,45 @@ class Main(QMainWindow):
         nm.addSeparator()
         nm.addAction(self.act('C&ycle Node Type (press C)', self.canvas.cycle_selected_node_type))
         nm.addAction(self.act('&Delete Node', self.canvas.delete_selected_node))
-        tm = m.addMenu('&Text')
+
+        v = m.addMenu('&View'); self.view_menu = v   # populated further below
+
+        ins = m.addMenu('&Insert')
+        ins.addAction(self.act('&Picture…', self.import_image))
+        ins.addAction(self.act('&Text', self._add_text_centre))
+        ins.addSeparator()
+        for key, label in QUICKSHAPES[:8]:
+            ins.addAction(self.act('QuickShape: ' + label, lambda _=0, k=key: self._insert_clip(k)))
+
+        fmt = m.addMenu('F&ormat')
+        fmt.addAction(self.act('&Gradient Fill…', self.gradient_dialog))
+        fmt.addAction(self.act('Te&xture / Pattern Fill…', self.texture_fill_dialog))
+        fmt.addAction(self.act('&Effects (Shadow, Glow, Reflection…)…', self.effects_dialog))
+        fmt.addAction(self.act('Trans&parency Gradient…', self.transparency_gradient_dialog))
+        fmt.addAction(self.act('&Opacity…', self.opacity_dialog))
+        fmt.addAction(self.act('&Line Style (Dashes & Arrows)…', self.line_style_dialog))
+        fmt.addAction(self.act('&Pressure Studio (brush profile)…', self.pressure_studio))
+        fmt.addSeparator()
+        tm = fmt.addMenu('&Text')
         tm.addAction(self.act('Edit &Text…', self.edit_text))
         tm.addAction(self.act('Edit &Frame Text…', self.edit_ftext))
         tm.addAction(self.act('&Fit Text to Path', self.fit_text_to_path))
         tm.addAction(self.act('&Detach Text from Path', self.detach_text_from_path))
-        pm = m.addMenu('&Picture')
-        pm.addAction(self.act('&Insert Picture…', self.import_image))
+        pm = fmt.addMenu('&Picture')
         pm.addAction(self.act('&PhotoLab…', self.photolab))
         pm.addAction(self.act('&Cutout Studio…', self.cutout_studio))
         pm.addAction(self.act('&AutoTrace / Vectorise…', self.auto_trace))
         pm.addAction(self.act('&Replace Picture…', self.replace_image))
         pm.addSeparator()
         pm.addAction(self.act('Edit in &PAINTcanvas…', self.edit_in_paint))
+
+        tl = m.addMenu('&Tools')
+        for tid, label, _glyph in self.TOOLS:
+            tl.addAction(self.act(label, lambda _=0, t=tid: (self.set_tool(t),
+                         self.tool_acts[t].setChecked(True))))
+        tl.addSeparator()
+        tl.addAction(self.act('&Format Painter', self.toggle_format_painter))
+
         a = m.addMenu('&Arrange')
         a.addAction(self.act('Bring to &Front', lambda: self.canvas.z_order('front'), QKeySequence('Ctrl+Shift+]')))
         a.addAction(self.act('Send to &Back', lambda: self.canvas.z_order('back'), QKeySequence('Ctrl+Shift+[')))
@@ -8949,9 +9261,10 @@ class Main(QMainWindow):
         ds = a.addMenu('&Distribute')
         ds.addAction(self.act('Distribute Horizontally', lambda: self.canvas.distribute_selection('h')))
         ds.addAction(self.act('Distribute Vertically', lambda: self.canvas.distribute_selection('v')))
-        a.addSeparator()
-        a.addAction(self.act('Show &Layers Panel', lambda: self.layers_dock.setVisible(True)))
-        v = m.addMenu('&View'); self.view_menu = v
+        # (Align/Distribute/z-order also live on the row-2 HintLine toolbar.)
+
+        # ---- View menu (created near the top as self.view_menu) ----
+        v = self.view_menu
         self.grid_act = self.act('Show &Grid', self.toggle_grid, QKeySequence('Ctrl+\''))
         self.grid_act.setCheckable(True); v.addAction(self.grid_act)
         self.iso_act = self.act('&Isometric Grid (30°)', self.toggle_iso_grid)
@@ -8964,15 +9277,45 @@ class Main(QMainWindow):
         v.addAction(self.act('Add &Vertical Guide…', lambda: self.add_guide_dialog('v')))
         v.addAction(self.act('&Clear Guides', self.canvas.clear_guides))
         v.addSeparator()
+        v.addAction(self.act('Zoom &In', lambda: self.canvas.set_zoom(self.canvas.zoom * 1.25)))
+        v.addAction(self.act('Zoom &Out', lambda: self.canvas.set_zoom(self.canvas.zoom / 1.25)))
+        v.addAction(self.act('Zoom &100%', lambda: self.canvas.set_zoom(1.0)))
+        v.addAction(self.act('Zoom to &Fit', lambda: self.canvas._fit()))
+        v.addSeparator()
         um = v.addMenu('&Measurement Units')
         ug = QActionGroup(self); self.unit_acts = {}
         for lbl, u in UNIT_LABELS:
             ua = self.act(lbl, lambda _=0, uu=u: self.set_unit(uu))
             ua.setCheckable(True); ua.setChecked(u == self.canvas.unit)
             ug.addAction(ua); um.addAction(ua); self.unit_acts[u] = ua
+
+        # ---- Window menu: Studio panel visibility toggles (populated after build_studio) ----
+        self.window_menu = m.addMenu('&Window')
+
         h = m.addMenu('&Help')
         h.addAction(self.act('&User Guide', self.open_manual)); h.addAction(self.act('&Quick Start Guide', self.open_quickstart))
         h.addSeparator(); h.addAction(self.act('&About', self.about))
+
+    def _populate_window_menu(self):
+        """Fill the Window menu with Studio panel show/raise entries. Called after the docks
+        exist (end of build_studio)."""
+        wm = getattr(self, 'window_menu', None)
+        if wm is None: return
+        for title, attr in (('Colour', 'd_colour'), ('Swatches', 'd_swatch'), ('Line', 'd_line'),
+                            ('Transparency', 'd_trans'), ('Brushes', 'd_brush'), ('Styles', 'd_styles'),
+                            ('Gallery', 'd_assets'), ('Stencils', 'd_stencils'), ('Layers', 'd_layers'),
+                            ('Pages', 'd_pages'), ('Arrange', 'd_arr'), ('Align', 'd_align'),
+                            ('Transform', 'd_xform'), ('Text', 'd_fonts')):
+            d = getattr(self, attr, None)
+            if d is not None:
+                wm.addAction(self._panel_toggle_action(title, d))
+        wm.addSeparator()
+
+    def _panel_toggle_action(self, title, dock):
+        """A Window-menu entry that shows and raises a studio panel (its tab) to the front."""
+        a = QAction('Show ' + title, self)
+        a.triggered.connect(lambda: (dock.setVisible(True), dock.raise_()))
+        return a
 
     def act(self, t, slot, sc=None):
         a = QAction(t, self); a.triggered.connect(slot)
@@ -9000,6 +9343,7 @@ class Main(QMainWindow):
     def update_rulers(self):
         if hasattr(self, 'ruler_top'):
             self.ruler_top.update(); self.ruler_left.update()
+        self._update_status_zoom()
 
     def set_pos(self, p):
         u = self.canvas.unit; k = UNIT_PER_PX.get(u, 1.0)
@@ -9323,6 +9667,7 @@ def main():
     app.setApplicationName('DRAWartist'); app.setApplicationDisplayName(APP)
     app.setOrganizationName(ORG); app.setApplicationVersion(VERSION)
     app.setWindowIcon(QIcon.fromTheme('drawartist'))
+    app.setStyleSheet(SILVER_QSS)
     w = Main(); w.show()
     args = [a for a in sys.argv[1:] if not a.startswith('-')]
     opened = bool(args and os.path.isfile(args[0]))
