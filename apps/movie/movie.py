@@ -18,7 +18,7 @@ try:
         QSpinBox, QDoubleSpinBox, QDialogButtonBox, QColorDialog, QMenu, QSlider,
         QStyle, QProgressDialog, QCheckBox, QTextEdit, QSizePolicy,
         QAbstractItemView, QToolButton, QGroupBox, QStackedWidget,
-        QTableWidget, QTableWidgetItem, QHeaderView, QFrame, QSplitter)
+        QTableWidget, QTableWidgetItem, QHeaderView, QFrame, QSplitter, QTabBar)
     from PySide6.QtGui import (
         QAction, QIcon, QColor, QPainter, QPen, QBrush, QPixmap, QImage, QFont,
         QKeySequence, QActionGroup, QLinearGradient, QRadialGradient, QFontMetrics, QPolygonF,
@@ -35,7 +35,7 @@ except ImportError:
 
 APP = "just a... MOVIEeditor"
 ORG = "justamovieeditor"
-VERSION = "1.16-01"
+VERSION = "1.17-00"
 
 
 # ===================================================================== font grouping
@@ -1225,6 +1225,189 @@ def clip_kfs(clip, prop):
 
 
 # ===================================================================== project model
+# ===================================================================== sample media
+# Procedurally-rendered starter media for the Media bin (title cards + colour
+# backgrounds), drawn with QPainter at 1280x720 and cached as PNGs. Self-contained:
+# no downloads, no binaries. Each becomes an importable 'image' clip so double-click /
+# "Add to timeline" work unchanged.
+SAMPLE_W, SAMPLE_H = 1280, 720
+
+def _sample_dir():
+    d = os.path.expanduser('~/.local/share/justapps/movie-sample-media')
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _best_font(families, *, px, bold=True, italic=False):
+    """Pick the first installed family from a wishlist (fallback = default)."""
+    from PySide6.QtGui import QFontDatabase
+    have = set(QFontDatabase.families())
+    fam = next((f for f in families if f in have), None)
+    f = QFont(fam) if fam else QFont()
+    f.setPixelSize(px); f.setBold(bold); f.setItalic(italic)
+    return f
+
+
+def _paint_center_text(p, text, rect, font, color, *, outline=None):
+    p.setFont(font)
+    if outline is not None:
+        p.setPen(QPen(QColor(outline), 6))
+        # cheap outline: draw text offset in 8 directions
+        for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2), (-2, -2), (2, 2), (-2, 2), (2, -2)):
+            p.setPen(QColor(outline))
+            p.drawText(rect.translated(dx, dy), Qt.AlignCenter | Qt.TextWordWrap, text)
+    p.setPen(QColor(color))
+    p.drawText(rect, Qt.AlignCenter | Qt.TextWordWrap, text)
+
+
+def _render_title_card(spec):
+    """spec: dict with text, subtitle, bg (colour or (c1,c2) gradient), fg, accent, motif."""
+    W, H = SAMPLE_W, SAMPLE_H
+    img = QImage(W, H, QImage.Format_RGB32)
+    p = QPainter(img); p.setRenderHint(QPainter.Antialiasing)
+    bg = spec['bg']
+    if isinstance(bg, (list, tuple)):
+        g = QLinearGradient(0, 0, W, H)
+        g.setColorAt(0, QColor(bg[0])); g.setColorAt(1, QColor(bg[1]))
+        p.fillRect(0, 0, W, H, QBrush(g))
+    else:
+        p.fillRect(0, 0, W, H, QColor(bg))
+    accent = QColor(spec.get('accent', '#ffffff'))
+    motif = spec.get('motif')
+    # --- simple decorative motif ---
+    if motif == 'snow':
+        p.setBrush(QColor(255, 255, 255, 210)); p.setPen(Qt.NoPen)
+        rng = [(90, 80, 7), (300, 150, 4), (1050, 110, 6), (1180, 230, 5),
+               (180, 300, 4), (1150, 470, 6), (240, 560, 5), (980, 600, 7),
+               (560, 90, 4), (720, 650, 5)]
+        for x, y, r in rng:
+            p.drawEllipse(QPointF(x, y), r, r)
+    elif motif == 'holly':
+        p.setPen(Qt.NoPen)
+        for cx in (W / 2 - 60, W / 2 + 60):
+            p.setBrush(QColor('#1f7a3d'))
+            leaf = QPolygonF([QPointF(cx, 120), QPointF(cx + 34, 150),
+                              QPointF(cx, 180), QPointF(cx - 34, 150)])
+            p.drawPolygon(leaf)
+        p.setBrush(QColor('#c62828'))
+        for dx in (-10, 10, 0):
+            p.drawEllipse(QPointF(W / 2 + dx, 170), 8, 8)
+    elif motif == 'egg':
+        p.setPen(Qt.NoPen)
+        cols = ['#ffd3e0', '#c8e6ff', '#fff2b0', '#d7f5d0']
+        for i, cx in enumerate((W / 2 - 220, W / 2 - 75, W / 2 + 75, W / 2 + 220)):
+            p.setBrush(QColor(cols[i % len(cols)]))
+            p.drawEllipse(QRectF(cx - 34, 540, 68, 92))
+    elif motif == 'balloon':
+        p.setPen(Qt.NoPen)
+        cols = ['#ff5252', '#ffb300', '#42a5f5', '#66bb6a', '#ab47bc']
+        for i, cx in enumerate((160, 360, 920, 1120)):
+            c = QColor(cols[i % len(cols)])
+            p.setBrush(c); p.drawEllipse(QRectF(cx - 42, 70, 84, 104))
+            p.setPen(QPen(QColor(255, 255, 255, 120), 2))
+            p.drawLine(QPointF(cx, 174), QPointF(cx + 8, 300)); p.setPen(Qt.NoPen)
+    elif motif == 'confetti':
+        import random as _r
+        rnd = _r.Random(spec.get('text', ''))
+        cols = ['#ff5252', '#ffd54f', '#4fc3f7', '#81c784', '#ba68c8', '#fff']
+        for _ in range(70):
+            x = rnd.randint(0, W); y = rnd.randint(0, H)
+            p.setBrush(QColor(cols[rnd.randint(0, len(cols) - 1)])); p.setPen(Qt.NoPen)
+            p.save(); p.translate(x, y); p.rotate(rnd.randint(0, 360))
+            p.drawRect(QRectF(-5, -3, 10, 6)); p.restore()
+    elif motif == 'laurel':
+        p.setPen(QPen(accent, 5)); p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QRectF(W / 2 - 230, H / 2 - 150, 460, 300))
+    elif motif == 'frame':
+        p.setPen(QPen(accent, 4)); p.setBrush(Qt.NoBrush)
+        p.drawRect(QRectF(60, 60, W - 120, H - 120))
+        p.setPen(QPen(accent, 1.5))
+        p.drawRect(QRectF(80, 80, W - 160, H - 160))
+    # --- title + subtitle ---
+    title_f = _best_font(['Playfair Display', 'URW Bookman', 'Bookman Old Style',
+                          'Georgia', 'DejaVu Serif', 'Times New Roman'], px=118)
+    tr = QRect(80, int(H * 0.30), W - 160, int(H * 0.40))
+    _paint_center_text(p, spec['text'], tr, title_f, spec.get('fg', '#ffffff'),
+                       outline=spec.get('outline'))
+    sub = spec.get('subtitle')
+    if sub:
+        sub_f = _best_font(['Open Sans', 'Lato', 'DejaVu Sans', 'Arial'], px=44, bold=False)
+        sr = QRect(80, int(H * 0.66), W - 160, 90)
+        _paint_center_text(p, sub, sr, sub_f, spec.get('fg', '#ffffff'))
+    # thin accent rule under the title
+    p.setPen(QPen(accent, 3))
+    p.drawLine(int(W / 2 - 160), int(H * 0.64), int(W / 2 + 160), int(H * 0.64))
+    p.end()
+    return img
+
+
+def _render_colour_bg(spec):
+    W, H = SAMPLE_W, SAMPLE_H
+    img = QImage(W, H, QImage.Format_RGB32)
+    p = QPainter(img); p.setRenderHint(QPainter.Antialiasing)
+    bg = spec['bg']
+    if isinstance(bg, (list, tuple)):
+        g = QLinearGradient(0, 0, 0, H) if spec.get('vertical') else QLinearGradient(0, 0, W, H)
+        g.setColorAt(0, QColor(bg[0])); g.setColorAt(1, QColor(bg[1]))
+        p.fillRect(0, 0, W, H, QBrush(g))
+    else:
+        p.fillRect(0, 0, W, H, QColor(bg))
+    p.end()
+    return img
+
+
+# wishlist of starter items; (id, label, kind, spec)
+SAMPLE_MEDIA_SPECS = [
+    ('seasons',  "Season's Greetings", 'title',
+     dict(text="Season's\nGreetings", bg=('#0b3d2e', '#15573f'), fg='#f5f0e1',
+          accent='#e8c55f', motif='snow')),
+    ('xmas',     'Merry Christmas', 'title',
+     dict(text='Merry\nChristmas', bg=('#7a1b1b', '#b22222'), fg='#fff6e5',
+          accent='#e8c55f', motif='holly')),
+    ('easter',   'Happy Easter', 'title',
+     dict(text='Happy Easter', bg=('#fde9f1', '#d6f0ff'), fg='#5a4b7a',
+          accent='#8d6fc0', motif='egg', outline='#ffffff')),
+    ('birthday', 'Happy Birthday!', 'title',
+     dict(text='Happy\nBirthday!', bg=('#2b1b4d', '#4a2a7a'), fg='#ffffff',
+          accent='#ffd54f', motif='balloon')),
+    ('congrats', 'Congratulations!', 'title',
+     dict(text='Congratulations!', bg=('#13294b', '#1f4e8c'), fg='#ffffff',
+          accent='#ffd54f', motif='confetti')),
+    ('welcome',  'Welcome to the Team', 'title',
+     dict(text='Welcome\nto the Team', bg=('#0e3b43', '#13707e'), fg='#f0fbff',
+          accent='#8fe3d8', motif='frame')),
+    ('certificate', 'Certificate of Achievement', 'title',
+     dict(text='Certificate of\nAchievement', bg=('#1c1403', '#3a2a08'), fg='#f7ecc8',
+          accent='#d4af37', motif='laurel')),
+    ('bestwishes', 'Best Wishes', 'title',
+     dict(text='Best Wishes', bg=('#3a1230', '#6a1f52'), fg='#ffeef8',
+          accent='#ff9ecb', motif='confetti')),
+    ('theend',   'The End', 'title',
+     dict(text='The End', bg='#000000', fg='#f2f2f2', accent='#888888', motif='frame')),
+    # --- colour backgrounds ---
+    ('bg_red',     'Background — Festive Red', 'color', dict(bg='#b22222')),
+    ('bg_green',   'Background — Festive Green', 'color', dict(bg='#15573f')),
+    ('bg_gold',    'Background — Gold', 'color', dict(bg=('#b8860b', '#f3d27a'))),
+    ('bg_pastel',  'Background — Pastel Sky', 'color', dict(bg=('#fde9f1', '#d6f0ff'))),
+    ('bg_night',   'Background — Midnight', 'color', dict(bg=('#0b1026', '#1f2b5c'), vertical=True)),
+    ('bg_warm',    'Background — Sunset', 'color', dict(bg=('#ff8a5c', '#ffd36e'))),
+]
+
+
+def render_sample_media(force=False):
+    """Render (or reuse cached) all SAMPLE_MEDIA_SPECS to PNGs. Returns a list of
+    {'id','label','kind','path'} ready to drop into the Media bin."""
+    out = []
+    d = _sample_dir()
+    for sid, label, kind, spec in SAMPLE_MEDIA_SPECS:
+        path = os.path.join(d, f'{sid}.png')
+        if force or not os.path.isfile(path):
+            img = _render_title_card(spec) if kind == 'title' else _render_colour_bg(spec)
+            img.save(path, 'PNG')
+        out.append({'id': sid, 'label': label, 'kind': kind, 'path': path})
+    return out
+
+
 def new_clip(src, kind, info=None):
     info = info or {}
     cid = uuid.uuid4().hex[:8]
@@ -2239,6 +2422,25 @@ class Timeline(QWidget):
         self._drag = None            # dict describing an in-progress drag
         self.setFocusPolicy(Qt.StrongFocus)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    # -- mouse-wheel zoom (canvas-style: wheel over the timeline zooms it) ------
+    def wheelEvent(self, ev):
+        """Scroll-wheel over the timeline ZOOMS the timeline (the MOVIEeditor 'canvas'),
+        reusing Main.zoom(). Shift+wheel keeps the normal horizontal scroll so the user can
+        still pan a long timeline. Plain wheel without the modifier is consumed as zoom."""
+        if ev.modifiers() & Qt.ShiftModifier:
+            sc = getattr(self.main, 'scroll', None)
+            if sc is not None:
+                bar = sc.horizontalScrollBar()
+                dy = ev.angleDelta().y() or ev.angleDelta().x()
+                bar.setValue(bar.value() - dy)
+                ev.accept(); return
+            return super().wheelEvent(ev)
+        dy = ev.angleDelta().y()
+        if dy == 0:
+            return super().wheelEvent(ev)
+        self.main.zoom(1.3 if dy > 0 else 1 / 1.3)
+        ev.accept()
 
     # -- geometry helpers ------------------------------------------------------
     def proj(self):
@@ -4606,6 +4808,40 @@ class Main(QMainWindow):
                                      Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea)
         self.addDockWidget(Qt.LeftDockWidgetArea, self.media_dock)
         self._media_items = {}  # row -> clip template dict
+        # Pre-fill with a procedurally-rendered starter set the first time the bin is empty
+        # (never clobbers a user's imported media — it's added only when the bin has 0 items).
+        QTimer.singleShot(0, self._populate_sample_media)
+
+    def _populate_sample_media(self):
+        """Add themed sample title cards + colour backgrounds to the Media bin, but ONLY
+        when the bin is otherwise empty, so a user's own imports are never disturbed."""
+        if self.media.count() > 0:
+            return
+        try:
+            samples = render_sample_media()
+        except Exception:
+            return
+        # a non-selectable 'Sample media' header, then the clips
+        hdr = QListWidgetItem('—  Sample media  —')
+        hdr.setFlags(Qt.NoItemFlags)
+        hdr.setForeground(QColor('#8fa0b8'))
+        f = hdr.font(); f.setBold(True); hdr.setFont(f)
+        hdr.setTextAlignment(Qt.AlignCenter)
+        self.media.addItem(hdr)
+        for s in samples:
+            info = {'duration': DEFAULT_IMAGE_DUR}
+            it = QListWidgetItem(s['label'])
+            it.setToolTip(f"Sample media: {s['label']}\n(image, {DEFAULT_IMAGE_DUR:.0f}s) — double-click to add")
+            pm = QPixmap(s['path'])
+            if not pm.isNull():
+                it.setIcon(QIcon(pm))
+            else:
+                it.setIcon(self._icon(QStyle.SP_FileIcon))
+            # same media-item model as imported clips, so add_to_timeline() just works
+            it.setData(Qt.UserRole, {'src': s['path'], 'kind': 'image', 'info': info,
+                                     'sample': True})
+            self.media.addItem(it)
+        self.statusBar().showMessage('Loaded sample media — double-click a card to add it to the timeline.', 4000)
 
     def _build_timeline(self):
         wrap = QWidget(); v = QVBoxLayout(wrap); v.setContentsMargins(4, 2, 4, 4); v.setSpacing(3)
@@ -4669,6 +4905,60 @@ class Main(QMainWindow):
         self.prop_dock.raise_()
         self._prop_building = False
         self._refresh_properties()
+        # suite-wide adaptive tab labels: representative icon per dock, then shrink
+        # the tab text to icon-only when the full labels won't fit (see _install_adaptive_tabs).
+        self.prop_dock.setWindowIcon(self._glyph_icon('sliders'))   # Properties
+        self.fx_dock.setWindowIcon(self._glyph_icon('sparkle'))     # Effects
+        QTimer.singleShot(0, self._install_adaptive_tabs)
+
+    # Adaptive right-panel tab bar: full text when it fits, icon-only when it doesn't,
+    # native scroll triangles only when even the icons overflow (suite-wide behaviour).
+    _RIGHT_TAB_NAMES = ('Properties', 'Effects')
+
+    def _install_adaptive_tabs(self):
+        for tb in self.findChildren(QTabBar):
+            if getattr(tb, '_adaptive_wired', False):
+                continue
+            # only wire the tab bar that hosts OUR two docks
+            names = {tb.tabText(i) for i in range(tb.count())}
+            if not ({'Properties', 'Effects'} & names):
+                continue
+            tb._adaptive_wired = True
+            tb.setUsesScrollButtons(True)   # triangles appear only when even icons overflow
+            # remember each tab's real name keyed by position-independent id
+            tb._full_names = {}
+            for i in range(tb.count()):
+                tb._full_names[id(tb.tabData(i))] = tb.tabText(i)
+            tb.installEventFilter(self)
+            self._apply_adaptive_tabs(tb)
+
+    def _full_tab_name(self, tb, i):
+        """The permanent display name for tab i, tracked across text clearing."""
+        store = getattr(tb, '_name_by_index', None)
+        if store is None:
+            store = tb._name_by_index = {}
+        txt = tb.tabText(i)
+        if txt:
+            store[i] = txt
+        return store.get(i, tb.tabToolTip(i) or '')
+
+    def _apply_adaptive_tabs(self, tb):
+        n = tb.count()
+        if n == 0 or tb.width() <= 0:
+            return
+        fm = tb.fontMetrics()
+        names = [self._full_tab_name(tb, i) for i in range(n)]
+        # width needed to show every tab with its FULL text (icon + text + padding)
+        need = sum(fm.horizontalAdvance(nm) + 46 for nm in names)
+        icon_only = need > tb.width()
+        for i, nm in enumerate(names):
+            tb.setTabToolTip(i, nm)                 # tooltip always = full name
+            tb.setTabText(i, '' if icon_only else nm)
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Resize and isinstance(obj, QTabBar) and getattr(obj, '_adaptive_wired', False):
+            self._apply_adaptive_tabs(obj)
+        return False
 
     def _properties_panel(self):
         w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(8, 8, 8, 8); v.setSpacing(6)
@@ -4990,6 +5280,33 @@ class Main(QMainWindow):
 
     def _icon(self, sp):
         return self.style().standardIcon(sp)
+
+    def _glyph_icon(self, kind, size=18):
+        """A small crisp line-glyph for a dock/tab icon ('sliders' = Properties,
+        'sparkle' = Effects). Drawn in code so it needs no theme icons."""
+        img = QImage(size, size, QImage.Format_ARGB32); img.fill(Qt.transparent)
+        p = QPainter(img); p.setRenderHint(QPainter.Antialiasing)
+        col = QColor('#cdd6e3')
+        pen = QPen(col); pen.setWidthF(1.6); p.setPen(pen)
+        if kind == 'sliders':
+            # three horizontal sliders with a knob on each (mixer look)
+            p.setBrush(col)
+            for n, y in enumerate((4, 9, 14)):
+                p.drawLine(2, y, size - 2, y)
+                kx = (5, 11, 8)[n]
+                p.drawEllipse(QPointF(kx, y), 2.1, 2.1)
+        else:  # 'sparkle' — a four-point star + two small sparks
+            c = size / 2.0
+            star = QPolygonF([QPointF(c, 2), QPointF(c + 1.8, c - 1.8),
+                              QPointF(size - 2, c), QPointF(c + 1.8, c + 1.8),
+                              QPointF(c, size - 2), QPointF(c - 1.8, c + 1.8),
+                              QPointF(2, c), QPointF(c - 1.8, c - 1.8)])
+            p.setBrush(col); p.setPen(Qt.NoPen); p.drawPolygon(star)
+            p.setBrush(QColor('#cdd6e3'))
+            p.drawEllipse(QPointF(size - 3.5, 3.5), 1.1, 1.1)
+            p.drawEllipse(QPointF(3.5, size - 3.5), 0.9, 0.9)
+        p.end()
+        return QIcon(QPixmap.fromImage(img))
 
     def _check_ffmpeg(self):
         if not FFMPEG or not FFPROBE:

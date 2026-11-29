@@ -39,7 +39,7 @@ except ImportError:
 APP = "just a... WEBcreator"
 ORG = "justawebcreator"
 EXT = ".webc"
-VERSION = "1.33-00"
+VERSION = "1.34-00"
 
 
 # ===================================================================== font grouping
@@ -697,6 +697,246 @@ def make_art(kind, cols, w=720, h=480):
     p.end()
     ba = QByteArray(); buf = QBuffer(ba); buf.open(QIODevice.WriteOnly); img.save(buf, 'PNG')
     return 'data:image/png;base64,' + bytes(ba.toBase64()).decode()
+
+
+# ----------------------------------------------------------------------------
+# Built-in Clip Art / Samples library (procedural, self-contained).
+# Each motif is DRAWN here on a transparent canvas and registered as an ordinary
+# picture asset (PNG data-URI), so it flows through the existing picture object →
+# pixmap_for → publish_site pipeline unchanged and serialises correctly on publish.
+# Grouped by theme for the Assets panel's "Samples" category.
+# ----------------------------------------------------------------------------
+
+# group label -> list of (key, display-name). Keys drive draw_clipart().
+CLIPART_GROUPS = [
+    ('Christmas',               [('xmas_tree', 'Christmas tree'), ('snowflake', 'Snowflake'),
+                                 ('bauble', 'Bauble'), ('gift', 'Gift'), ('xmas_star', 'Star')]),
+    ('Easter',                  [('easter_egg', 'Easter egg'), ('bunny', 'Bunny'),
+                                 ('chick', 'Chick'), ('basket', 'Basket')]),
+    ('Birthday',                [('balloon', 'Balloon'), ('cake', 'Cake'), ('party_hat', 'Party hat'),
+                                 ('present', 'Present'), ('bunting', 'Bunting')]),
+    ('Congratulations / New job',[('trophy', 'Trophy'), ('medal', 'Medal'),
+                                 ('ribbon_banner', 'Ribbon banner'), ('briefcase', 'Briefcase')]),
+    ('Certifications',          [('award_seal', 'Award seal'), ('laurel', 'Laurel wreath'),
+                                 ('badge', 'Badge'), ('scroll', 'Scroll')]),
+    ('Seasonal',                [('sun_motif', 'Sun'), ('heart', 'Heart')]),
+]
+
+
+def _ca_poly(p, pts, col):
+    p.setPen(Qt.NoPen); p.setBrush(QColor(col))
+    p.drawPolygon(QPolygonF([QPointF(x, y) for x, y in pts]))
+
+
+def draw_clipart(key, size=128):
+    """Draw one clip-art motif to a transparent QPixmap `size`x`size`. Tasteful flat colours."""
+    import math
+    pm = QPixmap(size, size); pm.fill(Qt.transparent)
+    p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+    S = size; u = S / 128.0   # draw on a 128 grid, scale by u
+    def R(x, y, w, h): return QRectF(x * u, y * u, w * u, h * u)
+    def P(x, y): return QPointF(x * u, y * u)
+    def ell(cx, cy, rx, ry, col, pen=None, pw=0):
+        p.setPen(QPen(QColor(pen), pw * u) if pen else Qt.NoPen)
+        p.setBrush(QColor(col) if col else Qt.NoBrush); p.drawEllipse(QPointF(cx * u, cy * u), rx * u, ry * u)
+    def rrect(x, y, w, h, r, col, pen=None, pw=0):
+        p.setPen(QPen(QColor(pen), pw * u) if pen else Qt.NoPen)
+        p.setBrush(QColor(col) if col else Qt.NoBrush); p.drawRoundedRect(R(x, y, w, h), r * u, r * u)
+    def line(x1, y1, x2, y2, col, w=2):
+        p.setPen(QPen(QColor(col), w * u, Qt.SolidLine, Qt.RoundCap)); p.drawLine(P(x1, y1), P(x2, y2))
+    def poly(pts, col): _ca_poly(p, [(x * u, y * u) for x, y in pts], col)
+
+    if key == 'xmas_tree':
+        poly([(64, 20), (40, 56), (88, 56)], '#2e7d4f')
+        poly([(64, 42), (34, 84), (94, 84)], '#2e7d4f')
+        poly([(64, 66), (28, 108), (100, 108)], '#2e7d4f')
+        rrect(58, 108, 12, 14, 1, '#7a5230')
+        for cx, cy, c in ((52, 76, '#e4b64c'), (74, 70, '#d94f4f'), (60, 96, '#4f8fd9'), (80, 98, '#e4b64c')):
+            ell(cx, cy, 3.4, 3.4, c)
+        poly([(64, 8), (68, 18), (78, 18), (70, 25), (73, 35), (64, 29), (55, 35), (58, 25), (50, 18), (60, 18)], '#e4b64c')
+    elif key == 'snowflake':
+        p.save(); p.translate(64 * u, 64 * u)
+        for _ in range(6):
+            line(0, 0, 0, -46, '#4f8fd9', 4)
+            line(0, -22, -11, -33, '#4f8fd9', 3); line(0, -22, 11, -33, '#4f8fd9', 3)
+            line(0, -36, -8, -44, '#4f8fd9', 3); line(0, -36, 8, -44, '#4f8fd9', 3)
+            p.rotate(60)
+        p.restore(); ell(64, 64, 5, 5, '#2b6cb0')
+    elif key == 'bauble':
+        rrect(58, 18, 12, 10, 2, '#b8a24a'); line(64, 10, 64, 18, '#b8a24a', 3)
+        ell(64, 70, 36, 36, '#d94f4f')
+        p.setPen(QPen(QColor('#ffffff'), 2 * u)); p.setBrush(Qt.NoBrush)
+        p.drawArc(R(40, 48, 48, 44), 20 * 16, 140 * 16)
+        ell(52, 56, 7, 10, '#ffffff33')
+    elif key == 'gift' or key == 'present':
+        rrect(30, 54, 68, 58, 4, '#4f8fd9')
+        p.setBrush(QColor('#e4b64c')); p.setPen(Qt.NoPen); p.drawRect(R(58, 54, 12, 58))
+        p.drawRect(R(30, 74, 68, 12))
+        poly([(64, 54), (46, 36), (52, 32), (64, 48)], '#e4b64c')
+        poly([(64, 54), (82, 36), (76, 32), (64, 48)], '#e4b64c')
+        ell(55, 42, 6, 8, '#e4b64c'); ell(73, 42, 6, 8, '#e4b64c')
+    elif key == 'xmas_star':
+        cx, cy, ro, ri = 64, 66, 48, 20
+        pts = []
+        for i in range(10):
+            a = -math.pi / 2 + i * math.pi / 5; rr = ro if i % 2 == 0 else ri
+            pts.append((cx + rr * math.cos(a), cy + rr * math.sin(a)))
+        poly(pts, '#e4b64c')
+    elif key == 'easter_egg':
+        path = QPainterPath(); path.addEllipse(R(36, 30, 56, 72))
+        p.setPen(Qt.NoPen); p.setBrush(QColor('#f3b6c9')); p.drawPath(path)
+        p.setClipPath(path)
+        p.setBrush(QColor('#8fc9e8')); p.drawRect(R(30, 52, 70, 10)); p.drawRect(R(30, 78, 70, 10))
+        p.setPen(QPen(QColor('#ffffff'), 3 * u)); p.setBrush(Qt.NoBrush)
+        for yy in (44, 70, 96):
+            path2 = QPainterPath(); path2.moveTo(32 * u, yy * u)
+            path2.cubicTo(48 * u, (yy - 8) * u, 80 * u, (yy + 8) * u, 96 * u, yy * u); p.drawPath(path2)
+        p.setClipping(False)
+    elif key == 'bunny':
+        ell(50, 40, 9, 24, '#f0f0f3'); ell(78, 40, 9, 24, '#f0f0f3')
+        ell(50, 40, 4, 14, '#f3b6c9'); ell(78, 40, 4, 14, '#f3b6c9')
+        ell(64, 84, 28, 26, '#f0f0f3')
+        ell(55, 80, 3.2, 3.2, '#333'); ell(73, 80, 3.2, 3.2, '#333')
+        ell(64, 88, 3.4, 2.6, '#f3b6c9')
+        p.setPen(QPen(QColor('#b7a9ad'), 1.4 * u))
+        line(64, 90, 50, 94, '#b7a9ad', 1.2); line(64, 90, 50, 90, '#b7a9ad', 1.2)
+        line(64, 90, 78, 94, '#b7a9ad', 1.2); line(64, 90, 78, 90, '#b7a9ad', 1.2)
+    elif key == 'chick':
+        ell(64, 74, 30, 28, '#f6d64a')
+        ell(64, 46, 20, 19, '#f6d64a')
+        ell(58, 44, 2.6, 2.6, '#333'); ell(70, 44, 2.6, 2.6, '#333')
+        poly([(64, 48), (56, 54), (72, 54)], '#e08a2e')
+        poly([(44, 92), (58, 86), (58, 98)], '#f6a623')
+        poly([(84, 92), (70, 86), (70, 98)], '#f6a623')
+    elif key == 'basket':
+        poly([(28, 70), (100, 70), (92, 110), (36, 110)], '#b07a3c')
+        p.setPen(QPen(QColor('#8a5e2a'), 2 * u))
+        for x in range(34, 96, 10): line(x, 72, x - 4, 108, '#8a5e2a', 1.4)
+        p.setPen(QPen(QColor('#7a5230'), 4 * u)); p.setBrush(Qt.NoBrush)
+        p.drawArc(R(34, 36, 60, 48), 0, 180 * 16)
+        for cx, cy, c in ((48, 66, '#f3b6c9'), (64, 62, '#8fc9e8'), (80, 66, '#f6d64a')):
+            ell(cx, cy, 9, 7, c)
+    elif key == 'balloon':
+        ell(64, 50, 30, 36, '#d94f4f')
+        ell(54, 38, 7, 10, '#ffffff44')
+        poly([(64, 86), (60, 92), (68, 92)], '#a83b3b')
+        p.setPen(QPen(QColor('#8a8f99'), 1.6 * u)); p.setBrush(Qt.NoBrush)
+        path = QPainterPath(); path.moveTo(64 * u, 92 * u)
+        path.cubicTo(74 * u, 104 * u, 54 * u, 112 * u, 64 * u, 122 * u); p.drawPath(path)
+    elif key == 'cake':
+        rrect(30, 70, 68, 40, 4, '#f3b6c9')
+        rrect(30, 58, 68, 16, 4, '#ffffff')
+        p.setPen(QPen(QColor('#d94f4f'), 2 * u)); p.setBrush(Qt.NoBrush)
+        path = QPainterPath(); path.moveTo(30 * u, 66 * u)
+        for i in range(4):
+            x0 = 30 + i * 17
+            path.cubicTo((x0 + 5) * u, 74 * u, (x0 + 12) * u, 74 * u, (x0 + 17) * u, 66 * u)
+        p.drawPath(path)
+        for cx in (44, 64, 84):
+            line(cx, 40, cx, 58, '#4f8fd9', 2.4)
+            poly([(cx, 32), (cx - 4, 40), (cx + 4, 40)], '#e4b64c')
+    elif key == 'party_hat':
+        poly([(64, 20), (40, 104), (88, 104)], '#4f8fd9')
+        for i, c in enumerate(('#e4b64c', '#d94f4f', '#5bb85b')):
+            yy = 44 + i * 20
+            poly([(64 - (yy - 20) * 0.28, yy), (64 + (yy - 20) * 0.28, yy),
+                  (64 + (yy - 14) * 0.28, yy + 6), (64 - (yy - 14) * 0.28, yy + 6)], c)
+        ell(64, 18, 7, 7, '#d94f4f'); rrect(36, 104, 56, 8, 3, '#2b3a55')
+    elif key == 'bunting':
+        p.setPen(QPen(QColor('#8a8f99'), 1.6 * u)); p.setBrush(Qt.NoBrush)
+        path = QPainterPath(); path.moveTo(10 * u, 36 * u); path.quadTo(64 * u, 64 * u, 118 * u, 36 * u); p.drawPath(path)
+        cols = ['#d94f4f', '#4f8fd9', '#e4b64c', '#5bb85b', '#d94f4f']
+        for i in range(5):
+            x = 18 + i * 23; y = 38 + abs(i - 2) * 5
+            poly([(x - 9, y), (x + 9, y), (x, y + 22)], cols[i])
+    elif key == 'trophy':
+        poly([(44, 28), (84, 28), (80, 58), (48, 58)], '#e4b64c')
+        p.setPen(QPen(QColor('#c99a28'), 4 * u)); p.setBrush(Qt.NoBrush)
+        p.drawArc(R(30, 30, 20, 26), 90 * 16, 160 * 16)
+        p.drawArc(R(78, 30, 20, 26), -70 * 16, 160 * 16)
+        rrect(60, 58, 8, 16, 1, '#c99a28')
+        rrect(48, 74, 32, 8, 2, '#c99a28'); rrect(42, 82, 44, 10, 2, '#9c7a24')
+    elif key == 'medal':
+        line(52, 24, 60, 60, '#4f8fd9', 7); line(76, 24, 68, 60, '#d94f4f', 7)
+        ell(64, 80, 26, 26, '#e4b64c'); ell(64, 80, 19, 19, '#f6d64a')
+        cx, cy, ro, ri = 64, 80, 11, 5
+        pts = []
+        for i in range(10):
+            a = -math.pi / 2 + i * math.pi / 5; rr = ro if i % 2 == 0 else ri
+            pts.append((cx + rr * math.cos(a), cy + rr * math.sin(a)))
+        poly(pts, '#c99a28')
+    elif key == 'ribbon_banner':
+        rrect(24, 44, 80, 30, 4, '#d94f4f')
+        poly([(24, 44), (12, 58), (24, 72)], '#a83b3b')
+        poly([(104, 44), (116, 58), (104, 72)], '#a83b3b')
+        poly([(24, 74), (24, 88), (36, 74)], '#a83b3b')
+        poly([(104, 74), (104, 88), (92, 74)], '#a83b3b')
+    elif key == 'briefcase':
+        rrect(28, 48, 72, 56, 5, '#7a5230')
+        rrect(52, 36, 24, 16, 3, None, '#7a5230', 3)
+        rrect(28, 68, 72, 8, 0, '#5e3f24')
+        rrect(58, 70, 12, 8, 2, '#e4b64c')
+    elif key == 'award_seal':
+        cx, cy, ro, ri = 64, 56, 34, 28
+        pts = []
+        for i in range(24):
+            a = i * math.pi / 12; rr = ro if i % 2 == 0 else ri
+            pts.append((cx + rr * math.cos(a), cy + rr * math.sin(a)))
+        poly(pts, '#e4b64c'); ell(cx, cy, 22, 22, '#f6d64a')
+        p.setPen(QPen(QColor('#c99a28'), 2 * u)); p.setBrush(Qt.NoBrush); p.drawEllipse(P(cx, cy), 22 * u, 22 * u)
+        line(54, 86, 50, 112, '#d94f4f', 7); line(74, 86, 78, 112, '#4f8fd9', 7)
+        p.setPen(QPen(QColor('#c99a28'), 3 * u)); p.setBrush(Qt.NoBrush)
+        p.drawPolyline(QPolygonF([P(55, 56), P(62, 64), P(74, 48)]))
+    elif key == 'laurel':
+        p.setPen(QPen(QColor('#5bb85b'), 3 * u)); p.setBrush(Qt.NoBrush)
+        p.drawArc(R(34, 28, 60, 72), 40 * 16, 180 * 16)
+        p.setBrush(QColor('#4a9e4a')); p.setPen(Qt.NoPen)
+        import math as _m
+        for side in (-1, 1):
+            for i in range(6):
+                a = _m.radians(120 + i * 18) * side if side > 0 else _m.radians(60 - i * 18)
+                cx = 64 + side * (30 - i * 1.5); cy = 42 + i * 10
+                p.save(); p.translate(cx * u, cy * u); p.rotate(side * (50 - i * 8))
+                p.drawEllipse(QRectF(-3 * u, -6 * u, 6 * u, 12 * u)); p.restore()
+        p.setPen(QPen(QColor('#c99a28'), 2 * u)); p.setBrush(Qt.NoBrush)
+    elif key == 'badge':
+        poly([(64, 18), (112, 46), (100, 104), (28, 104), (16, 46)], '#4f8fd9')
+        poly([(64, 30), (100, 52), (90, 96), (38, 96), (28, 52)], '#6ea6e0')
+        cx, cy, ro, ri = 64, 64, 22, 10
+        pts = []
+        for i in range(10):
+            a = -math.pi / 2 + i * math.pi / 5; rr = ro if i % 2 == 0 else ri
+            pts.append((cx + rr * math.cos(a), cy + rr * math.sin(a)))
+        poly(pts, '#e4b64c')
+    elif key == 'scroll':
+        rrect(30, 30, 68, 68, 3, '#f3ead0')
+        p.setPen(QPen(QColor('#7a5230'), 1.4 * u))
+        for yy in (46, 56, 66, 76):
+            line(42, yy, 86, yy, '#b7a68a', 1.2)
+        ell(30, 36, 7, 12, '#c99a28'); ell(30, 92, 7, 12, '#c99a28')
+        ell(98, 36, 7, 12, '#c99a28'); ell(98, 92, 7, 12, '#c99a28')
+    elif key == 'sun_motif':
+        p.save(); p.translate(64 * u, 64 * u)
+        for _ in range(12):
+            poly([(-3, -58), (3, -58), (0, -42)], '#f6a623'); p.rotate(30)
+        p.restore(); ell(64, 64, 30, 30, '#f6d64a'); ell(64, 64, 30, 30, None, '#e4b64c', 2)
+    elif key == 'heart':
+        path = QPainterPath(); path.moveTo(64 * u, 102 * u)
+        path.cubicTo(18 * u, 70 * u, 28 * u, 28 * u, 64 * u, 48 * u)
+        path.cubicTo(100 * u, 28 * u, 110 * u, 70 * u, 64 * u, 102 * u)
+        p.setPen(Qt.NoPen); p.setBrush(QColor('#d94f4f')); p.drawPath(path)
+        p.setBrush(QColor('#ffffff33')); p.drawEllipse(R(44, 50, 14, 10))
+    else:
+        rrect(24, 24, 80, 80, 8, '#cccccc')
+    p.end()
+    return pm
+
+
+def clipart_data_uri(key, size=256):
+    pm = draw_clipart(key, size)
+    ba = QByteArray(); buf = QBuffer(ba); buf.open(QIODevice.WriteOnly); pm.save(buf, 'PNG')
+    return 'data:image/png;base64,' + bytes(ba.toBase64()).decode()
+
 
 # ----------------------------------------------------------------------------
 # Design templates
@@ -6864,6 +7104,81 @@ def add_button_icon():
     p.setPen(QPen(col, 2.4)); p.drawLine(16, 13, 16, 19); p.drawLine(13, 16, 19, 16)
     p.end(); return QIcon(pm)
 
+def studio_tab_icon(key):
+    """A small, self-drawn representative icon for each right-side studio dock tab, so an
+    adaptive (icon-only) tab bar still reads clearly when the full text labels won't fit.
+    `key` is the panel's canonical name (Colour, Swatches, Line …). Returns a QIcon."""
+    pm = QPixmap(22, 22); pm.fill(Qt.transparent)
+    p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+    pal = QApplication.palette()
+    ink = pal.color(QPalette.WindowText)
+    acc = pal.color(QPalette.Highlight)
+    def pen(w=1.6, c=None): p.setPen(QPen(c or ink, w)); p.setBrush(Qt.NoBrush)
+    def glyph(ch, px=15, font='Sans Serif', italic=False):
+        p.setPen(ink); f = QFont(font); f.setPixelSize(px); f.setBold(True); f.setItalic(italic)
+        p.setFont(f); p.drawText(pm.rect(), Qt.AlignCenter, ch)
+    k = key.lower()
+    if k == 'colour':
+        p.setPen(QPen(pal.color(QPalette.Mid), 1)); p.setBrush(QColor('#d94f4f'))
+        p.drawRoundedRect(QRectF(3, 3, 16, 16), 3, 3)
+    elif k == 'swatches':  # palette blob with daubs
+        p.setPen(QPen(pal.color(QPalette.Mid), 1)); p.setBrush(pal.color(QPalette.Base))
+        p.drawEllipse(QRectF(2.5, 3, 17, 16))
+        for c, cx, cy in (('#d94f4f', 7, 8), ('#4f8fd9', 11.5, 7), ('#5bb85b', 14.5, 11), ('#e4b64c', 8, 13)):
+            p.setPen(Qt.NoPen); p.setBrush(QColor(c)); p.drawEllipse(QRectF(cx - 1.6, cy - 1.6, 3.2, 3.2))
+        p.setPen(Qt.NoPen); p.setBrush(pal.color(QPalette.Window)); p.drawEllipse(QRectF(12.5, 12.5, 4, 4))
+    elif k == 'line':
+        pen(2.2); p.drawLine(QPointF(4, 18), QPointF(18, 4))
+    elif k == 'transparency':  # checkerboard
+        p.setPen(Qt.NoPen)
+        for ix in range(4):
+            for iy in range(4):
+                p.setBrush(QColor('#c9ccd0') if (ix + iy) % 2 else QColor('#f2f3f5'))
+                p.drawRect(QRectF(3 + ix * 4, 3 + iy * 4, 4, 4))
+    elif k == 'layers':  # stacked parallelograms
+        for i, c in enumerate((QColor(acc).lighter(130), QColor(acc), QColor(acc).darker(130))):
+            y = 5 + i * 4.3; p.setPen(QPen(pal.color(QPalette.Mid), 0.8)); p.setBrush(c)
+            p.drawPolygon(QPolygonF([QPointF(11, y), QPointF(18, y + 2.2), QPointF(11, y + 4.4), QPointF(4, y + 2.2)]))
+    elif k == 'fonts':
+        glyph('F', 16, 'Georgia')
+    elif k == 'character':
+        glyph('A', 16, 'Georgia')
+    elif k == 'paragraph':
+        glyph('¶', 16, 'Georgia')
+    elif k == 'align':  # left-aligned bars
+        pen(1.9);
+        for y, ln in ((6, 14), (10, 9), (14, 13), (18, 6)):
+            p.drawLine(QPointF(4, y), QPointF(4 + ln, y))
+    elif k == 'styles':  # star
+        import math
+        p.setPen(Qt.NoPen); p.setBrush(QColor('#e4b64c')); cx, cy, ro, ri = 11, 11, 8.5, 3.6
+        pts = []
+        for i in range(10):
+            ang = -math.pi / 2 + i * math.pi / 5; rr = ro if i % 2 == 0 else ri
+            pts.append(QPointF(cx + rr * math.cos(ang), cy + rr * math.sin(ang)))
+        p.drawPolygon(QPolygonF(pts))
+    elif k in ('task monitor', 'taskmonitor', 'task'):  # checklist
+        for i, y in enumerate((5, 11, 17)):
+            p.setPen(QPen(QColor('#5bb85b'), 1.8)); p.drawLine(QPointF(3, y), QPointF(5, y + 2)); p.drawLine(QPointF(5, y + 2), QPointF(8, y - 1.5))
+            p.setPen(QPen(ink, 1.6)); p.drawLine(QPointF(11, y), QPointF(19, y))
+    elif k == 'transform':  # two-headed resize arrow (NW-SE)
+        pen(1.8); p.drawLine(QPointF(5, 5), QPointF(17, 17))
+        p.setBrush(ink); p.setPen(Qt.NoPen)
+        p.drawPolygon(QPolygonF([QPointF(5, 5), QPointF(10, 5), QPointF(5, 10)]))
+        p.drawPolygon(QPolygonF([QPointF(17, 17), QPointF(12, 17), QPointF(17, 12)]))
+    elif k == 'site':
+        pen(1.6); p.drawRect(QRectF(4, 5, 14, 12)); p.drawLine(QPointF(4, 9), QPointF(18, 9))
+        p.setBrush(ink); p.setPen(Qt.NoPen); p.drawEllipse(QRectF(5.5, 6.3, 1.5, 1.5))
+    elif k == 'assets':
+        pen(1.6); p.drawRect(QRectF(4, 5, 14, 12))
+        p.setBrush(acc); p.setPen(Qt.NoPen)
+        p.drawEllipse(QRectF(7, 8, 3, 3))
+        p.drawPolygon(QPolygonF([QPointF(5, 16), QPointF(10, 10), QPointF(13, 14), QPointF(15, 11.5), QPointF(17, 16)]))
+    else:
+        glyph(key[:1].upper() if key else '?')
+    p.end(); return QIcon(pm)
+
+
 def swatch_icon(col, size=16):
     pm = QPixmap(size, size); pm.fill(Qt.transparent); p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
     pal = QApplication.palette()
@@ -7627,8 +7942,19 @@ class Canvas(QGraphicsView):
         if it: win.edit_object(it.o)
 
     def wheelEvent(self, e):
-        if e.modifiers() & Qt.ControlModifier:
-            self.set_zoom(self.zoom * (1.15 if e.angleDelta().y() > 0 else 1 / 1.15), e.position().toPoint()); return
+        mods = e.modifiers()
+        if mods & Qt.ShiftModifier:
+            # Shift+wheel: horizontal scroll. Qt usually maps the wheel's Y delta onto the
+            # horizontal bar when Shift is held, but do it explicitly so it works regardless
+            # of which delta axis the mouse reports.
+            d = e.angleDelta().x() or e.angleDelta().y()
+            sb = self.horizontalScrollBar(); sb.setValue(sb.value() - d)
+            e.accept(); return
+        if mods & Qt.ControlModifier or not mods:
+            # Plain wheel OR Ctrl+wheel: ZOOM in/out centred on the cursor (clamped by set_zoom).
+            # (Vertical scrolling is still available via the scrollbar / arrow keys.)
+            self.set_zoom(self.zoom * (1.15 if e.angleDelta().y() > 0 else 1 / 1.15), e.position().toPoint())
+            e.accept(); return
         super().wheelEvent(e)
 
     def keyPressEvent(self, e):
@@ -8508,8 +8834,10 @@ class MainWindow(QMainWindow):
         self.restore_layout()
         self.style_separators()
         self.flatten_dock_tabs()
+        self.setup_adaptive_tabs()
         self.refresh()
         QTimer.singleShot(0, self.flatten_dock_tabs)   # again once the tab bars are realised
+        QTimer.singleShot(0, self.setup_adaptive_tabs)  # re-attach after tab bars are realised
         QTimer.singleShot(0, self.after_show)
 
     # ------------------------------------------------------------ helpers
@@ -9152,6 +9480,71 @@ class MainWindow(QMainWindow):
         tb.resizeEvent = resizeEvent
         QTimer.singleShot(0, reposition)
 
+    # ------------------------------------------------------------ adaptive tabs
+    def setup_adaptive_tabs(self):
+        """FEATURE: adaptive studio tab labels. Give each tabified dock tab a representative
+        icon and watch its tab bar's width. When the full text labels no longer fit, switch
+        that bar to ICON-ONLY so every tab stays visible; widen it back to text when there's
+        room. Native scroll buttons stay on, so the ◀ ▶ triangles only appear when even the
+        icons overflow. The tooltip always carries the full panel name."""
+        from PySide6.QtWidgets import QTabBar
+        # Full text per tab is the dock's canonical name; remember it so we can measure it and
+        # restore it. Tabs are matched by their current displayed text (blank tabs were already
+        # relabelled by _label_blank_tabs, so 'Site' etc. are present).
+        self._adaptive_bars = []
+        for tb in self.findChildren(QTabBar):
+            self._init_adaptive_bar(tb)
+
+    def _init_adaptive_bar(self, tb):
+        from PySide6.QtWidgets import QTabBar
+        if getattr(tb, '_adaptive', False): return
+        # Only adapt bars whose tabs correspond to our studio docks (text we recognise).
+        full = [tb.tabText(i).strip() for i in range(tb.count())]
+        if not full or not any(t for t in full): return
+        tb._adaptive = True
+        tb._full_labels = full
+        tb.setToolTipDuration(-1)
+        for i, name in enumerate(full):
+            tb.setTabIcon(i, studio_tab_icon(name))
+            if name: tb.setTabToolTip(i, name)
+        tb.setElideMode(Qt.ElideNone)
+        # Make sure the bar can shrink + show native scroll buttons when even icons overflow.
+        tb.setUsesScrollButtons(True)
+        tb._icon_only = None  # tri-state so the first apply always takes effect
+        self._apply_adaptive_bar(tb)
+        tb.installEventFilter(self)
+        self._adaptive_bars.append(tb)
+
+    def _apply_adaptive_bar(self, tb, icon_only=None):
+        """Decide whether this bar shows text+icons or icons-only, based on its width."""
+        from PySide6.QtGui import QFontMetrics
+        if icon_only is None:
+            full = getattr(tb, '_full_labels', None) or [tb.tabText(i) for i in range(tb.count())]
+            fm = QFontMetrics(tb.font())
+            # Width the row WANTS with full text: text + icon + padding per tab.
+            want = 0
+            for name in full:
+                want += fm.horizontalAdvance(name or '') + 26 + 18
+            want += 44  # the ◀ ▶ reserved pads flatten_dock_tabs adds to first/last tab
+            icon_only = tb.width() > 0 and want > tb.width()
+        if tb._icon_only == icon_only: return
+        tb._icon_only = icon_only
+        full = getattr(tb, '_full_labels', None) or [tb.tabText(i) for i in range(tb.count())]
+        for i in range(tb.count()):
+            name = full[i] if i < len(full) else tb.tabText(i)
+            tb.setTabText(i, '' if icon_only else name)
+            if name: tb.setTabToolTip(i, name)
+        # When text is hidden, drop the first/last reserved text pads so icons centre cleanly.
+        tb.setProperty('_iconOnly', icon_only)
+        if hasattr(tb, '_reposition_arrows'):
+            QTimer.singleShot(0, tb._reposition_arrows)
+
+    def eventFilter(self, obj, ev):
+        # Adaptive studio tabs: re-decide text vs icon-only whenever a watched tab bar resizes.
+        if ev.type() == QEvent.Resize and getattr(obj, '_adaptive', False):
+            self._apply_adaptive_bar(obj)
+        return super().eventFilter(obj, ev)
+
     def _plainify(self, w):
         """Flat 'just a list' look — NO border box (they never had one), roomier rows than
         the original, and no text elision so long item names keep their full text."""
@@ -9444,10 +9837,13 @@ class MainWindow(QMainWindow):
         # full words, no truncation — scroll the row with the < > arrows when it overflows
         al.addWidget(self._hscroll_row([browse, add_file, add_ai, paint]))
         self.asset_filter = 'all'; self.asset_cat_group = QButtonGroup(self); crow = QHBoxLayout(); crow.setSpacing(3)
-        for i, (fk, lbl) in enumerate((('all', 'All'), ('pictures', 'Pictures'), ('graphics', 'Graphics'), ('library', 'Library'))):
+        for i, (fk, lbl) in enumerate((('all', 'All'), ('pictures', 'Pictures'), ('graphics', 'Graphics'),
+                                       ('samples', 'Clip Art'), ('library', 'Library'))):
             b = QToolButton(); b.setText(lbl); b.setCheckable(True); b.setChecked(fk == 'all'); b.setToolButtonStyle(Qt.ToolButtonTextOnly)
             if fk == 'library':
                 b.setToolTip('Browse your stock-photo library — double-click or drag a photo onto the page')
+            if fk == 'samples':
+                b.setToolTip('Built-in Clip Art / Samples — grouped by theme; double-click or drag onto the page')
             b.clicked.connect(lambda _=False, fk=fk: self._set_asset_filter(fk))
             self.asset_cat_group.addButton(b, i); crow.addWidget(b)
         crow.addStretch(); al.addLayout(crow)
@@ -11292,12 +11688,40 @@ class MainWindow(QMainWindow):
                 self.asset_list.addItem(it)
         if hasattr(self.asset_list, 'relayout'): self.asset_list.relayout()
 
+    def _fill_samples_assets(self):
+        """Fill the Assets grid with the built-in Clip Art / Samples library, grouped by
+        theme. Each motif is drawn procedurally and registered as an ordinary picture asset
+        (so double-click / drag use the normal picture pipeline and it publishes correctly).
+        Unused clip-art assets are dropped automatically on save — see write()."""
+        cmap = self.site.setdefault('_clipart', {})   # motif key -> asset key (per-site cache)
+        for group, items in CLIPART_GROUPS:
+            # A non-selectable header row naming the theme.
+            hdr = QListWidgetItem(group)
+            hdr.setFlags(Qt.NoItemFlags)
+            f = hdr.font(); f.setBold(True); hdr.setFont(f)
+            hdr.setData(Qt.UserRole + 2, 'header')
+            self.asset_list.addItem(hdr)
+            for motif, label in items:
+                ak = cmap.get(motif)
+                if not ak or ak not in self.site.get('assets', {}):
+                    ak = add_asset(self.site, clipart_data_uri(motif))
+                    self.site.setdefault('assetnames', {})[ak] = label
+                    cmap[motif] = ak
+                pm = pixmap_for(self.site, ak)
+                icon = QIcon(pm.scaled(80, 80, Qt.KeepAspectRatio, Qt.SmoothTransformation)) if pm and not pm.isNull() else QIcon()
+                it = QListWidgetItem(icon, '')
+                it.setData(Qt.UserRole, ak); it.setToolTip(label)
+                self.asset_list.addItem(it)
+        if hasattr(self.asset_list, 'relayout'): self.asset_list.relayout()
+
     def refresh_assets(self):
         """Fill the Assets panel with a thumbnail of every image in the site."""
         if not hasattr(self, 'asset_list'): return
         self.asset_list.clear()
         if getattr(self, 'asset_filter', 'all') == 'library':
             self._fill_library_assets(); return
+        if getattr(self, 'asset_filter', 'all') == 'samples':
+            self._fill_samples_assets(); return
         names = self.site.get('assetnames', {})
         flt = getattr(self, 'asset_filter', 'all')
         for key, uri in self.site.get('assets', {}).items():
