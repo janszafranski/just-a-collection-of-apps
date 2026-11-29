@@ -47,6 +47,8 @@ APPS = [
          desc='Edit and paint images — brush, shapes, fill and text — then save a PNG or JPG.'),
     dict(key='draw', dir='apps/draw', name='just a... DRAWmaster',
          desc='Draw with vectors — shapes, lines and paths — and save a scalable SVG.'),
+    dict(key='drawartist', dir='apps/drawartist', name='just a... DRAWartist',
+         desc='A professional vector drawing & draughting studio — Bézier, nodes, shear, Wacom.'),
     dict(key='movie', dir='apps/movie', name='just a... MOVIEeditor',
          desc='Edit home video on a timeline — trim, transitions, titles — and export an MP4.'),
     # add more apps here
@@ -67,7 +69,8 @@ EXT_APP = {e: k for k, exts in APP_EXTS.items() for e in exts}
 APP_LABELS = {a['key']: a['name'] for a in APPS}
 # badge glyph + colour for non-image files (image files show a real thumbnail)
 APP_BADGE = {'webcreator': ('W', '#1f6f63'), 'pagecreator': ('P', '#9e2f2f'),
-             'draw': ('D', '#3a6ea5'), 'paint': ('A', '#b5651d'), 'movie': ('M', '#e67e22')}
+             'draw': ('D', '#3a6ea5'), 'drawartist': ('✒', '#6a4ea5'),
+             'paint': ('A', '#b5651d'), 'movie': ('M', '#e67e22')}
 IMG_EXTS = ('.png', '.jpg', '.jpeg', '.bmp', '.gif', '.webp')
 
 
