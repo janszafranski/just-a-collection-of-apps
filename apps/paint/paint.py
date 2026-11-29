@@ -25,7 +25,7 @@ except ImportError:
 
 APP = "just a... PAINTcanvas"
 ORG = "justapaint"
-VERSION = "1.32-00"
+VERSION = "1.33-00"
 
 
 # ===================================================================== font grouping
@@ -3301,6 +3301,7 @@ class Canvas(QWidget):
         self.layers = [Layer(base, 'Background')]
         self.active = 0
         self.zoom = 1.0
+        self.scroll = None              # QScrollArea viewport we live in (set by Main; wheel-zoom)
         self.edit_mask = False          # when True, brush/eraser paint the layer's mask
         self.shape_fill = 'stroke'      # rect/ellipse mode: 'stroke' | 'fill' | 'both'
         self.shape_fill_color = None    # None = use current colour for the fill
@@ -3643,6 +3644,28 @@ class Canvas(QWidget):
         self.update(); self.win.refresh_layers()
         return layer
 
+    def add_sticker_layer(self, name, sticker):
+        """Place `sticker` (an RGBA QImage) onto a NEW transparent layer, centred in the
+        document, at its natural size (scaled down only if larger than ~55% of the doc so a
+        big sticker still reads on a small canvas). Non-destructive; the new layer is made
+        active so it can be moved immediately with the Move/Transform tools."""
+        self.snapshot_full()
+        dw, dh = self.doc_w(), self.doc_h()
+        sw, sh = sticker.width(), sticker.height()
+        cap = 0.55 * min(dw, dh)
+        if max(sw, sh) > cap and max(sw, sh) > 0:
+            k = cap / max(sw, sh)
+            sw, sh = max(1, round(sw * k)), max(1, round(sh * k))
+        out = QImage(dw, dh, QImage.Format_ARGB32); out.fill(Qt.transparent)
+        ox, oy = (dw - sw) / 2.0, (dh - sh) / 2.0
+        p = QPainter(out); p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        p.drawImage(QRectF(ox, oy, sw, sh), sticker, QRectF(0, 0, sticker.width(), sticker.height()))
+        p.end()
+        layer = Layer(out, self._unique_name(name))
+        self.active += 1; self.layers.insert(self.active, layer)
+        self.update(); self.win.refresh_layers()
+        return layer
+
     def delete_layer(self):
         if len(self.layers) <= 1: return
         self.snapshot_full()
@@ -3930,6 +3953,43 @@ class Canvas(QWidget):
     def set_zoom(self, z):
         self.zoom = max(0.1, min(16.0, z)); self._fit()
         if hasattr(self.win, '_refresh_navigator'): self.win._refresh_navigator()
+
+    def wheelEvent(self, e):
+        """Mouse-wheel over the canvas: plain wheel zooms IN (scroll up) / OUT (down),
+        centred on the cursor and clamped to set_zoom's 0.1..16 range; Shift+wheel scrolls
+        horizontally instead. Reuses set_zoom so the Navigator / spin stay in sync."""
+        mods = e.modifiers()
+        sb = self.scroll
+        dy = e.angleDelta().y() or e.angleDelta().x()
+        if mods & Qt.ShiftModifier:
+            # Shift+wheel → horizontal pan (let the scroll area handle it if we can).
+            if sb is not None and sb.horizontalScrollBar() is not None:
+                h = sb.horizontalScrollBar()
+                h.setValue(h.value() - int(dy))
+                e.accept(); return
+            e.ignore(); return
+        if dy == 0:
+            e.ignore(); return
+        old = self.zoom
+        factor = 1.25 if dy > 0 else 1 / 1.25
+        new = max(0.1, min(16.0, old * factor))
+        if abs(new - old) < 1e-6:
+            e.accept(); return
+        # Keep the document point under the cursor fixed across the zoom (cursor-centred).
+        pos = e.position() if hasattr(e, 'position') else QPointF(e.pos())
+        doc_x = pos.x() / old
+        doc_y = pos.y() / old
+        self.set_zoom(new)
+        if sb is not None:
+            hbar, vbar = sb.horizontalScrollBar(), sb.verticalScrollBar()
+            # New widget-space position of the same document point, minus where the pointer
+            # sits in the viewport, gives the scroll offset that re-centres it on the cursor.
+            vp_pos = self.mapTo(sb.viewport(), QPoint(int(pos.x()), int(pos.y())))
+            if hbar is not None:
+                hbar.setValue(int(round(doc_x * new - vp_pos.x())))
+            if vbar is not None:
+                vbar.setValue(int(round(doc_y * new - vp_pos.y())))
+        e.accept()
 
     def paintEvent(self, e):
         p = QPainter(self)
@@ -8180,6 +8240,517 @@ class StartupAssistant(QDialog):
         super().done(r)
 
 
+# ===================================================================== dock tab icons
+# Small glyph helper (there is no shared one): paint a representative QIcon for each
+# right-side studio panel so the tab bar can fall back to ICON-ONLY when the labels no
+# longer fit. Everything is drawn with QPainter into an ARGB pixmap (self-contained).
+def _dock_glyph_pixmap(kind, px=18):
+    pm = QPixmap(px, px); pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    p.setRenderHint(QPainter.TextAntialiasing, True)
+    ink = QColor('#c7d0d8'); accent = QColor('#5aa9e6')
+    m = px / 18.0                                   # scale factor from the 18px design grid
+    def R(x, y, w, h): return QRectF(x * m, y * m, w * m, h * m)
+    if kind == 'colour':
+        p.setPen(Qt.NoPen); p.setBrush(QColor('#e8b43a')); p.drawRoundedRect(R(3, 3, 12, 12), 2, 2)
+        p.setBrush(QColor('#e05a5a')); p.drawRoundedRect(R(3, 3, 7, 7), 2, 2)
+    elif kind == 'toolopt':                          # sliders
+        p.setPen(QPen(ink, 1.6 * m));
+        for yy in (5, 9, 13):
+            p.drawLine(QPointF(3 * m, yy * m), QPointF(15 * m, yy * m))
+        p.setPen(Qt.NoPen); p.setBrush(accent)
+        for cx, yy in ((6, 5), (11, 9), (8, 13)):
+            p.drawEllipse(QPointF(cx * m, yy * m), 2.0 * m, 2.0 * m)
+    elif kind == 'adjust':                           # half-filled circle
+        p.setPen(QPen(ink, 1.4 * m)); p.setBrush(Qt.NoBrush)
+        p.drawEllipse(R(3, 3, 12, 12))
+        p.setPen(Qt.NoPen); p.setBrush(ink)
+        p.drawChord(R(3, 3, 12, 12), 90 * 16, 180 * 16)
+    elif kind == 'histo':                            # bar chart
+        p.setPen(Qt.NoPen); p.setBrush(accent)
+        for i, hh in enumerate((5, 10, 7, 13, 9)):
+            p.drawRect(R(3 + i * 2.6, 15 - hh, 1.9, hh))
+    elif kind == 'info':
+        p.setPen(Qt.NoPen); p.setBrush(accent); p.drawEllipse(R(3, 3, 12, 12))
+        p.setPen(QPen(QColor('#ffffff'))); f = p.font(); f.setBold(True); f.setPixelSize(int(11 * m)); p.setFont(f)
+        p.drawText(pm.rect(), Qt.AlignCenter, 'i')
+    elif kind == 'brushtip':                         # dot cluster
+        p.setPen(Qt.NoPen); p.setBrush(ink)
+        for cx, cy, rr in ((6, 6, 2.6), (12, 7, 1.8), (8, 12, 2.1), (13, 12, 1.3)):
+            p.drawEllipse(QPointF(cx * m, cy * m), rr * m, rr * m)
+    elif kind == 'char':
+        p.setPen(QPen(ink)); f = p.font(); f.setBold(True); f.setPixelSize(int(15 * m)); p.setFont(f)
+        p.drawText(pm.rect(), Qt.AlignCenter, 'A')
+    elif kind == 'history':                          # clock
+        p.setPen(QPen(ink, 1.4 * m)); p.setBrush(Qt.NoBrush); p.drawEllipse(R(3, 3, 12, 12))
+        p.drawLine(QPointF(9 * m, 9 * m), QPointF(9 * m, 5.5 * m))
+        p.drawLine(QPointF(9 * m, 9 * m), QPointF(11.5 * m, 9 * m))
+    elif kind == 'nav':                              # compass needle
+        p.setPen(QPen(ink, 1.2 * m)); p.setBrush(Qt.NoBrush); p.drawEllipse(R(3, 3, 12, 12))
+        p.setPen(Qt.NoPen); p.setBrush(QColor('#e05a5a'))
+        p.drawPolygon(QPolygonF([QPointF(9 * m, 4.5 * m), QPointF(11 * m, 9 * m), QPointF(9 * m, 9 * m)]))
+        p.setBrush(ink)
+        p.drawPolygon(QPolygonF([QPointF(9 * m, 13.5 * m), QPointF(7 * m, 9 * m), QPointF(9 * m, 9 * m)]))
+    elif kind == 'layers':                           # stacked sheets
+        p.setPen(QPen(QColor('#2b2f36'), 1.0 * m))
+        p.setBrush(QColor('#8aa6c0')); p.drawPolygon(QPolygonF(
+            [QPointF(9 * m, 3 * m), QPointF(15 * m, 6 * m), QPointF(9 * m, 9 * m), QPointF(3 * m, 6 * m)]))
+        p.setBrush(QColor('#b9c7d6')); p.drawPolygon(QPolygonF(
+            [QPointF(9 * m, 7 * m), QPointF(15 * m, 10 * m), QPointF(9 * m, 13 * m), QPointF(3 * m, 10 * m)]))
+    else:
+        p.setPen(QPen(ink)); p.drawText(pm.rect(), Qt.AlignCenter, '•')
+    p.end()
+    return pm
+
+
+def make_dock_icon(kind, px=18):
+    return QIcon(_dock_glyph_pixmap(kind, px))
+
+
+class TabLabelAdapter(QObject):
+    """Adaptive labels for a tabified QDockWidget group. The QMainWindow renders the group as
+    a QTabBar whose tab TEXT it drives from each dock's windowTitle (and re-asserts on every
+    relayout). So this adapter keys everything off the docks: it gives each dock a
+    representative ICON (painted by make_dock_icon) and a full-name tooltip, then — when the
+    full text labels no longer fit the bar width — switches that bar to ICON-ONLY by blanking
+    the docks' windowTitles (which is what Qt reads) while keeping the icons + tooltips. The
+    native scroll triangles are left on, so they appear only when even the icons overflow.
+    Fully reversible: titles are restored the moment there's room again."""
+
+    def __init__(self, win, docks_by_title):
+        super().__init__(win)
+        self.win = win
+        # {windowTitle: (QDockWidget, icon_kind)} — populated from the live docks.
+        self.docks = {}
+        for title, (dock, kind) in docks_by_title.items():
+            if dock is None:
+                continue
+            dock.setWindowIcon(make_dock_icon(kind))
+            self.docks[title] = (dock, kind)
+        self._bars = []
+        self._mode = {}                      # id(bar) -> 'text' | 'icon'
+        self._titles = {}                    # id(bar) -> {tab index: saved title}
+        QTimer.singleShot(0, self.attach)
+
+    def attach(self):
+        from PySide6.QtWidgets import QTabBar
+        for bar in self.win.findChildren(QTabBar):
+            if id(bar) in self._mode:
+                continue
+            labels = [bar.tabText(i).strip() for i in range(bar.count())]
+            if not labels or not any(l in self.docks for l in labels):
+                continue
+            bar.setUsesScrollButtons(True)
+            bar.installEventFilter(self)
+            self._bars.append(bar)
+            self._mode[id(bar)] = 'text'
+            self._apply_icons(bar)
+            self._relayout(bar)
+
+    def _apply_icons(self, bar):
+        """Ensure every tab shows its panel icon + full-name tooltip (idempotent)."""
+        for i in range(bar.count()):
+            name = (self._titles.get(id(bar), {}).get(i) or bar.tabText(i) or bar.tabToolTip(i)).strip()
+            ent = self.docks.get(name)
+            if ent and bar.tabIcon(i).isNull():
+                bar.setTabIcon(i, make_dock_icon(ent[1]))
+            if name and not bar.tabToolTip(i):
+                bar.setTabToolTip(i, name)
+
+    def _ideal_text_width(self, bar):
+        fm = bar.fontMetrics()
+        total = 0
+        for i in range(bar.count()):
+            saved = self._titles.get(id(bar), {}).get(i)
+            label = saved if saved is not None else (bar.tabText(i) or bar.tabToolTip(i))
+            total += fm.horizontalAdvance(label or '') + 34       # +icon +padding per tab
+        return total
+
+    def _relayout(self, bar):
+        self._apply_icons(bar)
+        want_icon = self._ideal_text_width(bar) > (bar.width() or 1)
+        cur = self._mode.get(id(bar), 'text')
+        new = 'icon' if want_icon else 'text'
+        if new == cur:
+            return
+        self._mode[id(bar)] = new
+        if new == 'icon':
+            store = {}
+            for i in range(bar.count()):
+                name = (bar.tabText(i) or bar.tabToolTip(i)).strip()
+                store[i] = name
+                ent = self.docks.get(name)
+                if ent:
+                    if not bar.tabToolTip(i):
+                        bar.setTabToolTip(i, name)
+                    ent[0].setWindowTitle('')     # Qt drives the tab text from this
+                    bar.setTabText(i, '')
+            self._titles[id(bar)] = store
+        else:
+            store = self._titles.get(id(bar), {})
+            for i, name in store.items():
+                ent = self.docks.get(name)
+                if ent:
+                    ent[0].setWindowTitle(name)
+                    if i < bar.count():
+                        bar.setTabText(i, name)
+            self._titles.pop(id(bar), None)
+
+    def eventFilter(self, obj, ev):
+        from PySide6.QtWidgets import QTabBar
+        if isinstance(obj, QTabBar) and ev.type() in (QEvent.Resize, QEvent.Show, QEvent.LayoutRequest):
+            self._relayout(obj)
+            # Qt re-asserts tab text from the (now-blank) window titles — re-apply icons so
+            # they survive, since we never clear them.
+            if self._mode.get(id(obj)) == 'icon':
+                self._apply_icons(obj)
+        return False
+
+
+# ===================================================================== sticker samples
+# Procedurally-rendered themed stickers (RGBA, transparent background, soft drop shadow),
+# so the Samples panel is entirely self-contained (no downloads / bundled binaries). Each
+# motif is a function that draws into a square painter set up on a 100-unit design grid;
+# render_sticker() wraps it with anti-aliasing + a soft shadow and returns a QImage.
+def _soft_shadow(src, blur=6, dx=3, dy=4, alpha=90):
+    """A blurred black silhouette of src's alpha, offset — drawn behind the sticker."""
+    w, h = src.width(), src.height()
+    sil = QImage(w, h, QImage.Format_ARGB32_Premultiplied); sil.fill(Qt.transparent)
+    q = QPainter(sil); q.drawImage(0, 0, src)
+    q.setCompositionMode(QPainter.CompositionMode_SourceIn); q.fillRect(sil.rect(), QColor(0, 0, 0, alpha)); q.end()
+    f = max(2, int(blur))
+    small = sil.scaled(max(1, w // f), max(1, h // f), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    sil = small.scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    out = QImage(w, h, QImage.Format_ARGB32); out.fill(Qt.transparent)
+    q = QPainter(out); q.drawImage(QPointF(dx, dy), sil); q.end()
+    return out
+
+
+def render_sticker(motif_fn, size=160, pad=14):
+    """Render one sticker motif to an RGBA QImage with a transparent background and a soft
+    shadow. motif_fn(p, S) draws onto painter p using a 0..S design square."""
+    S = size - 2 * pad
+    art = QImage(size, size, QImage.Format_ARGB32); art.fill(Qt.transparent)
+    p = QPainter(art)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    p.translate(pad, pad)
+    motif_fn(p, S)
+    p.end()
+    out = _soft_shadow(art)
+    q = QPainter(out); q.drawImage(0, 0, art); q.end()
+    return out
+
+
+def _poly(p, pts, brush, pen=None):
+    p.setBrush(QBrush(QColor(brush)) if not isinstance(brush, QBrush) else brush)
+    p.setPen(QPen(QColor(pen), 2) if pen else Qt.NoPen)
+    p.drawPolygon(QPolygonF([QPointF(x, y) for x, y in pts]))
+
+
+def _star_pts(cx, cy, ro, ri, n=5, rot=-90):
+    pts = []
+    for i in range(n * 2):
+        r = ro if i % 2 == 0 else ri
+        a = math.radians(rot + i * 180.0 / n)
+        pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+    return pts
+
+
+# ---- Christmas ----
+def _m_tree(p, S):
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor('#6b4a2b')); p.drawRect(QRectF(S * .44, S * .82, S * .12, S * .15))
+    for i, (ty, by, hw) in enumerate(((.05, .40, .20), (.28, .62, .28), (.50, .84, .36))):
+        _poly(p, [(S * .5, S * ty), (S * (.5 - hw), S * by), (S * (.5 + hw), S * by)], '#2f8f4e')
+    p.setBrush(QColor('#f2c84b'))
+    _poly(p, _star_pts(S * .5, S * .07, S * .09, S * .04), '#f2c84b')
+    for cx, cy, c in ((.4, .45, '#e05a5a'), (.6, .55, '#5aa9e6'), (.5, .68, '#f2c84b'), (.38, .72, '#e05a5a')):
+        p.setBrush(QColor(c)); p.drawEllipse(QPointF(S * cx, S * cy), S * .035, S * .035)
+
+
+def _m_snowflake(p, S):
+    c = S / 2.0
+    p.setPen(QPen(QColor('#8fd3ff'), S * .045, Qt.SolidLine, Qt.RoundCap))
+    for k in range(6):
+        a = math.radians(k * 60)
+        ex, ey = c + c * .82 * math.cos(a), c + c * .82 * math.sin(a)
+        p.drawLine(QPointF(c, c), QPointF(ex, ey))
+        for t in (.42, .68):
+            bx, by = c + c * t * math.cos(a), c + c * t * math.sin(a)
+            for s in (-1, 1):
+                a2 = a + s * math.radians(35)
+                p.drawLine(QPointF(bx, by), QPointF(bx + c * .22 * math.cos(a2), by + c * .22 * math.sin(a2)))
+
+
+def _m_bauble(p, S):
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor('#9aa4ad')); p.drawRect(QRectF(S * .45, S * .04, S * .10, S * .10))
+    g = QRadialGradient(S * .42, S * .38, S * .5); g.setColorAt(0, QColor('#ff8a8a')); g.setColorAt(1, QColor('#c0392b'))
+    p.setBrush(QBrush(g)); p.drawEllipse(QPointF(S * .5, S * .56), S * .40, S * .40)
+    p.setBrush(QColor('#f2c84b')); p.drawRect(QRectF(S * .10, S * .50, S * .80, S * .06))
+
+
+def _m_gift(p, S):
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor('#3f78c0')); p.drawRect(QRectF(S * .14, S * .38, S * .72, S * .54))
+    p.setBrush(QColor('#2a5790')); p.drawRect(QRectF(S * .14, S * .30, S * .72, S * .12))
+    p.setBrush(QColor('#f2c84b')); p.drawRect(QRectF(S * .44, S * .30, S * .12, S * .62))
+    p.setBrush(QColor('#f2c84b'))
+    _poly(p, [(S * .5, S * .30), (S * .30, S * .14), (S * .30, S * .26), (S * .48, S * .30)], '#f2c84b')
+    _poly(p, [(S * .5, S * .30), (S * .70, S * .14), (S * .70, S * .26), (S * .52, S * .30)], '#f2c84b')
+
+
+def _m_star(p, S):
+    g = QRadialGradient(S * .5, S * .5, S * .5); g.setColorAt(0, QColor('#fff4c0')); g.setColorAt(1, QColor('#f2b705'))
+    p.setBrush(QBrush(g)); p.setPen(Qt.NoPen)
+    p.drawPolygon(QPolygonF([QPointF(x, y) for x, y in _star_pts(S * .5, S * .5, S * .48, S * .20)]))
+
+
+# ---- Easter ----
+def _m_egg(p, S):
+    path = QPainterPath(); path.addEllipse(QRectF(S * .22, S * .10, S * .56, S * .80))
+    p.setPen(Qt.NoPen); p.setBrush(QColor('#7fd1c4')); p.drawPath(path)
+    p.setClipPath(path)
+    p.setBrush(QColor('#e05a5a')); p.drawRect(QRectF(0, S * .34, S, S * .10))
+    p.setBrush(QColor('#f2c84b'))
+    for i in range(5):
+        p.drawEllipse(QPointF(S * (.18 + i * .16), S * .60), S * .05, S * .05)
+    p.setClipping(False)
+
+
+def _m_bunny(p, S):
+    p.setPen(Qt.NoPen); p.setBrush(QColor('#f3eef0'))
+    p.drawEllipse(QRectF(S * .22, S * .05, S * .14, S * .42))     # ears
+    p.drawEllipse(QRectF(S * .64, S * .05, S * .14, S * .42))
+    p.setBrush(QColor('#f6b8c8'))
+    p.drawEllipse(QRectF(S * .26, S * .12, S * .06, S * .28))
+    p.drawEllipse(QRectF(S * .68, S * .12, S * .06, S * .28))
+    p.setBrush(QColor('#f3eef0')); p.drawEllipse(QRectF(S * .24, S * .36, S * .52, S * .54))  # head
+    p.setBrush(QColor('#3a3a3a'))
+    p.drawEllipse(QPointF(S * .40, S * .56), S * .035, S * .045)
+    p.drawEllipse(QPointF(S * .60, S * .56), S * .035, S * .045)
+    p.setBrush(QColor('#f06a86')); p.drawEllipse(QPointF(S * .5, S * .66), S * .03, S * .025)
+
+
+def _m_chick(p, S):
+    p.setPen(Qt.NoPen); p.setBrush(QColor('#f7d14a'))
+    p.drawEllipse(QRectF(S * .20, S * .40, S * .60, S * .50))     # body
+    p.drawEllipse(QRectF(S * .30, S * .14, S * .40, S * .40))     # head
+    p.setBrush(QColor('#e8972b'))
+    _poly(p, [(S * .50, S * .32), (S * .40, S * .38), (S * .50, S * .42)], '#e8972b')  # beak
+    p.setBrush(QColor('#3a3a3a')); p.drawEllipse(QPointF(S * .56, S * .30), S * .03, S * .03)
+
+
+# ---- Birthday ----
+def _m_balloon(p, S):
+    g = QRadialGradient(S * .42, S * .30, S * .5); g.setColorAt(0, QColor('#ff9ab0')); g.setColorAt(1, QColor('#e0355a'))
+    p.setBrush(QBrush(g)); p.setPen(Qt.NoPen)
+    p.drawEllipse(QRectF(S * .22, S * .06, S * .56, S * .66))
+    _poly(p, [(S * .5, S * .70), (S * .44, S * .78), (S * .56, S * .78)], '#e0355a')
+    p.setPen(QPen(QColor('#9aa4ad'), S * .012)); p.setBrush(Qt.NoBrush)
+    path = QPainterPath(QPointF(S * .5, S * .78))
+    path.cubicTo(S * .62, S * .86, S * .40, S * .92, S * .5, S * .99); p.drawPath(path)
+
+
+def _m_cake(p, S):
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor('#f6b8c8')); p.drawRect(QRectF(S * .16, S * .46, S * .68, S * .40))  # body
+    p.setBrush(QColor('#fff4f6')); p.drawRect(QRectF(S * .16, S * .40, S * .68, S * .12))  # frosting
+    p.setBrush(QColor('#e05a5a'))
+    for i in range(4):
+        p.drawEllipse(QRectF(S * (.20 + i * .17), S * .36, S * .07, S * .08))
+    p.setPen(QPen(QColor('#9aa4ad'), S * .02))
+    for i in range(3):
+        xx = S * (.30 + i * .20); p.drawLine(QPointF(xx, S * .20), QPointF(xx, S * .36))
+    p.setPen(Qt.NoPen); p.setBrush(QColor('#f2c84b'))
+    for i in range(3):
+        xx = S * (.30 + i * .20); p.drawEllipse(QPointF(xx, S * .17), S * .03, S * .05)
+
+
+def _m_hat(p, S):
+    p.setPen(Qt.NoPen)
+    g = QLinearGradient(S * .2, 0, S * .8, 0); g.setColorAt(0, QColor('#5aa9e6')); g.setColorAt(1, QColor('#8e5ae6'))
+    p.setBrush(QBrush(g))
+    _poly(p, [(S * .5, S * .08), (S * .20, S * .82), (S * .80, S * .82)], None)
+    p.setBrush(QColor('#fff4c0'))
+    for cx, cy in ((.42, .34), (.56, .50), (.44, .66)):
+        p.drawEllipse(QPointF(S * cx, S * cy), S * .035, S * .035)
+    p.setBrush(QColor('#e05a5a')); p.drawEllipse(QPointF(S * .5, S * .07), S * .06, S * .06)
+    p.drawRect(QRectF(S * .18, S * .80, S * .64, S * .06))
+
+
+def _m_present(p, S):
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor('#8e5ae6')); p.drawRect(QRectF(S * .16, S * .40, S * .68, S * .50))
+    p.setBrush(QColor('#fff4c0')); p.drawRect(QRectF(S * .46, S * .40, S * .08, S * .50))
+    p.setBrush(QColor('#fff4c0')); p.drawRect(QRectF(S * .16, S * .58, S * .68, S * .08))
+    p.setBrush(QColor('#f2c84b')); p.drawEllipse(QPointF(S * .5, S * .36), S * .09, S * .07)
+
+
+def _m_confetti(p, S):
+    p.setPen(Qt.NoPen)
+    cols = ['#e05a5a', '#5aa9e6', '#f2c84b', '#2f8f4e', '#8e5ae6', '#f06a86']
+    rnd = random.Random(7)
+    for _ in range(26):
+        x, y = rnd.uniform(.05, .95) * S, rnd.uniform(.05, .95) * S
+        c = QColor(cols[rnd.randrange(len(cols))])
+        p.save(); p.translate(x, y); p.rotate(rnd.uniform(0, 360)); p.setBrush(c)
+        if rnd.random() < .5:
+            p.drawRect(QRectF(-S * .035, -S * .018, S * .07, S * .036))
+        else:
+            p.drawEllipse(QPointF(0, 0), S * .028, S * .028)
+        p.restore()
+
+
+# ---- Congratulations / New job ----
+def _m_trophy(p, S):
+    p.setPen(Qt.NoPen); gold = QColor('#f2c84b')
+    p.setBrush(gold)
+    path = QPainterPath(); path.moveTo(S * .30, S * .14)
+    path.lineTo(S * .70, S * .14); path.lineTo(S * .66, S * .42)
+    path.cubicTo(S * .60, S * .56, S * .40, S * .56, S * .34, S * .42); path.closeSubpath()
+    p.drawPath(path)
+    p.setPen(QPen(gold, S * .04)); p.setBrush(Qt.NoBrush)
+    p.drawArc(QRectF(S * .14, S * .16, S * .18, S * .24), 90 * 16, 180 * 16)
+    p.drawArc(QRectF(S * .68, S * .16, S * .18, S * .24), -90 * 16, 180 * 16)
+    p.setPen(Qt.NoPen); p.setBrush(gold)
+    p.drawRect(QRectF(S * .46, S * .52, S * .08, S * .18))
+    p.drawRect(QRectF(S * .34, S * .70, S * .32, S * .07))
+    p.setBrush(QColor('#d9a81f')); p.drawRect(QRectF(S * .30, S * .77, S * .40, S * .09))
+
+
+def _m_medal(p, S):
+    p.setPen(QPen(QColor('#e05a5a'), S * .04))
+    p.drawLine(QPointF(S * .36, S * .06), QPointF(S * .46, S * .46))
+    p.setPen(QPen(QColor('#5aa9e6'), S * .04))
+    p.drawLine(QPointF(S * .64, S * .06), QPointF(S * .54, S * .46))
+    g = QRadialGradient(S * .44, S * .58, S * .35); g.setColorAt(0, QColor('#ffe9a0')); g.setColorAt(1, QColor('#d9a81f'))
+    p.setPen(Qt.NoPen); p.setBrush(QBrush(g)); p.drawEllipse(QPointF(S * .5, S * .66), S * .26, S * .26)
+    p.setBrush(QColor('#f2c84b'))
+    p.drawPolygon(QPolygonF([QPointF(x, y) for x, y in _star_pts(S * .5, S * .66, S * .14, S * .06)]))
+
+
+def _m_ribbon(p, S):
+    p.setPen(Qt.NoPen); p.setBrush(QColor('#c0392b'))
+    _poly(p, [(S * .14, S * .30), (S * .86, S * .30), (S * .86, S * .60),
+              (S * .72, S * .50), (S * .58, S * .60), (S * .58, S * .30)], '#c0392b')
+    p.setBrush(QColor('#e05a5a')); p.drawRect(QRectF(S * .12, S * .30, S * .76, S * .22))
+    p.setBrush(QColor('#fff4f6')); f = p.font(); f.setBold(True); f.setPixelSize(int(S * .13)); p.setFont(f)
+    p.setPen(QColor('#fff4f6')); p.drawText(QRectF(S * .12, S * .30, S * .76, S * .22), Qt.AlignCenter, 'WELL\nDONE')
+
+
+# ---- Certifications ----
+def _m_rosette(p, S):
+    p.setPen(Qt.NoPen); p.setBrush(QColor('#c0392b'))
+    for k in range(12):
+        p.save(); p.translate(S * .5, S * .44); p.rotate(k * 30)
+        p.drawEllipse(QRectF(-S * .06, -S * .30, S * .12, S * .22)); p.restore()
+    g = QRadialGradient(S * .46, S * .40, S * .22); g.setColorAt(0, QColor('#ffe9a0')); g.setColorAt(1, QColor('#f2c84b'))
+    p.setBrush(QBrush(g)); p.drawEllipse(QPointF(S * .5, S * .44), S * .18, S * .18)
+    p.setBrush(QColor('#c0392b'))
+    p.drawRect(QRectF(S * .38, S * .60, S * .08, S * .32))
+    p.drawRect(QRectF(S * .54, S * .60, S * .08, S * .32))
+    p.setBrush(QColor('#e8b43a'))
+    p.drawPolygon(QPolygonF([QPointF(x, y) for x, y in _star_pts(S * .5, S * .44, S * .08, S * .035)]))
+
+
+def _m_laurel(p, S):
+    p.setPen(QPen(QColor('#2f8f4e'), S * .05, Qt.SolidLine, Qt.RoundCap)); p.setBrush(Qt.NoBrush)
+    p.drawArc(QRectF(S * .16, S * .14, S * .68, S * .76), 110 * 16, 150 * 16)
+    p.drawArc(QRectF(S * .16, S * .14, S * .68, S * .76), -80 * 16, 150 * 16)
+    p.setPen(Qt.NoPen); p.setBrush(QColor('#3fa565'))
+    for side in (-1, 1):
+        for t in range(6):
+            a = math.radians(120 + side * (20 + t * 22))
+            cx = S * .5 + S * .36 * math.cos(a); cy = S * .52 + S * .40 * math.sin(a)
+            p.save(); p.translate(cx, cy); p.rotate(math.degrees(a) + 90)
+            p.drawEllipse(QRectF(-S * .035, -S * .07, S * .07, S * .14)); p.restore()
+
+
+def _m_badge(p, S):
+    p.setPen(Qt.NoPen); p.setBrush(QColor('#5aa9e6'))
+    p.drawPolygon(QPolygonF([QPointF(x, y) for x, y in _star_pts(S * .5, S * .5, S * .48, S * .34, n=8, rot=-67.5)]))
+    p.setBrush(QColor('#3f78c0')); p.drawEllipse(QPointF(S * .5, S * .5), S * .28, S * .28)
+    p.setBrush(QColor('#fff4c0'))
+    p.drawPolygon(QPolygonF([QPointF(x, y) for x, y in _star_pts(S * .5, S * .5, S * .18, S * .08)]))
+
+
+# ---- Seasonal ----
+def _m_sun(p, S):
+    p.setPen(QPen(QColor('#f2b705'), S * .05, Qt.SolidLine, Qt.RoundCap))
+    for k in range(12):
+        a = math.radians(k * 30)
+        p.drawLine(QPointF(S * .5 + S * .34 * math.cos(a), S * .5 + S * .34 * math.sin(a)),
+                   QPointF(S * .5 + S * .46 * math.cos(a), S * .5 + S * .46 * math.sin(a)))
+    g = QRadialGradient(S * .44, S * .44, S * .3); g.setColorAt(0, QColor('#fff4c0')); g.setColorAt(1, QColor('#f2b705'))
+    p.setPen(Qt.NoPen); p.setBrush(QBrush(g)); p.drawEllipse(QPointF(S * .5, S * .5), S * .26, S * .26)
+
+
+def _m_heart(p, S):
+    g = QRadialGradient(S * .4, S * .35, S * .5); g.setColorAt(0, QColor('#ff8a8a')); g.setColorAt(1, QColor('#e0355a'))
+    p.setPen(Qt.NoPen); p.setBrush(QBrush(g))
+    path = QPainterPath(QPointF(S * .5, S * .86))
+    path.cubicTo(S * -.05, S * .50, S * .22, S * .06, S * .5, S * .34)
+    path.cubicTo(S * .78, S * .06, S * 1.05, S * .50, S * .5, S * .86)
+    p.drawPath(path)
+
+
+STICKER_CATEGORIES = [
+    ('Christmas', [('Tree', _m_tree), ('Snowflake', _m_snowflake), ('Bauble', _m_bauble),
+                   ('Gift', _m_gift), ('Star', _m_star)]),
+    ('Easter', [('Egg', _m_egg), ('Bunny', _m_bunny), ('Chick', _m_chick)]),
+    ('Birthday', [('Balloon', _m_balloon), ('Cake', _m_cake), ('Party hat', _m_hat),
+                  ('Present', _m_present), ('Confetti', _m_confetti)]),
+    ('Congratulations', [('Trophy', _m_trophy), ('Medal', _m_medal), ('Ribbon', _m_ribbon)]),
+    ('Certifications', [('Rosette', _m_rosette), ('Laurel wreath', _m_laurel), ('Badge', _m_badge)]),
+    ('Seasonal', [('Sun', _m_sun), ('Heart', _m_heart)]),
+]
+
+
+class SamplesPanel(QWidget):
+    """Left-hand Samples palette: category-grouped thumbnails of procedurally-rendered
+    stickers. A click (or drag) drops that sticker onto a new, centred, movable layer on
+    the canvas. Thumbnails are cached QImages so the grid paints instantly on re-show."""
+
+    THUMB = 64
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self._cache = {}            # name -> full-res sticker QImage (160px)
+        root = QVBoxLayout(self); root.setContentsMargins(0, 0, 0, 0); root.setSpacing(0)
+        area = QScrollArea(); area.setWidgetResizable(True); area.setFrameShape(QFrame.NoFrame)
+        inner = QWidget(); iv = QVBoxLayout(inner); iv.setContentsMargins(8, 8, 8, 8); iv.setSpacing(10)
+        for cat, motifs in STICKER_CATEGORIES:
+            lbl = QLabel(cat); lbl.setStyleSheet('font-weight:600;color:#9aa4ad')
+            iv.addWidget(lbl)
+            grid = QGridLayout(); grid.setSpacing(6)
+            for i, (name, fn) in enumerate(motifs):
+                btn = self._thumb_btn(name, fn)
+                grid.addWidget(btn, i // 3, i % 3)
+            iv.addLayout(grid)
+        iv.addStretch(1)
+        area.setWidget(inner); root.addWidget(area)
+
+    def _sticker(self, name, fn):
+        img = self._cache.get(name)
+        if img is None:
+            img = render_sticker(fn)
+            self._cache[name] = img
+        return img
+
+    def _thumb_btn(self, name, fn):
+        img = self._sticker(name, fn)
+        pm = QPixmap.fromImage(img).scaled(self.THUMB, self.THUMB, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        b = QToolButton(); b.setIcon(QIcon(pm)); b.setIconSize(QSize(self.THUMB, self.THUMB))
+        b.setToolTip('Insert "%s" as a new layer' % name)
+        b.setAutoRaise(True); b.setStyleSheet('QToolButton{border:1px solid #3a3f47;border-radius:4px;padding:2px}'
+                                              'QToolButton:hover{border-color:#5aa9e6}')
+        b.clicked.connect(lambda _=0, n=name, f=fn: self.win.insert_sample(n, self._sticker(n, f)))
+        return b
+
+
 class Main(QMainWindow):
     TOOLS = [('brush', 'Brush', '🖌'), ('eraser', 'Eraser', '◻'), ('line', 'Line', '╱'),
              ('rect', 'Rectangle', '▭'), ('ellipse', 'Ellipse', '◯'), ('fill', 'Fill', '🪣'),
@@ -8213,6 +8784,8 @@ class Main(QMainWindow):
         from PySide6.QtWidgets import QScrollArea
         sa = QScrollArea(); sa.setWidget(self.canvas); sa.setAlignment(Qt.AlignCenter)
         sa.setStyleSheet('QScrollArea{background:#20242a;border:none}')
+        self.scroll = sa                       # kept so Canvas.wheelEvent can zoom-at-cursor
+        self.canvas.scroll = sa
         self.setCentralWidget(sa)
         self._layer_sync = False
         self.build_menu(); self.build_tools(); self.build_studio()
@@ -8317,6 +8890,21 @@ class Main(QMainWindow):
         self.d_layers.raise_()                  # Layers raised by default (familiar to PhotoPlus users)
         try:
             self.resizeDocks(right, [250] * len(right), Qt.Horizontal)
+        except Exception:
+            pass
+        # Adaptive tab labels: icon per panel, switch the bar to icon-only when text won't fit.
+        self._tab_docks = {
+            'Colour': (self.d_colour, 'colour'), 'Tool Options': (self.d_toolopt, 'toolopt'),
+            'Adjustments': (self.d_adjust, 'adjust'), 'Histogram': (self.d_histo, 'histo'),
+            'Info': (self.d_info, 'info'), 'Brush Tip': (self.d_brushtip, 'brushtip'),
+            'Character': (self.d_char, 'char'), 'History': (self.d_history, 'history'),
+            'Navigator': (self.d_nav, 'nav'), 'Layers': (self.d_layers, 'layers')}
+        self.tab_adapter = TabLabelAdapter(self, self._tab_docks)
+        # Left Samples palette (procedural themed stickers → new centred layer).
+        self.d_samples = self._dock('Samples', SamplesPanel(self))
+        self.addDockWidget(Qt.LeftDockWidgetArea, self.d_samples)
+        try:
+            self.resizeDocks([self.d_samples], [240], Qt.Horizontal)
         except Exception:
             pass
         self.build_autohide()
@@ -8688,6 +9276,12 @@ class Main(QMainWindow):
             z = int(self.canvas.zoom * 100)
             if self.nav_zoom.value() != z: self.nav_zoom.setValue(z)
             self.nav_zoom_lbl.setText(f'{z}%')
+
+    def insert_sample(self, name, sticker):
+        """Drop a Samples-palette sticker onto a new centred layer and report it."""
+        self.canvas.add_sticker_layer(name, sticker)
+        if hasattr(self, 'status'):
+            self.status.showMessage('Added "%s" sticker on a new layer' % name, 2500)
 
     # ---- Auto-hide wiring (right side) --------------------------------------------
     def build_autohide(self):

@@ -38,7 +38,7 @@ except ImportError:
 APP = "just a... PAGEdesigner"
 ORG = "justapagecreator"
 EXT = ".pagc"
-VERSION = "1.47-01"
+VERSION = "1.48-00"
 
 
 def _just_dir(kind):
@@ -530,6 +530,283 @@ def make_art(kind, cols, w=720, h=480):
     p.end()
     ba = QByteArray(); buf = QBuffer(ba); buf.open(QIODevice.WriteOnly); img.save(buf, 'PNG')
     return 'data:image/png;base64,' + bytes(ba.toBase64()).decode()
+
+# ----------------------------------------------------------------------------
+# Built-in Clip Art / Samples library — tasteful flat-colour motifs, drawn
+# PROCEDURALLY as scalable VECTOR SVG (self-contained, no downloads/binaries).
+# Each motif becomes an SVG asset placed on the page as an editable picture object.
+# Grouped by theme for the Assets panel's "Clip Art" view.
+# ----------------------------------------------------------------------------
+
+def _svg_doc(body, w=240, h=240):
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" '
+            f'width="{w}" height="{h}">{body}</svg>')
+
+def _clipart_body(key):
+    """Return the SVG inner markup for a clip-art motif `key` on a 240×240 canvas.
+    Flat colours, simple shapes — editable by resizing the resulting picture object."""
+    # --- shorthand builders --------------------------------------------------
+    def circ(cx, cy, r, f, extra=''): return f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="{f}" {extra}/>'
+    def rect(x, y, w, h, f, rx=0, extra=''): return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{f}" {extra}/>'
+    def path(d, f, extra=''): return f'<path d="{d}" fill="{f}" {extra}/>'
+    def line(x1, y1, x2, y2, c, w=4): return f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{c}" stroke-width="{w}" stroke-linecap="round"/>'
+    def poly(pts, f, extra=''): return f'<polygon points="{pts}" fill="{f}" {extra}/>'
+    def star(cx, cy, r, f, n=5, inner=0.42):
+        pts = []
+        for i in range(n * 2):
+            ang = math.pi / n * i - math.pi / 2
+            rr = r if i % 2 == 0 else r * inner
+            pts.append(f'{cx + rr * math.cos(ang):.1f},{cy + rr * math.sin(ang):.1f}')
+        return poly(' '.join(pts), f)
+    GOLD, GOLD2 = '#d4a537', '#b7861f'
+    RED, GREEN, BLUE = '#c0392b', '#2e8b57', '#2c6fb0'
+
+    # ---- Certificate decor --------------------------------------------------
+    if key == 'seal':
+        body = ''
+        # scalloped rosette rim
+        pts = []
+        for i in range(24):
+            ang = math.pi / 12 * i; rr = 108 if i % 2 == 0 else 96
+            pts.append(f'{120 + rr * math.cos(ang):.1f},{120 + rr * math.sin(ang):.1f}')
+        body += poly(' '.join(pts), GOLD2)
+        body += circ(120, 120, 86, GOLD)
+        body += circ(120, 120, 72, '#f6e7bd')
+        body += circ(120, 120, 72, 'none', f'stroke="{GOLD2}" stroke-width="3"')
+        body += star(120, 108, 34, GOLD2)
+        # two ribbon tails
+        body += poly('98,178 86,232 114,214 120,232', RED)
+        body += poly('142,178 154,232 126,214 120,232', '#9e2c22')
+        return body
+    if key == 'rosette':
+        body = ''
+        for i in range(16):
+            ang = math.pi / 8 * i
+            body += f'<ellipse cx="{120 + 56 * math.cos(ang):.1f}" cy="{96 + 56 * math.sin(ang):.1f}" rx="20" ry="11" fill="{BLUE}" transform="rotate({math.degrees(ang):.0f} {120 + 56 * math.cos(ang):.1f} {96 + 56 * math.sin(ang):.1f})"/>'
+        body += circ(120, 96, 42, '#f0f4fa')
+        body += circ(120, 96, 42, 'none', f'stroke="{BLUE}" stroke-width="3"')
+        body += star(120, 96, 22, GOLD)
+        body += poly('96,132 84,224 118,200 120,224', BLUE)
+        body += poly('144,132 156,224 122,200 120,224', '#204f80')
+        return body
+    if key == 'laurel':
+        body = ''
+        for side in (-1, 1):
+            for i in range(9):
+                t = i / 8.0; ang = math.radians(-150 * side * (1 - t) + side * 15)
+                x = 120 + side * (18 + 86 * math.sin(t * 1.6)); y = 210 - 150 * t
+                body += f'<ellipse cx="{x:.1f}" cy="{y:.1f}" rx="16" ry="7" fill="{GREEN}" transform="rotate({(-40 * side):.0f} {x:.1f} {y:.1f})"/>'
+        body += f'<path d="M120 212 Q96 120 120 54 Q144 120 120 212" fill="none" stroke="{GREEN}" stroke-width="4"/>'
+        return body
+    if key == 'ribbon-banner':
+        body = ''
+        body += poly('30,112 60,96 60,144 30,128', GOLD2)
+        body += poly('210,112 180,96 180,144 210,128', GOLD2)
+        body += rect(54, 92, 132, 56, RED, 6)
+        body += f'<rect x="54" y="92" width="132" height="56" rx="6" fill="none" stroke="#9e2c22" stroke-width="3"/>'
+        return body
+    if key == 'flourish':
+        return (f'<path d="M20 60 Q110 20 120 90 Q130 20 220 60" fill="none" stroke="{GOLD2}" stroke-width="5" stroke-linecap="round"/>'
+                f'<path d="M20 60 Q60 60 70 100" fill="none" stroke="{GOLD2}" stroke-width="4" stroke-linecap="round"/>'
+                f'<path d="M220 60 Q180 60 170 100" fill="none" stroke="{GOLD2}" stroke-width="4" stroke-linecap="round"/>'
+                + circ(120, 92, 7, GOLD2))
+    if key == 'rule-border':
+        return (f'<rect x="14" y="14" width="212" height="212" fill="none" stroke="{GOLD2}" stroke-width="5"/>'
+                f'<rect x="26" y="26" width="188" height="188" fill="none" stroke="{GOLD2}" stroke-width="2"/>'
+                + ''.join(circ(c[0], c[1], 6, GOLD) for c in ((26, 26), (214, 26), (26, 214), (214, 214))))
+
+    # ---- Christmas ----------------------------------------------------------
+    if key == 'xmas-tree':
+        body = rect(110, 196, 20, 30, '#7a4a21')
+        for i, y in enumerate((70, 112, 154)):
+            w = 60 + i * 34
+            body += poly(f'120,{y} {120 - w / 2:.0f},{y + 60} {120 + w / 2:.0f},{y + 60}', GREEN)
+        body += star(120, 56, 20, GOLD)
+        for c, col in (((96, 150), RED), ((140, 130), '#e0b020'), ((112, 180), BLUE), ((132, 176), RED)):
+            body += circ(c[0], c[1], 7, col)
+        return body
+    if key == 'snowflake':
+        body = ''
+        for i in range(6):
+            ang = math.radians(60 * i)
+            x2 = 120 + 92 * math.cos(ang); y2 = 120 + 92 * math.sin(ang)
+            body += line(120, 120, x2, y2, '#8ec5e8', 6)
+            mx = 120 + 50 * math.cos(ang); my = 120 + 50 * math.sin(ang)
+            for s in (-1, 1):
+                a2 = ang + s * math.radians(40)
+                body += line(mx, my, mx + 26 * math.cos(a2), my + 26 * math.sin(a2), '#8ec5e8', 5)
+        body += circ(120, 120, 10, '#cfe7f6')
+        return body
+    if key == 'bauble':
+        body = rect(112, 34, 16, 18, GOLD2, 3)
+        body += rect(104, 26, 32, 12, GOLD, 4)
+        body += circ(120, 130, 78, RED)
+        body += path('M60 120 Q120 90 180 120 Q120 150 60 120', '#e07a6e')
+        body += circ(96, 104, 16, '#ffffff', 'opacity="0.35"')
+        return body
+    if key == 'gift':
+        body = rect(48, 104, 144, 112, '#2c6fb0', 8)
+        body += rect(48, 84, 144, 32, '#245f98', 6)
+        body += rect(112, 84, 16, 132, GOLD)
+        body += rect(48, 136, 144, 14, GOLD)
+        body += path('M120 84 C96 48 66 66 120 84 C144 48 174 66 120 84', RED)
+        return body
+    if key == 'star':
+        body = star(120, 118, 96, GOLD, 5, 0.46)
+        body += star(120, 118, 54, '#f3dd92', 5, 0.46)
+        return body
+
+    # ---- Easter -------------------------------------------------------------
+    if key == 'easter-egg':
+        body = f'<ellipse cx="120" cy="128" rx="74" ry="96" fill="#f4c7d8"/>'
+        body += f'<path d="M46 118 Q120 92 194 118" fill="none" stroke="{BLUE}" stroke-width="10"/>'
+        body += f'<path d="M50 156 Q120 182 190 156" fill="none" stroke="{GREEN}" stroke-width="10" stroke-dasharray="14 10"/>'
+        for x in (84, 120, 156):
+            body += circ(x, 100, 7, GOLD)
+        return body
+    if key == 'bunny':
+        body = f'<ellipse cx="94" cy="70" rx="18" ry="54" fill="#f3f3f3"/>'
+        body += f'<ellipse cx="146" cy="70" rx="18" ry="54" fill="#f3f3f3"/>'
+        body += f'<ellipse cx="94" cy="76" rx="9" ry="34" fill="#f4c7d8"/>'
+        body += f'<ellipse cx="146" cy="76" rx="9" ry="34" fill="#f4c7d8"/>'
+        body += circ(120, 150, 62, '#f3f3f3')
+        body += circ(100, 140, 7, '#333') + circ(140, 140, 7, '#333')
+        body += circ(120, 158, 9, '#f08a9e')
+        body += circ(178, 196, 20, '#ffffff')
+        return body
+    if key == 'basket':
+        body = path('M54 120 Q120 70 186 120', 'none', f'stroke="{GOLD}" stroke-width="10"')
+        for c, col in (((100, 96), '#f4c7d8'), ((140, 96), '#bfe3ff'), ((120, 84), '#cdeccd')):
+            body += f'<ellipse cx="{c[0]}" cy="{c[1]}" rx="18" ry="22" fill="{col}"/>'
+        body += path('M56 120 L68 208 L172 208 L184 120 Z', '#a9772f')
+        for x in range(64, 180, 16):
+            body += line(x, 124, x + 4, 204, '#8a5f22', 5)
+        body += rect(56, 118, 128, 12, '#7a5320', 4)
+        return body
+
+    # ---- Birthday -----------------------------------------------------------
+    if key == 'balloon':
+        body = f'<ellipse cx="120" cy="104" rx="66" ry="80" fill="{RED}"/>'
+        body += poly('112,182 128,182 120,198', RED)
+        body += f'<path d="M120 198 Q140 214 116 228" fill="none" stroke="#555" stroke-width="3"/>'
+        body += f'<ellipse cx="98" cy="78" rx="16" ry="24" fill="#ffffff" opacity="0.3"/>'
+        return body
+    if key == 'cake':
+        body = rect(52, 140, 136, 72, '#f4c7d8', 8)
+        body += rect(52, 118, 136, 30, '#fff3f7', 8)
+        body += path('M52 128 q17 18 34 0 q17 18 34 0 q17 18 34 0 q17 18 34 0 L186 148 L52 148 Z', '#fff3f7')
+        body += rect(116, 78, 8, 38, GOLD)
+        body += f'<path d="M120 66 q-10 10 0 16 q10 -6 0 -16" fill="{RED}"/>'
+        for x, col in ((78, BLUE), (120, GREEN), (162, RED)):
+            body += circ(x, 176, 6, col)
+        return body
+    if key == 'party-hat':
+        body = poly('120,36 72,196 168,196', '#2c6fb0')
+        for i in range(4):
+            body += f'<path d="M{80 + i * 6} {176 - i * 38} q20 -10 40 0" fill="none" stroke="{GOLD}" stroke-width="6"/>'
+        body += circ(120, 36, 12, RED)
+        body += f'<ellipse cx="120" cy="196" rx="52" ry="12" fill="#245f98"/>'
+        return body
+    if key == 'bunting':
+        body = f'<path d="M14 54 Q120 92 226 54" fill="none" stroke="#777" stroke-width="3"/>'
+        cols = [RED, GOLD, GREEN, BLUE, RED, GOLD]
+        for i in range(6):
+            x = 26 + i * 38; y = 58 + (abs(2.5 - i)) * 4
+            body += poly(f'{x},{y} {x + 30},{y} {x + 15},{y + 40}', cols[i])
+        return body
+
+    # ---- Congratulations / New job -----------------------------------------
+    if key == 'trophy':
+        body = path('M80 48 L160 48 L156 104 Q120 134 84 104 Z', GOLD)
+        body += path('M80 60 Q46 60 52 92 Q58 112 84 104', 'none', f'stroke="{GOLD2}" stroke-width="8"')
+        body += path('M160 60 Q194 60 188 92 Q182 112 156 104', 'none', f'stroke="{GOLD2}" stroke-width="8"')
+        body += rect(112, 124, 16, 36, GOLD2)
+        body += rect(86, 158, 68, 16, GOLD)
+        body += rect(74, 174, 92, 20, GOLD2, 3)
+        body += star(120, 78, 18, '#fff3c4')
+        return body
+    if key == 'medal':
+        body = poly('96,30 118,120 90,120', BLUE)
+        body += poly('144,30 122,120 150,120', RED)
+        body += circ(120, 158, 54, GOLD)
+        body += circ(120, 158, 42, GOLD2)
+        body += star(120, 158, 26, '#fff3c4')
+        return body
+    if key == 'congrats-ribbon':
+        body = circ(120, 92, 54, GOLD)
+        body += circ(120, 92, 40, GOLD2)
+        body += star(120, 92, 22, '#fff3c4')
+        body += poly('92,132 72,224 116,196 120,222', RED)
+        body += poly('148,132 168,224 124,196 120,222', '#9e2c22')
+        return body
+
+    # ---- Certifications -----------------------------------------------------
+    if key == 'badge':
+        body = poly('120,24 150,44 186,42 192,78 216,104 198,136 204,172 168,182 146,212 120,196 94,212 72,182 36,172 42,136 24,104 48,78 54,42 90,44', BLUE)
+        body += circ(120, 112, 56, '#eef4fb')
+        body += star(120, 104, 30, GOLD)
+        body += rect(88, 150, 64, 8, '#204f80')
+        return body
+    if key == 'scroll':
+        body = rect(60, 56, 120, 128, '#f6ecd2')
+        body += f'<path d="M60 56 Q48 68 60 80 L60 56 Z" fill="#e2d2a8"/>'
+        for y in (84, 104, 124, 144):
+            body += line(78, y, 162, y, '#b7a173', 4)
+        body += f'<rect x="48" y="44" width="144" height="18" rx="9" fill="#c8a24a"/>'
+        body += f'<rect x="48" y="178" width="144" height="18" rx="9" fill="#c8a24a"/>'
+        body += circ(170, 150, 18, RED)
+        return body
+    if key == 'cert-laurel':
+        body = ''
+        for side in (-1, 1):
+            for i in range(7):
+                t = i / 6.0; x = 120 + side * (26 + 70 * math.sin(t * 1.4)); y = 198 - 140 * t
+                body += f'<ellipse cx="{x:.1f}" cy="{y:.1f}" rx="15" ry="7" fill="{GOLD}" transform="rotate({(-35 * side):.0f} {x:.1f} {y:.1f})"/>'
+        body += rect(96, 112, 48, 10, GOLD2, 4)
+        body += star(120, 96, 22, GOLD)
+        return body
+    if key == 'cert-seal':
+        body = ''
+        pts = []
+        for i in range(20):
+            ang = math.pi / 10 * i; rr = 100 if i % 2 == 0 else 88
+            pts.append(f'{120 + rr * math.cos(ang):.1f},{120 + rr * math.sin(ang):.1f}')
+        body += poly(' '.join(pts), '#2c6fb0')
+        body += circ(120, 120, 78, '#eef4fb')
+        body += circ(120, 120, 78, 'none', f'stroke="#204f80" stroke-width="3"')
+        body += star(120, 120, 36, GOLD)
+        return body
+    return circ(120, 120, 60, '#cccccc')
+
+# Category → list of (motif key, display name). ~26 motifs.
+CLIPART = [
+    ('Certificate decor', [
+        ('seal', 'Award seal'), ('rosette', 'Prize rosette'), ('laurel', 'Laurel wreath'),
+        ('ribbon-banner', 'Ribbon banner'), ('flourish', 'Corner flourish'), ('rule-border', 'Double-rule border'),
+    ]),
+    ('Christmas', [
+        ('xmas-tree', 'Christmas tree'), ('snowflake', 'Snowflake'), ('bauble', 'Bauble'),
+        ('gift', 'Gift'), ('star', 'Star'),
+    ]),
+    ('Easter', [
+        ('easter-egg', 'Easter egg'), ('bunny', 'Bunny'), ('basket', 'Easter basket'),
+    ]),
+    ('Birthday', [
+        ('balloon', 'Balloon'), ('cake', 'Birthday cake'), ('party-hat', 'Party hat'), ('bunting', 'Bunting'),
+    ]),
+    ('Congratulations / New job', [
+        ('trophy', 'Trophy'), ('medal', 'Medal'), ('congrats-ribbon', 'Award ribbon'),
+    ]),
+    ('Certifications', [
+        ('cert-seal', 'Certified seal'), ('cert-laurel', 'Laurel badge'), ('badge', 'Star badge'),
+        ('scroll', 'Diploma scroll'),
+    ]),
+]
+
+def clipart_uri(key):
+    """SVG data URI for a clip-art motif (base64 so it round-trips through add_asset)."""
+    svg = _svg_doc(_clipart_body(key)).encode('utf-8')
+    return 'data:image/svg+xml;base64,' + base64.b64encode(svg).decode()
 
 # ----------------------------------------------------------------------------
 # Design templates
@@ -6170,6 +6447,83 @@ def swatch_icon(col, size=16):
     p.end(); return QIcon(pm)
 
 
+def dock_tab_icon(name):
+    """A small representative icon for each right-studio dock tab, so the tab bar can
+    drop to ICON-ONLY when the full text labels no longer fit (see _setup_adaptive_tabs).
+    Procedurally painted so it never depends on a theme icon being present. `name` is the
+    dock objectName; returns a QIcon (empty for unknown names)."""
+    pm = QPixmap(32, 32); pm.fill(Qt.transparent)
+    p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+    col = QApplication.palette().color(QPalette.WindowText)
+    acc = QApplication.palette().color(QPalette.Highlight)
+    def pen(w=2.0, c=None): p.setPen(QPen(c or col, w)); p.setBrush(Qt.NoBrush)
+    def fill(c): p.setPen(Qt.NoPen); p.setBrush(c)
+    def rr(x, y, w, h, r=3): p.drawRoundedRect(QRectF(x, y, w, h), r, r)
+    def txt(s, px=16, bold=True, serif=False):
+        f = QFont('Georgia' if serif else 'Sans Serif'); f.setStyleHint(QFont.Serif if serif else QFont.SansSerif)
+        f.setPixelSize(px); f.setBold(bold); p.setFont(f); p.setPen(col); p.drawText(pm.rect(), Qt.AlignCenter, s)
+    if name == 'colour':                       # filled colour square
+        fill(acc); rr(6, 6, 20, 20, 4)
+    elif name == 'swatches':                   # a palette / row of swatches
+        for i, c in enumerate(('#e05a5a', '#e0b84a', '#4a9de0', '#5ac07a')):
+            fill(QColor(c)); rr(5 + (i % 2) * 12, 5 + (i // 2) * 12, 10, 10, 2)
+    elif name == 'line':                        # diagonal line
+        pen(2.6); p.drawLine(QPointF(6, 26), QPointF(26, 6))
+    elif name == 'transparency':                # checkerboard
+        fill(QColor('#bbbbbb'))
+        for gx in range(4):
+            for gy in range(4):
+                if (gx + gy) % 2 == 0: p.drawRect(QRectF(5 + gx * 5.5, 5 + gy * 5.5, 5.5, 5.5))
+        pen(1.2); rr(5, 5, 22, 22, 2)
+    elif name == 'transform':                   # resize arrows (diagonal double-head)
+        pen(2.2); p.drawLine(QPointF(8, 24), QPointF(24, 8))
+        for a, b, c, d in ((8, 24, 8, 17), (8, 24, 15, 24), (24, 8, 24, 15), (24, 8, 17, 8)):
+            p.drawLine(QPointF(a, b), QPointF(c, d))
+    elif name == 'layers':                      # stacked layers (diamonds)
+        for i, dy in enumerate((16, 11, 6)):
+            fill(acc if i == 2 else col); p.setOpacity(1 - i * 0.18)
+            p.drawPolygon(QPolygonF([QPointF(16, dy), QPointF(26, dy + 5), QPointF(16, dy + 10), QPointF(6, dy + 5)]))
+        p.setOpacity(1.0)
+    elif name == 'fonts':                       # stylised F
+        txt('F', 20, serif=True)
+    elif name == 'textstyles':                  # Aa
+        txt('Aa', 14, serif=True)
+    elif name == 'paragraph':                   # pilcrow
+        txt('¶', 20, serif=True)
+    elif name == 'align':                        # align bars (left-aligned ragged rows)
+        pen(2.2)
+        for y, w in ((8, 20), (14, 12), (20, 18), (26, 10)):
+            p.drawLine(QPointF(6, y), QPointF(6 + w, y))
+    elif name == 'schemes':                     # a row of swatches
+        for i, c in enumerate(('#2b6cb0', '#38a169', '#dd6b20', '#d53f8c')):
+            fill(QColor(c)); rr(4 + i * 6.5, 11, 5.5, 10, 1)
+    elif name == 'preflighttab':                # checklist (ticks + lines)
+        pen(2.0, QColor('#2e9e5b'))
+        for y in (9, 17, 25):
+            p.drawLine(QPointF(6, y), QPointF(9, y + 3)); p.drawLine(QPointF(9, y + 3), QPointF(13, y - 3))
+        pen(2.0);
+        for y in (9, 17, 25): p.drawLine(QPointF(17, y), QPointF(27, y))
+    elif name in ('arrange', 'site'):           # stacked rectangles (arrange / pages)
+        pen(2.0)
+        rr(6, 7, 14, 10, 2); fill(acc); rr(12, 15, 14, 10, 2)
+    else:
+        p.end(); return QIcon()
+    p.end(); return QIcon(pm)
+
+
+class _AdaptiveTabWatcher(QObject):
+    """Tiny event filter attached to a single QTabBar: on every Resize it re-runs the
+    adaptive text/icon callback so the bar flips to icon-only (or back) as the panel is
+    dragged narrower/wider. Kept separate from the main window's own eventFilter."""
+    def __init__(self, tb, cb):
+        super().__init__(tb); self._cb = cb
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Resize:
+            try: self._cb()
+            except Exception: pass
+        return False
+
+
 class SpectrumBar(QWidget):
     """A 2-D colour spectrum (hue across, brightness down) like Serif's Colour tab.
     Click or drag to pick; on_pick gets a '#rrggbb' string, on_release ends the gesture."""
@@ -6299,6 +6653,14 @@ class ThumbGrid(QListWidget):
 
     def _begin_drag(self, it):
         key = it.data(Qt.UserRole)
+        if it.data(Qt.UserRole + 1) == 'clipart':
+            # Register the clip-art motif as a real SVG asset now so the drag carries a
+            # genuine asset key the page's dropEvent can place like any other asset.
+            win = self.window()
+            if hasattr(win, 'site'):
+                key = add_asset(win.site, clipart_uri(key))
+                name = next((n for _c, ms in CLIPART for k, n in ms if k == it.data(Qt.UserRole)), key)
+                win.site.setdefault('assetnames', {})[key] = name
         md = QMimeData(); md.setData(ASSET_MIME, QByteArray(str(key).encode()))
         drag = QDrag(self); drag.setMimeData(md)
         pm = it.icon().pixmap(self.iconSize())
@@ -6391,8 +6753,20 @@ class ThumbGrid(QListWidget):
         vw = self.viewport().width()
         cols = max(1, vw // self._min)
         cell = max(40, min(self._max, vw // cols - 2 * self.spacing() - 2))
-        self.setIconSize(QSize(cell - 10, cell - 10)); self.setGridSize(QSize(cell, cell))
-        for i in range(self.count()): self.item(i).setSizeHint(QSize(cell - 4, cell - 4))
+        self.setIconSize(QSize(cell - 10, cell - 10))
+        # A category header (UserRole+2 == 'hdr') spans the full row so the groups read as
+        # titled sections; thumbnails keep the uniform grid cell. With headers present we must
+        # turn OFF uniformItemSizes (otherwise every item is forced to the first item's hint)
+        # and drop the fixed gridSize so the full-width header forces the next thumbnail to wrap.
+        has_hdr = any(self.item(i).data(Qt.UserRole + 2) == 'hdr' for i in range(self.count()))
+        self.setUniformItemSizes(not has_hdr)
+        self.setGridSize(QSize() if has_hdr else QSize(cell, cell))
+        for i in range(self.count()):
+            it = self.item(i)
+            if it.data(Qt.UserRole + 2) == 'hdr':
+                it.setSizeHint(QSize(max(40, vw - 6), 24))
+            else:
+                it.setSizeHint(QSize(cell - 4, cell - 4))
 
 
 TOOLS = [
@@ -7362,9 +7736,17 @@ class Canvas(QGraphicsView):
         if it: win.edit_object(it.o)
 
     def wheelEvent(self, e):
-        if e.modifiers() & Qt.ControlModifier:
-            self.set_zoom(self.zoom * (1.15 if e.angleDelta().y() > 0 else 1 / 1.15), e.position().toPoint()); return
-        super().wheelEvent(e)
+        mods = e.modifiers()
+        # Shift+wheel = horizontal scroll (nudge the horizontal bar by the wheel delta).
+        if mods & Qt.ShiftModifier:
+            d = e.angleDelta().y() or e.angleDelta().x()
+            sb = self.horizontalScrollBar()
+            sb.setValue(sb.value() - (d // 2 if d else 0)); e.accept(); return
+        # Ctrl+wheel OR plain wheel over the canvas = ZOOM, centred on the cursor
+        # (clamped to min/max inside set_zoom). Plain-wheel zoom is the user's request.
+        up = e.angleDelta().y() > 0
+        self.set_zoom(self.zoom * (1.15 if up else 1 / 1.15), e.position().toPoint())
+        e.accept()
 
     def keyPressEvent(self, e):
         win = self.win
@@ -9001,6 +9383,70 @@ class MainWindow(QMainWindow):
                 tb.setUsesScrollButtons(True)
                 tb.setMinimumWidth(40)
                 self._add_tabbar_arrows(tb)   # same hand-drawn ◀ ▶ triangles as the left bar
+                self._setup_adaptive_tabs(tb)  # drop to icon-only when the text no longer fits
+
+    # map a tab's display text → the dock objectName used by dock_tab_icon()
+    _TAB_ICON_KEYS = {
+        'Pages': 'site', 'Colour': 'colour', 'Swatches': 'swatches', 'Line': 'line',
+        'Transparency': 'transparency', 'Transform': 'transform', 'Layers': 'layers',
+        'Fonts': 'fonts', 'Text Styles': 'textstyles', 'Paragraph': 'paragraph',
+        'Align': 'align', 'Schemes': 'schemes', 'Preflight': 'preflighttab', 'Arrange': 'arrange',
+    }
+
+    def _setup_adaptive_tabs(self, tb):
+        """Give each right-studio dock tab a representative icon and, by filtering the bar's
+        QEvent.Resize, switch the WHOLE bar to ICON-ONLY the moment the full text labels no
+        longer fit — so every tab stays visible instead of overflowing. When even the icons
+        don't fit, the bar's scroll affordance (the ◀ ▶ arrows) takes over. Full name = tooltip."""
+        if getattr(tb, '_adaptive', False): return
+        tb._adaptive = True
+        # Remember each tab's full text, attach its icon, keep the text as the tooltip.
+        tb._full_text = {}
+        for i in range(tb.count()):
+            t = tb.tabText(i).strip()
+            tb._full_text[i] = t
+            if not tb.tabToolTip(i).strip(): tb.setTabToolTip(i, t)
+            key = self._TAB_ICON_KEYS.get(t)
+            if key:
+                ic = dock_tab_icon(key)
+                if not ic.isNull(): tb.setTabIcon(i, ic)
+        tb._icon_only = None
+
+        def text_fits():
+            # Width the bar WOULD want with full text vs. the width it has.
+            total = 0
+            for i in range(tb.count()):
+                total += tb.fontMetrics().horizontalAdvance(tb._full_text.get(i, tb.tabText(i))) + 52
+            return total <= tb.width()
+
+        def apply():
+            # (re)label every tab, syncing current icons in case the title was relabelled later
+            for i in range(tb.count()):
+                t = tb.tabText(i).strip() or tb._full_text.get(i, '')
+                if t and t != '●':
+                    tb._full_text[i] = t
+                    if not tb.tabToolTip(i).strip(): tb.setTabToolTip(i, t)
+                    key = self._TAB_ICON_KEYS.get(t)
+                    if key and tb.tabIcon(i).isNull():
+                        ic = dock_tab_icon(key)
+                        if not ic.isNull(): tb.setTabIcon(i, ic)
+            want_icon = not text_fits()
+            if want_icon == tb._icon_only: return
+            tb._icon_only = want_icon
+            for i in range(tb.count()):
+                has_icon = not tb.tabIcon(i).isNull()
+                if want_icon and has_icon:
+                    tb.setTabText(i, '')          # icon-only: hide the text, keep the icon + tooltip
+                else:
+                    tb.setTabText(i, tb._full_text.get(i, ''))
+
+        tb._apply_adaptive = apply
+        # Re-evaluate on every resize of this bar (via an event filter on the bar itself —
+        # a dedicated single-purpose QObject so it doesn't collide with the main window's
+        # auto-hide eventFilter), and once now.
+        tb._adaptive_watch = _AdaptiveTabWatcher(tb, apply)
+        tb.installEventFilter(tb._adaptive_watch)
+        QTimer.singleShot(0, apply)
 
     def _label_blank_tabs(self, tb):
         """A tabified dock whose title was blanked (to hide its untabbed title bar) shows
@@ -9364,10 +9810,12 @@ class MainWindow(QMainWindow):
         # full words, no truncation — scroll the row with the < > arrows when it overflows
         al.addWidget(self._hscroll_row([browse, add_file, add_ai, paint]))
         self.asset_filter = 'all'; self.asset_cat_group = QButtonGroup(self); crow = QHBoxLayout(); crow.setSpacing(3)
-        for i, (fk, lbl) in enumerate((('all', 'All'), ('pictures', 'Pictures'), ('graphics', 'Graphics'), ('library', 'Library'))):
+        for i, (fk, lbl) in enumerate((('all', 'All'), ('pictures', 'Pictures'), ('graphics', 'Graphics'), ('clipart', 'Clip Art'), ('library', 'Library'))):
             b = QToolButton(); b.setText(lbl); b.setCheckable(True); b.setChecked(fk == 'all'); b.setToolButtonStyle(Qt.ToolButtonTextOnly)
             if fk == 'library':
                 b.setToolTip('Browse your stock-photo library — double-click or drag a photo onto the page')
+            if fk == 'clipart':
+                b.setToolTip('Built-in clip art — certificate decor and seasonal motifs; double-click or drag one onto the page')
             b.clicked.connect(lambda _=False, fk=fk: self._set_asset_filter(fk))
             self.asset_cat_group.addButton(b, i); crow.addWidget(b)
         crow.addStretch(); al.addLayout(crow)
@@ -11355,12 +11803,45 @@ class MainWindow(QMainWindow):
                 self.asset_list.addItem(it)
         if hasattr(self.asset_list, 'relayout'): self.asset_list.relayout()
 
+    def _fill_clipart_assets(self):
+        """Fill the Assets grid with the built-in, procedurally-drawn Clip Art / Samples
+        library, grouped under category headers. Each thumbnail carries its motif key;
+        double-click / drag inserts it onto the page as an editable SVG picture object."""
+        hdr_col = self.palette().color(QPalette.Highlight)
+        for cat, motifs in CLIPART:
+            h = QListWidgetItem(cat)
+            h.setFlags(Qt.NoItemFlags)
+            h.setData(Qt.UserRole + 2, 'hdr')
+            f = h.font(); f.setBold(True); f.setPointSizeF(f.pointSizeF() + 0.5); h.setFont(f)
+            h.setForeground(hdr_col)
+            self.asset_list.addItem(h)
+            for mkey, name in motifs:
+                pm = QPixmap()
+                pm.loadFromData(base64.b64decode(clipart_uri(mkey).split(',', 1)[1]))
+                icon = QIcon(pm.scaled(80, 80, Qt.KeepAspectRatio, Qt.SmoothTransformation)) if not pm.isNull() else QIcon()
+                it = QListWidgetItem(icon, '')
+                it.setData(Qt.UserRole, mkey); it.setData(Qt.UserRole + 1, 'clipart')
+                it.setToolTip(f'{name} — {cat}')
+                self.asset_list.addItem(it)
+        if hasattr(self.asset_list, 'relayout'): self.asset_list.relayout()
+
+    def place_clipart(self, mkey, scene_pt):
+        """Register a clip-art motif as an SVG asset and place it on the current page as an
+        editable picture object centred on `scene_pt`."""
+        if not mkey: return
+        key = add_asset(self.site, clipart_uri(mkey))
+        name = next((n for _c, ms in CLIPART for k, n in ms if k == mkey), mkey)
+        self.site.setdefault('assetnames', {})[key] = name
+        self.place_asset_at(key, scene_pt)
+
     def refresh_assets(self):
         """Fill the Assets panel with a thumbnail of every image in the site."""
         if not hasattr(self, 'asset_list'): return
         self.asset_list.clear()
         if getattr(self, 'asset_filter', 'all') == 'library':
             self._fill_library_assets(); return
+        if getattr(self, 'asset_filter', 'all') == 'clipart':
+            self._fill_clipart_assets(); return
         names = self.site.get('assetnames', {})
         flt = getattr(self, 'asset_filter', 'all')
         for key, uri in self.site.get('assets', {}).items():
@@ -11422,9 +11903,11 @@ class MainWindow(QMainWindow):
     def asset_insert(self, it):
         if it and it.data(Qt.UserRole + 1) == 'lib':     # a stock-library photo (file path)
             self.insert_picture_from_path(it.data(Qt.UserRole)); return
+        cc = self.view.mapToScene(self.view.viewport().rect().center())
+        if it and it.data(Qt.UserRole + 1) == 'clipart':  # a built-in clip-art motif
+            self.place_clipart(it.data(Qt.UserRole), cc); return
         key = it.data(Qt.UserRole) if it else None
         if not key: return
-        cc = self.view.mapToScene(self.view.viewport().rect().center())
         self.place_asset_at(key, cc)
 
     def _picture_at(self, key, scene_pt, off=0):
