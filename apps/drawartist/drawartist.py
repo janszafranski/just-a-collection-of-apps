@@ -29,7 +29,7 @@ except ImportError:
 
 APP = "just a... DRAWartist"
 ORG = "justadrawartist"
-VERSION = "1.3-00"
+VERSION = "1.3-01"
 
 
 # ===================================================================== font grouping
@@ -6381,6 +6381,105 @@ class Ruler(QWidget):
         self.win.statusBar().showMessage('Guide added (drag off a ruler to add guides).', 3000)
 
 
+def hls_to_rgb(h, l, s):
+    import colorsys
+    return colorsys.hls_to_rgb(h % 1.0, max(0, min(1, l)), max(0, min(1, s)))
+
+
+def rgb_to_hls(r, g, b):
+    import colorsys
+    return colorsys.rgb_to_hls(r, g, b)
+
+
+class HLSPicker(QWidget):
+    """DrawPlus-style Studio colour wheel: an outer HUE ring + a large inner square where
+    Luminance runs left→right and Saturation top→bottom. Drag the ring for hue, the square
+    for lightness/saturation."""
+    changed = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(180, 180)
+        self.h = 0.58; self.l = 0.5; self.s = 0.85
+        self._drag = None
+
+    def set_hls(self, h, l, s):
+        self.h, self.l, self.s = h, l, s; self.update()
+
+    def set_rgb(self, r, g, b):
+        self.h, self.l, self.s = rgb_to_hls(r, g, b); self.update()
+
+    def set_hex(self, hexcol):
+        c = QColor(hexcol)
+        if c.isValid():
+            self.set_rgb(c.redF(), c.greenF(), c.blueF())
+
+    def rgb(self):
+        return hls_to_rgb(self.h, self.l, self.s)
+
+    def hex(self):
+        r, g, b = self.rgb()
+        return QColor.fromRgbF(r, g, b).name()
+
+    def _geom(self):
+        w = self.width(); cx = w / 2; cy = w / 2
+        ro = w / 2 - 4; ri = ro - 20
+        sq = ri * 0.96 / math.sqrt(2)
+        return cx, cy, ro, ri, sq
+
+    def paintEvent(self, ev):
+        cx, cy, ro, ri, sq = self._geom()
+        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        grad = QConicalGradient(cx, cy, 0)
+        for i in range(0, 361, 30):
+            r, g, b = hls_to_rgb(i / 360.0, 0.5, 1.0)
+            grad.setColorAt(i / 360.0, QColor.fromRgbF(r, g, b))
+        p.setBrush(QBrush(grad)); p.setPen(Qt.NoPen)
+        p.drawEllipse(QPointF(cx, cy), ro, ro)
+        p.setBrush(self.palette().window())
+        p.drawEllipse(QPointF(cx, cy), ri, ri)
+        ang = self.h * 2 * math.pi
+        mx = cx + math.cos(ang) * (ro - 10); my = cy - math.sin(ang) * (ro - 10)
+        p.setPen(QPen(Qt.white, 2)); p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QPointF(mx, my), 5, 5)
+        img = QImage(64, 64, QImage.Format_RGB32)
+        for yy in range(64):
+            sv = yy / 63.0
+            for xx in range(64):
+                r, g, b = hls_to_rgb(self.h, xx / 63.0, sv)
+                img.setPixelColor(xx, yy, QColor.fromRgbF(r, g, b))
+        p.drawImage(QRectF(cx - sq, cy - sq, sq * 2, sq * 2), img)
+        p.setPen(QPen(Qt.black, 1)); p.setBrush(Qt.NoBrush)
+        p.drawRect(QRectF(cx - sq, cy - sq, sq * 2, sq * 2))
+        px = cx - sq + self.l * sq * 2; py = cy - sq + self.s * sq * 2
+        p.setPen(QPen(Qt.white, 2)); p.drawEllipse(QPointF(px, py), 5, 5)
+        p.setPen(QPen(Qt.black, 1)); p.drawEllipse(QPointF(px, py), 6, 6)
+        p.end()
+
+    def mousePressEvent(self, ev):
+        self._hit(ev.position())
+
+    def mouseMoveEvent(self, ev):
+        if ev.buttons():
+            self._hit(ev.position())
+
+    def mouseReleaseEvent(self, ev):
+        self._drag = None
+
+    def _hit(self, pos):
+        cx, cy, ro, ri, sq = self._geom()
+        dx = pos.x() - cx; dy = pos.y() - cy
+        dist = math.hypot(dx, dy)
+        if self._drag == 'ring' or (self._drag is None and dist > ri):
+            self._drag = 'ring'
+            self.h = (math.atan2(-dy, dx) / (2 * math.pi)) % 1.0
+        else:
+            self._drag = 'sq'
+            self.l = max(0, min(1, (pos.x() - (cx - sq)) / (sq * 2)))
+            self.s = max(0, min(1, (pos.y() - (cy - sq)) / (sq * 2)))
+        self.update(); self.changed.emit()
+
+
 class Main(QMainWindow):
     TOOLS = [('select', 'Select', '⬚'), ('node', 'Node (edit curves)', '⌇'),
              ('freehand', 'Freehand', '✎'), ('brush', 'Brush (pressure)', '🖌'), ('pen', 'Pen (Bézier curves)', '✐'),
@@ -6726,6 +6825,18 @@ class Main(QMainWindow):
     # ---- Colour panel -------------------------------------------------------------
     def _colour_panel(self):
         sa, v = self._panel()
+        # DrawPlus-style Studio colour wheel: HUE ring + Luminance/Saturation square.
+        self.col_wheel = HLSPicker()
+        self.col_wheel.changed.connect(self._wheel_changed)
+        ww = QHBoxLayout(); ww.addStretch(1); ww.addWidget(self.col_wheel); ww.addStretch(1)
+        v.addLayout(ww)
+        tgt = QHBoxLayout()
+        self.cw_fill_rb = QRadioButton('Fill'); self.cw_fill_rb.setChecked(True)
+        self.cw_line_rb = QRadioButton('Line')
+        _g = QButtonGroup(self); _g.addButton(self.cw_fill_rb); _g.addButton(self.cw_line_rb)
+        tgt.addWidget(QLabel('Apply to:')); tgt.addWidget(self.cw_fill_rb)
+        tgt.addWidget(self.cw_line_rb); tgt.addStretch(1)
+        v.addLayout(tgt)
         grid = QGridLayout(); grid.setHorizontalSpacing(8)
         self.col_fill = QPushButton('Fill'); self.col_fill.setMinimumHeight(40)
         self.col_fill.clicked.connect(self.pick_fill)
@@ -6744,6 +6855,12 @@ class Main(QMainWindow):
         rw = QWidget(); rw.setLayout(self.recent_row); v.addWidget(rw)
         v.addStretch(1)
         return sa
+
+    def _wheel_changed(self):
+        hexcol = self.col_wheel.hex()
+        target = 'line' if getattr(self, 'cw_line_rb', None) and self.cw_line_rb.isChecked() else 'fill'
+        self._apply_colour(hexcol, target)
+        self._push_recent(hexcol)
 
     def _swap_colours(self):
         self.canvas.fill, self.canvas.stroke = self.canvas.stroke, self.canvas.fill
