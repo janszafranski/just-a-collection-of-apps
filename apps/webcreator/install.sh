@@ -18,6 +18,28 @@ command -v python3 >/dev/null 2>&1 || die "python3 not found."
 APPDIR="$DATA/webcreator"
 PYRUN="python3"
 VENV="$APPDIR/venv"
+
+# --- Debian/Mint/Ubuntu: make sure the system pieces Qt and venv need are present.
+# A fresh Mint/Ubuntu lacks libxcb-cursor0 (so a PySide6/Qt app starts but shows
+# NO window -- the "nothing happens" symptom) and, when PySide6 isn't already
+# installed, python3-venv/pip (so the private environment can't be built).
+# Install them with apt up front. On non-apt distros (Arch, Fedora, ...) this is
+# a no-op, so it is safe everywhere.
+ensure_system_deps() {
+  command -v apt-get >/dev/null 2>&1 || return 0
+  local need=()
+  dpkg -s libxcb-cursor0 >/dev/null 2>&1 || need+=(libxcb-cursor0)
+  if ! python3 -c 'import PySide6' >/dev/null 2>&1; then
+    dpkg -s python3-venv >/dev/null 2>&1 || need+=(python3-venv)
+    dpkg -s python3-pip  >/dev/null 2>&1 || need+=(python3-pip)
+  fi
+  [ ${#need[@]} -eq 0 ] && return 0
+  warn "Installing the system packages this needs (you'll be asked for your password): ${need[*]}"
+  if ! { sudo apt-get update -y && sudo apt-get install -y "${need[@]}"; }; then
+    warn "Could not install them automatically. If the app won't start, run:  sudo apt install ${need[*]}"
+  fi
+}
+ensure_system_deps
 if python3 -c 'import PySide6' 2>/dev/null; then
   log "Found PySide6 — using your system Python."
 elif [[ -x "$VENV/bin/python" ]] && "$VENV/bin/python" -c 'import PySide6' 2>/dev/null; then
