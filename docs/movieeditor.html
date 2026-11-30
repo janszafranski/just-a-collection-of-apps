@@ -47,8 +47,11 @@ installer. Nothing needs root except the dependency line.</p>
 <p class="small mute">Arch / CachyOS / Manjaro:</p>
 <pre><code>sudo pacman -S --needed pyside6 ffmpeg</code></pre>
 <p class="small mute">Then, on any distribution:</p>
-<pre><code>git clone https://github.com/janszafranski/just-a-collection-of-apps.git
-just-a-collection-of-apps/apps/movie/install.sh</code></pre>
+<pre><code>cd ~
+git clone https://github.com/janszafranski/just-a-collection-of-apps.git
+cd just-a-collection-of-apps
+git pull --ff-only
+bash apps/movie/install.sh</code></pre>
 <p class="small mute">Only PySide6 is strictly required &mdash; use your distribution's package,
 not pip, so the app follows your desktop theme. The installer checks the rest and tells you
 what, if anything, is missing. There is an <code>uninstall.sh</code> beside it.</p>

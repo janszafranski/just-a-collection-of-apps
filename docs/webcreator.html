@@ -73,8 +73,11 @@ installer. Nothing here needs root &mdash; only the dependency line uses <code>s
 </details>
 
 <p class="small mute" style="margin-top:1em">Then, on any distro:</p>
-<pre><code>git clone https://github.com/janszafranski/just-a-collection-of-apps.git
-just-a-collection-of-apps/apps/webcreator/install.sh</code></pre>
+<pre><code>cd ~
+git clone https://github.com/janszafranski/just-a-collection-of-apps.git
+cd just-a-collection-of-apps
+git pull --ff-only
+bash apps/webcreator/install.sh</code></pre>
 
 <p class="small mute">Only PySide6 is required. <strong>Use your distribution's package, not
 pip</strong> &mdash; the pip wheel ships its own Qt, so the app will not pick up your
