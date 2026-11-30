@@ -45,10 +45,20 @@ installs on its own, and updates itself from this repository.
 Clone, then run the app's own installer. Nothing needs root.
 
 ```bash
+cd ~
 git clone https://github.com/janszafranski/just-a-collection-of-apps.git
 cd just-a-collection-of-apps
-apps/webcreator/install.sh
+git pull --ff-only
+bash apps/webcreator/install.sh
 ```
+
+Run with `bash` (the installer doesn't need to be marked executable), and swap
+`webcreator` for any other app. On Linux Mint / Ubuntu the installer now pulls
+in the system pieces Qt needs (`libxcb-cursor0`, `python3-venv`, `python3-pip`)
+the first time, so the app actually opens. Windows users don't clone anything —
+download the app's `.exe` from the website's **Windows** button (or the
+[Releases page](https://github.com/janszafranski/just-a-collection-of-apps/releases))
+and double-click it.
 
 Each app also checks this repository for a newer version of itself — **Help ▸
 Check for Updates…** — and each has an `uninstall.sh` beside its installer.
