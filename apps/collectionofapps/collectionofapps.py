@@ -3,10 +3,14 @@
 #
 # Shows a banner header and a row per app. An INSTALLED app's banner launches it
 # when clicked, and gets an "Update" button at the right edge of its banner when a
-# newer VERSION is published on GitHub. An app that ISN'T installed shows an
-# "Install" button that downloads it from the repo and runs its own install.sh —
-# installing it on this machine (menu entry, launcher, file type and all).
-import os, re, sys, subprocess
+# newer build is available. An app that ISN'T installed shows an "Install" button.
+#
+# LINUX: an app is a <key>.py under ~/.local/share; Install downloads the repo
+# and runs the app's own install.sh; Update compares VERSION in the repo .py.
+# WINDOWS: an app is a standalone <key>.exe under %LOCALAPPDATA%; Install/Update
+# download that .exe straight from the latest GitHub Release (no Python needed),
+# and launching runs the .exe. Apps with no Windows build show "coming".
+import os, re, sys, subprocess, json
 
 try:
     from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, QPushButton,
@@ -22,7 +26,7 @@ except ImportError:
 
 APP = "just a... CREATORsuite"
 ORG = "justacollectionofapps"
-VERSION = "1.3-02"
+VERSION = "1.4-00"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHARE = os.path.dirname(HERE)            # ~/.local/share
@@ -34,24 +38,39 @@ UPDATE_REPO = "janszafranski/just-a-collection-of-apps"
 UPDATE_BRANCH = "main"
 RAW = f"https://raw.githubusercontent.com/{UPDATE_REPO}/{UPDATE_BRANCH}"
 TARBALL = f"https://github.com/{UPDATE_REPO}/archive/refs/heads/{UPDATE_BRANCH}.tar.gz"
+# Windows ships each app as a standalone .exe on the GitHub Release, not as a
+# .py under ~/.local. The launcher runs on Windows too, so there it detects,
+# launches and installs/updates those .exe files instead of the Linux scripts.
+RELEASE_DL = f"https://github.com/{UPDATE_REPO}/releases/latest/download"
+API_LATEST = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
+IS_WINDOWS = (os.name == 'nt')
+# Where the launcher keeps the apps it installs on Windows (one <key>.exe each,
+# plus a <key>.json marker recording which release build is installed).
+WIN_APPS_DIR = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'),
+                            'just-a-collection-of-apps')
 
 # The app family. Each app is a directory under ~/.local/share/<key>/ holding
 # <key>.py, with a launcher at ~/.local/bin/<key>. `dir` is the app's folder in
 # the repository (holds <key>.py, banner.png and install.sh).
 APPS = [
     dict(key='webcreator',  dir='apps/webcreator',  name='just a... WEBcreator',
+         winexe='just.a.WEBcreator.exe',
          desc='Design a website by laying pages out, then publish it as plain HTML.'),
     dict(key='pagecreator', dir='apps/pagecreator', name='just a... PAGEdesigner',
+         winexe='just.a.PAGEdesigner.exe',
          desc='Design print documents page by page, then export them as PDF.'),
     dict(key='paint', dir='apps/paint', name='just a... PAINTcanvas',
+         winexe='just.a.PAINTcanvas.exe',
          desc='Edit and paint images — brush, shapes, fill and text — then save a PNG or JPG.'),
     dict(key='digitalartist', dir='apps/digitalartist', name='just a... DIGITALartist',
          desc='Paint with natural media — oil, watercolour, pencil and palette knife on real canvas.'),
     dict(key='draw', dir='apps/draw', name='just a... DRAWmaster',
+         winexe='just.a.DRAWmaster.exe',
          desc='Draw with vectors — shapes, lines and paths — and save a scalable SVG.'),
     dict(key='drawartist', dir='apps/drawartist', name='just a... DRAWartist',
          desc='A professional vector drawing & draughting studio — Bézier, nodes, shear, Wacom.'),
     dict(key='movie', dir='apps/movie', name='just a... MOVIEeditor',
+         winexe='just.a.MOVIEeditor.exe',
          desc='Edit home video on a timeline — trim, transitions, titles — and export an MP4.'),
     # add more apps here
 ]
@@ -215,6 +234,29 @@ def ver_tuple(v):
     return tuple(int(x) for x in re.findall(r'\d+', v or '')[:4])
 
 
+# ---- Windows app store (one <key>.exe + <key>.json marker under WIN_APPS_DIR) --
+def win_exe_path(key):
+    return os.path.join(WIN_APPS_DIR, key + '.exe')
+
+
+def win_read_marker(key):
+    """The release build currently installed for this app, or {} if unknown."""
+    try:
+        with open(os.path.join(WIN_APPS_DIR, key + '.json'), 'r', encoding='utf-8') as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def win_write_marker(key, data):
+    try:
+        os.makedirs(WIN_APPS_DIR, exist_ok=True)
+        with open(os.path.join(WIN_APPS_DIR, key + '.json'), 'w', encoding='utf-8') as fh:
+            json.dump(data, fh)
+    except OSError:
+        pass
+
+
 class AppRow(QFrame):
     """One app: its banner (click to launch when installed), a short description,
     and an Update or Install button pinned to the top-right of the banner."""
@@ -227,6 +269,9 @@ class AppRow(QFrame):
         self.banner_path = banner_path
         self.display_name = display_name
         self.installed = installed
+        # On Windows an app with no .exe build yet can't be installed from here.
+        self.no_windows = IS_WINDOWS and not info.get('winexe')
+        self._win_update_url = None
         self.setObjectName('approw')
 
         lay = QVBoxLayout(self)
@@ -272,7 +317,15 @@ class AppRow(QFrame):
         self.install_btn.clicked.connect(self.do_install)
         self._proc = None
 
-        if not installed:
+        if self.no_windows:
+            # Can't install it here yet — say so plainly instead of offering Install.
+            self.install_btn.setText('Windows version coming'); self.install_btn.setEnabled(False)
+            self.install_btn.setToolTip('This app has no Windows build yet.')
+            self.install_btn.setVisible(True)
+
+        # On Linux installed apps already have a local banner; not-installed ones
+        # (and every app on Windows, which has no local banner) fetch it from the repo.
+        if (not installed) or IS_WINDOWS:
             self.win.fetch_banner(self)          # pull the banner from the repo to show it
 
     def _wire_launch(self):
@@ -300,7 +353,7 @@ class AppRow(QFrame):
             return
         self._pm = pm
         self.logo.setText('')
-        self.logo.setStyleSheet('opacity:.6;')
+        self.logo.setStyleSheet('' if self.installed else 'opacity:.6;')
         self.set_banner_width(getattr(self, '_bw', self.width() or 320))
 
     def _place_btn(self, btn):
@@ -329,7 +382,32 @@ class AppRow(QFrame):
         self.update_btn.setVisible(True)
         self._place_btn(self.update_btn)
 
+    # ---- Windows: offer/apply an update by re-downloading the .exe ----
+    def offer_update_win(self, url, marker):
+        self._win_update_url = url
+        self._win_update_marker = marker
+        self.update_btn.setText('Update')
+        self.update_btn.setToolTip('A newer build is available. Click to download it.')
+        self.update_btn.setVisible(True)
+        self._place_btn(self.update_btn)
+
+    def on_win_installed(self, is_update):
+        """A Windows .exe finished downloading into WIN_APPS_DIR."""
+        self.installed = True
+        self.install_btn.setVisible(False)
+        self._wire_launch()
+        if self._pm is not None and not self._pm.isNull():
+            self.logo.setStyleSheet('')          # undim now it's installed
+        if is_update:
+            self.update_btn.setText('Updated'); self.update_btn.setEnabled(False)
+            self.update_btn.setVisible(True); self._win_update_url = None
+            self._place_btn(self.update_btn)
+
     def do_update(self):
+        if IS_WINDOWS:
+            if self._win_update_url:
+                self.win.win_download(self, self._win_update_url, is_update=True)
+            return
         if not self.update_data:
             return
         try:
@@ -351,6 +429,11 @@ class AppRow(QFrame):
 
     # ---- install (not-installed apps) ----
     def do_install(self):
+        if IS_WINDOWS:
+            name = self.info.get('winexe')
+            if name:
+                self.win.win_download(self, f"{RELEASE_DL}/{name}", is_update=False)
+            return
         if self._proc is not None:
             return
         self.install_btn.setEnabled(False); self.install_btn.setText('Installing…'); self._place_btn(self.install_btn)
@@ -580,9 +663,12 @@ class Launcher(QMainWindow):
         self._position_winbtns()
         self._center_on_screen()
 
-        for row in self.rows:
-            if row.installed:
-                self.check_update(row)
+        if IS_WINDOWS:
+            self.win_check_all()
+        else:
+            for row in self.rows:
+                if row.installed:
+                    self.check_update(row)
 
     def select_app(self, row):
         key = row.info['key']
@@ -592,8 +678,16 @@ class Launcher(QMainWindow):
         self.filepane.set_filter(self.selected_key)
 
     def run_cmd(self, key, args=None):
-        launcher = os.path.join(os.path.expanduser('~/.local/bin'), key)
         args = args or []
+        if IS_WINDOWS:
+            exe = win_exe_path(key)
+            if not os.path.isfile(exe):
+                return
+            if not QProcess.startDetached(exe, [str(a) for a in args]):
+                try: os.startfile(exe)   # last resort (ignores args)
+                except OSError: pass
+            return
+        launcher = os.path.join(os.path.expanduser('~/.local/bin'), key)
         try:
             subprocess.Popen(['setsid', launcher] + args, start_new_session=True,
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -753,12 +847,20 @@ class Launcher(QMainWindow):
     def build_rows(self):
         for info in APPS:
             key = info['key']
-            app_dir = os.path.join(SHARE, key)
-            py_path = os.path.join(app_dir, key + '.py')
-            launcher = os.path.join(os.path.expanduser('~/.local/bin'), key)
-            banner_path = os.path.join(app_dir, 'banner.png')
-            installed = os.path.isfile(py_path)
-            name = (read_local_app_name(py_path) if installed else None) or info.get('name') or key
+            if IS_WINDOWS:
+                # Each app is a standalone .exe under WIN_APPS_DIR; no local .py
+                # or banner, so the banner is fetched from the repo (see AppRow).
+                py_path = launcher = win_exe_path(key)
+                banner_path = ''
+                installed = bool(info.get('winexe')) and os.path.isfile(py_path)
+                name = info.get('name') or key
+            else:
+                app_dir = os.path.join(SHARE, key)
+                py_path = os.path.join(app_dir, key + '.py')
+                launcher = os.path.join(os.path.expanduser('~/.local/bin'), key)
+                banner_path = os.path.join(app_dir, 'banner.png')
+                installed = os.path.isfile(py_path)
+                name = (read_local_app_name(py_path) if installed else None) or info.get('name') or key
             row = AppRow(self, info, launcher, py_path, banner_path, name, info.get('desc', ''), installed)
             self.rows_layout.addWidget(row)
             self.rows.append(row)
@@ -802,6 +904,94 @@ class Launcher(QMainWindow):
             return
         if ver_tuple(remote) > ver_tuple(local):
             row.offer_update(remote, data)
+
+    # ---- Windows: detect updates and download .exe installs ------------------
+    def win_ensure_release(self, cb):
+        """Fetch the latest GitHub release's asset list once, then call cb()."""
+        if getattr(self, '_win_assets', None) is not None:
+            cb(); return
+        req = QNetworkRequest(QUrl(API_LATEST))
+        req.setRawHeader(b'User-Agent', b'just-a-CREATORsuite')
+        req.setRawHeader(b'Accept', b'application/vnd.github+json')
+        req.setAttribute(QNetworkRequest.CacheLoadControlAttribute, QNetworkRequest.AlwaysNetwork)
+        req.setTransferTimeout(20000)
+        reply = self.nam.get(req)
+        def done():
+            assets = {}
+            try:
+                if reply.error() == QNetworkReply.NoError:
+                    rel = json.loads(bytes(reply.readAll()).decode('utf-8', 'replace'))
+                    for a in rel.get('assets', []):
+                        if a.get('name'):
+                            assets[a['name']] = a
+            except (ValueError, TypeError):
+                assets = {}
+            finally:
+                reply.deleteLater()
+            self._win_assets = assets
+            cb()
+        reply.finished.connect(done)
+
+    def win_check_all(self):
+        self.win_ensure_release(self._win_apply_updates)
+
+    def _win_apply_updates(self):
+        assets = getattr(self, '_win_assets', None) or {}
+        for row in self.rows:
+            name = row.info.get('winexe')
+            if not name or not row.installed:
+                continue
+            asset = assets.get(name)
+            if not asset:
+                continue
+            latest = asset.get('updated_at') or ''
+            have = win_read_marker(row.info['key']).get('updated_at') or ''
+            if latest and latest != have:
+                url = asset.get('browser_download_url') or f"{RELEASE_DL}/{name}"
+                row.offer_update_win(url, latest)
+
+    def win_download(self, row, url, is_update):
+        """Download an app's .exe into WIN_APPS_DIR, then mark it installed."""
+        key = row.info['key']; name = row.info.get('winexe')
+        btn = row.update_btn if is_update else row.install_btn
+        verb = 'Updating' if is_update else 'Installing'
+        btn.setEnabled(False); btn.setText(verb + '…'); row._place_btn(btn)
+        # Make sure we know the release metadata so we can stamp the marker.
+        if getattr(self, '_win_assets', None) is None:
+            self.win_ensure_release(lambda: self.win_download(row, url, is_update)); return
+        req = QNetworkRequest(QUrl(url))
+        req.setRawHeader(b'User-Agent', b'just-a-CREATORsuite')
+        req.setTransferTimeout(180000)
+        reply = self.nam.get(req)
+        def prog(rcv, tot):
+            if tot > 0:
+                btn.setText(f'{verb} {int(rcv * 100 / tot)}%'); row._place_btn(btn)
+        def done():
+            try:
+                data = bytes(reply.readAll()) if reply.error() == QNetworkReply.NoError else b''
+            finally:
+                reply.deleteLater()
+            ok = False
+            if data[:2] == b'MZ':                       # a genuine Windows executable
+                try:
+                    os.makedirs(WIN_APPS_DIR, exist_ok=True)
+                    exe = win_exe_path(key); tmp = exe + '.new'
+                    with open(tmp, 'wb') as fh:
+                        fh.write(data)
+                    os.replace(tmp, exe)
+                    marker = (self._win_assets or {}).get(name, {}).get('updated_at')
+                    win_write_marker(key, {'updated_at': marker, 'name': name})
+                    ok = True
+                except OSError:
+                    ok = False
+            if ok:
+                row.on_win_installed(is_update)
+            else:
+                btn.setEnabled(True)
+                btn.setText('Update' if is_update else 'Install failed — retry')
+                row._place_btn(btn)
+        reply.downloadProgress.connect(prog)
+        reply.finished.connect(done)
 
 
 def main():
