@@ -361,7 +361,9 @@ APPS_META = [
                    "filled star and circle, a Bézier spiral, text running along a curve and flowing "
                    "frame text — with the Colour, Brushes and Layers panels to the right."),
                   ("shot-draw-canvas.png", "A fresh canvas ready to draw — rulers, the tool palette "
-                   "down the left and the Colour, Brushes and Layers panels to the right.")],
+                   "down the left and the Colour, Brushes and Layers panels to the right."),
+                  ("shot-draw-stencils.png", "The Stencils panel open on a set of frame shapes, with "
+                   "the Transparency and Arrange studio tabs — drop a shape and shape it on the page.")],
          deps="sudo pacman -S --needed pyside6"),
     dict(key="drawartist", slug="drawartist.html", title="DRAWartist",
          banner="banner-drawartist.png", tag="Vector drawing & draughting", ext=".svg",
