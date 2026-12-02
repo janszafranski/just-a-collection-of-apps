@@ -392,6 +392,12 @@ class AppRow(QFrame):
         self._bw = w
         if self._pm is not None and not self._pm.isNull():
             self.logo.setPixmap(self._pm.scaledToWidth(w, Qt.SmoothTransformation))
+        if hasattr(self, 'caption'):
+            # A word-wrapped QLabel reports a sizeHint for a width it guesses at,
+            # and the column's layout believes it: the longest description came
+            # out a line and a half short. The column is exactly `w` wide, so ask
+            # the label what it needs at that width and hold it to the answer.
+            self.caption.setMinimumHeight(self.caption.heightForWidth(w))
         QTimer.singleShot(0, lambda: (self._place_btn(self.update_btn), self._place_btn(self.install_btn)))
 
     def set_banner_pixmap(self, pm):
@@ -643,14 +649,29 @@ class Launcher(QMainWindow):
         body = QHBoxLayout(); body.setContentsMargins(0, 0, 0, 0); body.setSpacing(0)
         outer.addLayout(body, 1)
 
-        # LEFT column — every app row, no scroll
+        # LEFT column — a row per app, inside a scroll area. The rows used to sit
+        # in a bare layout, which made the popup as tall as the app list rather
+        # than the size asked for below: at seven apps the column wanted 886px on
+        # an 800px screen, so every description was clipped mid-sentence. Scrolling
+        # puts the window size back under this file's control, and the suite can
+        # grow past seven apps without the popup growing with it.
         leftw = QWidget(); leftw.setObjectName('leftcol'); leftw.setFixedWidth(self.BANNER_W)
         left = QVBoxLayout(leftw); left.setContentsMargins(0, 0, 0, 0); left.setSpacing(0)
         self.rows = []
         self.rows_layout = left
         self.build_rows()
         left.addStretch(1)
-        body.addWidget(leftw)
+        self.leftscroll = QScrollArea(); self.leftscroll.setObjectName('leftscroll')
+        self.leftscroll.setWidget(leftw); self.leftscroll.setWidgetResizable(True)
+        self.leftscroll.setFrameShape(QFrame.NoFrame)
+        self.leftscroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.leftscroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        # Reserve the scrollbar's width instead of letting it sit over the
+        # banners, so a banner is the same size whether the column scrolls or
+        # not: 10 is the width the stylesheet below gives that scrollbar, plus 1
+        # for the column's right-hand border.
+        self.leftscroll.setFixedWidth(self.BANNER_W + 10 + 1)
+        body.addWidget(self.leftscroll)
 
         # RIGHT — the file hub
         self.filepane = FilePane(self)
@@ -678,7 +699,13 @@ class Launcher(QMainWindow):
             #winbtn:hover { background: rgba(70,80,92,.95); }
             #closebtn:hover { background: rgba(192,57,43,.95); color: #ffffff; }
             #winbtn::menu-indicator, #closebtn::menu-indicator { image: none; width: 0; }
-            #leftcol { background: #1c1f24; border-right: 1px solid #2b2f36; }
+            #leftscroll { background: #1c1f24; border: none; border-right: 1px solid #2b2f36; }
+            #leftcol { background: #1c1f24; }
+            #leftscroll QScrollBar:vertical { background: #1c1f24; width: 10px; margin: 0; }
+            #leftscroll QScrollBar::handle:vertical { background: #3a424c; border-radius: 5px; min-height: 24px; }
+            #leftscroll QScrollBar::handle:vertical:hover { background: #4b5561; }
+            #leftscroll QScrollBar::add-line:vertical, #leftscroll QScrollBar::sub-line:vertical { height: 0; }
+            #leftscroll QScrollBar::add-page:vertical, #leftscroll QScrollBar::sub-page:vertical { background: none; }
             #approw { background: transparent; }
             #appdesc { color: #c7ccd2; font-size: 12px; padding: 9px 14px 13px 14px; background: #22262c; }
             #updatebtn { padding: 7px 14px; border-radius: 8px; font-weight: 600; font-size: 12px;
@@ -709,6 +736,7 @@ class Launcher(QMainWindow):
             row.set_banner_width(self.BANNER_W)
         screen = QApplication.primaryScreen().availableGeometry()
         w = min(600, int(screen.width() * 0.95)); h = min(480, int(screen.height() * 0.9))
+        self._max_h = h          # the tallest the popup is ever allowed to get
         self.setFixedSize(w, h)
         self._position_winbtns()
         self._center_on_screen()
@@ -853,13 +881,16 @@ class Launcher(QMainWindow):
                 self.header.setPixmap(self._header_pm.scaledToWidth(w, Qt.SmoothTransformation))
 
     def _fit_height(self):
-        """Size the popup so every app row shows at once — no scrolling."""
+        """Shrink the popup to its rows when they all fit, but never grow past
+        the height __init__ asked for — beyond that the app column scrolls."""
         if not getattr(self, 'rows', None):
             return
-        screen = QApplication.primaryScreen().availableGeometry()
-        rows_h = sum(r.sizeHint().height() for r in self.rows)
+        # heightForWidth, not sizeHint: the descriptions are word-wrapped labels,
+        # and their sizeHint is the one-line guess that under-measures them.
+        inner = self.leftscroll.widget()
+        rows_h = inner.heightForWidth(self.leftscroll.viewport().width())
         need = self.header.height() + rows_h + 2
-        h = max(260, min(need, int(screen.height() * 0.96)))
+        h = max(260, min(need, self._max_h))
         if h != self.height():
             self.setFixedSize(self.width(), h)
 
