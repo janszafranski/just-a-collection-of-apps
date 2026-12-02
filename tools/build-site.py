@@ -49,7 +49,7 @@ DESC = {
         "PDF, on Linux — text that flows between columns, master pages and guides. Saves .pagc.",
     "paintcanvas.html": "A layer-based photo and image editor for Linux — paint, retouch, "
         "adjustments and filters, in the spirit of PhotoPlus. Saves PNG and JPEG.",
-    "graphicartist.html": "A vector drawing editor for Linux — shapes, freehand, a QuickShapes gallery "
+    "graphicsartist.html": "A vector drawing editor for Linux — shapes, freehand, a QuickShapes gallery "
         "and effects — saved as editable, scalable SVG.",
     "drawartist.html": "A draughtsman-grade vector drawing editor for Linux — professional transforms "
         "with shear, a pro Bézier pen, on-canvas gradient fills, stylus pressure and tilt, and "
@@ -62,13 +62,18 @@ DESC = {
 CATEGORY = {
     "creatorsuite.html": "UtilitiesApplication", "webcreator.html": "DesignApplication",
     "pagedesigner.html": "DesignApplication", "paintcanvas.html": "DesignApplication",
-    "graphicartist.html": "DesignApplication", "drawartist.html": "DesignApplication",
+    "graphicsartist.html": "DesignApplication", "drawartist.html": "DesignApplication",
     "movieeditor.html": "MultimediaApplication",
 }
 # Pages that have been renamed. The old URL stays on the site as a redirect so
 # nothing that already links to it breaks; it is kept out of the sitemap and
-# marked noindex so search engines settle on the new address.
-REDIRECTS = {"drawmaster.html": "graphicartist.html"}
+# marked noindex so search engines settle on the new address. DRAW has been
+# renamed twice in a day, so both of its old addresses point at the current one
+# rather than chaining drawmaster -> graphicartist -> graphicsartist: a reader
+# on the oldest link should arrive in one hop, and a chain of meta-refreshes is
+# a page that visibly flickers through two intermediate titles.
+REDIRECTS = {"drawmaster.html": "graphicsartist.html",
+             "graphicartist.html": "graphicsartist.html"}
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -343,7 +348,7 @@ APPS_META = [
          gallery=[("shot-paint.png", "Paint and retouch with layers, blend modes and the Adjust and "
                    "Filter menus — the familiar darkroom, on Linux.")],
          deps="sudo pacman -S --needed pyside6 python-pillow python-numpy"),
-    dict(key="draw", slug="graphicartist.html", title="GRAPHICSartist",
+    dict(key="draw", slug="graphicsartist.html", title="GRAPHICSartist",
          banner="banner-draw.png", tag="Vector drawing", ext=".svg",
          blurb="A vector editor — shapes, lines, freehand and polylines, a QuickShapes gallery "
                "and drop-shadow/glow effects — saved as scalable SVG it can re-open and keep editing.",
@@ -646,19 +651,27 @@ def build_redirects():
     meta-refresh plus a canonical link to the new page is the standard
     substitute, and the visible line covers anyone with scripting or refresh
     turned off.
+
+    The app's name is read out of APPS_META by the slug being redirected to,
+    not written in here: a stub that greets you with the previous rename's
+    name is the same bug as the stale page it replaced.
     """
+    titles = {m["slug"]: m["title"] for m in APPS_META}
     for old, new in REDIRECTS.items():
+        if new not in titles:
+            sys.exit(f"redirect target {new} is not an app page")
+        name = html.escape(titles[new])
         (DOCS / old).write_text(f"""<!DOCTYPE html>
 <html lang="en-GB">
 <head>
 <meta charset="utf-8">
-<title>Moved &mdash; just a&hellip; GRAPHICSartist</title>
+<title>Moved &mdash; just a&hellip; {name}</title>
 <meta name="robots" content="noindex, follow">
 <link rel="canonical" href="{BASE}{new}">
 <meta http-equiv="refresh" content="0; url={new}">
 </head>
 <body>
-<p>This page is now at <a href="{new}">just a&hellip; GRAPHICSartist</a>.</p>
+<p>This page is now at <a href="{new}">just a&hellip; {name}</a>.</p>
 </body>
 </html>
 """, encoding="utf-8")
