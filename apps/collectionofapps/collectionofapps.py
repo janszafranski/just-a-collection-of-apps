@@ -62,7 +62,7 @@ APPS = [
     dict(key='paint', dir='apps/paint', name='just a... PAINTcanvas',
          winexe='just.a.PAINTcanvas.exe',
          desc='Edit and paint images — brush, shapes, fill and text — then save a PNG or JPG.'),
-    dict(key='draw', dir='apps/draw', name='just a... GRAPHICSartist',
+    dict(key='draw', dir='apps/draw', name='just a... GRAPHICartist',
          # The Windows build is still published under its old asset name; that
          # changes with the next release, not with the display name.
          winexe='just.a.DRAWmaster.exe',
@@ -152,7 +152,7 @@ def _log_recent(appkey, path):
 def find_importable():
     """Native project files living OUTSIDE the 'just a...' folders — the user's older work.
     Reads WEB/PAGE recent-file settings plus a shallow scan of the usual folders.
-    Only GRAPHICSartist-made SVGs (with the embedded tag) count; foreign SVGs are skipped."""
+    Only GRAPHICartist-made SVGs (with the embedded tag) count; foreign SVGs are skipped."""
     found = {}
     for org, appn, key in (('justawebcreator', 'WEBcreator', 'webcreator'),
                            ('justapagecreator', 'PAGEdesigner', 'pagecreator')):
