@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# just a... DRAWmaster — a tiny VECTOR drawing app: shapes, lines, freehand paths
+# just a... GRAPHICartist — a tiny VECTOR drawing app: shapes, lines, freehand paths
 # and polylines, each with a fill and an outline, saved as SVG (infinitely scalable)
 # or PNG. The vector sibling of just a... PAINTcanvas (raster) and companion to the
 # page/web designers.
@@ -23,7 +23,7 @@ try:
     from PySide6.QtSvg import QSvgGenerator
     from PySide6.QtPrintSupport import QPrinter, QPrintDialog
 except ImportError:
-    sys.stderr.write("just a... DRAWmaster needs PySide6 (use your distro package, not pip):\n"
+    sys.stderr.write("just a... GRAPHICartist needs PySide6 (use your distro package, not pip):\n"
                      "    sudo pacman -S --needed pyside6\n")
     sys.exit(1)
 
@@ -1543,7 +1543,7 @@ def _obj_layer_img(o, pad=0):
     the object's world bounding-box size + `pad` px of transparent margin all round. The
     object sits at (pad - ox, pad - oy) so its world-space geometry lands correctly. Returns
     (img, ox, oy) where (ox,oy) is the world top-left of the object's bounding box. Ported
-    from PAGEcreator's _obj_layer, adapted to DRAWmaster's world-coordinate objects."""
+    from PAGEcreator's _obj_layer, adapted to GRAPHICartist's world-coordinate objects."""
     r = obj_rect(o)
     ox, oy = r.x(), r.y()
     w = max(1, int(math.ceil(r.width()))); h = max(1, int(math.ceil(r.height())))
@@ -2266,7 +2266,7 @@ def svg_text_el(o, idx=0):
 def svg_ftext_el(o, idx=0):
     """A frame-text object as SVG. We emit the wrapped lines as <text> rows (one tspan-ish
     <text> per visual line) so the paragraph shows in any browser roughly where it wraps;
-    the full editable model also rides along in the <desc> JSON, so DRAWmaster re-opens it
+    the full editable model also rides along in the <desc> JSON, so GRAPHICartist re-opens it
     losslessly regardless. A background/border box is drawn first if the frame has fill/stroke."""
     import html as _H
     x, y, w, h = o['x'], o['y'], o['w'], o['h']; pad = float(o.get('pad', 8))
@@ -2520,7 +2520,7 @@ def _paint_object_agrad(p, o, selected=False, skip_text=False):
     """Transparency gradient (o['agrad']): render the object to a temp layer, multiply its
     alpha by a linear a1→a2 fade across the gradient angle, then draw the masked layer back
     at the painter's current opacity (so it composes with the flat opacity). Ported from
-    PAGEcreator's paint_obj agrad wrapper, adapted to DRAWmaster's world coordinates.
+    PAGEcreator's paint_obj agrad wrapper, adapted to GRAPHICartist's world coordinates.
     The layer spans the object's bounding box + margin so behind/over effects are kept."""
     ag = o['agrad']; r = obj_rect(o)
     ox, oy = r.x(), r.y(); w = r.width() or 1; h = r.height() or 1
@@ -4135,7 +4135,7 @@ class Canvas(QWidget):
         import json, base64, re
         gen = QSvgGenerator(); gen.setFileName(path); gen.setSize(QSize(self.W, self.H))
         gen.setViewBox(QRect(0, 0, self.W, self.H)); gen.setTitle('just a... GRAPHICartist')
-        # Embed the editable object model so DRAWmaster can re-open its own SVGs losslessly.
+        # Embed the editable object model so GRAPHICartist can re-open its own SVGs losslessly.
         # Strip transient keys (e.g. an image object's decoded _qimg cache) first.
         clean = [{k: v for k, v in o.items() if not k.startswith('_')} for o in self.objs]
         blob = base64.b64encode(json.dumps({'W': self.W, 'H': self.H, 'objs': clean,
@@ -4183,7 +4183,7 @@ class Canvas(QWidget):
                 pass
 
     def load_svg(self, path):
-        """True = opened an editable DRAWmaster SVG; None = foreign SVG; False = error."""
+        """True = opened an editable GRAPHICartist SVG; None = foreign SVG; False = error."""
         import json, base64, re
         try:
             with open(path, encoding='utf-8', errors='replace') as fh: txt = fh.read()
@@ -5167,7 +5167,7 @@ class StartupAssistant(QDialog):
         right.addLayout(foot)
 
     def _recent_files(self):
-        """Recent DRAWmaster SVGs from the shared just-a-apps recents log (best-effort)."""
+        """Recent GRAPHICartist SVGs from the shared just-a-apps recents log (best-effort)."""
         out = []
         try:
             import json
@@ -5358,6 +5358,9 @@ class Main(QMainWindow):
 
     def __init__(self, no_assistant=False):
         super().__init__()
+        # Settings key stays 'DRAWmaster' deliberately: the app's display name
+        # changed, but renaming the key would orphan every existing user's
+        # preferences, recent files and window geometry.
         self.settings = QSettings(ORG, 'DRAWmaster')
         self.path = None
         self._pdf_profile = 'print'
@@ -6982,7 +6985,7 @@ class Main(QMainWindow):
     def gradient_dialog(self):
         """Linear or radial gradient fill for the selected shape — a multi-stop colour ramp
         (grad['stops']=[{pos,color}]) plus type + angle. Add/remove/reposition stops. Writes
-        back a 2-colour c1/c2 pair too so older DRAWmaster builds still render. Cleared via Remove."""
+        back a 2-colour c1/c2 pair too so older GRAPHICartist builds still render. Cleared via Remove."""
         o = self.canvas.sel
         if o is None or o.get('type') not in ('rect', 'ellipse', 'quick', 'poly', 'nodes', 'text'):
             QMessageBox.information(self, APP, 'Select a shape first (rectangle, ellipse, QuickShape, '
@@ -7798,8 +7801,8 @@ class Main(QMainWindow):
             self.path = path; self.refresh_layers()
             _justapps_recent('draw', path); self.statusBar().showMessage(f'Opened {path}', 4000)
         elif r is None:
-            QMessageBox.information(self, APP, 'That SVG wasn’t made by DRAWmaster, so its shapes can’t be loaded '
-                                   'for editing here. DRAWmaster can re-open the drawings it saved itself.')
+            QMessageBox.information(self, APP, 'That SVG wasn’t made by GRAPHICartist, so its shapes can’t be loaded '
+                                   'for editing here. GRAPHICartist can re-open the drawings it saved itself.')
         else:
             QMessageBox.warning(self, APP, 'Could not open that drawing.')
 
@@ -7811,7 +7814,7 @@ class Main(QMainWindow):
                 from PySide6.QtWebEngineWidgets import QWebEngineView
                 from PySide6.QtWidgets import QDialog, QVBoxLayout
                 from PySide6.QtCore import QUrl as _U, Qt as _Qt
-                _dlg = QDialog(self); _dlg.setWindowTitle('just a... DRAWmaster — Help'); _dlg.setWindowFlag(_Qt.Window, True); _dlg.resize(920, 840)
+                _dlg = QDialog(self); _dlg.setWindowTitle('just a... GRAPHICartist — Help'); _dlg.setWindowFlag(_Qt.Window, True); _dlg.resize(920, 840)
                 _lay = QVBoxLayout(_dlg); _lay.setContentsMargins(0, 0, 0, 0)
                 if _p.lower().endswith(".pdf"):
                     from PySide6.QtPdf import QPdfDocument

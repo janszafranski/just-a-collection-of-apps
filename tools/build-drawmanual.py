@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build DRAWmaster's illustrated docs — a book-length User Guide and a Quick Start —
+"""Build GRAPHICartist's illustrated docs — a book-length User Guide and a Quick Start —
 entirely from the running app.
 
     python3 tools/build-drawmanual.py            # both docs (HTML + PDF)
@@ -110,10 +110,10 @@ def _win():
 
 
 # ------------------------------------------------------------------- drawing render
-# A "drawing" here is a list of plain object dicts — exactly the shape DRAWmaster's
+# A "drawing" here is a list of plain object dicts — exactly the shape GRAPHICartist's
 # own Canvas.objs holds — so the app's paint_object() renders them to a crisp image.
 def render_drawing(objs, w, h, px=900, bg="#ffffff"):
-    """Render a list of DRAWmaster objects to a PIL image at the given pixel width."""
+    """Render a list of GRAPHICartist objects to a PIL image at the given pixel width."""
     scale = px / w
     W, Hh = int(round(w * scale)), int(round(h * scale))
     img = QImage(W, Hh, QImage.Format_ARGB32)
@@ -232,7 +232,7 @@ FILLSTROKE_DEMO = [
 
 # --- new in 1.4: text, gradients, layers -----------------------------
 TEXT_DEMO = [
-    text("DRAWmaster", 30, 30, size=86, fill="#2a7d6b"),
+    text("GRAPHICartist", 30, 30, size=86, fill="#2a7d6b"),
     text("artistic text", 34, 150, size=58, fill=None, stroke="#b2374b", sw=3),
     text("gradient", 34, 250, size=72, grad=grad("#e8556b", "#5b8def", 20)),
 ]
@@ -999,8 +999,8 @@ def manual_parts(IM):
 
     # ============================================================ PART I
     ch = []
-    ch.append(("Welcome to DRAWmaster",
-      "<p class='lede'>DRAWmaster is a <b>vector drawing</b> program: a tool for building pictures out of "
+    ch.append(("Welcome to GRAPHICartist",
+      "<p class='lede'>GRAPHICartist is a <b>vector drawing</b> program: a tool for building pictures out of "
       "shapes, lines and paths that stay perfectly sharp at any size. It belongs to the <i>just a…</i> "
       "family of apps and works in the tradition of Serif's DrawPlus — the same ideas, the same way of "
       "drawing.</p>", [
@@ -1010,11 +1010,11 @@ anything you paint in PAINTcanvas — is a grid of coloured dots; blow it up and
 squares. A <b>vector</b> image is different: it is stored as <i>instructions</i> — “a red star here, a
 blue line there” — so the computer re-draws it crisply at whatever size you ask. Zoom in a hundred
 times and the edges stay razor-sharp.</p>
-{fig(IM.get('logo_demo'), 'A simple badge drawn in DRAWmaster — shapes, lines and effects, every edge perfectly crisp because it is vector.')}
+{fig(IM.get('logo_demo'), 'A simple badge drawn in GRAPHICartist — shapes, lines and effects, every edge perfectly crisp because it is vector.')}
 <p>That makes vector drawing the right tool for logos, icons, diagrams, maps, badges and illustrations —
 anything that must look clean at any size, from a business-card corner to a banner across a wall.</p>"""),
       ("The object model", """
-<p>Everything you draw in DRAWmaster is an <b>object</b>, and there are only a handful of kinds:</p>
+<p>Everything you draw in GRAPHICartist is an <b>object</b>, and there are only a handful of kinds:</p>
 <ul>
 <li><b>Rectangles</b> and <b>ellipses</b> — the two basic boxed shapes;</li>
 <li><b>QuickShapes</b> — ready-made outlines such as stars, arrows, hearts and speech bubbles;</li>
@@ -1029,9 +1029,9 @@ anything that must look clean at any size, from a business-card corner to a bann
 it a fill and an outline, and lift it off the page with a shadow or glow — all in exactly the same way.
 Learn those moves once and they apply to everything you draw.</p>"""),
       ("The just a… family", """
-<p>DRAWmaster has three companions, and they are built to work together:</p>
+<p>GRAPHICartist has three companions, and they are built to work together:</p>
 <ul>
-<li><b>PAINTcanvas</b> is the raster image editor — DRAWmaster can hand a finished drawing across to it
+<li><b>PAINTcanvas</b> is the raster image editor — GRAPHICartist can hand a finished drawing across to it
 for photo-style touch-ups;</li>
 <li><b>PAGEdesigner</b> lays out printed pages — posters, flyers, newsletters;</li>
 <li><b>WEBcreator</b> builds websites the same way.</li>
@@ -1059,10 +1059,10 @@ takes you from a blank canvas to a finished drawing in a dozen short steps.</p>"
       "<p class='lede'>This chapter covers the very first things: launching the program, the canvas you "
       "draw on, and starting a new drawing at the size you want.</p>", [
       ("Launching the program", """
-<p>Open <b>just a… DRAWmaster</b> from the CREATORsuite launcher, from your system's application menu, or
+<p>Open <b>just a… GRAPHICartist</b> from the CREATORsuite launcher, from your system's application menu, or
 by running <code>draw</code> in a terminal. It opens straight onto a blank white canvas, ready to draw.</p>"""),
       ("Starting a new drawing", f"""
-<p>DRAWmaster opens with a default canvas, but you can start fresh at a chosen size at any time.</p>
+<p>GRAPHICartist opens with a default canvas, but you can start fresh at a chosen size at any time.</p>
 {proc('start a new drawing',
   'Choose <b>File ▸ New…</b> (' + K('Ctrl') + '+' + K('N') + ').',
   'Pick a <b>canvas size</b> from the list — a general 1000 × 700, an A4 page (794 × 1123), full-HD 1920 × 1080, or a square 800 × 800.',
@@ -1070,16 +1070,16 @@ by running <code>draw</code> in a terminal. It opens straight onto a blank white
 {fig(dlg('New Drawing'), 'The New Drawing dialog offers a few ready canvas sizes, including A4 and a square.')}
 {note('The canvas size sets the drawing’s coordinate space and the proportions of an exported PNG. Because the drawing is vector, you can still scale the result up or down afterwards without losing sharpness.')}"""),
       ("Saving and opening", f"""
-<p>DRAWmaster saves your work as an <b>SVG</b> file — the standard vector format, readable by browsers,
+<p>GRAPHICartist saves your work as an <b>SVG</b> file — the standard vector format, readable by browsers,
 other drawing programs and the web.</p>
 {proc('save your drawing',
   'Choose <b>File ▸ Save as SVG…</b> (' + K('Ctrl') + '+' + K('S') + ').',
   'Give it a name. It is saved into your shared <i>Documents/just a…</i> folder by default, so the launcher can find it.',
-  'DRAWmaster quietly tucks the full, editable drawing inside the SVG, so it can re-open its own files with every shape intact.')}
+  'GRAPHICartist quietly tucks the full, editable drawing inside the SVG, so it can re-open its own files with every shape intact.')}
 {proc('open a drawing',
   'Choose <b>File ▸ Open SVG…</b> (' + K('Ctrl') + '+' + K('O') + ') and pick an <code>.svg</code> file.',
-  'A drawing DRAWmaster saved itself opens fully editable.')}
-{caution('DRAWmaster can re-open the SVGs <i>it</i> saved with every object editable, because it stores its object list inside the file. A plain SVG made by another program still displays as a picture elsewhere, but DRAWmaster cannot break it back into editable shapes.')}""")]))
+  'A drawing GRAPHICartist saved itself opens fully editable.')}
+{caution('GRAPHICartist can re-open the SVGs <i>it</i> saved with every object editable, because it stores its object list inside the file. A plain SVG made by another program still displays as a picture elsewhere, but GRAPHICartist cannot break it back into editable shapes.')}""")]))
 
     ch.append(("The Workspace",
       "<p class='lede'>Everything you do happens in the workspace: your canvas in the middle, the drawing "
@@ -1088,7 +1088,7 @@ other drawing programs and the web.</p>
       ("A tour of the window", f"""
 <p>A new drawing opens with the white canvas centred on a grey pasteboard and everything you need arranged
 around it.</p>
-{fig(IM.get('workspace'), 'The DRAWmaster workspace: the tool palette down the left, the Style toolbar across the top, the canvas in the centre and the status bar below.')}
+{fig(IM.get('workspace'), 'The GRAPHICartist workspace: the tool palette down the left, the Style toolbar across the top, the canvas in the centre and the status bar below.')}
 <p>The parts are:</p>
 <ul>
 <li>the <b>menu bar</b> across the top — <b>File</b>, <b>Edit</b> and <b>Help</b>;</li>
@@ -1129,7 +1129,7 @@ any part of it. The status bar at the bottom shows the pointer's exact position 
 useful for lining a shape up precisely.</p>""")]))
 
     ch.append(("What's New — November 2026",
-      "<p class='lede'>This release is the biggest step DRAWmaster has taken: a wave of professional vector "
+      "<p class='lede'>This release is the biggest step GRAPHICartist has taken: a wave of professional vector "
       "tools, picture editing, new effects and output options that close much of the gap with Serif's "
       "DrawPlus. This chapter is a map of what has arrived, grouped by the kind of work it helps with. Each "
       "feature is covered in full in its own chapter — here is the headline of each.</p>", [
@@ -1200,14 +1200,14 @@ tools are all reachable from here.</p>
 {tip('Everything in this chapter is additive — your existing drawings open and behave exactly as before. The new tools simply give you more ways to push them further.')}""")]))
 
     ch.append(("The X8 Studio Tabs",
-      "<p class='lede'>DRAWmaster models its studio on Serif's <b>DrawPlus X8</b> — the final and most "
+      "<p class='lede'>GRAPHICartist models its studio on Serif's <b>DrawPlus X8</b> — the final and most "
       "complete DrawPlus. This chapter covers the X8 features that give the workspace its character: the "
       "<b>Startup Assistant</b> that greets you, the docked studio tabs (<b>Brushes</b>, <b>Pressure</b>, "
       "<b>Align</b> and <b>Navigator</b>), the classic <b>Standard</b> icon toolbar and the <b>HintLine</b>, "
       "and a handful of X8 drawing tools and options — the <b>B-Spline</b> and <b>Vector Flood Fill</b> "
       "tools, <b>Replicate</b>, the <b>Hairline</b> line width and six more colour palettes.</p>", [
       ("The Startup Assistant", f"""
-<p>Just as DrawPlus X8 does, DRAWmaster opens with a <b>Startup Assistant</b> — a single launch dialog that
+<p>Just as DrawPlus X8 does, GRAPHICartist opens with a <b>Startup Assistant</b> — a single launch dialog that
 puts the common first moves in one place.</p>
 {proc('start from the Startup Assistant',
   'Pick a <b>page-size preset</b> on the left — A6, A5, A4 or A3, Letter, square, Web or HD, in portrait or landscape — and click <b>New Drawing</b> (or just double-click the size).',
@@ -1227,7 +1227,7 @@ click-drag to pull out smooth handles” is always in view while you are using t
 tool.</p>
 {tip('New to a tool? Glance at the HintLine before your first drag — it names the modifier keys and the gesture that tool expects.')}"""),
       ("The Brushes tab", f"""
-<p>The <b>Brushes</b> tab is DRAWmaster's library of named <b>natural-media brushes</b>, exactly as DrawPlus
+<p>The <b>Brushes</b> tab is GRAPHICartist's library of named <b>natural-media brushes</b>, exactly as DrawPlus
 X8 presents them. Pick one, then paint with the <b>Brush</b> tool and the stroke takes that brush's
 character — its width, its edge, and its grain.</p>
 {proc('paint with a natural-media brush',
@@ -1273,11 +1273,11 @@ control points and the curve flows smoothly near them — the relaxed “drag th
 graceful line without placing Bézier handles by hand. Press {K('Enter')} or double-click to finish.</p>
 {fig(IM.get('bspline_demo'), 'A B-Spline: the control points you click (white dots on the faint dashed polygon) and the smooth curve the tool flows through them.')}
 <p>The <b>Vector Flood Fill</b> tool turns an <b>enclosed region</b> — an area boxed in by lines or paths —
-into a brand-new filled vector shape. Click inside the region and DRAWmaster traces its boundary and drops
+into a brand-new filled vector shape. Click inside the region and GRAPHICartist traces its boundary and drops
 a filled object there, in the current fill colour.</p>
 {fig(IM.get('vfill_demo'), 'Vector Flood Fill: click inside a region enclosed by lines and a new filled vector shape is created to fit it.')}
 <p><b>Replicate</b> clones the selection into a <b>grid</b> of copies. Choose the number of <b>rows</b> and
-<b>columns</b> and the horizontal and vertical <b>step</b> between copies, and DRAWmaster lays out the whole
+<b>columns</b> and the horizontal and vertical <b>step</b> between copies, and GRAPHICartist lays out the whole
 array in one go — a fast way to build a sheet of labels, a tile pattern or a row of icons.</p>
 {proc('replicate the selection into a grid',
   'Select the object (or group) you want to repeat.',
@@ -1314,12 +1314,12 @@ the Style toolbar — so set those first if you know the look you want, or chang
 shape selected.</p>"""),
       ("QuickShapes", f"""
 <p><b>QuickShapes</b> are ready-made outlines — you do not draw their edges by hand, you simply drag out a
-box and the shape fills it. DRAWmaster has {len(qs)} of them.</p>
+box and the shape fills it. GRAPHICartist has {len(qs)} of them.</p>
 {proc('draw a QuickShape',
   'On the Style toolbar, pick a shape from the <b>Shape</b> list (choosing one switches to the QuickShape tool automatically).',
   'Drag a box on the canvas; the shape is drawn to fit it.',
   'Resize, recolour or move it afterwards like any other object.')}
-{fig(IM.get('qshapes'), 'Every QuickShape DRAWmaster offers, each drawn into an equal box.')}
+{fig(IM.get('qshapes'), 'Every QuickShape GRAPHICartist offers, each drawn into an equal box.')}
 <p>They cover geometry (triangle, right triangle, diamond, pentagon, hexagon, octagon, parallelogram,
 trapezoid), stars (five- and six-point), arrows (single, double and a chevron), a cross, and the
 expressive shapes — heart, lightning bolt, speech bubble and cloud — ready for a badge, a diagram or a
@@ -1406,7 +1406,7 @@ an editable node path, so you can push its outline about freely.</p>
 <p>Because an image is an object, you <b>move</b> it, <b>resize</b> it by dragging its handles, <b>rotate</b>
 it, put it on a <b>layer</b>, and stack it in front of or behind your shapes.</p>"""),
       ("How images are stored", f"""
-<p>When you import a picture, DRAWmaster <b>embeds it inside the drawing</b> — the file's data travels with
+<p>When you import a picture, GRAPHICartist <b>embeds it inside the drawing</b> — the file's data travels with
 the SVG as a self-contained <b>data URI</b>. That means a saved drawing is a single file you can move or
 share without losing its pictures.</p>
 {note('An image is written into the exported SVG as a real <b>&lt;image&gt;</b> element with its embedded data, so the drawing opens complete in a browser or another program — nothing to link, nothing to lose.')}
@@ -1536,7 +1536,7 @@ a template or a traced reference you want to draw over without nudging.</p>
 {caution('Because a locked object ignores clicks, the quickest way to reach it again is to put it on its own layer (see “Layers”), so you can always find and unlock it.')}""")]))
 
     ch.append(("Fill, Line and Width",
-      "<p class='lede'>Every shape in DRAWmaster has two coats of colour — a <b>fill</b> inside and an "
+      "<p class='lede'>Every shape in GRAPHICartist has two coats of colour — a <b>fill</b> inside and an "
       "<b>outline</b> around — plus an outline <b>width</b>. Those three controls, all on the Style "
       "toolbar, carry most of a drawing's style.</p>", [
       ("Setting the fill colour", f"""
@@ -1563,7 +1563,7 @@ dark, thin outline makes a shape crisp; a thick, contrasting one makes it bold.<
 
     ch.append(("Gradient and Texture Fills",
       "<p class='lede'>Instead of a single flat colour, a shape can be filled with a <b>gradient</b> — a "
-      "smooth blend between two colours — or with a <b>texture</b>: a tiled or stretched image. DRAWmaster "
+      "smooth blend between two colours — or with a <b>texture</b>: a tiled or stretched image. GRAPHICartist "
       "offers a <b>linear</b> and a <b>radial</b> gradient, and a <b>texture / pattern fill</b> drawn from "
       "an image file or your local texture library.</p>", [
       ("Applying a gradient", f"""
@@ -1582,7 +1582,7 @@ with its colours and angle intact.</p>"""),
 the <b>Fill</b> button and pick a solid colour, which replaces the gradient.</p>
 {tip('A radial gradient from a pale centre to a deep edge gives a shape a soft, rounded, “lit” look; a linear gradient at a shallow angle makes a clean modern background bar.')}"""),
       ("Texture and pattern fills", f"""
-<p>A shape can also be filled with a <b>texture</b> — an image painted inside its outline. DRAWmaster can
+<p>A shape can also be filled with a <b>texture</b> — an image painted inside its outline. GRAPHICartist can
 <b>tile</b> the image (repeating it at its natural size) or <b>stretch</b> one copy to fill the shape's box,
 and it can draw the picture from a file you choose <i>or</i> from your <b>local texture library</b> — a set
 of categorised textures (wood, marble, brick, metal, paper, foliage and more) stored on your machine.</p>
@@ -1598,7 +1598,7 @@ of categorised textures (wood, marble, brick, metal, paper, foliage and more) st
 picture — so a texture-filled shape travels with the file and survives a save-and-reopen. In the exported
 SVG the texture becomes a real <b>&lt;pattern&gt;</b> with an embedded <b>&lt;image&gt;</b>, so it renders
 in any browser.</p>
-{note('The texture library is read live from <code>~/.local/share/justapps/textures</code> if it is present on your machine; DRAWmaster never copies it into itself. If the folder is absent the dialog simply offers the <b>Browse for an image file…</b> route instead.')}
+{note('The texture library is read live from <code>~/.local/share/justapps/textures</code> if it is present on your machine; GRAPHICartist never copies it into itself. If the folder is absent the dialog simply offers the <b>Browse for an image file…</b> route instead.')}
 {tip('A texture fill replaces a gradient (and vice versa). To go back to a flat colour, open the dialog and click <b>Remove texture</b>, or pick a solid <b>Fill</b> colour.')}""")]))
 
     ch.append(("Opacity, Dashes, Arrowheads and Combining Shapes",
@@ -1648,7 +1648,7 @@ the three classic boolean operations.</p>
       "<b>connector</b> joins two objects with a line that stays attached as they move.</p>", [
       ("Drawing a dimension line", f"""
 <p>A <b>dimension line</b> is the annotation you see on a plan: a line spanning a distance, capped with a
-short tick at each end, and labelled with the length it measures. DRAWmaster works the length out for you
+short tick at each end, and labelled with the length it measures. GRAPHICartist works the length out for you
 and keeps the label upright.</p>
 {proc('draw a dimension line',
   'Choose the <b>Dimension line</b> tool from the tool palette.',
@@ -1722,7 +1722,7 @@ front-most at the top; the row's tick shows or hides that layer.</p>
   'Use <b>▲</b> and <b>▼</b> to move the selected layer up or down the stack — which changes the paint order.',
   'Click <b>✎</b> to rename a layer; untick its box to hide it.',
   'New objects are drawn onto the <b>currently selected</b> layer. To move an existing object, select it, then pick a layer from the <b>Selection →</b> list.')}
-{note('Layers are saved inside the SVG along with the drawing, so a reopened file keeps its exact layer stack, names and visibility. Older DRAWmaster files that pre-date layers still open perfectly — every object simply lands on a single default layer.')}
+{note('Layers are saved inside the SVG along with the drawing, so a reopened file keeps its exact layer stack, names and visibility. Older GRAPHICartist files that pre-date layers still open perfectly — every object simply lands on a single default layer.')}
 {tip('A common scheme: a <i>Background</i> layer for a filled rectangle or gradient, a middle layer for the main shapes, and a <i>Text &amp; labels</i> layer on top — hide the text layer while you arrange the artwork, then show it again.')}""")]))
 
     ch.append(("Grouping, Aligning and Distributing",
@@ -1769,7 +1769,7 @@ and it keeps the two outermost where they are, then slides the ones between so t
 {tip('Align then distribute is the quickest way to tidy a row of buttons, a column of labels or a grid of icons: align them to a shared edge first, then distribute to space them evenly.')}""")]))
 
     ch.append(("Grid, Guides and Snapping",
-      "<p class='lede'>Precision work is far easier with something to line things up against. DRAWmaster "
+      "<p class='lede'>Precision work is far easier with something to line things up against. GRAPHICartist "
       "offers a <b>grid</b>, draggable <b>guides</b>, and <b>snapping</b> that pulls objects neatly into "
       "place against the grid, the guides and each other. None of it prints — it is drawing scaffolding "
       "only.</p>", [
@@ -1806,11 +1806,11 @@ to be pixel-perfect by hand.</p>
   'Open <b>View ▸ Measurement Units</b>.',
   'Choose <b>Pixels</b>, <b>Millimetres</b> or <b>Centimetres</b>.',
   'The pointer read-out in the status bar switches at once, and any selected dimension line re-labels itself in the new unit.')}
-{note('DRAWmaster converts at 96 pixels to the inch (so 96 px = 25.4 mm = 2.54 cm) — the standard screen resolution, and the same convention its PDF export uses. For a drawing whose pixel size you have chosen to match a real sheet, the millimetre and centimetre read-outs are true to size.')}
+{note('GRAPHICartist converts at 96 pixels to the inch (so 96 px = 25.4 mm = 2.54 cm) — the standard screen resolution, and the same convention its PDF export uses. For a drawing whose pixel size you have chosen to match a real sheet, the millimetre and centimetre read-outs are true to size.')}
 {tip('Working on a plan or a technical drawing? Switch to millimetres or centimetres before you add dimension lines, so every measured label reads in real-world units.')}""")]))
 
     ch.append(("Undo, Redo and Working Safely",
-      "<p class='lede'>Drawing is a process of trying things. DRAWmaster keeps a deep history of your "
+      "<p class='lede'>Drawing is a process of trying things. GRAPHICartist keeps a deep history of your "
       "changes, so you can experiment freely and step back whenever something does not work.</p>", [
       ("Undo and redo", f"""
 <p>Nearly everything you do — drawing a shape, moving it, recolouring it, adding an effect, deleting
@@ -1821,7 +1821,7 @@ something — is recorded.</p>
   'Choose <b>Edit ▸ Redo</b> (' + K('Ctrl') + '+' + K('Shift') + '+' + K('Z') + ') to re-apply a change you undid.')}
 {note('The history holds many steps, so you can undo a whole run of changes — not just the most recent one. Starting a fresh change, though, clears the “redo” branch from that point on.')}"""),
       ("A safe way to work", """
-<p>Because Undo is deep and reliable, the best way to learn DRAWmaster is to <b>try things</b>. Draw a
+<p>Because Undo is deep and reliable, the best way to learn GRAPHICartist is to <b>try things</b>. Draw a
 shape, recolour it, pile on a shadow and a glow, drag it about — and if you do not like the result, undo
 back to where you were. Save often (<b>Ctrl+S</b>) once a drawing is going well, so you always have a
 known-good version to return to.</p>""")]))
@@ -1889,13 +1889,13 @@ known-good version to return to.</p>""")]))
     ch = []
     ch.append(("Exporting and Sharing",
       "<p class='lede'>A finished drawing is meant to be used — on a web page, in a document, in an "
-      "email, or touched up as a photo. DRAWmaster exports to the two formats that cover all of those.</p>", [
+      "email, or touched up as a photo. GRAPHICartist exports to the two formats that cover all of those.</p>", [
       ("Saving an editable SVG", f"""
-<p><b>SVG</b> is DRAWmaster's own save format — a vector file that stays editable.</p>
+<p><b>SVG</b> is GRAPHICartist's own save format — a vector file that stays editable.</p>
 {proc('save as SVG',
   'Choose <b>File ▸ Save as SVG…</b> (' + K('Ctrl') + '+' + K('S') + ').',
   'Name it and save. The drawing goes to your <i>Documents/just a…</i> folder by default.')}
-{note('A DRAWmaster SVG is a genuine, standard SVG — a browser or another vector program will display it. DRAWmaster also tucks its full editable object list inside, so <i>it</i> can re-open the file with every shape intact. Edit a DRAWmaster SVG in another program and that editable copy may no longer match, so keep DRAWmaster’s SVG as your master.')}"""),
+{note('A GRAPHICartist SVG is a genuine, standard SVG — a browser or another vector program will display it. GRAPHICartist also tucks its full editable object list inside, so <i>it</i> can re-open the file with every shape intact. Edit a GRAPHICartist SVG in another program and that editable copy may no longer match, so keep GRAPHICartist’s SVG as your master.')}"""),
       ("Exporting a PNG", f"""
 <p>A <b>PNG</b> is a bitmap — the right format when you need a fixed-size picture to drop into a document,
 a website, a chat or an email, where SVG might not be accepted.</p>
@@ -1905,27 +1905,27 @@ a website, a chat or an email, where SVG might not be accepted.</p>
 {tip('Need the PNG bigger and still crisp? Start a larger canvas (or scale the whole drawing up) before exporting — because the drawing is vector, a larger export is just as sharp, unlike enlarging a PNG after the fact.')}"""),
       ("Touching up in PAINTcanvas", f"""
 <p>When a finished drawing needs raster-style work — a textured background, a photographic blend, a filter
-— DRAWmaster hands it to its sister app.</p>
+— GRAPHICartist hands it to its sister app.</p>
 {proc('edit a drawing in PAINTcanvas',
   'Choose <b>File ▸ Edit in PAINTcanvas…</b>.',
-  'DRAWmaster rasterises the drawing to a PNG and opens it in PAINTcanvas.',
+  'GRAPHICartist rasterises the drawing to a PNG and opens it in PAINTcanvas.',
   'Do your pixel-level work there and save.')}
 {caution('This is a <b>one-way</b> trip: a drawing becomes a bitmap when it crosses to PAINTcanvas, and a bitmap cannot be broken back into editable vector shapes. Keep your SVG master so you can always go back to the editable version.')}""")]))
 
     ch.append(("Exporting to PDF and Printing",
-      "<p class='lede'>For a page you mean to print, hand over or archive, DRAWmaster writes a <b>vector "
+      "<p class='lede'>For a page you mean to print, hand over or archive, GRAPHICartist writes a <b>vector "
       "PDF</b> — and can send the drawing straight to a <b>printer</b>. Both keep the artwork sharp: text "
       "stays text and shapes stay crisp paths, at any size.</p>", [
       ("Exporting a PDF", f"""
 <p>A <b>PDF</b> is the universal document format — it opens anywhere, prints faithfully, and (because
-DRAWmaster writes it as <i>vector</i>) stays razor-sharp however far it is zoomed or scaled.</p>
+GRAPHICartist writes it as <i>vector</i>) stays razor-sharp however far it is zoomed or scaled.</p>
 {proc('export a PDF',
   'Choose <b>File ▸ Export PDF…</b>.',
   'Name the file and save. The PDF is written at the canvas size, into your <i>Documents/just a…</i> folder by default.')}
 {note('The PDF is painted through the same engine that draws the screen, so every shape, gradient, effect, image and piece of text appears exactly as it does on the canvas — and text is real, selectable text in the PDF, not a picture of letters.')}
 {tip('A vector PDF is the right thing to send to a print shop or to drop into a report: it scales to any paper size without a hint of blur.')}"""),
       ("Printing", f"""
-<p>You can also print a drawing directly from DRAWmaster.</p>
+<p>You can also print a drawing directly from GRAPHICartist.</p>
 {proc('print a drawing',
   'Choose <b>File ▸ Print…</b> (' + K('Ctrl') + '+' + K('P') + ').',
   'Pick your printer and page options in the print dialog.',
@@ -1939,7 +1939,7 @@ DRAWmaster writes it as <i>vector</i>) stays razor-sharp however far it is zoome
     ch.append(("Appendix A — Menu Reference", "<p class='lede'>Every menu and the command on it.</p>", [
       ("File", """<table class="ref"><tr><th>Command</th><th>What it does</th></tr>
 <tr><td>New… (Ctrl+N)</td><td>Start a new drawing at a chosen canvas size</td></tr>
-<tr><td>Open SVG… (Ctrl+O)</td><td>Open an SVG — editable if DRAWmaster saved it</td></tr>
+<tr><td>Open SVG… (Ctrl+O)</td><td>Open an SVG — editable if GRAPHICartist saved it</td></tr>
 <tr><td>Save as SVG… (Ctrl+S)</td><td>Save the drawing as an editable vector SVG</td></tr>
 <tr><td>Export PNG…</td><td>Write a fixed-size bitmap PNG on a white background</td></tr>
 <tr><td>Export PDF…</td><td>Write a vector PDF at the canvas size (text stays text)</td></tr>
@@ -2068,7 +2068,7 @@ from the menus and the tool palette rather than the Style toolbar.</p>""")]))
 <dt>Image</dt><dd>A bitmap picture placed on the canvas as an object and embedded in the drawing.</dd>
 <dt>Node</dt><dd>A point on a path; corner nodes turn sharply, smooth nodes curve gracefully.</dd>
 <dt>Opacity</dt><dd>How solid an object is, from transparent to fully opaque; lower lets what is behind show through.</dd>
-<dt>PDF</dt><dd>A universal document format; DRAWmaster exports a vector PDF that stays sharp at any size.</dd>
+<dt>PDF</dt><dd>A universal document format; GRAPHICartist exports a vector PDF that stays sharp at any size.</dd>
 <dt>Drop shadow</dt><dd>A soft, offset copy behind an object that makes it look raised off the page.</dd>
 <dt>Align</dt><dd>Line selected objects up against a shared edge or centre.</dd>
 <dt>Distribute</dt><dd>Space three or more selected objects evenly between the outermost two.</dd>
@@ -2085,12 +2085,12 @@ from the menus and the tool palette rather than the Style toolbar.</p>""")]))
 <dt>Outline (line / stroke)</dt><dd>The coloured edge around a shape, or the body of a line.</dd>
 <dt>Path</dt><dd>A freehand stroke, stored as the series of points it followed.</dd>
 <dt>Pen / polyline</dt><dd>A shape built point by point; closed and filled, or left as an open line.</dd>
-<dt>PNG</dt><dd>A common bitmap image format; DRAWmaster exports to it for fixed-size pictures.</dd>
+<dt>PNG</dt><dd>A common bitmap image format; GRAPHICartist exports to it for fixed-size pictures.</dd>
 <dt>QuickShape</dt><dd>A ready-made shape outline (star, arrow, heart, speech bubble…).</dd>
 <dt>Rotate</dt><dd>Turn an object about its centre; the angle is stored and exported as an SVG transform.</dd>
 <dt>Snapping</dt><dd>Pulling a moved or resized object into line with the grid, a guide or another object.</dd>
 <dt>Transform</dt><dd>A change to an object’s size or angle — resizing or rotating.</dd>
-<dt>SVG</dt><dd>Scalable Vector Graphics — DRAWmaster’s editable save format, and a web standard.</dd>
+<dt>SVG</dt><dd>Scalable Vector Graphics — GRAPHICartist’s editable save format, and a web standard.</dd>
 <dt>Text (artistic text)</dt><dd>Words as a drawing object — fillable, outlinable, gradient-fillable, and exported as real SVG text.</dd>
 <dt>Vector</dt><dd>Artwork defined by maths, not pixels — sharp at any size.</dd>
 <dt>Z-order</dt><dd>The front-to-back stacking of overlapping objects; set with the Arrange commands.</dd>
@@ -2100,14 +2100,14 @@ from the menus and the tool palette rather than the Style toolbar.</p>""")]))
     # --- the full DrawPlus X8 cross-reference ---------------------------------
     def row(topic, status, where):
         return f"<tr><td>{topic}</td><td>{status}</td><td>{where}</td></tr>"
-    YES = '<b style="color:#2a7d4f">In DRAWmaster</b>'
+    YES = '<b style="color:#2a7d4f">In GRAPHICartist</b>'
     PART = '<span style="color:#b5651d">Partly</span>'
     NO = '<span style="color:#b24">Not in this edition</span>'
 
     ch.append(("Appendix E — DrawPlus X8 Cross-Reference",
-      "<p class='lede'>DRAWmaster is a clean-room drawing program in the tradition of Serif's <b>DrawPlus "
+      "<p class='lede'>GRAPHICartist is a clean-room drawing program in the tradition of Serif's <b>DrawPlus "
       "X8</b> — the final, most complete release of DrawPlus. This appendix walks the DrawPlus X8 feature "
-      "set, topic by topic, and says, honestly, where DRAWmaster does the same thing, where it does "
+      "set, topic by topic, and says, honestly, where GRAPHICartist does the same thing, where it does "
       "something close, and where a DrawPlus feature is deliberately <b>not</b> part of this edition — so "
       "you have a complete map between the two.</p>", [
       ("How to read this appendix", f"""
@@ -2115,12 +2115,12 @@ from the menus and the tool palette rather than the Style toolbar.</p>""")]))
 workspace uses: getting started, the drawing tools and studio tabs, text, objects, fills and colour,
 pictures and the studios, effects, and output. A table lists each topic with one of three verdicts:</p>
 <ul>
-<li>{YES} — DRAWmaster has the same (or an equivalent) feature; the “where” column points to the chapter of
+<li>{YES} — GRAPHICartist has the same (or an equivalent) feature; the “where” column points to the chapter of
 this guide that covers it.</li>
-<li>{PART} — DRAWmaster does something close but not identical.</li>
+<li>{PART} — GRAPHICartist does something close but not identical.</li>
 <li>{NO} — a DrawPlus feature this edition does not replicate, listed so the map is complete.</li>
 </ul>
-{note('DRAWmaster is a focused vector editor. Because X8 is the last DrawPlus, this map is anchored to its whole feature set. The November 2026 release closed much of the historic gap — adding the Brushes and Pressure studio tabs, the B-Spline tool, AutoTrace, Instant 3D, Perspective and Envelope distortion, pressure/calligraphic strokes, the Blend tool, Cutout Studio, PhotoLab and new effects (see the “What’s New” and “The X8 Studio Tabs” chapters). The remaining “Not in this edition” notes below — chiefly animation, the full textured brush/gallery library and multi-page documents — are the natural places it could grow next.')}"""),
+{note('GRAPHICartist is a focused vector editor. Because X8 is the last DrawPlus, this map is anchored to its whole feature set. The November 2026 release closed much of the historic gap — adding the Brushes and Pressure studio tabs, the B-Spline tool, AutoTrace, Instant 3D, Perspective and Envelope distortion, pressure/calligraphic strokes, the Blend tool, Cutout Studio, PhotoLab and new effects (see the “What’s New” and “The X8 Studio Tabs” chapters). The remaining “Not in this edition” notes below — chiefly animation, the full textured brush/gallery library and multi-page documents — are the natural places it could grow next.')}"""),
       ("Welcome &amp; Getting Started", f"""
 <table class="ref"><tr><th>DrawPlus X8 topic</th><th>Status</th><th>Where in this guide</th></tr>
 {row('Vector-drawing concept, object model', YES, 'Ch. 1, Welcome')}
@@ -2128,7 +2128,7 @@ this guide that covers it.</li>
 {row('Starting from a design template', NO, 'No template gallery; start from a blank canvas')}
 {row('Starting a new drawing', YES, 'Ch. 2, Starting Out')}
 {row('Opening a saved document', YES, 'Ch. 2 — opens its own editable SVGs')}
-{row('Opening other file types', PART, 'Imports bitmap images; opens DRAWmaster SVGs for editing')}
+{row('Opening other file types', PART, 'Imports bitmap images; opens GRAPHICartist SVGs for editing')}
 {row('Saving your work', YES, 'Ch. 2 — saves editable SVG')}
 {row('Saving templates', NO, 'Not in this edition')}
 </table>"""),
@@ -2228,10 +2228,10 @@ this guide that covers it.</li>
 </table>"""),
       ("Animations", f"""
 <table class="ref"><tr><th>DrawPlus X8 topic</th><th>Status</th><th>Where in this guide</th></tr>
-{row('Stopframe animation', NO, 'Not in this edition — DRAWmaster is a still-image editor')}
+{row('Stopframe animation', NO, 'Not in this edition — GRAPHICartist is a still-image editor')}
 {row('Keyframe animation', NO, 'Not in this edition')}
 </table>
-{caution('Animation is the biggest DrawPlus feature DRAWmaster does not attempt. DRAWmaster makes still vector artwork — logos, icons, diagrams and illustrations — and exports it as SVG, PNG or PDF.')}"""),
+{caution('Animation is the biggest DrawPlus feature GRAPHICartist does not attempt. GRAPHICartist makes still vector artwork — logos, icons, diagrams and illustrations — and exports it as SVG, PNG or PDF.')}"""),
       ("Publishing &amp; Exporting", f"""
 <table class="ref"><tr><th>DrawPlus X8 topic</th><th>Status</th><th>Where in this guide</th></tr>
 {row('Printing', YES, 'Ch. “Exporting to PDF and Printing”')}
@@ -2250,7 +2250,7 @@ this guide that covers it.</li>
 <dt>My shape has no fill — it is hollow.</dt><dd>Lines and open pen paths never fill. For a shape, click the <b>Fill</b> button and pick a colour; a filled object draws solid.</dd>
 <dt>I can’t select the object I want.</dt><dd>Clicking picks the <i>topmost</i> object. Move the one on top aside, or delete it, to reach what is behind.</dd>
 <dt>My pen shape won’t fill.</dt><dd>You pressed {K('Enter')}, which finishes an <i>open</i> line. Finish with a <b>double-click</b> to close and fill the shape instead.</dd>
-<dt>I opened an SVG and couldn’t edit its shapes.</dt><dd>That SVG was made by another program. DRAWmaster can re-open with full editing only the SVGs it saved itself.</dd>
+<dt>I opened an SVG and couldn’t edit its shapes.</dt><dd>That SVG was made by another program. GRAPHICartist can re-open with full editing only the SVGs it saved itself.</dd>
 <dt>My effect vanished when I exported a PNG.</dt><dd>It should not — shadows and glows are drawn into the export. If a glow looks faint, raise its strength, then export again.</dd>
 </dl>""")]))
 
@@ -2272,14 +2272,14 @@ def quickstart_sections(IM):
         return None
 
     S = []
-    S.append(("Welcome to DRAWmaster", f"""
-<p class="lede">DRAWmaster is a <b>vector drawing</b> program: you build a picture out of shapes, lines and
+    S.append(("Welcome to GRAPHICartist", f"""
+<p class="lede">GRAPHICartist is a <b>vector drawing</b> program: you build a picture out of shapes, lines and
 paths that stay perfectly sharp at any size, then save it as an SVG or export a PNG. It works in the
 tradition of Serif's <b>DrawPlus</b>.</p>
 <p>This Quick Start takes you from a blank canvas to a finished drawing in a dozen short steps. For the
 complete reference — every tool, worked projects and a full menu guide — open the <b>User Guide</b>
 (Help ▸ User Guide).</p>
-{f('logo_demo', 'A badge drawn entirely in DRAWmaster — shapes, lines and effects, every edge crisp.')}"""))
+{f('logo_demo', 'A badge drawn entirely in GRAPHICartist — shapes, lines and effects, every edge crisp.')}"""))
     S.append(("New in this release", f"""
 <p>This release (November 2026) adds a big wave of professional tools. The highlights:</p>
 <ul>
@@ -2299,7 +2299,7 @@ complete reference — every tool, worked projects and a full menu guide — ope
 {fig(IM.get('instant3d_demo'), 'Instant 3D extrudes a flat shape into a solid with depth and a lit front face.')}
 {fig(IM.get('blend_demo'), 'The new Blend tool morphs one shape into another in evenly-stepped stages.')}"""))
     S.append(("Start a drawing", f"""
-<p>DRAWmaster greets you with a <b>Startup Assistant</b> — choose a page-size preset and click
+<p>GRAPHICartist greets you with a <b>Startup Assistant</b> — choose a page-size preset and click
 <b>New Drawing</b>, open a recent file, or jump into this guide. (To start fresh at any time, choose
 <b>File ▸ New…</b>, {K('Ctrl')}+{K('N')}, and pick a size.)</p>
 {fig(IM.get('startup_assistant'), 'The Startup Assistant: page-size presets and New Drawing, Open and recent files, and the Learn links.')}
@@ -2319,7 +2319,7 @@ the current fill and outline, ready to adjust.</p>
     S.append(("Try the QuickShapes", f"""
 <p>Pick a shape from the <b>Shape</b> list — a star, arrow, heart, speech bubble and more — then drag a
 box and it is drawn to fit. There are eighteen in all.</p>
-{f('qshapes', 'Every QuickShape DRAWmaster offers.')}"""))
+{f('qshapes', 'Every QuickShape GRAPHICartist offers.')}"""))
     S.append(("Lines, freehand and the pen", """
 <p>The <b>Line</b> tool draws a straight segment; <b>Freehand</b> follows your pointer like a pencil; the
 <b>Pen</b> builds a shape point by point — <b>double-click</b> to close and fill it, or press <b>Enter</b>
@@ -2486,10 +2486,10 @@ def _banner_uri():
 
 def cover(kind):
     uri = _banner_uri()
-    top = f'<img class="cv-banner" src="{uri}" alt="">' if uri else '<div style="font-size:3rem;font-weight:800;color:var(--accent)">DRAWmaster</div>'
+    top = f'<img class="cv-banner" src="{uri}" alt="">' if uri else '<div style="font-size:3rem;font-weight:800;color:var(--accent)">GRAPHICartist</div>'
     return (f'<section class="cover"><div class="cv-inner">{top}'
             f'<div class="cv-kind">{kind}</div><div class="cv-rule"></div>'
-            f'<div class="cv-sub">just a&hellip; DRAWmaster &mdash; a vector drawing program in the spirit of Serif DrawPlus</div>'
+            f'<div class="cv-sub">just a&hellip; GRAPHICartist &mdash; a vector drawing program in the spirit of Serif DrawPlus</div>'
             f'<div class="cv-date">{date.today().strftime("%B %Y")}</div></div></section>')
 
 
@@ -2502,16 +2502,16 @@ def build_quickstart(IM):
                    for i, (t, b) in enumerate(S))
     doc = f"""<!DOCTYPE html><html lang="en-GB"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>just a… DRAWmaster — Quick Start Guide</title>
+<title>just a… GRAPHICartist — Quick Start Guide</title>
 <style>{CSS}{COVER_CSS}{QS_CSS}</style>
 <div class="page">
 {cover('Quick Start Guide')}
-<header class="mast"><h1>DRAWmaster — Quick Start</h1>
+<header class="mast"><h1>GRAPHICartist — Quick Start</h1>
 <p>From a blank canvas to a finished drawing — in a dozen steps.</p></header>
 <h2 style="border:0">Contents</h2><ol class="toc">{toc}</ol>
 {body}
 <footer style="color:var(--mute);font-size:.85rem;margin-top:3em;border-top:1px solid var(--line);padding-top:1em">
-just a… DRAWmaster Quick Start · generated {date.today().isoformat()} · every picture is produced by the app itself.
+just a… GRAPHICartist Quick Start · generated {date.today().isoformat()} · every picture is produced by the app itself.
 See <b>Help ▸ User Guide</b> for the full manual.</footer>
 </div></html>"""
     (OUT / "quickstart.html").write_text(doc, encoding="utf-8")
@@ -2600,16 +2600,16 @@ def build_manual(IM):
 
     doc = f"""<!DOCTYPE html><html lang="en-GB"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>just a… DRAWmaster — User Guide</title>
+<title>just a… GRAPHICartist — User Guide</title>
 <style>{CSS}{COVER_CSS}{MANUAL_CSS}</style>
 <div class="page">
 {cover('User Guide')}
-<header class="mast"><h1>DRAWmaster</h1><p>User Guide — the complete reference for drawing, styling and
+<header class="mast"><h1>GRAPHICartist</h1><p>User Guide — the complete reference for drawing, styling and
 exporting vector artwork.</p></header>
 <nav class="contents"><h2 style="border:0;font-size:1.6rem">Contents</h2><ol class="booktoc">{''.join(toc)}</ol></nav>
 {''.join(body)}
 <footer style="color:var(--mute);font-size:.85rem;margin-top:3em;border-top:1px solid var(--line);padding-top:1em">
-just a… DRAWmaster User Guide · generated {date.today().isoformat()} · every picture is produced by the app itself ·
+just a… GRAPHICartist User Guide · generated {date.today().isoformat()} · every picture is produced by the app itself ·
 in the spirit of Serif DrawPlus.</footer>
 </div></html>"""
     (OUT / "manual.html").write_text(doc, encoding="utf-8")
