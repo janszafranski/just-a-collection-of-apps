@@ -69,8 +69,6 @@ APPS = [
          # changes with the next release, not with the display name.
          winexe='just.a.DRAWmaster.exe',
          desc='Draw with vectors — shapes, lines and paths — and save a scalable SVG.'),
-    dict(key='drawartist', dir='apps/drawartist', name='just a... DRAWartist',
-         desc='A professional vector drawing & draughting studio — Bézier, nodes, shear, Wacom.'),
     dict(key='movie', dir='apps/movie', name='just a... MOVIEeditor',
          winexe='just.a.MOVIEeditor.exe',
          desc='Edit home video on a timeline — trim, transitions, titles — and export an MP4.'),
@@ -92,7 +90,7 @@ EXT_APP = {e: k for k, exts in APP_EXTS.items() for e in exts}
 APP_LABELS = {a['key']: a['name'] for a in APPS}
 # badge glyph + colour for non-image files (image files show a real thumbnail)
 APP_BADGE = {'webcreator': ('W', '#1f6f63'), 'pagecreator': ('P', '#9e2f2f'),
-             'draw': ('D', '#3a6ea5'), 'drawartist': ('✒', '#6a4ea5'),
+             'draw': ('D', '#3a6ea5'),
              'paint': ('A', '#b5651d'), 'digitalartist': ('✦', '#8e5bb0'),
              'movie': ('M', '#e67e22')}
 IMG_EXTS = ('.png', '.jpg', '.jpeg', '.bmp', '.gif', '.webp')
@@ -481,7 +479,7 @@ class FilePane(QWidget):
         self.win = win
         self.filter_app = None
         self.setObjectName('filepane')
-        v = QVBoxLayout(self); v.setContentsMargins(16, 16, 16, 16); v.setSpacing(8)
+        v = QVBoxLayout(self); v.setContentsMargins(8, 8, 8, 8); v.setSpacing(4)
 
         self.title = QLabel('Your files'); self.title.setObjectName('panetitle'); v.addWidget(self.title)
         head = QHBoxLayout()
@@ -499,13 +497,13 @@ class FilePane(QWidget):
         self.rec_toggle.setText('▾  Recent'); self.rec_toggle.setCheckable(True); self.rec_toggle.setChecked(True)
         self.rec_toggle.setCursor(QCursor(Qt.PointingHandCursor)); self.rec_toggle.clicked.connect(self.toggle_recent)
         v.addWidget(self.rec_toggle)
-        self.rec_list = QListWidget(); self.rec_list.setObjectName('filelist'); self.rec_list.setMaximumHeight(200)
-        self.rec_list.setIconSize(QSize(44, 44))
+        self.rec_list = QListWidget(); self.rec_list.setObjectName('filelist'); self.rec_list.setMaximumHeight(100)
+        self.rec_list.setIconSize(QSize(22, 22))
         self.rec_list.itemActivated.connect(self.open_item); self.rec_list.itemDoubleClicked.connect(self.open_item)
         v.addWidget(self.rec_list)
 
         self.files_lbl = QLabel('All files'); self.files_lbl.setObjectName('section'); v.addWidget(self.files_lbl)
-        self.files_list = QListWidget(); self.files_list.setObjectName('filelist'); self.files_list.setIconSize(QSize(44, 44))
+        self.files_list = QListWidget(); self.files_list.setObjectName('filelist'); self.files_list.setIconSize(QSize(22, 22))
         self.files_list.itemActivated.connect(self.open_item); self.files_list.itemDoubleClicked.connect(self.open_item)
         v.addWidget(self.files_list, 1)
         self.empty = QLabel(''); self.empty.setObjectName('empty'); self.empty.setWordWrap(True)
@@ -573,7 +571,7 @@ class Launcher(QMainWindow):
         super().__init__()
         self.setWindowTitle(APP)
         self.nam = QNetworkAccessManager(self)
-        self.BANNER_W = 320
+        self.BANNER_W = 160
         self.selected_key = None
 
         # A centred, frameless popup dialog rather than an ordinary window.
@@ -620,13 +618,13 @@ class Launcher(QMainWindow):
         self.close_btn.setText('✕'); self.close_btn.setCursor(Qt.PointingHandCursor)
         self.close_btn.setToolTip('Close (Esc)'); self.close_btn.clicked.connect(self.close)
         for b in (self.help_btn, self.close_btn):
-            b.setFixedSize(28, 28)
+            b.setFixedSize(14, 14)
 
         self.setStyleSheet('''
             QMainWindow { background: transparent; }
             #popuproot { background: #1c1f24; border: 1px solid #343b44; }
             #winbtn, #closebtn { background: rgba(18,21,26,.55); color: #e8eaec; border: none;
-                border-radius: 14px; font-size: 15px; font-weight: 700; }
+                border-radius: 7px; font-size: 11px; font-weight: 700; }
             #winbtn:hover { background: rgba(70,80,92,.95); }
             #closebtn:hover { background: rgba(192,57,43,.95); color: #ffffff; }
             #winbtn::menu-indicator, #closebtn::menu-indicator { image: none; width: 0; }
@@ -660,7 +658,7 @@ class Launcher(QMainWindow):
         for row in self.rows:
             row.set_banner_width(self.BANNER_W)
         screen = QApplication.primaryScreen().availableGeometry()
-        w = min(860, int(screen.width() * 0.95)); h = min(680, int(screen.height() * 0.9))
+        w = min(430, int(screen.width() * 0.95)); h = min(340, int(screen.height() * 0.9))
         self.setFixedSize(w, h)
         self._position_winbtns()
         self._center_on_screen()
@@ -809,16 +807,16 @@ class Launcher(QMainWindow):
         screen = QApplication.primaryScreen().availableGeometry()
         rows_h = sum(r.sizeHint().height() for r in self.rows)
         need = self.header.height() + rows_h + 2
-        h = max(360, min(need, int(screen.height() * 0.96)))
+        h = max(180, min(need, int(screen.height() * 0.96)))
         if h != self.height():
             self.setFixedSize(self.width(), h)
 
     def _position_winbtns(self):
         if not hasattr(self, 'close_btn'):
             return
-        m = 12
-        self.close_btn.move(self.width() - 28 - m, m)
-        self.help_btn.move(self.width() - 28 - m - 28 - 8, m)
+        m = 6
+        self.close_btn.move(self.width() - 14 - m, m)
+        self.help_btn.move(self.width() - 14 - m - 14 - 4, m)
         self.close_btn.raise_(); self.help_btn.raise_()
 
     def resizeEvent(self, e):
