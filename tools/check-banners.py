@@ -48,7 +48,6 @@ BANNERS = {
     "webcreator":       dict(drawn="by hand"),
     "pagecreator":      dict(drawn="by hand"),
     "paint":            dict(drawn="by hand"),
-    "drawartist":       dict(drawn="by hand"),
     "movie":            dict(drawn="by hand"),
 }
 

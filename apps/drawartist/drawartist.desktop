@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=just a... DRAWartist
-Comment=A professional vector drawing & draughting studio — Bézier, nodes, transforms, Wacom stylus
-Exec=drawartist %f
-Icon=drawartist
-Terminal=false
-Categories=Graphics;2DGraphics;VectorGraphics;

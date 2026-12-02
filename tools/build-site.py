@@ -51,9 +51,6 @@ DESC = {
         "adjustments and filters, in the spirit of PhotoPlus. Saves PNG and JPEG.",
     "graphicsartist.html": "A vector drawing editor for Linux — shapes, freehand, a QuickShapes gallery "
         "and effects — saved as editable, scalable SVG.",
-    "drawartist.html": "A draughtsman-grade vector drawing editor for Linux — professional transforms "
-        "with shear, a pro Bézier pen, on-canvas gradient fills, stylus pressure and tilt, and "
-        "non-destructive crop — in the spirit of DrawPlus. Saves editable SVG.",
     "movieeditor.html": "A home-video editor for Linux — a multi-track timeline with trimming, "
         "transitions, titles, slow-motion, picture-in-picture and chroma key, in the spirit of "
         "MoviePlus. Renders an MP4 with ffmpeg.",
@@ -62,7 +59,7 @@ DESC = {
 CATEGORY = {
     "creatorsuite.html": "UtilitiesApplication", "webcreator.html": "DesignApplication",
     "pagedesigner.html": "DesignApplication", "paintcanvas.html": "DesignApplication",
-    "graphicsartist.html": "DesignApplication", "drawartist.html": "DesignApplication",
+    "graphicsartist.html": "DesignApplication",
     "movieeditor.html": "MultimediaApplication",
 }
 # Pages that have been renamed. The old URL stays on the site as a redirect so
@@ -73,7 +70,8 @@ CATEGORY = {
 # on the oldest link should arrive in one hop, and a chain of meta-refreshes is
 # a page that visibly flickers through two intermediate titles.
 REDIRECTS = {"drawmaster.html": "graphicsartist.html",
-             "graphicartist.html": "graphicsartist.html"}
+             "graphicartist.html": "graphicsartist.html",
+             "drawartist.html": "graphicsartist.html"}
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -374,29 +372,6 @@ APPS_META = [
                   ("shot-draw-stencils.png", "The Stencils panel open on a set of frame shapes, with "
                    "the Transparency and Arrange studio tabs — drop a shape and shape it on the page.")],
          deps="sudo pacman -S --needed pyside6"),
-    dict(key="drawartist", slug="drawartist.html", title="DRAWartist",
-         banner="banner-drawartist.png", tag="Vector drawing & draughting", ext=".svg",
-         blurb="A draughtsman-grade vector editor — professional transforms, a precise Bézier pen, "
-               "on-canvas fill and gradient tools, pressure-and-tilt stylus support and non-destructive "
-               "crop — saved as editable, scalable SVG. The flagship drawing app, in the spirit of DrawPlus.",
-         feats=["Professional transforms including shear/skew; group transforms with connectors that stay attached",
-                "Pro Bézier Pen with full node editing (add/delete/convert); B-Spline smooth curves",
-                "Wacom stylus support — pressure and tilt drive brush width and nib angle",
-                "On-canvas Fill and Transparency tools; linear, radial, conical and elliptical gradients",
-                "Non-destructive Crop; rulers, isometric grid and guides; Format Painter copies look between objects",
-                "Booleans (union/subtract/intersect), Blend, Perspective and Envelope mesh warp",
-                "Cutout Studio, PhotoLab, AutoTrace and Instant 3D extrude",
-                "Insert pictures; natural-media pressure brushes; QuickShapes gallery; effects (shadow/glow/bevel/reflection)",
-                "Exports SVG, PNG and vector PDF — re-opens its own SVGs losslessly"],
-         based="DrawPlus",
-         grid=dict(dir="draw", heading="The QuickShapes",
-                   note="Twenty ready-made shapes, each one drawn by the app itself. Drag a shape onto "
-                        "the page, then shear, recolour, crop and add effects.",
-                   ph="Filter shapes by name…"),
-         gallery=[("shot-drawartist.png", "On-canvas gradient Fill tool dragging an axis across a shape, "
-                   "with rulers, the tool palette down the left and a crop in progress — the professional "
-                   "end of the drawing bench.")],
-         deps="sudo pacman -S --needed pyside6"),
     dict(key="movie", slug="movieeditor.html", title="MOVIEeditor",
          banner="banner-movie.png", tag="Home-video editor", ext=".movp",
          shot="shot-movie.png",
@@ -488,7 +463,6 @@ apps/webcreator/install.sh
 apps/pagecreator/install.sh
 apps/paint/install.sh
 apps/draw/install.sh
-apps/drawartist/install.sh
 apps/movie/install.sh</code></pre>
 <p class="mute small">Each app checks the repository for a newer version of itself (and the
 launcher shows an Update button), and each has an <code>uninstall.sh</code> beside its installer.</p>
@@ -893,7 +867,7 @@ def main(argv=None):
         shutil.copy2(favicon_src, DOCS / "assets" / "icon.png")
     # each app's banner becomes its card header / page hero
     for key in ("collectionofapps", "webcreator", "pagecreator", "paint", "draw",
-                "drawartist", "movie"):
+                "movie"):
         src = ROOT / "apps" / key / "banner.png"
         if src.exists():
             shutil.copy2(src, DOCS / "assets" / f"banner-{key}.png")
