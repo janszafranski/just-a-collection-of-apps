@@ -37,6 +37,12 @@ PALETTES = {
         tl=(122, 79, 176), tr=(58, 38, 89), bl=(117, 76, 170), br=(54, 35, 82),
         tagline=(205, 190, 225), head=(255, 255, 255), tail=(201, 192, 210),
     ),
+    # just a... DIGITALartist -- built from its launcher badge colour (#8e5bb0),
+    # kept clear of DRAWartist's indigo and PAINTcanvas's violet.
+    "orchid": dict(
+        tl=(142, 91, 176), tr=(67, 43, 84), bl=(137, 88, 170), br=(63, 40, 78),
+        tagline=(212, 194, 228), head=(255, 255, 255), tail=(205, 194, 214),
+    ),
     # just a... COLLECTIONofapps (the launcher)
     "slate": dict(
         tl=(38, 42, 50), tr=(61, 67, 77), bl=(38, 42, 50), br=(61, 67, 77),
