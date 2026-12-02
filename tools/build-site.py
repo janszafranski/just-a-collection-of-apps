@@ -360,10 +360,8 @@ APPS_META = [
          gallery=[("shot-draw-illustration.png", "A finished illustration — QuickShapes, a gradient-"
                    "filled star and circle, a Bézier spiral, text running along a curve and flowing "
                    "frame text — with the Colour, Brushes and Layers panels to the right."),
-                  ("shot-draw.png", "QuickShapes with fills and outlines, a hand-drawn line, and "
-                   "drop-shadow and glow effects — all on one canvas."),
-                  ("shot-quickshapes.png", "The QuickShapes gallery: twenty ready-made shapes to drag "
-                   "straight onto the page.")],
+                  ("shot-draw-canvas.png", "A fresh canvas ready to draw — rulers, the tool palette "
+                   "down the left and the Colour, Brushes and Layers panels to the right.")],
          deps="sudo pacman -S --needed pyside6"),
     dict(key="drawartist", slug="drawartist.html", title="DRAWartist",
          banner="banner-drawartist.png", tag="Vector drawing & draughting", ext=".svg",
