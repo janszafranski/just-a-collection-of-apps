@@ -2,3 +2,12 @@ __pycache__/
 *.bak
 *.new
 .claude/
+
+# Serif template content is licensed, not redistributable: the .ppp publications
+# and their preview JPEGs stay in the archive on disk and never enter the repo or
+# a release. Only the metadata catalogues (serif-templates.json,
+# pageplus-templates.json) are committed. A copy dropped in here to test with
+# must not be committed by accident.
+*.ppp
+apps/*/Templates/
+apps/*/gallery/
