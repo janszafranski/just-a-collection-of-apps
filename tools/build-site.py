@@ -339,7 +339,7 @@ APPS_META = [
          gallery=[("shot-paint.png", "Paint and retouch with layers, blend modes and the Adjust and "
                    "Filter menus — the familiar darkroom, on Linux.")],
          deps="sudo pacman -S --needed pyside6 python-pillow python-numpy"),
-    dict(key="draw", slug="drawmaster.html", title="DRAWmaster",
+    dict(key="draw", slug="drawmaster.html", title="GRAPHICartist",
          banner="banner-draw.png", tag="Vector drawing", ext=".svg",
          blurb="A vector editor — shapes, lines, freehand and polylines, a QuickShapes gallery "
                "and drop-shadow/glow effects — saved as scalable SVG it can re-open and keep editing.",
@@ -357,7 +357,10 @@ APPS_META = [
                    note="Twenty ready-made shapes, each one drawn by the app itself. Drag a shape onto "
                         "the page, then resize, recolour and add effects.",
                    ph="Filter shapes by name…"),
-         gallery=[("shot-draw.png", "QuickShapes with fills and outlines, a hand-drawn line, and "
+         gallery=[("shot-draw-illustration.png", "A finished illustration — QuickShapes, a gradient-"
+                   "filled star and circle, a Bézier spiral, text running along a curve and flowing "
+                   "frame text — with the Colour, Brushes and Layers panels to the right."),
+                  ("shot-draw.png", "QuickShapes with fills and outlines, a hand-drawn line, and "
                    "drop-shadow and glow effects — all on one canvas."),
                   ("shot-quickshapes.png", "The QuickShapes gallery: twenty ready-made shapes to drag "
                    "straight onto the page.")],
