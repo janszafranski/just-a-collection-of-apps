@@ -4,6 +4,11 @@
 # already available it sets up a small private Python environment automatically
 # (a one-off download — no distro packages to hunt for). Run as your normal user;
 # nothing here needs root.
+#
+#   install.sh            install or upgrade
+#   install.sh --where    print the destinations and where each came from
+#   install.sh --check    report whether the install matches this checkout, and
+#                         whether it is where your session will find it
 set -euo pipefail
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 log()  { printf '\033[1;36m::\033[0m %s\n' "$*"; }
@@ -11,11 +16,15 @@ warn() { printf '\033[1;33m!!\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31mxx\033[0m %s\n' "$*" >&2; exit 1; }
 [[ ${EUID:-$(id -u)} -eq 0 ]] && die "Run as your normal user, not root."
 
-BIN="$HOME/.local/bin"
-DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
-APPS="$DATA/applications"
-MIME="$DATA/mime"
-APPDIR="$DATA/pagecreator"
+# BIN / DATA / APPS / MIME / APPDIR come from the SESSION, not from this shell
+# — see tools/install-common.sh for the /tmp sandbox this replaces (JAN-157).
+for candidate in "$SELF/../../tools/install-common.sh" "$SELF/install-common.sh"; do
+  # shellcheck source=../../tools/install-common.sh
+  if [[ -r "$candidate" ]]; then . "$candidate"; break; fi
+done
+command -v jaca_init >/dev/null 2>&1 || die "tools/install-common.sh not found."
+JACA_MIME=1   # this one registers a file type, so --where lists it
+jaca_init "$SELF" pagecreator "just a... PAGEdesigner" "$@"
 
 command -v python3 >/dev/null 2>&1 || die "python3 is not installed. On Mint/Ubuntu:  sudo apt install python3"
 
@@ -30,6 +39,10 @@ VENV="$APPDIR/venv"
 # Install them with apt up front. On non-apt distros (Arch, Fedora, ...) this is
 # a no-op, so it is safe everywhere.
 ensure_system_deps() {
+  # Not during a --check reference build: that only wants the files this
+  # script copies, and asking for a sudo password to answer a question about
+  # which files are installed would be absurd.
+  if [[ -n "$JACA_REFERENCE" ]]; then return 0; fi
   command -v apt-get >/dev/null 2>&1 || return 0
   local need=()
   dpkg -s libxcb-cursor0 >/dev/null 2>&1 || need+=(libxcb-cursor0)
@@ -44,7 +57,12 @@ ensure_system_deps() {
   fi
 }
 ensure_system_deps
-if python3 -c 'import PySide6' 2>/dev/null; then
+if [[ -n "$JACA_REFERENCE" ]]; then
+  # A reference build exists to be compared against, not to be run: it must
+  # not download 150 MB of PySide6 into a throwaway tree, and must not touch
+  # the private environment the real install set up.
+  PYRUN="python3"
+elif python3 -c 'import PySide6' 2>/dev/null; then
   log "Found PySide6 — using your system Python."
 elif [[ -x "$VENV/bin/python" ]] && "$VENV/bin/python" -c 'import PySide6' 2>/dev/null; then
   log "Using the private environment already set up for this app."
@@ -94,14 +112,20 @@ if compgen -G "$SELF/fonts/*.ttf" >/dev/null; then
   FONTDIR="$DATA/fonts/just-a-pagedesigner"
   install -d "$FONTDIR"
   cp "$SELF/fonts/"*.ttf "$FONTDIR/" 2>/dev/null || true
-  command -v fc-cache >/dev/null && fc-cache -f "$FONTDIR" >/dev/null 2>&1 || true
+  if [[ -z "$JACA_REFERENCE" ]]; then
+    command -v fc-cache >/dev/null && fc-cache -f "$FONTDIR" >/dev/null 2>&1 || true
+  fi
 fi
 
 log "Installing the icon"
 for sz in 32 48 64 128 256; do
   [[ -f "$SELF/icon-$sz.png" ]] && install -Dm644 "$SELF/icon-$sz.png" "$DATA/icons/hicolor/${sz}x${sz}/apps/pagecreator.png"
 done
-command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t -f "$DATA/icons/hicolor" 2>/dev/null || true
+# Not for a reference build: these write a cache into the tree they are given,
+# and --check would then compare that cache against your real one.
+if [[ -z "$JACA_REFERENCE" ]]; then
+  command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t -f "$DATA/icons/hicolor" 2>/dev/null || true
+fi
 
 log "Installing the launcher command"
 install -d "$BIN"
@@ -119,12 +143,24 @@ install -d "$APPS"
 sed "s|^Exec=pagecreator|Exec=$BIN/pagecreator|" "$SELF/pagecreator.desktop" > "$APPS/pagecreator.desktop"
 chmod 644 "$APPS/pagecreator.desktop"
 install -Dm644 "$SELF/pagecreator-mime.xml" "$MIME/packages/pagecreator.xml"
-command -v update-mime-database    >/dev/null && update-mime-database "$MIME" 2>/dev/null || true
-command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true
-command -v xdg-mime >/dev/null && xdg-mime default pagecreator.desktop application/x-pagecreator-site 2>/dev/null || true
+# A reference build registers nothing with the desktop: these write caches
+# into the tree they are given, and xdg-mime would change your real default
+# application to answer a question about which files are installed.
+if [[ -z "$JACA_REFERENCE" ]]; then
+  command -v update-mime-database    >/dev/null && update-mime-database "$MIME" 2>/dev/null || true
+  command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true
+  command -v xdg-mime >/dev/null && xdg-mime default pagecreator.desktop application/x-pagecreator-site 2>/dev/null || true
+fi
 
-log "Done. Open \"just a... PAGEdesigner\" from your app menu, or run: pagecreator"
-if ! command -v pagecreator >/dev/null 2>&1; then
-  warn "~/.local/bin is not on your PATH yet — the menu entry still works, or run it with:"
-  warn "  $BIN/pagecreator"
+if [[ -z "$JACA_REFERENCE" ]]; then
+  log "Done. Open \"just a... PAGEdesigner\" from your app menu, or run: pagecreator"
+  # `command -v pagecreator` asks about this shell's PATH; what matters is
+  # whether $BIN is on it, which is the same question without the detour
+  # through whatever else happens to be named pagecreator.
+  case ":$PATH:" in
+    *":$BIN:"*) ;;
+    *) warn "$BIN is not on your PATH yet — the menu entry still works, or run it with:"
+       warn "  $BIN/pagecreator" ;;
+  esac
+  log "To confirm it landed where your session looks:  bash $SELF/install.sh --check"
 fi
