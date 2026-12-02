@@ -371,6 +371,9 @@ APPS_META = [
                    "down the left and the Colour, Brushes and Layers panels to the right."),
                   ("shot-draw-stencils.png", "The Stencils panel open on a set of frame shapes, with "
                    "the Transparency and Arrange studio tabs — drop a shape and shape it on the page.")],
+         native=dict(repo="https://github.com/janszafranski/graphicartist",
+                     label="just a… GRAPHICartist (Qt preview)",
+                     deps="sudo pacman -S --needed cmake ninja nodejs qt6-base qt6-svg"),
          deps="sudo pacman -S --needed pyside6"),
     dict(key="movie", slug="movieeditor.html", title="MOVIEeditor",
          banner="banner-movie.png", tag="Home-video editor", ext=".movp",
@@ -406,6 +409,46 @@ HUB_META = dict(key="collectionofapps", slug="creatorsuite.html", title="CREATOR
     gallery=[("shot-hub.png", "Your apps down one side, everything you have made down the other — "
               "a Recent list and a browser of your “just a…” folders.")],
     deps="sudo pacman -S --needed pyside6")
+
+
+def _native_block(meta):
+    """The C++/Qt rebuild of an app, where one exists.
+
+    It lives in its own repository, so this is a signpost and not an install
+    block: there is no clone-and-run line that would work here. Deliberately
+    carries no parity figure — the number lives in the other repository's own
+    FEATURE-PARITY.md and would go stale here silently, with nothing on this
+    side able to notice.
+    """
+    n = meta.get("native")
+    if not n:
+        return ""
+    e = html.escape
+    return f"""
+<h2>The native rebuild <span class="mute small" style="font-weight:400">&middot; early preview</span></h2>
+<p class="small mute">{e(meta['title'])} is being rebuilt from scratch as a native
+C++/Qt application &mdash; the same app, compiled, with DrawPlus X8&rsquo;s own menus and
+panels rather than an approximation of them. It installs alongside the Python build above
+and is listed separately in the launcher, so trying it costs you nothing.</p>
+<p class="small mute"><b>It is an early preview.</b> The Python build on this page is the
+complete one and the one to use for real work. The rebuild&rsquo;s own
+<a href="{n['repo']}/blob/main/docs/FEATURE-PARITY.md">feature-parity checklist</a> is the
+honest, current answer on what it does and does not do yet &mdash; it is kept there, beside
+the code, rather than copied here where it would quietly go out of date.</p>
+<pre><code>{e(n['deps'])}
+git clone {n['repo']}.git
+cd graphicartist
+node tools/build-ui-spec.mjs &amp;&amp; node tools/build-tokens.mjs
+cmake -S app -B app/build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build app/build
+./install.sh</code></pre>
+<p class="small mute">Compiled, not interpreted, so unlike the apps above this one has to be
+built before it can be installed &mdash; <code>install.sh</code> installs
+<code>app/build/graphicartist</code>, it does not compile it. It then puts the app in your
+menu as <b>{e(n['label'])}</b> and leaves the Python build exactly where it is;
+<code>./install.sh --uninstall</code> reverses it and
+<code>./install.sh --check</code> says whether what is installed matches the checkout.
+Source: <a href="{n['repo']}">{e(n['repo'].replace('https://', ''))}</a>.</p>"""
 
 
 def _install_block(meta):
@@ -547,7 +590,7 @@ def _app_body(m):
 <h2>What it does</h2>
 <ul>{feats}</ul>
 {feature_link(m)}
-{_install_block(m)}
+{_install_block(m)}{_native_block(m)}
 <p class="small mute"><a href="index.html">&lsaquo; Back to all the apps</a></p>
 """
 
