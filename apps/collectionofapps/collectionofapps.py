@@ -62,13 +62,13 @@ APPS = [
     dict(key='paint', dir='apps/paint', name='just a... PAINTcanvas',
          winexe='just.a.PAINTcanvas.exe',
          desc='Edit and paint images — brush, shapes, fill and text — then save a PNG or JPG.'),
-    dict(key='digitalartist', dir='apps/digitalartist', name='just a... DIGITALartist',
-         desc='Paint with natural media — oil, watercolour, pencil and palette knife on real canvas.'),
     dict(key='draw', dir='apps/draw', name='just a... GRAPHICSartist',
          # The Windows build is still published under its old asset name; that
          # changes with the next release, not with the display name.
          winexe='just.a.DRAWmaster.exe',
          desc='Draw with vectors — shapes, lines and paths — and save a scalable SVG.'),
+    dict(key='digitalartist', dir='apps/digitalartist', name='just a... DIGITALartist',
+         desc='Paint with natural media — oil, watercolour, pencil and palette knife on real canvas.'),
     dict(key='movie', dir='apps/movie', name='just a... MOVIEeditor',
          winexe='just.a.MOVIEeditor.exe',
          desc='Edit home video on a timeline — trim, transitions, titles — and export an MP4.'),
