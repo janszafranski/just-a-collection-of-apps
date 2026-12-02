@@ -140,6 +140,24 @@ def main(argv=None):
     missing = [r for r in rows if not r.get('schemes')]
     if missing:
         print(f'  !! {len(missing)} with no colour scheme', file=sys.stderr)
+
+    # A scheme of nothing but black and white is the signature of a colour class
+    # the upstream reader does not understand, not a design: PagePlus schemes are
+    # the template's palette, and no pack ships a colourless one. This caught
+    # `CCMYKColour` being dropped on the floor — 80 colours missing across 28
+    # schemes, leaving Accountant as a black and six whites and dressing 381 of
+    # the 698 templates in a palette they do not have. The reader lives in
+    # serif-archive/tools/ppptemplates.py, outside this repository and outside
+    # version control, so the guard belongs here where a regression is visible.
+    def colourless(cols):
+        return cols and all(c.lower() in ('#ffffff', '#000000') for c in cols)
+
+    flat = [k for k, v in cat['schemes'].items() if colourless(v)]
+    if flat:
+        print(f'  !! {len(flat)} scheme(s) have no colour in them, only black and '
+              f'white — the reader is probably skipping a colour class: '
+              f'{", ".join(sorted(flat)[:5])}', file=sys.stderr)
+        return 1
     blob = json.dumps(cat, indent=1, ensure_ascii=False) + '\n'
     if args.dry_run:
         print(f'would write {len(blob):,} bytes to {args.out}')

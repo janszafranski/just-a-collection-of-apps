@@ -84,6 +84,10 @@
  "schemes": {
   "Accountant": [
    "#000000",
+   "#328b9a",
+   "#35b3e4",
+   "#b7cbca",
+   "#cdd9d9",
    "#ffffff",
    "#ffffff",
    "#ffffff",
@@ -120,6 +124,7 @@
   "Anaconda 02": [
    "#000000",
    "#262930",
+   "#35b3e4",
    "#ff0000",
    "#ffffff",
    "#ffffff",
@@ -156,7 +161,11 @@
    "#ffffff"
   ],
   "Aqua Health": [
+   "#52c625",
    "#206b2f",
+   "#86f116",
+   "#ff681a",
+   "#e3c586",
    "#ffffff",
    "#ffffff",
    "#ffffff",
@@ -166,6 +175,10 @@
   ],
   "Baby": [
    "#000000",
+   "#1060bf",
+   "#35b3e4",
+   "#cdd8d7",
+   "#f9ffc0",
    "#0000ff",
    "#800080",
    "#ffffff",
@@ -215,6 +228,7 @@
   "Building Blocks": [
    "#008000",
    "#87f926",
+   "#ffff00",
    "#ff8000",
    "#000000",
    "#ff8000",
@@ -225,6 +239,10 @@
   ],
   "Celebrations": [
    "#000000",
+   "#1060bf",
+   "#35b3e4",
+   "#cdd8d7",
+   "#f9ffc0",
    "#0000ff",
    "#800080",
    "#ffffff",
@@ -233,7 +251,11 @@
    "#ffffff"
   ],
   "Close Links": [
+   "#57c417",
    "#2b6a24",
+   "#7dff05",
+   "#999064",
+   "#e3c586",
    "#ffffff",
    "#ffffff",
    "#ffffff",
@@ -270,6 +292,7 @@
   "Dance Class": [
    "#6fb01e",
    "#ff0000",
+   "#ffff00",
    "#000000",
    "#ffffff",
    "#ffffff",
@@ -293,7 +316,11 @@
    "#ffffff"
   ],
   "Epsilon": [
+   "#2598a1",
    "#446395",
+   "#35b3e4",
+   "#00ffff",
+   "#d9e6e5",
    "#ffffff",
    "#ffffff",
    "#ffffff",
@@ -342,6 +369,10 @@
   ],
   "Generic": [
    "#000000",
+   "#1060bf",
+   "#35b3e4",
+   "#cdd8d7",
+   "#f9ffc0",
    "#0000ff",
    "#800080",
    "#ffffff",
@@ -392,6 +423,7 @@
    "#000000",
    "#393939",
    "#ff8000",
+   "#ffff00",
    "#ffffff",
    "#ffffff",
    "#ffffff",
@@ -415,6 +447,10 @@
   ],
   "Happy Birthday 02": [
    "#000000",
+   "#1060bf",
+   "#35b3e4",
+   "#cdd8d7",
+   "#f9ffc0",
    "#0000ff",
    "#800080",
    "#ffffff",
@@ -424,6 +460,10 @@
   ],
   "Holidays": [
    "#000000",
+   "#1060bf",
+   "#35b3e4",
+   "#cdd8d7",
+   "#f9ffc0",
    "#0000ff",
    "#800080",
    "#ffffff",
@@ -473,6 +513,8 @@
   "Magni Holdings": [
    "#000000",
    "#15486f",
+   "#35b3e4",
+   "#cdd8d7",
    "#ffffff",
    "#ffffff",
    "#ffffff",
@@ -510,6 +552,9 @@
   "Martial Arts": [
    "#800000",
    "#7a6d1f",
+   "#bbbe28",
+   "#74d61a",
+   "#d7f17e",
    "#ffffff",
    "#ffffff",
    "#ffffff",
@@ -556,6 +601,8 @@
    "#000000",
    "#27192a",
    "#6e4676",
+   "#f2c3ff",
+   "#dbe7c2",
    "#ffffff",
    "#ffffff",
    "#ffffff",
@@ -565,6 +612,10 @@
   ],
   "Occasions": [
    "#000000",
+   "#1060bf",
+   "#35b3e4",
+   "#cdd8d7",
+   "#f9ffc0",
    "#0000ff",
    "#800080",
    "#ffffff",
@@ -612,6 +663,11 @@
    "#ffffff"
   ],
   "Pink Dove 01": [
+   "#ea475a",
+   "#dd8dba",
+   "#fde6f3",
+   "#f9ffc0",
+   "#8aa8a7",
    "#ffffff",
    "#ffffff",
    "#ffffff",
@@ -673,6 +729,9 @@
   ],
   "Quick Shape 02": [
    "#000000",
+   "#51ba00",
+   "#43ff00",
+   "#9eff6e",
    "#ffffff",
    "#006600",
    "#003333",
@@ -684,6 +743,8 @@
   "Ride": [
    "#000000",
    "#15486f",
+   "#35b3e4",
+   "#cdd8d7",
    "#ffffff",
    "#ffffff",
    "#ffffff",
@@ -696,6 +757,8 @@
    "#000000",
    "#7d3f00",
    "#ff8000",
+   "#ffff00",
+   "#ffffff",
    "#ffffff",
    "#ffffff",
    "#ffffff",
@@ -719,6 +782,8 @@
   "Sharp Focus 01": [
    "#c26232",
    "#7a6d1f",
+   "#bbbe28",
+   "#d7f17e",
    "#ffffff",
    "#ffffff",
    "#ffffff",
@@ -729,6 +794,8 @@
   "Sharp Focus 02": [
    "#c26232",
    "#7a6d1f",
+   "#bbbe28",
+   "#d7f17e",
    "#ffffff",
    "#ffffff",
    "#700e0e",
@@ -737,7 +804,11 @@
    "#ffffff"
   ],
   "Ship It": [
+   "#57c417",
    "#2b6a24",
+   "#7dff05",
+   "#4dc4dd",
+   "#e3c586",
    "#ffffff",
    "#ffffff",
    "#ffffff",
@@ -748,6 +819,7 @@
   "Silverton": [
    "#272727",
    "#464646",
+   "#7dd5de",
    "#bfe4f1",
    "#ffffff",
    "#ffffff",
@@ -876,6 +948,10 @@
   ],
   "Weddings": [
    "#000000",
+   "#1060bf",
+   "#35b3e4",
+   "#cdd8d7",
+   "#f9ffc0",
    "#0000ff",
    "#800080",
    "#ffffff",
@@ -886,7 +962,9 @@
   "Yard Sale 01": [
    "#70ad75",
    "#449571",
+   "#e0f385",
    "#8dca28",
+   "#99ffcb",
    "#ffffff",
    "#ffffff",
    "#f9f4cc",
@@ -897,7 +975,9 @@
   "Yard Sale 02": [
    "#70ad75",
    "#449571",
+   "#e0f385",
    "#8dca28",
+   "#99ffcb",
    "#ffffff",
    "#ffffff",
    "#ffffff",
