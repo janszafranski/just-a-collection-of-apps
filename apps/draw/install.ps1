@@ -1,4 +1,4 @@
-# install.ps1 — just a... DRAWmaster: a tiny vector drawing app. (Windows)
+# install.ps1 — just a... GRAPHICartist: a tiny vector drawing app. (Windows)
 #
 # This is the Windows counterpart of install.sh. It mirrors the same logic:
 #   * find Python 3, or tell you exactly how to get it;
@@ -12,14 +12,14 @@
 #     powershell -ExecutionPolicy Bypass -File .\install.ps1
 #
 # NOTE: this installs FROM SOURCE and needs Python. If you'd rather not install
-# Python at all, grab the prebuilt DRAWmaster.exe from the project's Releases
+# Python at all, grab the prebuilt .exe from the project's Releases
 # page — see packaging\windows\README.md.
 
 $ErrorActionPreference = 'Stop'
 
 # ----- this app's profile (the only thing that differs between the four) ------
 $AppId       = 'draw'
-$ProductName = 'just a... DRAWmaster'
+$ProductName = 'just a... GRAPHICartist'
 $MainPy      = 'draw.py'
 $ExtraPy     = @()                          # no extra python modules
 $Deps        = @('PySide6')      # same as install.sh
