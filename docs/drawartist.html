@@ -63,11 +63,8 @@ installer. Nothing needs root except the dependency line.</p>
 <p class="small mute">Arch / CachyOS / Manjaro:</p>
 <pre><code>sudo pacman -S --needed pyside6</code></pre>
 <p class="small mute">Then, on any distribution:</p>
-<pre><code>cd ~
-git clone https://github.com/janszafranski/just-a-collection-of-apps.git
-cd just-a-collection-of-apps
-git pull --ff-only
-bash apps/drawartist/install.sh</code></pre>
+<pre><code>git clone https://github.com/janszafranski/just-a-collection-of-apps.git
+just-a-collection-of-apps/apps/drawartist/install.sh</code></pre>
 <p class="small mute">Only PySide6 is strictly required &mdash; use your distribution's package,
 not pip, so the app follows your desktop theme. The installer checks the rest and tells you
 what, if anything, is missing. There is an <code>uninstall.sh</code> beside it.</p>
@@ -75,7 +72,7 @@ what, if anything, is missing. There is an <code>uninstall.sh</code> beside it.<
 
 <footer>Built from the source in
 <a href="https://github.com/janszafranski/just-a-collection-of-apps">janszafranski/just-a-collection-of-apps</a>
-on 2026-11-29. Every template picture on this site is rendered
+on 2026-12-02. Every template picture on this site is rendered
 by the app itself.</footer>
 </div>
 </html>

@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=just a... DRAWmaster
+Name=just a... GRAPHICartist
 Comment=A tiny vector drawing app — shapes, paths, SVG export
 Exec=draw %f
 Icon=draw
