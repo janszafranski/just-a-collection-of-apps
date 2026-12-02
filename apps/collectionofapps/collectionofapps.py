@@ -26,7 +26,7 @@ except ImportError:
 
 APP = "just a... CREATORsuite"
 ORG = "justacollectionofapps"
-VERSION = "1.5-01"
+VERSION = "1.5-02"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHARE = os.path.dirname(HERE)            # ~/.local/share
@@ -82,8 +82,14 @@ APPS = [
     # the row should say whichever one Jan picked rather than guess.
     dict(key='graphicartist', native=True, bannerdir='apps/draw',
          name='just a... GRAPHICartist (Qt preview)',
+         # What the description must not do is name as missing something the
+         # window plainly has: rulers, a units selector and the Grid/Guides/Snap
+         # toggles are all there to be seen on opening it. What is actually
+         # absent is the frame's memory — no startup screen, and nothing about
+         # the last run is restored.
          desc='The native rebuild — the same drawing app in C++, faster and closer to '
-              'DrawPlus. Pre-release: no rulers, guides, grid or snapping yet.'),
+              'DrawPlus. Pre-release: no startup screen, and it forgets your layout '
+              'between runs.'),
     # add more apps here
 ]
 
@@ -327,6 +333,22 @@ class AppRow(QFrame):
             self.logo.setStyleSheet('font-size:22px;font-weight:bold;padding:26px;color:#e6e8ea;background:#2b2f36;')
         lay.addWidget(self.logo)
 
+        # The banner is artwork, one per product, so two builds of the same
+        # product wear the same one — and display_name, the thing that tells
+        # them apart, is only ever drawn when that artwork is *missing*. Which
+        # made the GRAPHICartist rows identical on screen: the same amber
+        # banner twice, differing only in their descriptions. Whatever the
+        # resolved name carries in trailing brackets is the distinguishing
+        # part, so put that on the banner where the eye already is.
+        m = re.search(r'\(([^()]+)\)\s*$', display_name or '')
+        self.badge_text = m.group(1) if m else ''
+        self.badge = QLabel(self.badge_text, self)
+        self.badge.setObjectName('rowbadge')
+        # Only while there IS artwork: with none, the whole name is the banner
+        # and a badge would repeat its last two words. A not-installed row
+        # fetches its banner from the repo, so this is asked again below.
+        self.badge.setVisible(bool(self.badge_text) and self._pm is not None)
+
         if not installed:
             self.setStyleSheet('#approw{}')      # dimmed look via opacity on the logo
             self.logo.setStyleSheet(self.logo.styleSheet() + 'opacity:.6;')
@@ -407,6 +429,7 @@ class AppRow(QFrame):
         self._pm = pm
         self.logo.setText('')
         self.logo.setStyleSheet('' if self.installed else 'opacity:.6;')
+        self.badge.setVisible(bool(self.badge_text))
         self.set_banner_width(getattr(self, '_bw', self.width() or 320))
 
     def _place_btn(self, btn):
@@ -414,6 +437,22 @@ class AppRow(QFrame):
             btn.adjustSize()
             btn.move(self.width() - btn.width() - 12, 12)
             btn.raise_()
+        self._place_badge()
+
+    def _place_badge(self):
+        """Top-right of the banner, under the button if one is up there too.
+
+        Both can be showing at once — a not-installed native row has "Build it
+        from source" in that corner — and 12px from the top is where the house
+        puts things, so the badge takes the next line down rather than a
+        different corner."""
+        if not self.badge.isVisible():
+            return
+        self.badge.adjustSize()
+        btn = next((b for b in (self.update_btn, self.install_btn) if b.isVisible()), None)
+        y = 12 + (btn.height() + 6 if btn is not None else 0)
+        self.badge.move(self.width() - self.badge.width() - 12, y)
+        self.badge.raise_()
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -716,6 +755,10 @@ class Launcher(QMainWindow):
                 background: #2a7d6b; color: #ffffff; border: 1px solid rgba(255,255,255,.25); }
             #installbtn:hover { background: #329181; }
             #installbtn:disabled { background: #8a8f96; color: #e8e8e8; }
+            /* A label, not a button: dark and quiet so it reads as a note on
+               the artwork rather than something else to click. */
+            #rowbadge { padding: 3px 8px; border-radius: 7px; font-size: 11px; font-weight: 600;
+                background: rgba(18,21,26,.72); color: #f0f2f4; border: 1px solid rgba(255,255,255,.22); }
             #filepane { background: #191c21; }
             #panetitle { color: #f0f2f4; font-size: 18px; font-weight: 700; }
             #panesub { color: #8b929b; font-size: 12px; }
