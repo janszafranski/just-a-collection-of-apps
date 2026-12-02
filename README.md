@@ -63,11 +63,29 @@ and double-click it.
 Each app also checks this repository for a newer version of itself — **Help ▸
 Check for Updates…** — and each has an `uninstall.sh` beside its installer.
 
+Every installer also answers two questions without installing anything:
+
+```bash
+bash apps/webcreator/install.sh --where    # where it would install, and why there
+bash apps/webcreator/install.sh --check    # is what's installed current, and in the right place
+```
+
+`--where` is worth knowing about because the destinations are resolved from
+your **desktop session**, not from the shell the installer happens to run in. A
+session that puts `XDG_CONFIG_HOME` or `XDG_DATA_HOME` somewhere other than the
+default is honoured, and an installer run from a sandbox whose `$HOME` is a
+temporary directory installs into your real home rather than installing
+perfectly into the sandbox and reporting success.
+
 ## Layout
 
 ```
 just-a-collection-of-apps/
 ├── apps/
 │   └── webcreator/          the app, its installer, its data
+├── tools/                   the site builder, and the installers' shared parts
+│   ├── xdg-session-paths.sh  where the session reads from; why it is not $HOME
+│   ├── install-common.sh     the destinations, --where and --check
+│   └── test-install-destinations.sh   their tests
 └── docs/                    the site at janszafranski.github.io
 ```

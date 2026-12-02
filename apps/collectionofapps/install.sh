@@ -2,6 +2,11 @@
 # install.sh — just a... CREATORsuite: a tiny launcher for the "just a..."
 # app family. Lists the installed apps, launches them, and shows an Update button
 # when a newer version is published. Run as your normal user; nothing needs root.
+#
+#   install.sh            install or upgrade
+#   install.sh --where    print the destinations and where each came from
+#   install.sh --check    report whether the install matches this checkout, and
+#                         whether it is where your session will find it
 set -euo pipefail
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 log()  { printf '\033[1;36m::\033[0m %s\n' "$*"; }
@@ -9,12 +14,16 @@ warn() { printf '\033[1;33m!!\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31mxx\033[0m %s\n' "$*" >&2; exit 1; }
 [[ ${EUID:-$(id -u)} -eq 0 ]] && die "Run as your normal user, not root."
 
-BIN="$HOME/.local/bin"
-DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
-APPS="$DATA/applications"
+# BIN / DATA / APPS / APPDIR come from the SESSION, not from this shell — see
+# tools/install-common.sh for the /tmp sandbox this replaces (JAN-157).
+for candidate in "$SELF/../../tools/install-common.sh" "$SELF/install-common.sh"; do
+  # shellcheck source=../../tools/install-common.sh
+  if [[ -r "$candidate" ]]; then . "$candidate"; break; fi
+done
+command -v jaca_init >/dev/null 2>&1 || die "tools/install-common.sh not found."
+jaca_init "$SELF" collectionofapps "just a... CREATORsuite" "$@"
 
 command -v python3 >/dev/null 2>&1 || die "python3 not found."
-APPDIR="$DATA/collectionofapps"
 PYRUN="python3"
 VENV="$APPDIR/venv"
 
@@ -25,6 +34,10 @@ VENV="$APPDIR/venv"
 # Install them with apt up front. On non-apt distros (Arch, Fedora, ...) this is
 # a no-op, so it is safe everywhere.
 ensure_system_deps() {
+  # Not during a --check reference build: that only wants the files this
+  # script copies, and asking for a sudo password to answer a question about
+  # which files are installed would be absurd.
+  if [[ -n "$JACA_REFERENCE" ]]; then return 0; fi
   command -v apt-get >/dev/null 2>&1 || return 0
   local need=()
   dpkg -s libxcb-cursor0 >/dev/null 2>&1 || need+=(libxcb-cursor0)
@@ -39,7 +52,12 @@ ensure_system_deps() {
   fi
 }
 ensure_system_deps
-if python3 -c 'import PySide6' 2>/dev/null; then
+if [[ -n "$JACA_REFERENCE" ]]; then
+  # A reference build exists to be compared against, not to be run: it must
+  # not download 150 MB of PySide6 into a throwaway tree, and must not touch
+  # the private environment the real install set up.
+  PYRUN="python3"
+elif python3 -c 'import PySide6' 2>/dev/null; then
   log "Found PySide6 — using your system Python."
 elif [[ -x "$VENV/bin/python" ]] && "$VENV/bin/python" -c 'import PySide6' 2>/dev/null; then
   log "Using the private environment already set up for this app."
@@ -76,7 +94,11 @@ for sz in 32 48 64 128 256; do
   [[ -f "$SELF/icon-$sz.png" ]] && install -Dm644 "$SELF/icon-$sz.png" "$DATA/icons/hicolor/${sz}x${sz}/apps/collectionofapps.png"
 done
 [[ -f "$SELF/icon-256.png" ]] && install -Dm644 "$SELF/icon-256.png" "$DATA/collectionofapps/icon.png"
-command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t -f "$DATA/icons/hicolor" 2>/dev/null || true
+# Not for a reference build: these write a cache into the tree they are given,
+# and --check would then compare that cache against your real one.
+if [[ -z "$JACA_REFERENCE" ]]; then
+  command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t -f "$DATA/icons/hicolor" 2>/dev/null || true
+fi
 
 log "Installing the command"
 install -d "$BIN"
@@ -90,7 +112,14 @@ log "Installing the menu entry"
 install -d "$APPS"
 sed "s|^Exec=collectionofapps|Exec=$BIN/collectionofapps|" "$SELF/collectionofapps.desktop" > "$APPS/collectionofapps.desktop"
 chmod 644 "$APPS/collectionofapps.desktop"
-command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true
 
-log "Done. Open \"just a... CREATORsuite\" from your app menu, or run: collectionofapps"
-warn "If ~/.local/bin is not on your PATH, add it to use the command directly."
+if [[ -z "$JACA_REFERENCE" ]]; then
+  command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true
+
+  log "Done. Open \"just a... CREATORsuite\" from your app menu, or run: collectionofapps"
+  case ":$PATH:" in
+    *":$BIN:"*) ;;
+    *) warn "$BIN is not on your PATH, so the menu entry works but the command will not." ;;
+  esac
+  log "To confirm it landed where your session looks:  bash $SELF/install.sh --check"
+fi
