@@ -27,7 +27,7 @@ except ImportError:
                      "    sudo pacman -S --needed pyside6\n")
     sys.exit(1)
 
-APP = "just a... DRAWmaster"
+APP = "just a... GRAPHICartist"
 ORG = "justadrawmaster"
 VERSION = "1.23-00"
 
@@ -4134,7 +4134,7 @@ class Canvas(QWidget):
     def export_svg(self, path):
         import json, base64, re
         gen = QSvgGenerator(); gen.setFileName(path); gen.setSize(QSize(self.W, self.H))
-        gen.setViewBox(QRect(0, 0, self.W, self.H)); gen.setTitle('just a... DRAWmaster')
+        gen.setViewBox(QRect(0, 0, self.W, self.H)); gen.setTitle('just a... GRAPHICartist')
         # Embed the editable object model so DRAWmaster can re-open its own SVGs losslessly.
         # Strip transient keys (e.g. an image object's decoded _qimg cache) first.
         clean = [{k: v for k, v in o.items() if not k.startswith('_')} for o in self.objs]
