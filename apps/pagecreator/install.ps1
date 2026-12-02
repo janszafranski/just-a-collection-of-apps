@@ -119,7 +119,11 @@ Copy-Item -Force (Join-Path $Self $MainPy) (Join-Path $AppDir $MainPy)
 foreach ($m in $ExtraPy) {
   if (Test-Path (Join-Path $Self $m)) { Copy-Item -Force (Join-Path $Self $m) (Join-Path $AppDir $m) }
 }
+# pageplus-templates.json is the PagePlus X8 template catalogue: metadata only (names,
+# page sizes, colour schemes). The .ppp files and their previews are licensed Serif
+# content and are never bundled — the app leaves that section out when it can't find them.
 foreach ($d in @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'quickstart.html',
+                 'pageplus-templates.json',
                  'icon-32.png', 'icon-48.png', 'icon-64.png', 'icon-128.png', 'icon-256.png')) {
   if (Test-Path (Join-Path $Self $d)) { Copy-Item -Force (Join-Path $Self $d) (Join-Path $AppDir $d) }
 }

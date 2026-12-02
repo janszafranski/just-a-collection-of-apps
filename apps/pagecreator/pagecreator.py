@@ -1069,6 +1069,126 @@ def serif_pages(row):
             walk(i, 0)
     return out
 
+# ----------------------------------------------------------------------------
+# The 698 templates in Jan's PagePlus X8 Premium Template Pack
+# ----------------------------------------------------------------------------
+# Same two halves as the WebPlus catalogue above, for the same reason: the
+# metadata ships, the artwork does not. pageplus-templates.json holds the names,
+# page sizes, page counts and colour schemes of all 698 (built by
+# tools/pageplus-catalogue.py); the .ppp files and Serif's own preview JPEGs are
+# Jan's licensed content and live only in his archive on disk.
+#
+# The difference is that these ARE openable: a .ppp is read for real by the
+# serif-linux reader, so picking one starts a document that is the template,
+# at its own page size, rather than a recreation of it. That is also why the
+# section disappears when the archive is not there — there is nothing to draw
+# from. A fresh install sees New Publication and My Templates and no gap.
+
+PAGEPLUS_CATALOGUE = os.path.join(_HERE, 'pageplus-templates.json')
+
+#: Where the template pack usually is. The install script can put it anywhere
+#: and say so with PAGEDESIGNER_PAGEPLUS_TEMPLATES.
+PAGEPLUS_ARCHIVE_DIRS = ('~/serif-archive/pageplus-templates',
+                         '~/Documents/Development/serif-archive/pageplus-templates',
+                         '~/.local/share/pagedesigner/pageplus-templates')
+_PAGEPLUS = None
+
+
+def pageplus_catalogue():
+    """The shipped metadata catalogue, read once. An empty dict if it isn't there."""
+    global _PAGEPLUS
+    if _PAGEPLUS is None:
+        try:
+            with open(PAGEPLUS_CATALOGUE, encoding='utf-8') as fh:
+                _PAGEPLUS = json.load(fh)
+        except Exception:
+            _PAGEPLUS = {}
+    return _PAGEPLUS
+
+
+def pageplus_archive():
+    """The folder holding the .ppp files and their previews, or None.
+
+    Not memoised: it is three isdir() calls, and the answer changing (an
+    external drive mounted, the archive renamed) should be noticed.
+    """
+    tried = [os.environ.get('PAGEDESIGNER_PAGEPLUS_TEMPLATES') or '']
+    tried += [os.path.expanduser(p) for p in PAGEPLUS_ARCHIVE_DIRS]
+    for root in tried:
+        if root and os.path.isdir(os.path.join(root, 'Templates')) and \
+                os.path.isdir(os.path.join(root, 'gallery')):
+            return os.path.realpath(root)
+    return None
+
+
+def pageplus_available():
+    """Is there anything to offer: both the catalogue and the files it describes."""
+    return bool(pageplus_catalogue().get('templates')) and pageplus_archive() is not None
+
+
+def pageplus_tree():
+    """[(family, [(pack, [(group, [row, ...]), ...]), ...]), ...] in catalogue order.
+
+    Three levels because the pack has three: Serif filed the greeting cards
+    under an occasion — Happy Birthday ▸ Dad, Holidays ▸ Christmas — and the
+    business packs flat. A group of '' means the templates sit straight under
+    the pack, which is the common case; the catalogue is sorted so that each
+    family, pack and group is one contiguous run.
+    """
+    out = []
+    for row in pageplus_catalogue().get('templates', []):
+        fam, pack, grp = row.get('family', ''), row.get('pack', ''), row.get('group', '')
+        if not out or out[-1][0] != fam:
+            out.append((fam, []))
+        packs = out[-1][1]
+        if not packs or packs[-1][0] != pack:
+            packs.append((pack, []))
+        groups = packs[-1][1]
+        if not groups or groups[-1][0] != grp:
+            groups.append((grp, []))
+        groups[-1][1].append(row)
+    return out
+
+
+def pageplus_row(key):
+    return next((r for r in pageplus_catalogue().get('templates', []) if r.get('key') == key), None)
+
+
+def pageplus_schemes(row):
+    """What the scheme picker offers: the template's own first, then the other 76."""
+    own = list(row.get('schemes') or [])
+    return own + [n for n in (pageplus_catalogue().get('generic_schemes') or []) if n not in own]
+
+
+def pageplus_label(row):
+    """What to call a template inside its pack.
+
+    "Alpine — Brochure" is just the Brochure once you are already in Alpine,
+    but a greeting card's name is all there is to tell it from the other nine
+    in its pack, so that one is left whole.
+    """
+    name, pack = row.get('name') or '', row.get('pack') or ''
+    for dash in (' — ', ' - '):
+        if pack and name.startswith(pack + dash):
+            return name[len(pack) + len(dash):]
+    return name
+
+
+def pageplus_files(row, archive=None):
+    """(.ppp path, preview path) inside the archive, each None if it isn't there.
+
+    The catalogue describes 698 and Jan's archive holds 698, but it is his
+    archive: a half-restored copy should grey one template out, not break the
+    page it is on.
+    """
+    root = archive or pageplus_archive()
+    if not root:
+        return None, None
+    def under(sub, rel):
+        p = os.path.join(root, sub, rel) if rel else None
+        return p if p and os.path.isfile(p) else None
+    return under('Templates', row.get('ppp')), under('gallery', row.get('preview'))
+
 # --- scheme colours -> the roles a page layout actually needs ----------------
 # Serif's twelve are numbered, not named, and what each number does is up to
 # the template using it. So the roles are read off the colours themselves —
@@ -8025,6 +8145,7 @@ class StartupAssistant(QDialog):
         self.win = win
         self.result_site = None; self.result_path = None; self.result_pageplus = False; self.result_importfile = None
         self.result_update = False; self.result_import = False; self.result_webplus = None
+        self.result_pptemplate = None
         self.setWindowTitle(f'{APP} — Startup Assistant'); self.resize(900, 640)
         root = QVBoxLayout(self); root.setContentsMargins(0, 0, 0, 0); root.setSpacing(0)
         if os.path.isfile(BANNER_IMG):
@@ -8104,6 +8225,12 @@ class StartupAssistant(QDialog):
         self.stack.insertWidget(0, self._templates_page(win))
         # --- My Templates: the user's own imported library (e.g. purchased .ppp) -
         self.stack.insertWidget(1, self._my_templates_page(win))
+        # --- PagePlus Templates: the X8 Premium pack, when its archive is on disk.
+        # Left out entirely when it is not, rather than offering 698 dead thumbnails.
+        if pageplus_available():
+            self.nav.insertItem(2, QListWidgetItem(
+                ticon(['folder-pictures', 'view-preview', 'folder-templates'], '◰'), 'PagePlus Templates'))
+            self.stack.insertWidget(2, self._pageplus_page(win))
 
         bottom = QHBoxLayout(); root.addLayout(bottom)
         imp = QPushButton(ticon(['document-import', 'document-open'], ''), 'Import…')
@@ -8274,6 +8401,198 @@ class StartupAssistant(QDialog):
         # start a NEW document from the template (import, not open-in-place), reusing the
         # existing .ppp import path so it never overwrites the original template file.
         self.result_importfile = path; self.accept()
+
+    # --- PagePlus Templates: the X8 Premium pack ----------------------------
+    # Shaped like WEBcreator's WebPlus chooser: the tree of what there is on the
+    # left, the one you are looking at on the right. 698 is far too many for a
+    # grid, and they come in packs — a Brochure, a Flyer and nine more that match
+    # it — so the tree is family ▸ pack ▸ template, which is how the pack is sold.
+    #
+    # Thumbnails are Serif's own preview JPEGs out of the archive, loaded when a
+    # pack is opened rather than all 698 up front: opening a pack is thirteen
+    # small files, and nobody opens all 54.
+
+    PP_THUMB = 38
+
+    def _pageplus_page(self, win):
+        from PySide6.QtWidgets import QSplitter
+        self._pp_win = win
+        self._pp_archive = pageplus_archive()
+        cat = pageplus_catalogue()
+        rows = cat.get('templates') or []
+
+        page = QWidget(); vl = QVBoxLayout(page)
+        vl.addWidget(QLabel(
+            f'<b>{H.escape(cat.get("catalogue") or "PagePlus templates")}</b> — {len(rows)} of your own '
+            'PagePlus X8 templates, in packs that match. Pick one to start a publication from it; '
+            'the template file itself is never written to.'))
+        self.ppsearch = QLineEdit(); self.ppsearch.setClearButtonEnabled(True)
+        self.ppsearch.setPlaceholderText('Search by name, pack or kind…')
+        self.ppsearch.textChanged.connect(self._pp_filter)
+        vl.addWidget(self.ppsearch)
+
+        split = QSplitter(Qt.Horizontal); vl.addWidget(split, 1)
+        self.pptree = QTreeWidget(); self.pptree.setHeaderHidden(True)
+        self.pptree.setIconSize(QSize(self.PP_THUMB, self.PP_THUMB))
+        self.pptree.setMinimumWidth(240)
+        def leaves(under, rows):
+            for r in rows:
+                leaf = QTreeWidgetItem(under, [pageplus_label(r)])
+                leaf.setData(0, Qt.UserRole, r['key'])
+                leaf.setToolTip(0, f'{r["name"]} — {r["w_mm"]:g} × {r["h_mm"]:g} mm, '
+                                   f'{r["spreads"]} page(s)')
+        for family, packs in pageplus_tree():
+            total = sum(len(rows) for _p, groups in packs for _g, rows in groups)
+            fnode = QTreeWidgetItem(self.pptree, [f'{family}  ·  {total}'])
+            for pack, groups in packs:
+                n = sum(len(rows) for _g, rows in groups)
+                pnode = QTreeWidgetItem(fnode, [f'{pack}  ·  {n}'])
+                for grp, rows in groups:
+                    # No group: the templates hang off the pack itself.
+                    leaves(QTreeWidgetItem(pnode, [f'{grp}  ·  {len(rows)}']) if grp else pnode, rows)
+            fnode.setExpanded(True)
+        self.pptree.currentItemChanged.connect(lambda *_: self._pp_show())
+        self.pptree.itemExpanded.connect(self._pp_thumbs_for)
+        self.pptree.itemActivated.connect(lambda *_: self._pp_create())
+        split.addWidget(self.pptree)
+
+        right = QWidget(); rl = QVBoxLayout(right); rl.setContentsMargins(12, 0, 0, 0)
+        self.ppprev = QLabel(); self.ppprev.setAlignment(Qt.AlignCenter)
+        self.ppprev.setMinimumSize(260, 300)
+        # Ignored both ways: the preview fits the pane it is given, rather than the
+        # pane growing to fit a 400px JPEG and shoving the tree out of the dialog.
+        self.ppprev.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.ppprev.setStyleSheet('background:#f4f6f7;border:1px solid #d6dde2')
+        # Refit on the label's own resize, not the dialog's: the splitter and the
+        # stacked page settle after the dialog has finished resizing, so sizing the
+        # preview from the dialog hands it a box the pane no longer has.
+        self.ppprev.installEventFilter(self)
+        rl.addWidget(self.ppprev, 1)
+        self.ppcap = QLabel(); self.ppcap.setWordWrap(True); self.ppcap.setMinimumHeight(56)
+        self.ppcap.setAlignment(Qt.AlignTop); rl.addWidget(self.ppcap)
+        self.ppsw = QLabel(); self.ppsw.setToolTip('The scheme this template is drawn in. '
+                                                   'Format ▸ Colour Scheme can swap it for any of the others.')
+        rl.addWidget(self.ppsw)
+        self.ppbtn = QPushButton(ticon(['document-new'], ''), 'Start from this template')
+        self.ppbtn.clicked.connect(self._pp_create); rl.addWidget(self.ppbtn)
+        split.addWidget(right)
+        split.setSizes([280, 560])
+
+        first = self.pptree.topLevelItem(0)
+        if first and first.childCount():
+            first.child(0).setExpanded(True)
+            self.pptree.setCurrentItem(first.child(0).child(0) or first.child(0))
+        return page
+
+    def _pp_thumbs_for(self, node):
+        """Serif's own preview, shrunk to a tree icon, for every leaf under `node`.
+
+        Each one is centred on a square of the same size whatever shape it is, so
+        a landscape compliment slip and a portrait flyer leave their names in the
+        same column instead of a ragged edge.
+        """
+        from PySide6.QtGui import QIcon
+        S = self.PP_THUMB
+        for i in range(node.childCount()):
+            leaf = node.child(i)
+            if leaf.childCount():
+                continue                        # a pack or group: wait until it is opened
+            if not leaf.data(0, Qt.UserRole) or not leaf.icon(0).isNull():
+                continue
+            row = pageplus_row(leaf.data(0, Qt.UserRole))
+            _ppp, prev = pageplus_files(row or {}, self._pp_archive)
+            if not prev:
+                continue
+            pm = QPixmap(prev)
+            if pm.isNull():
+                continue
+            pm = pm.scaled(S, S, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            square = QPixmap(S, S); square.fill(Qt.transparent)
+            pr = QPainter(square)
+            pr.drawPixmap((S - pm.width()) // 2, (S - pm.height()) // 2, pm)
+            pr.end()
+            leaf.setIcon(0, QIcon(square))
+
+    def _pp_current(self):
+        it = self.pptree.currentItem()
+        key = it.data(0, Qt.UserRole) if it else None
+        return pageplus_row(key) if key else None
+
+    def _pp_fit_preview(self):
+        """Scale the preview we are holding into whatever room the pane now has."""
+        pm = getattr(self, '_pp_img', None)
+        if pm is None or pm.isNull():
+            return
+        box = self.ppprev.contentsRect().size() - QSize(16, 16)
+        if box.width() > 40 and box.height() > 40:
+            pm = pm.scaled(box, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        self.ppprev.setPixmap(pm)
+
+    def _pp_show(self):
+        row = self._pp_current()
+        if not row:
+            self._pp_img = None
+            self.ppprev.setText('<i>Pick a template on the left.</i>')
+            self.ppcap.clear(); self.ppsw.clear(); self.ppbtn.setEnabled(False); return
+        ppp, prev = pageplus_files(row, self._pp_archive)
+        self._pp_img = QPixmap(prev) if prev else None
+        if self._pp_img is None or self._pp_img.isNull():
+            self._pp_img = None
+            self.ppprev.setText('<i>No preview for this one.</i>')
+        else:
+            self._pp_fit_preview()
+        paper = row.get('paper') or f'{row["w_mm"]:g} × {row["h_mm"]:g} mm'
+        self.ppcap.setText(
+            f'<b>{H.escape(row["name"])}</b> — {H.escape(row.get("kind") or "")}<br>'
+            f'{H.escape(paper)} · {row["w_mm"]:g} × {row["h_mm"]:g} mm · {row["spreads"]} page(s), '
+            f'{row["masters"]} master page(s)'
+            + ('' if ppp else '<br><span style="color:#b04a1f">This one is not in the '
+                               'archive on disk, so it cannot be opened.</span>'))
+        cols = [c for c in (pageplus_catalogue().get('schemes', {}).get(
+            (row.get('schemes') or [None])[0]) or []) if norm_hex(c)][:11]
+        if cols:
+            pm = QPixmap(14 * len(cols), 16); pm.fill(Qt.transparent)
+            pr = QPainter(pm)
+            for i, c in enumerate(cols): pr.fillRect(i * 14, 0, 13, 16, QColor(c))
+            pr.end(); self.ppsw.setPixmap(pm)
+        else:
+            self.ppsw.clear()
+        self.ppbtn.setEnabled(bool(ppp))
+
+    def _pp_filter(self, text):
+        """Hide the leaves that don't match, then the packs with nothing left."""
+        want = (text or '').strip().lower()
+        it = QTreeWidgetItemIterator(self.pptree)
+        while it.value():
+            node = it.value()
+            key = node.data(0, Qt.UserRole)
+            if key:
+                row = pageplus_row(key) or {}
+                hay = f'{row.get("name", "")} {row.get("pack", "")} {row.get("kind", "")}'.lower()
+                node.setHidden(bool(want) and want not in hay)
+            it += 1
+        for i in range(self.pptree.topLevelItemCount()):
+            self._pp_prune(self.pptree.topLevelItem(i), bool(want))
+
+    def _pp_prune(self, node, searching):
+        kids = [node.child(i) for i in range(node.childCount())]
+        if not kids:
+            return not node.isHidden()
+        alive = [self._pp_prune(k, searching) for k in kids]
+        node.setHidden(searching and not any(alive))
+        if searching and any(alive):
+            node.setExpanded(True); self._pp_thumbs_for(node)
+        return any(alive)
+
+    def _pp_create(self):
+        row = self._pp_current()
+        if row and pageplus_files(row, self._pp_archive)[0]:
+            self.result_pptemplate = row; self.accept()
+
+    def eventFilter(self, obj, ev):
+        if obj is getattr(self, 'ppprev', None) and ev.type() == QEvent.Resize:
+            self._pp_fit_preview()
+        return super().eventFilter(obj, ev)
 
     def _templates_page(self, win):
         from PySide6.QtWidgets import QScrollArea, QGridLayout, QToolButton
@@ -8464,6 +8783,36 @@ BUILTIN_SCHEMES = {
     'Ocean':     ['#013a63', '#2a6f97', '#61a5c2', '#a9d6e5', '#012a4a'],
     'Terracotta':['#7f4f24', '#b08968', '#e6ccb2', '#936639', '#582f0e'],
 }
+
+
+def doc_schemes(site):
+    """{name: colours} the scheme pickers can offer this publication.
+
+    Its own template's scheme first — a document started from one of the 698
+    PagePlus templates carries that pack's colours, and those exist nowhere but
+    its catalogue — then the rest of that catalogue, then the built-ins, so the
+    list is never empty whichever template (or none) a document came from.
+    """
+    serif = (site or {}).get('serif')
+    key = serif.get('key') if isinstance(serif, dict) else None
+    offered = {}
+
+    pp_row = pageplus_row(key) if key else None
+    if pp_row:
+        pp = pageplus_catalogue()
+        for nm in pageplus_schemes(pp_row):
+            cols = pp.get('schemes', {}).get(nm)
+            if cols: offered[nm] = cols
+
+    wp = serif_catalogue()
+    wp_row = serif_row(key) if key else None
+    for nm in (serif_schemes(wp_row) if wp_row else list(wp.get('generic_schemes') or [])):
+        cols = wp.get('schemes', {}).get(nm)
+        if cols: offered.setdefault(nm, cols)
+
+    for nm, cols in BUILTIN_SCHEMES.items():
+        offered.setdefault(nm, cols)
+    return offered
 
 
 from PySide6.QtWidgets import QScrollArea
@@ -9987,24 +10336,10 @@ class MainWindow(QMainWindow):
         """Populate the Schemes tab with swatch-strip previews of the offered schemes."""
         if not hasattr(self, 'schemes_list'): return
         self.schemes_list.clear()
-        offered = {}
         try:
-            cat = serif_catalogue()
-            serif = self.site.get('serif') if isinstance(self.site.get('serif'), dict) else None
-            names = []
-            if serif:
-                row = serif_row(serif.get('key'))
-                names = serif_schemes(row) if row else list(cat.get('generic_schemes') or [])
-            if not names:
-                names = list(cat.get('generic_schemes') or [])
-            for nm in names:
-                cols = [c for c in (cat.get('schemes', {}).get(nm) or []) if norm_hex(c)][:6]
-                if cols: offered[nm] = cols
+            offered = doc_schemes(self.site)
         except Exception:
-            pass
-        # Always offer the built-in PagePlus-style schemes too (so the tab is never empty).
-        for nm, cols in BUILTIN_SCHEMES.items():
-            offered.setdefault(nm, cols)
+            offered = dict(BUILTIN_SCHEMES)
         from PySide6.QtGui import QPainter as _QP
         for nm, cols in offered.items():
             cols = [c for c in cols if norm_hex(c)][:6]
@@ -10021,7 +10356,7 @@ class MainWindow(QMainWindow):
         if not nm: return
         cols = None
         try:
-            cols = serif_catalogue().get('schemes', {}).get(nm)
+            cols = doc_schemes(self.site).get(nm)
         except Exception:
             cols = None
         if not cols: cols = BUILTIN_SCHEMES.get(nm)
@@ -13538,26 +13873,12 @@ class MainWindow(QMainWindow):
         """PagePlus-style Colour Scheme panel: pick a different scheme for the current
         template to re-colour the whole document live, or click a role swatch to edit
         that one scheme colour. Works retroactively via the stored role->hex rolemap
-        (see apply_scheme / remap_role); falls back to the built-in 21 generic schemes
-        when the template isn't resolvable, and to the doc's own colours for a blank doc."""
+        (see apply_scheme / remap_role); doc_schemes decides what is on offer, which
+        for a blank doc is the built-ins and for a template is its own scheme first."""
         from PySide6.QtWidgets import (QListWidget, QListWidgetItem, QHBoxLayout, QVBoxLayout,
                                         QGridLayout, QWidget, QScrollArea)
         serif = self.site.get('serif') if isinstance(self.site.get('serif'), dict) else None
-        cat = serif_catalogue()
-        # Scheme name -> raw colour list the picker can offer.
-        offered = {}          # ordered {name: cols}
-        if serif:
-            row = serif_row(serif.get('key'))
-            names = serif_schemes(row) if row else list(cat.get('generic_schemes') or [])
-            for nm in names:
-                cols = cat.get('schemes', {}).get(nm)
-                if cols:
-                    offered[nm] = cols
-        if not offered:                                   # template not resolvable
-            for nm in (cat.get('generic_schemes') or []):
-                cols = cat.get('schemes', {}).get(nm)
-                if cols:
-                    offered[nm] = cols
+        offered = doc_schemes(self.site)   # ordered {name: cols}
 
         # Blank doc with no template: synthesise a rolemap from the most-used colours
         # so the swatch editor still works (no scheme list to switch between though).
@@ -14576,6 +14897,7 @@ class MainWindow(QMainWindow):
             elif dlg.result_path: self.load_path(dlg.result_path)
             elif dlg.result_pageplus: self.open_pageplus()
             elif dlg.result_importfile: self.import_startup_file(dlg.result_importfile)
+            elif dlg.result_pptemplate: self.open_pageplus_template(dlg.result_pptemplate)
             elif dlg.result_webplus: self.load_webplus(*dlg.result_webplus)
             elif dlg.result_import: self.import_folder(skip_save_check=True)
 
@@ -14739,6 +15061,57 @@ class MainWindow(QMainWindow):
         if notes.get('unsupported'): extra.append(f'{notes["unsupported"]} object(s) not yet supported')
         if extra: msg += '\n\nNot brought across: ' + ', '.join(extra) + '.'
         QMessageBox.information(self, 'Open PagePlus', msg)
+        return True
+
+    def open_pageplus_template(self, row):
+        """Start a new publication from one of the 698 PagePlus X8 Premium templates.
+
+        It imports the .ppp rather than opening it in place, so the document has
+        no path and the template in the archive is never written to — and because
+        it is the real file being read, the page comes out at the template's own
+        size with its own artwork, not a recreation of it.
+
+        The catalogue row is what gives the new document its scheme: tagging
+        site['serif'] with the pack's scheme name and colours is what puts that
+        scheme in the Colour Scheme picker, and the rolemap is what lets picking
+        a different one re-colour the whole publication (see apply_scheme).
+        """
+        root = self.webplus_root()                         # same serif-linux reader library
+        if not root: return False
+        path = pageplus_files(row)[0]
+        if not path:
+            QMessageBox.warning(self, 'PagePlus Templates',
+                                f'“{row.get("name")}” is in the catalogue but not in the template '
+                                'archive on this machine, so there is nothing to open.')
+            return False
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            site = import_pageplus_file(path, root)
+        except Exception as ex:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, 'PagePlus Templates',
+                                f'Couldn\'t start from “{row.get("name")}”.\n\n{ex}')
+            return False
+        QApplication.restoreOverrideCursor()
+        notes = site.pop('_ppp_notes', {})
+        site['name'] = row.get('name') or site.get('name')
+        scheme = (row.get('schemes') or [None])[0]
+        cols = [c for c in (pageplus_catalogue().get('schemes', {}).get(scheme) or []) if norm_hex(c)]
+        site['serif'] = {'key': row.get('key'), 'name': site['name'], 'scheme': scheme,
+                         'cols': cols, 'rolemap': dict(scheme_roles(cols))}
+        self.set_site(site); self.dirty = True; self.update_title()
+        self.settings.setValue('serifRoot', root)
+        # Serif shipped these templates with their photos LINKED to the PagePlus
+        # asset library rather than stored in the .ppp — the only picture any of
+        # the 698 holds is PagePlus's own preview.jpg — so the picture frames
+        # arrive empty by design. Say so, or the empty frames read as a failure.
+        msg = (f'Started “{site["name"]}” — {notes.get("pages", len(site["pages"]))} page(s) at '
+               f'{row["w_mm"]:g} × {row["h_mm"]:g} mm'
+               + (f', scheme “{scheme}”.' if scheme else '.'))
+        if notes.get('linked'):
+            msg += (f' {notes["linked"]} picture frame(s) are empty — the template links its '
+                    'photos rather than storing them; double-click one to put your own in.')
+        self.hint(msg + ' Save As to keep it; the template itself is untouched.')
         return True
 
     def load_path(self, path):
@@ -15921,35 +16294,41 @@ class MainWindow(QMainWindow):
         return f'https://raw.githubusercontent.com/{repo}/{branch}/{path}'
 
     def fetch_catalogue(self):
-        """After an update, fetch serif-templates.json if it isn't here yet.
+        """After an update, fetch the template catalogues that aren't here yet.
 
-        Check for Updates replaces one file — this one. A machine that
-        updated into a version which knows about the 89 templates would
-        otherwise have the code and not the catalogue, and quietly offer
-        three templates instead of ninety-two. It sits beside this file in
-        the repository, so the URL is the update URL with the name swapped.
+        Check for Updates replaces one file — pagecreator.py. A machine that
+        updated into a version which knows about the 89 WebPlus templates, or
+        the 698 PagePlus ones, would otherwise have the code and not the
+        catalogue: it would quietly offer three templates instead of ninety-two,
+        or leave the PagePlus section out with the archive sitting right there.
+        Both sit beside this file in the repository, so each URL is the update
+        URL with the name swapped.
         """
-        if os.path.exists(SERIF_CATALOGUE) or not self.update_repo():
+        if not self.update_repo():
             return
         from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest, QNetworkReply
-        if not hasattr(self, 'nam'): self.nam = QNetworkAccessManager(self)
-        url = self.update_url().rsplit('/', 1)[0] + '/' + os.path.basename(SERIF_CATALOGUE)
-        req = QNetworkRequest(QUrl(url)); req.setTransferTimeout(20000)
-        reply = self.nam.get(req)
+        for path in (SERIF_CATALOGUE, PAGEPLUS_CATALOGUE):
+            if os.path.exists(path):
+                continue
+            if not hasattr(self, 'nam'): self.nam = QNetworkAccessManager(self)
+            url = self.update_url().rsplit('/', 1)[0] + '/' + os.path.basename(path)
+            req = QNetworkRequest(QUrl(url)); req.setTransferTimeout(20000)
+            reply = self.nam.get(req)
 
-        def done():
-            global _SERIF
-            try:
-                if reply.error() != QNetworkReply.NoError: return
-                data = bytes(reply.readAll())
-                json.loads(data)                     # don't write half a catalogue
-                with open(SERIF_CATALOGUE, 'wb') as fh: fh.write(data)
-                _SERIF = None
-            except Exception:
-                pass
-            finally:
-                reply.deleteLater()
-        reply.finished.connect(done)
+            def done(reply=reply, path=path):
+                global _SERIF, _PAGEPLUS
+                try:
+                    if reply.error() != QNetworkReply.NoError: return
+                    data = bytes(reply.readAll())
+                    json.loads(data)                 # don't write half a catalogue
+                    with open(path, 'wb') as fh: fh.write(data)
+                    if path == SERIF_CATALOGUE: _SERIF = None
+                    else: _PAGEPLUS = None
+                except Exception:
+                    pass
+                finally:
+                    reply.deleteLater()
+            reply.finished.connect(done)
 
     def check_updates(self, quiet=True):
         if not self.update_repo():

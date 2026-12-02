@@ -101,6 +101,11 @@ install -Dm644 "$SELF/banner.png" "$APPDIR/banner.png"
 for d in manual.pdf quickstart.pdf manual.html quickstart.html; do
   [[ -f "$SELF/$d" ]] && install -Dm644 "$SELF/$d" "$APPDIR/$d"
 done
+# The PagePlus X8 template catalogue: metadata only — names, page sizes and colour
+# schemes. The .ppp files and their previews are licensed Serif content and are NOT
+# installed; the app looks for them under ~/serif-archive/pageplus-templates (or
+# PAGEDESIGNER_PAGEPLUS_TEMPLATES) and leaves the section out when they aren't there.
+install -Dm644 "$SELF/pageplus-templates.json" "$APPDIR/pageplus-templates.json"
 
 # Bundled display/script fonts: keep a copy beside the app (so it loads them even
 # where they aren't installed) and register them with the desktop for every app.
