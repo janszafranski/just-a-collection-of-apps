@@ -49,7 +49,7 @@ DESC = {
         "PDF, on Linux — text that flows between columns, master pages and guides. Saves .pagc.",
     "paintcanvas.html": "A layer-based photo and image editor for Linux — paint, retouch, "
         "adjustments and filters, in the spirit of PhotoPlus. Saves PNG and JPEG.",
-    "graphicsartist.html": "A vector drawing editor for Linux — shapes, freehand, a QuickShapes gallery "
+    "graphicartist.html": "A vector drawing editor for Linux — shapes, freehand, a QuickShapes gallery "
         "and effects — saved as editable, scalable SVG.",
     "movieeditor.html": "A home-video editor for Linux — a multi-track timeline with trimming, "
         "transitions, titles, slow-motion, picture-in-picture and chroma key, in the spirit of "
@@ -59,19 +59,19 @@ DESC = {
 CATEGORY = {
     "creatorsuite.html": "UtilitiesApplication", "webcreator.html": "DesignApplication",
     "pagedesigner.html": "DesignApplication", "paintcanvas.html": "DesignApplication",
-    "graphicsartist.html": "DesignApplication",
+    "graphicartist.html": "DesignApplication",
     "movieeditor.html": "MultimediaApplication",
 }
 # Pages that have been renamed. The old URL stays on the site as a redirect so
 # nothing that already links to it breaks; it is kept out of the sitemap and
-# marked noindex so search engines settle on the new address. DRAW has been
-# renamed twice in a day, so both of its old addresses point at the current one
-# rather than chaining drawmaster -> graphicartist -> graphicsartist: a reader
-# on the oldest link should arrive in one hop, and a chain of meta-refreshes is
-# a page that visibly flickers through two intermediate titles.
-REDIRECTS = {"drawmaster.html": "graphicsartist.html",
-             "graphicartist.html": "graphicsartist.html",
-             "drawartist.html": "graphicsartist.html"}
+# marked noindex so search engines settle on the new address. DRAW has carried
+# four addresses, so every one of the old ones points straight at the current
+# page rather than chaining drawmaster -> graphicsartist -> graphicartist: a
+# reader on the oldest link should arrive in one hop, and a chain of
+# meta-refreshes is a page that visibly flickers through two stale titles.
+REDIRECTS = {"drawmaster.html": "graphicartist.html",
+             "graphicsartist.html": "graphicartist.html",
+             "drawartist.html": "graphicartist.html"}
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -346,7 +346,7 @@ APPS_META = [
          gallery=[("shot-paint.png", "Paint and retouch with layers, blend modes and the Adjust and "
                    "Filter menus — the familiar darkroom, on Linux.")],
          deps="sudo pacman -S --needed pyside6 python-pillow python-numpy"),
-    dict(key="draw", slug="graphicsartist.html", title="GRAPHICSartist",
+    dict(key="draw", slug="graphicartist.html", title="GRAPHICartist",
          banner="banner-draw.png", tag="Vector drawing", ext=".svg",
          blurb="A vector editor — shapes, lines, freehand and polylines, a QuickShapes gallery "
                "and drop-shadow/glow effects — saved as scalable SVG it can re-open and keep editing.",
@@ -634,6 +634,13 @@ def build_redirects():
     for old, new in REDIRECTS.items():
         if new not in titles:
             sys.exit(f"redirect target {new} is not an app page")
+        # A rename that edits the slug with sed turns the entry for the page
+        # being renamed *to* into old == new, and the stub would then be
+        # written over the real page. Refuse rather than delete a page.
+        if old == new:
+            sys.exit(f"redirect {old} points at itself")
+        if old in titles:
+            sys.exit(f"redirect {old} is a live app page, not an old address")
         name = html.escape(titles[new])
         (DOCS / old).write_text(f"""<!DOCTYPE html>
 <html lang="en-GB">

@@ -8851,7 +8851,7 @@ class Main(QMainWindow):
 
     # ==================================================================== Studio docks
     # The right-hand "studio" mirrors the rest of the just a... suite (PAGEdesigner /
-    # WEBcreator / GRAPHICSartist) and PhotoPlus's docked panels: a tabified stack of panels
+    # WEBcreator / GRAPHICartist) and PhotoPlus's docked panels: a tabified stack of panels
     # on Qt.RightDockWidgetArea — Colour / Tool Options / Adjustments / History /
     # Navigator / Layers. Every panel is a QDockWidget built via _dock(), so the native
     # title bar is hidden (no float "diamond"/close) and panels can be re-tabbed by the

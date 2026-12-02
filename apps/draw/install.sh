@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh — just a... GRAPHICSartist: a tiny vector drawing app. Run as your normal user.
+# install.sh — just a... GRAPHICartist: a tiny vector drawing app. Run as your normal user.
 set -euo pipefail
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 log(){ printf '\033[1;35m::\033[0m %s\n' "$*"; }
@@ -90,4 +90,4 @@ install -d "$APPS"
 sed "s|^Exec=draw|Exec=$BIN/draw|" "$SELF/draw.desktop" > "$APPS/draw.desktop"
 chmod 644 "$APPS/draw.desktop"
 command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true
-log 'Done. Open "just a... GRAPHICSartist" from your app menu, or run: draw'
+log 'Done. Open "just a... GRAPHICartist" from your app menu, or run: draw'
