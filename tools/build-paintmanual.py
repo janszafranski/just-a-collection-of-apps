@@ -972,7 +972,7 @@ def manual_parts(IM):
 the top. That is exactly how a photograph works, which is why raster editors are the natural home for
 retouching photos, painting digital artwork, and preparing images for a web page or a printed layout.</p>
 {fig(IM.get('scene'), 'A picture open in PAINTcanvas. Everything you see is a grid of pixels you can paint over, adjust and filter.')}
-<p>Its vector sibling, <b>GRAPHICartist</b>, is different: there a circle stays a mathematical circle you can
+<p>Its vector sibling, <b>GRAPHICSartist</b>, is different: there a circle stays a mathematical circle you can
 resize forever without blurring. In PAINTcanvas a circle is <i>painted</i> into the pixels — perfect for
 photographs, textures and painterly work, but it is the pixels, not shapes, that you edit from then on.</p>"""),
       ("What you can do with it", f"""
@@ -997,7 +997,7 @@ transparency;</li>
 <li><b>PAGEdesigner</b> lays out printed pages — and hands a photo to PAINTcanvas for retouching, taking
 the result straight back;</li>
 <li><b>WEBcreator</b> builds websites the same way;</li>
-<li><b>GRAPHICartist</b> is for vector illustration and logos.</li>
+<li><b>GRAPHICSartist</b> is for vector illustration and logos.</li>
 </ul>
 <p>They share the <b>CREATORsuite</b> launcher and a common <i>Pictures/just a…</i> folder, so a picture
 you save here is one click away in the others. A list of your recent files is shared too.</p>"""),
@@ -1260,7 +1260,7 @@ two-tone background, or a coloured fade behind a subject.</p>
   'Choose the <b>Text</b> tool and set the colour.',
   'Click where the text should start.',
   'Type the text in the little box that appears and confirm. It is painted at a size based on the brush size (roughly four times it).')}
-{caution('Because the text becomes pixels immediately, you cannot re-edit the words afterwards — only paint over them or undo. For headline text you will keep tweaking, set it in PAGEdesigner or GRAPHICartist instead, where text stays editable.')}"""),
+{caution('Because the text becomes pixels immediately, you cannot re-edit the words afterwards — only paint over them or undo. For headline text you will keep tweaking, set it in PAGEdesigner or GRAPHICSartist instead, where text stays editable.')}"""),
       ("Natural-media wet brushes (Oil and Smudge)", f"""
 <p>Two tools near the middle of the tool palette paint <b>wet</b> — in the spirit of ArtRage oils. Unlike
 the ordinary Brush, which lays a flat colour down on top, these pick up and mix with the colour already on
@@ -2017,7 +2017,7 @@ tilted horizon.</p>
 {proc('finish and save',
   'Choose <b>Effects ▸ Drop Shadow…</b> (or <b>Outer Glow…</b>) — because the surround is transparent, it shows correctly.',
   'Save as a <b>PNG</b> to keep the transparency.',
-  'Drop the PNG into PAGEdesigner, WEBcreator or GRAPHICartist; the clear areas let whatever is behind show through.')}
+  'Drop the PNG into PAGEdesigner, WEBcreator or GRAPHICSartist; the clear areas let whatever is behind show through.')}
 {fig(IM.get('effects'), 'A finished mark on transparency with a soft drop shadow.')}""")]))
 
     ch.append(("What's New — November 2026",
@@ -2302,7 +2302,7 @@ other <i>just a…</i> apps.</p>"""))
 <p>That is the whole round trip: new or open → paint and retouch → adjust and filter → layer, cut out and
 finish → save. The <b>User Guide</b> covers every feature in depth, with worked projects and a full
 reference. And the other <i>just a…</i> apps work alongside this one — a picture saved here is one click
-away in PAGEdesigner, WEBcreator and GRAPHICartist.</p>"""))
+away in PAGEdesigner, WEBcreator and GRAPHICSartist.</p>"""))
     return S
 
 

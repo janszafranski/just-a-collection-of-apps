@@ -343,7 +343,7 @@ APPS_META = [
          gallery=[("shot-paint.png", "Paint and retouch with layers, blend modes and the Adjust and "
                    "Filter menus — the familiar darkroom, on Linux.")],
          deps="sudo pacman -S --needed pyside6 python-pillow python-numpy"),
-    dict(key="draw", slug="graphicartist.html", title="GRAPHICartist",
+    dict(key="draw", slug="graphicartist.html", title="GRAPHICSartist",
          banner="banner-draw.png", tag="Vector drawing", ext=".svg",
          blurb="A vector editor — shapes, lines, freehand and polylines, a QuickShapes gallery "
                "and drop-shadow/glow effects — saved as scalable SVG it can re-open and keep editing.",
@@ -652,13 +652,13 @@ def build_redirects():
 <html lang="en-GB">
 <head>
 <meta charset="utf-8">
-<title>Moved &mdash; just a&hellip; GRAPHICartist</title>
+<title>Moved &mdash; just a&hellip; GRAPHICSartist</title>
 <meta name="robots" content="noindex, follow">
 <link rel="canonical" href="{BASE}{new}">
 <meta http-equiv="refresh" content="0; url={new}">
 </head>
 <body>
-<p>This page is now at <a href="{new}">just a&hellip; GRAPHICartist</a>.</p>
+<p>This page is now at <a href="{new}">just a&hellip; GRAPHICSartist</a>.</p>
 </body>
 </html>
 """, encoding="utf-8")

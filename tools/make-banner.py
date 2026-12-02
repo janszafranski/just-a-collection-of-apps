@@ -22,7 +22,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 # Four-corner gradients, sampled from the banners already in the set.
 PALETTES = {
-    # just a... DRAWmaster / GRAPHICartist
+    # just a... DRAWmaster / GRAPHICSartist
     "blue": dict(
         tl=(47, 127, 176), tr=(23, 63, 89), bl=(45, 122, 170), br=(21, 58, 82),
         tagline=(167, 195, 213), head=(255, 255, 255), tail=(178, 192, 201),
