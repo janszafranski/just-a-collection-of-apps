@@ -1555,7 +1555,7 @@ def apply_photolab(pil, params):
         rgb = _PILImage.merge('HSV', (h, sv, vv)).convert('RGB')
     return _PILImage.merge('RGBA', rgb.split() + (a,))
 
-# ---- Cutout Studio (adapted from DRAWmaster): remove a picture's background ----
+# ---- Cutout Studio (adapted from GRAPHICartist): remove a picture's background ----
 def qimage_to_rgba(qi):
     """QImage → contiguous (H, W, 4) uint8 RGBA numpy array."""
     import numpy as np

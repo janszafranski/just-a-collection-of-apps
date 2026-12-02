@@ -49,7 +49,7 @@ DESC = {
         "PDF, on Linux — text that flows between columns, master pages and guides. Saves .pagc.",
     "paintcanvas.html": "A layer-based photo and image editor for Linux — paint, retouch, "
         "adjustments and filters, in the spirit of PhotoPlus. Saves PNG and JPEG.",
-    "drawmaster.html": "A vector drawing editor for Linux — shapes, freehand, a QuickShapes gallery "
+    "graphicartist.html": "A vector drawing editor for Linux — shapes, freehand, a QuickShapes gallery "
         "and effects — saved as editable, scalable SVG.",
     "drawartist.html": "A draughtsman-grade vector drawing editor for Linux — professional transforms "
         "with shear, a pro Bézier pen, on-canvas gradient fills, stylus pressure and tilt, and "
@@ -62,9 +62,13 @@ DESC = {
 CATEGORY = {
     "creatorsuite.html": "UtilitiesApplication", "webcreator.html": "DesignApplication",
     "pagedesigner.html": "DesignApplication", "paintcanvas.html": "DesignApplication",
-    "drawmaster.html": "DesignApplication", "drawartist.html": "DesignApplication",
+    "graphicartist.html": "DesignApplication", "drawartist.html": "DesignApplication",
     "movieeditor.html": "MultimediaApplication",
 }
+# Pages that have been renamed. The old URL stays on the site as a redirect so
+# nothing that already links to it breaks; it is kept out of the sitemap and
+# marked noindex so search engines settle on the new address.
+REDIRECTS = {"drawmaster.html": "graphicartist.html"}
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -339,7 +343,7 @@ APPS_META = [
          gallery=[("shot-paint.png", "Paint and retouch with layers, blend modes and the Adjust and "
                    "Filter menus — the familiar darkroom, on Linux.")],
          deps="sudo pacman -S --needed pyside6 python-pillow python-numpy"),
-    dict(key="draw", slug="drawmaster.html", title="GRAPHICartist",
+    dict(key="draw", slug="graphicartist.html", title="GRAPHICartist",
          banner="banner-draw.png", tag="Vector drawing", ext=".svg",
          blurb="A vector editor — shapes, lines, freehand and polylines, a QuickShapes gallery "
                "and drop-shadow/glow effects — saved as scalable SVG it can re-open and keep editing.",
@@ -635,6 +639,31 @@ def build_app_pages(counts):
             encoding="utf-8")
 
 
+def build_redirects():
+    """Keep renamed URLs alive.
+
+    GitHub Pages serves static files only, so a 301 is not available; a
+    meta-refresh plus a canonical link to the new page is the standard
+    substitute, and the visible line covers anyone with scripting or refresh
+    turned off.
+    """
+    for old, new in REDIRECTS.items():
+        (DOCS / old).write_text(f"""<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>Moved &mdash; just a&hellip; GRAPHICartist</title>
+<meta name="robots" content="noindex, follow">
+<link rel="canonical" href="{BASE}{new}">
+<meta http-equiv="refresh" content="0; url={new}">
+</head>
+<body>
+<p>This page is now at <a href="{new}">just a&hellip; GRAPHICartist</a>.</p>
+</body>
+</html>
+""", encoding="utf-8")
+
+
 SECTIONS = (
     ("ours", "Basic Templates", "Three originals that ship with the app &mdash; "
      "a small business, a community group and a portfolio."),
@@ -863,9 +892,10 @@ def main(argv=None):
     build_app_pages(counts)
     build_webcreator(tiles)
     build_feature_pages()
+    build_redirects()
 
-    # sitemap.xml + robots.txt
-    pages = sorted(p.name for p in DOCS.glob("*.html"))
+    # sitemap.xml + robots.txt — redirect stubs are left out on purpose
+    pages = sorted(p.name for p in DOCS.glob("*.html") if p.name not in REDIRECTS)
     urls = "".join(
         f"  <url><loc>{BASE}{'' if p == 'index.html' else p}</loc>"
         f"<lastmod>{date.today().isoformat()}</lastmod>"

@@ -3977,7 +3977,7 @@ class ClipDialog(QDialog):
 
 
 # ===================================================================== auto-hide panels
-# Ported verbatim from DRAWmaster (draw.py) so the suite's dock behaviour matches: a
+# Ported verbatim from GRAPHICartist (draw.py) so the suite's dock behaviour matches: a
 # pinnable auto-hide helper for one side of the dock area, plus the thin reveal strip it
 # shows while collapsed. Default is PINNED (nothing collapses) — the strips/animations
 # only appear once a side is unpinned via the 📌 toggle / View menu.
@@ -4719,7 +4719,7 @@ class Main(QMainWindow):
         self._refresh_title()
         QTimer.singleShot(0, self._check_ffmpeg)
 
-    # -- dock helper (matches DRAWmaster: hidden native title bar, not floatable) ----------
+    # -- dock helper (matches GRAPHICartist: hidden native title bar, not floatable) ----------
     def _dock(self, title, widget, areas=None):
         d = QDockWidget(title, self)
         # Hide Qt's native dock title bar (no float "diamond" / close button) by giving it an
@@ -5157,7 +5157,7 @@ class Main(QMainWindow):
     def build_autohide(self):
         """Pinnable auto-hide for the left Media bin and the right Properties/Effects group.
         DEFAULT PINNED — nothing collapses until a 📌 toggle (toolbar + View menu) is unpinned.
-        Ported from DRAWmaster so dock behaviour matches across the suite."""
+        Ported from GRAPHICartist so dock behaviour matches across the suite."""
         self.ah_left = AutoHidePanels(self, [self.media_dock], Qt.LeftDockWidgetArea,
                                       'Media', self._autohide_changed)
         self.ah_right = AutoHidePanels(self, [self.prop_dock, self.fx_dock], Qt.RightDockWidgetArea,

@@ -670,7 +670,7 @@ everywhere.</p>"""),
 WEBcreator makes websites;</li>
 <li><b>PAINTcanvas</b> is the image editor &mdash; WEBcreator hands a photo to it for retouching and gets the
 result straight back;</li>
-<li><b>DRAWmaster</b> is for vector illustration and logos.</li>
+<li><b>GRAPHICartist</b> is for vector illustration and logos.</li>
 </ul>
 <p>They share the <b>CREATORsuite</b> launcher and a common <i>Documents/just a&hellip;</i> folder, so your
 work is easy to find. Once you know one app, the others feel familiar.</p>"""),
@@ -1862,7 +1862,7 @@ with play, pause and progress built in.</p>
 as a simple local tally or against a shared counter service, and the label is yours to word &mdash; the number
 appears wherever you type <code>{{n}}</code>.</p>"""),
       ("Graphics & effects", f"""
-<p>Fills and filters caught up with their counterparts in PAGEdesigner and DRAWmaster, and two full image tools
+<p>Fills and filters caught up with their counterparts in PAGEdesigner and GRAPHICartist, and two full image tools
 came across from the print side.</p>
 {fig(dlg('Linear Gradient', 'Radial Gradient'), 'The gradient editor now supports several colour stops along the ramp, and each stop carries its own transparency.')}
 <p><b>Multi-stop &amp; transparency gradients.</b> A gradient fill is no longer limited to two colours: add as many
