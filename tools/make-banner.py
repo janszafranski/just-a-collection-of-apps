@@ -48,6 +48,12 @@ PALETTES = {
         tl=(38, 42, 50), tr=(61, 67, 77), bl=(38, 42, 50), br=(61, 67, 77),
         tagline=(168, 175, 188), head=(255, 255, 255), tail=(190, 196, 206),
     ),
+    # just a... GRAPHICSartist -- warm amber, lighter top-left to deep burnt-amber
+    # bottom-right, in the same style as the blues.
+    "amber": dict(
+        tl=(214, 142, 46), tr=(140, 82, 18), bl=(206, 135, 42), br=(130, 74, 15),
+        tagline=(240, 221, 186), head=(255, 255, 255), tail=(243, 220, 184),
+    ),
 }
 
 FONT_DIRS = ["/usr/share/fonts/noto", "/usr/share/fonts/truetype/noto"]
