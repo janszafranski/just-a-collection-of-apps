@@ -8,9 +8,13 @@ as a fix:
     files were byte-identical;
   * DRAW's banner was "regenerated with the new name" twice and still read
     DRAWmaster both times;
-  * the GRAPHICSartist rename updated docs/assets/banner-draw.png but not
+  * the GRAPHICartist rename updated docs/assets/banner-draw.png but not
     apps/draw/banner.png -- and build-site.py copies apps -> docs, so the next
     site build would have put the old name back.
+
+A fourth followed: DRAW's banner was redrawn amber by hand without BANNERS
+being told, so the check went red and stayed red. If you change a banner,
+change its row below -- that row is what the artwork is checked against.
 
 None of them is visible in a diff: a PNG shows as `Bin 46271 -> 47889 bytes`.
 So the name on the artwork is checked by *re-rendering* it. BANNERS below says
@@ -40,9 +44,9 @@ MAKE = ROOT / "tools" / "make-banner.py"
 SIZE = (1200, 320)
 
 # key -> what the banner reads and how it is drawn. head is the bold white part,
-# tail the tinted one, so ("GRAPHICS", "artist") is `just a... GRAPHICSartist`.
+# tail the tinted one, so ("GRAPHIC", "artist") is `just a... GRAPHICartist`.
 BANNERS = {
-    "draw":             dict(head="GRAPHICS", tail="artist",  palette="blue"),
+    "draw":             dict(head="GRAPHIC",  tail="artist",  palette="amber"),
     "digitalartist":    dict(head="DIGITAL",  tail="artist",  palette="orchid"),
     "collectionofapps": dict(drawn="by hand"),
     "webcreator":       dict(drawn="by hand"),
