@@ -26,7 +26,7 @@ except ImportError:
 
 APP = "just a... CREATORsuite"
 ORG = "justacollectionofapps"
-VERSION = "1.4-00"
+VERSION = "1.5-00"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHARE = os.path.dirname(HERE)            # ~/.local/share
@@ -72,6 +72,18 @@ APPS = [
     dict(key='movie', dir='apps/movie', name='just a... MOVIEeditor',
          winexe='just.a.MOVIEeditor.exe',
          desc='Edit home video on a timeline — trim, transitions, titles — and export an MP4.'),
+    # The native rebuild of GRAPHICartist: a Qt/C++ binary, not a .py, and it
+    # lives in its own repository rather than under apps/ here. `native` is
+    # what that costs — there is no <key>.py to read a VERSION out of and no
+    # install.sh in this tarball to run, so the row neither offers Install nor
+    # checks for updates; it only launches what its own installer put in
+    # ~/.local/bin. Its label is read from the desktop entry that installer
+    # wrote, because the installer offers a choice of two (see its --help) and
+    # the row should say whichever one Jan picked rather than guess.
+    dict(key='graphicartist', native=True, bannerdir='apps/draw',
+         name='just a... GRAPHICartist (Qt preview)',
+         desc='The native rebuild — the same drawing app in C++, faster and closer to '
+              'DrawPlus. Pre-release: no rulers, guides, grid or snapping yet.'),
     # add more apps here
 ]
 
@@ -85,7 +97,12 @@ RECENTS_FILE = os.path.join(HOME, '.local/share/justapps/recents.json')
 # which file extensions belong to which app, and the reverse
 APP_EXTS = {'webcreator': ['.webc'], 'pagecreator': ['.pagc'],
             'draw': ['.svg'], 'paint': ['.png', '.jpg', '.jpeg'],
-            'digitalartist': ['.ardigital'], 'movie': ['.movp', '.mp4']}
+            'digitalartist': ['.ardigital'], 'movie': ['.movp', '.mp4'],
+            # Empty, not absent. The Qt build takes no file on its command
+            # line yet, so a row of its .jai documents would be a list of
+            # things that do nothing when clicked. An empty list filters to
+            # nothing; leaving the key out would filter to everything.
+            'graphicartist': []}
 EXT_APP = {e: k for k, exts in APP_EXTS.items() for e in exts}
 APP_LABELS = {a['key']: a['name'] for a in APPS}
 # badge glyph + colour for non-image files (image files show a real thumbnail)
@@ -230,6 +247,26 @@ def read_local_app_name(py_path):
         return None
 
 
+def read_desktop_name(key):
+    """The Name= a native app's own installer wrote into its menu entry.
+
+    Read rather than assumed because GRAPHICartist (Qt) installs under either
+    of two labels — a "(Qt preview)" one beside the Python build, or the plain
+    name in place of it — and the row has to say the same thing the app menu
+    does. Entries sit in applications/ beside the app payloads, so SHARE —
+    the directory this launcher was itself installed into — locates them.
+    """
+    path = os.path.join(SHARE, 'applications', key + '.desktop')
+    try:
+        with open(path, 'r', encoding='utf-8', errors='replace') as fh:
+            for line in fh:
+                if line.startswith('Name='):
+                    return line[5:].strip() or None
+    except OSError:
+        pass
+    return None
+
+
 def ver_tuple(v):
     return tuple(int(x) for x in re.findall(r'\d+', v or '')[:4])
 
@@ -271,6 +308,9 @@ class AppRow(QFrame):
         self.installed = installed
         # On Windows an app with no .exe build yet can't be installed from here.
         self.no_windows = IS_WINDOWS and not info.get('winexe')
+        # Nor can a native app on Linux: it is a compiled binary in another
+        # repository, so there is no install.sh in this tarball to run.
+        self.no_source = bool(info.get('native')) and not IS_WINDOWS
         self._win_update_url = None
         self.setObjectName('approw')
 
@@ -321,6 +361,13 @@ class AppRow(QFrame):
             # Can't install it here yet — say so plainly instead of offering Install.
             self.install_btn.setText('Windows version coming'); self.install_btn.setEnabled(False)
             self.install_btn.setToolTip('This app has no Windows build yet.')
+            self.install_btn.setVisible(True)
+        elif self.no_source and not installed:
+            # Same shape as above, and for the same reason: an Install button
+            # that cannot work is worse than one that says why.
+            self.install_btn.setText('Build it from source'); self.install_btn.setEnabled(False)
+            self.install_btn.setToolTip('The native build has its own repository.\n'
+                                        'Build it there, then run its install.sh.')
             self.install_btn.setVisible(True)
 
         # On Linux installed apps already have a local banner; not-installed ones
@@ -434,7 +481,7 @@ class AppRow(QFrame):
             if name:
                 self.win.win_download(self, f"{RELEASE_DL}/{name}", is_update=False)
             return
-        if self._proc is not None:
+        if self._proc is not None or self.no_source:
             return
         self.install_btn.setEnabled(False); self.install_btn.setText('Installing…'); self._place_btn(self.install_btn)
         appdir = self.info['dir']
@@ -539,6 +586,9 @@ class FilePane(QWidget):
         listw.addItem(it)
 
     def refresh(self):
+        # `is not None` below, not a plain truth test: an app with an empty
+        # extension list means "none of these files are mine", and a falsy
+        # test turns that into "all of them".
         exts = APP_EXTS.get(self.filter_app)
         self.rec_list.clear()
         for e in load_recents():
@@ -550,7 +600,7 @@ class FilePane(QWidget):
 
         self.files_list.clear(); n = 0
         for f in scan_files():
-            if exts and os.path.splitext(f['path'])[1].lower() not in exts:
+            if exts is not None and os.path.splitext(f['path'])[1].lower() not in exts:
                 continue
             self._add(self.files_list, f['path'], f['app'], f['mtime']); n += 1
         if n == 0:
@@ -667,7 +717,9 @@ class Launcher(QMainWindow):
             self.win_check_all()
         else:
             for row in self.rows:
-                if row.installed:
+                # Native apps have no <key>.py in this repo to compare a
+                # VERSION against, so there is nothing here to check.
+                if row.installed and not row.info.get('native'):
                     self.check_update(row)
 
     def select_app(self, row):
@@ -845,6 +897,7 @@ class Launcher(QMainWindow):
         super().keyPressEvent(e)
 
     def build_rows(self):
+        names = {}
         for info in APPS:
             key = info['key']
             if IS_WINDOWS:
@@ -854,6 +907,17 @@ class Launcher(QMainWindow):
                 banner_path = ''
                 installed = bool(info.get('winexe')) and os.path.isfile(py_path)
                 name = info.get('name') or key
+            elif info.get('native'):
+                # A compiled binary, so "installed" is the command itself
+                # rather than a script under ~/.local/share. Its own
+                # install.sh still puts the banner and a VERSION file beside
+                # the other apps' payloads, which is what the row draws.
+                app_dir = os.path.join(SHARE, key)
+                py_path = os.path.join(app_dir, 'VERSION')
+                launcher = os.path.join(os.path.expanduser('~/.local/bin'), key)
+                banner_path = os.path.join(app_dir, 'banner.png')
+                installed = os.path.isfile(launcher)
+                name = (read_desktop_name(key) if installed else None) or info.get('name') or key
             else:
                 app_dir = os.path.join(SHARE, key)
                 py_path = os.path.join(app_dir, key + '.py')
@@ -861,13 +925,30 @@ class Launcher(QMainWindow):
                 banner_path = os.path.join(app_dir, 'banner.png')
                 installed = os.path.isfile(py_path)
                 name = (read_local_app_name(py_path) if installed else None) or info.get('name') or key
+            # Two rows reading the same thing is the same problem two menu
+            # entries are, and it is reachable: the Qt GRAPHICartist installs
+            # under either a "(Qt preview)" label or the plain name, and on
+            # the second of those its entry matches the Python build's
+            # exactly. The native row is the one that gives way, because the
+            # Python build is the incumbent and this is the newcomer.
+            if name in names:
+                name = f'{name} (Qt)' if info.get('native') else f'{name} ({key})'
+            names[name] = key
+            APP_LABELS[key] = name
+
             row = AppRow(self, info, launcher, py_path, banner_path, name, info.get('desc', ''), installed)
             self.rows_layout.addWidget(row)
             self.rows.append(row)
 
     def fetch_banner(self, row):
-        """Download a not-installed app's banner from the repo so its row looks right."""
-        url = f"{RAW}/{row.info['dir']}/banner.png"
+        """Download a not-installed app's banner from the repo so its row looks right.
+
+        `bannerdir` is for an app whose code lives elsewhere but whose artwork
+        is still ours: the Qt GRAPHICartist wears the same amber banner as the
+        Python one, which is the point — one piece of artwork per product, not
+        one per build.
+        """
+        url = f"{RAW}/{row.info.get('bannerdir') or row.info['dir']}/banner.png"
         req = QNetworkRequest(QUrl(url)); req.setTransferTimeout(20000)
         reply = self.nam.get(req)
         def done():
