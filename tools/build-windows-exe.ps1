@@ -42,9 +42,13 @@ $Matrix = @(
   @{ id = 'draw';        product = 'just a... DRAWmaster';   main = 'draw.py';
      modules = @();
      data = @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'quickstart.html') },
+  # pageplus-templates.json is metadata only. Jan's .ppp templates and their preview
+  # JPEGs are licensed Serif content and are deliberately NOT bundled (same reason the
+  # Serif X8 PDF guide is held out) — the app hides that section when they're absent.
   @{ id = 'pagecreator'; product = 'just a... PAGEdesigner'; main = 'pagecreator.py';
      modules = @('page_templates.py', 'page_assets.py');
-     data = @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'quickstart.html') },
+     data = @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'quickstart.html',
+              'pageplus-templates.json') },
   @{ id = 'webcreator';  product = 'just a... WEBcreator';   main = 'webcreator.py';
      modules = @('test_webplus_import.py');
      data = @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'quickstart.html',
