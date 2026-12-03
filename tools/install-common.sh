@@ -237,6 +237,45 @@ jaca_same() { # jaca_same <reference file> <live file>
     [ "$stripped" = "$(cat "$1")" ]
 }
 
+#: Is every face in assets/fonts on this machine? Names the first few that are
+#: not, and the count, into the array named by $1.
+#:
+#: By content, not by path: the installer deliberately does not re-copy a face
+#: already installed elsewhere under the font root, so "is it at
+#: fonts/just-a-licensed/<root>/<name>" is the wrong question and
+#: "is this exact face anywhere fontconfig looks" is the right one.
+jaca_check_licensed_fonts() { # jaca_check_licensed_fonts <array name>
+    local -n _out="$1"
+    local assets missing=0 shown=0 src sum
+    assets="$(jaca_assets_dir)" || return 0
+    [ -d "$assets/fonts" ] || return 0
+    [ -d "$DATA/fonts" ] || { _out+=("no fonts are installed under $DATA/fonts"); return 0; }
+
+    # One pass over what is installed, then a lookup per committed face.
+    local installed
+    installed="$(find "$DATA/fonts" -type f \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.ttc' \) \
+        -exec sha256sum {} + 2>/dev/null | cut -d' ' -f1 | sort -u)"
+
+    while IFS= read -r src; do
+        [ -n "$src" ] || continue
+        sum="$(sha256sum "$src" | cut -d' ' -f1)"
+        case "$installed" in
+            *"$sum"*) ;;
+            *)  missing=$((missing + 1))
+                if [ "$shown" -lt 5 ]; then
+                    _out+=("the typeface ${src#"$assets/fonts/"} is not installed under $DATA/fonts")
+                    shown=$((shown + 1))
+                fi ;;
+        esac
+    done <<EOF
+$(find "$assets/fonts" -type f \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.ttc' \))
+EOF
+
+    if [ "$missing" -gt 5 ]; then
+        _out+=("...and $((missing - 5)) more of the licensed typefaces (run install.sh)")
+    fi
+}
+
 # --check. Three questions, and the third is the one that was never asked.
 #
 #   1. Does what is installed match this checkout? Answered by building a
@@ -278,6 +317,14 @@ jaca_check() {
 
     while IFS= read -r -d '' file; do
         relative="${file#"$work/share/"}"
+        # The licensed typefaces are checked below instead, by family rather
+        # than by path. jaca_install_licensed_fonts leaves a face that is
+        # already installed elsewhere under the font root where it is, so a
+        # machine that had 249 of them before any were in git legitimately has
+        # fewer files HERE than a pristine reference tree does. Comparing paths
+        # would call that 790 stale files; the question that matters is whether
+        # every committed face is on the machine at all.
+        case "$relative" in fonts/just-a-licensed/*) continue ;; esac
         live="$DATA/$relative"
         if [ ! -e "$live" ]; then
             stale+=("$live is missing")
@@ -285,6 +332,9 @@ jaca_check() {
             stale+=("$live is not the version in this checkout")
         fi
     done < <(find "$work/share" -type f -print0)
+
+    # Every face in assets/fonts is installed SOMEWHERE under the font root.
+    jaca_check_licensed_fonts stale
 
     # The launcher is checked rather than compared. A reference build
     # provisions no private Python environment, so the interpreter it would
