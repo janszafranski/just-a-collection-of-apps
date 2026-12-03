@@ -1072,17 +1072,20 @@ def serif_pages(row):
 # ----------------------------------------------------------------------------
 # The 698 templates in Jan's PagePlus X8 Premium Template Pack
 # ----------------------------------------------------------------------------
-# Same two halves as the WebPlus catalogue above, for the same reason: the
-# metadata ships, the artwork does not. pageplus-templates.json holds the names,
-# page sizes, page counts and colour schemes of all 698 (built by
-# tools/pageplus-catalogue.py); the .ppp files and Serif's own preview JPEGs are
-# Jan's licensed content and live only in his archive on disk.
+# Two halves, like the WebPlus catalogue above: pageplus-templates.json holds
+# the names, page sizes, page counts and colour schemes of all 698 (built by
+# tools/pageplus-catalogue.py), and the pack itself is the .ppp files and
+# Serif's own preview JPEGs. BOTH ship now — the pack is a repository resource
+# as of 3 Dec 2026, see assets/README.md — so a fresh install has the templates
+# rather than only an index of templates it does not have. The section still
+# disappears when the pack cannot be found, because that is still possible
+# (a source checkout without assets/, an archive kept on another drive).
 #
-# The difference is that these ARE openable: a .ppp is read for real by the
-# serif-linux reader, so picking one starts a document that is the template,
-# at its own page size, rather than a recreation of it. That is also why the
-# section disappears when the archive is not there — there is nothing to draw
-# from. A fresh install sees New Publication and My Templates and no gap.
+# The difference from WebPlus is that these ARE openable: a .ppp is read for
+# real by the serif reader, so picking one starts a document that is the
+# template, at its own page size, rather than a recreation of it. Which is why
+# the reader travels with the app too, in assets/serif-reader — see
+# WPP_READER_BUNDLED. Templates nothing can open would be half a feature.
 
 PAGEPLUS_CATALOGUE = os.path.join(_HERE, 'pageplus-templates.json')
 
@@ -6005,7 +6008,14 @@ WPP_PX = 96.0 / 72.0            # WebPlus works in points, this app in pixels
 
 #: Picture formats no browser and no Qt build will open, which WebPlus happily
 #: embedded. Counted and reported rather than written as bytes nothing can draw.
-WPP_UNDISPLAYABLE = {'.wdp', '.hdp', '.jxr', '.smf'}
+#:
+#: ``.smf`` used to be in here and is not any more: a Serif metafile is not a
+#: picture format at all, it is a little display list, and ``serif.metafile``
+#: draws one as SVG — see ``wpp_metafile_svg``.
+WPP_UNDISPLAYABLE = {'.wdp', '.hdp', '.jxr'}
+
+#: Serif's own metafile. Vector, so it comes across as SVG rather than pixels.
+WPP_METAFILE = '.smf'
 
 #: Where a Serif-for-Linux checkout usually is. The installed `webwriter`
 #: launcher is a symlink into the checkout, so that is tried first and is the
@@ -6013,9 +6023,24 @@ WPP_UNDISPLAYABLE = {'.wdp', '.hdp', '.jxr', '.smf'}
 WPP_READER_DIRS = ('~/src/serif-linux', '~/Documents/Development/serif-linux',
                    '~/serif-linux', '~/.local/opt/serif-linux')
 
+#: The reader that travels with the app, as a last resort. A serif-linux
+#: checkout is one machine's development tree: a fresh install does not have
+#: one and a Windows .exe cannot have one, which would leave the 698 PagePlus
+#: templates in assets/pageplus-templates as an index of files nothing can
+#: open. So assets/serif-reader/ holds the modules this app imports, the
+#: installers copy it in beside this file, and the Windows build bundles it
+#: (tools/sync-serif-reader.py keeps it current).
+#:
+#: Last, deliberately: on Jan's own machine the checkout is the live reader and
+#: the vendored copy is a snapshot of it, so the checkout keeps winning and his
+#: work on it stays visible in the app.
+WPP_READER_BUNDLED = (os.path.join(_HERE, 'serif-reader'),
+                      os.path.join(os.path.dirname(os.path.dirname(_HERE)),
+                                   'assets', 'serif-reader'))
+
 
 def wpp_reader_root(hint=None, only_hint=False):
-    """The Serif-for-Linux checkout that can read a .wpp, or None.
+    """The Serif-for-Linux reader that can read a .wpp, or None.
 
     ``only_hint`` checks nothing but the folder given, which is what the
     "where is it?" dialog needs: falling back to somewhere else after Jan has
@@ -6028,10 +6053,25 @@ def wpp_reader_root(hint=None, only_hint=False):
         if launcher:
             tried.append(os.path.dirname(os.path.dirname(os.path.realpath(launcher))))
         tried += [os.path.expanduser(p) for p in WPP_READER_DIRS]
+        tried += list(WPP_READER_BUNDLED)
     for root in tried:
         if root and os.path.isfile(os.path.join(root, 'serif', 'webplus.py')):
             return os.path.realpath(root)
     return None
+
+
+#: The copy of what Serif installed *with itself*, which Jan's publications
+#: only name. A Serif background, social icon or placeholder is linked, not
+#: embedded: the document records ``Embedded="0"`` and an absolute Windows path
+#: into ``C:\Program Files\Serif\...``, and no pixels. Those files came off
+#: Jan's own install media and ship in assets/theme-assets, so the path
+#: resolves here instead of being counted as a gap.
+#:
+#: Same order as the reader, for the same reason: his archive copy first, the
+#: copy installed with this app second.
+WPP_THEME_ASSET_DIRS = (os.path.join(_HERE, 'theme-assets'),
+                        os.path.join(os.path.dirname(os.path.dirname(_HERE)),
+                                     'assets', 'theme-assets'))
 
 
 def wpp_reader(root):
@@ -6040,6 +6080,49 @@ def wpp_reader(root):
     from serif import webplus
     from serif.serifxml import SerifContainer
     return webplus, SerifContainer
+
+
+def wpp_theme_assets():
+    """Point the reader at a copy of Serif's install-tree images.
+
+    ``serif.themeassets`` looks for them beside Jan's document archive, which
+    is one folder on one machine. Where that is not there, the copy installed
+    with this app is, so ``SERIF_THEME_ASSETS`` names it — which is what makes
+    a linked theme background draw on a machine that is not his. Called before
+    the document is read, because the reader resolves the link while it reads.
+    """
+    try:
+        from serif import themeassets
+    except ImportError:
+        return None
+    if themeassets.available():
+        return themeassets                 # his archive, or an override he set
+    for cand in WPP_THEME_ASSET_DIRS:
+        if os.path.isdir(cand):
+            os.environ['SERIF_THEME_ASSETS'] = cand
+            break
+    return themeassets if themeassets.available() else None
+
+
+def wpp_metafile_svg(path_on_disk, scheme=None):
+    """One Serif metafile (``.smf``) as SVG, in this app's pixels, or None.
+
+    ``serif.metafile`` writes its own ``width``/``height`` in points, which is
+    what the metafile itself is measured in; everything here is in pixels, and
+    a picture whose intrinsic size is 598 of the wrong unit lays out 25% small.
+    The ``viewBox`` is left alone — that is the drawing's own coordinate space,
+    and rescaling it as well would cancel the conversion out.
+    """
+    try:
+        from serif import metafile
+        svg = metafile.to_svg(path_on_disk, scheme_colours=scheme)
+    except Exception:
+        return None
+
+    def to_px(m):
+        return f'{m.group(1)}="{float(m.group(2)) * WPP_PX:.3f}px"'
+
+    return re.sub(r'\b(width|height)="([0-9.]+)pt"', to_px, svg, count=2)
 
 
 def _wpp_box(obj):
@@ -6135,8 +6218,9 @@ def import_webplus_file(path, root, progress=None):
     is worse than a sentence saying what is missing.
     """
     webplus, SerifContainer = wpp_reader(root)
+    themeassets = wpp_theme_assets()
     notes = dict(skipped={}, placeholder={}, missing=0, undisplayable=0, linked=0, deep=0,
-                 backgrounds=0, warnings=[])
+                 backgrounds=0, themed=0, warnings=[])
 
     def tick(i, n, msg):
         if progress and progress(i, n, msg) is False:
@@ -6200,6 +6284,28 @@ def import_webplus_file(path, root, progress=None):
     # --- the pictures ------------------------------------------------------
     assets = {}
 
+    scheme = list(wp.document.scheme_colours or [])
+
+    def svg_asset(svg, name):
+        key = add_asset(site, 'data:image/svg+xml;base64,'
+                        + base64.b64encode(svg.encode()).decode())
+        site['assetnames'][key] = os.path.basename(str(name).replace('\\', '/'))
+        return key
+
+    def metafile_asset(path_on_disk, name=None):
+        """One ``.smf`` on disk, drawn as SVG in this publication's own scheme.
+
+        A theme graphic's fill is usually a *scheme* colour — the metafile
+        carries the index and a baked value, and the ink Jan saw is whatever
+        that index means in the document the graphic was used in — so the
+        document's scheme goes in with it.
+        """
+        svg = wpp_metafile_svg(path_on_disk, scheme)
+        if svg is None:
+            notes['undisplayable'] += 1
+            return None
+        return svg_asset(svg, name or path_on_disk)
+
     def asset_for(part, name=None):
         """One embedded picture, as a data URI this app can keep in the site."""
         if not part:
@@ -6207,20 +6313,39 @@ def import_webplus_file(path, root, progress=None):
         if part in assets:
             return assets[part]
         assets[part] = None
-        if os.path.splitext(part)[1].lower() in WPP_UNDISPLAYABLE:
+        ext = os.path.splitext(part)[1].lower()
+        if ext in WPP_UNDISPLAYABLE:
             notes['undisplayable'] += 1
             return None
         if not container.has(part):
             notes['missing'] += 1
             return None
         data = container.binary(part)
-        mime = MIME.get(os.path.splitext(part)[1].lower().lstrip('.'), 'application/octet-stream')
+        if ext == WPP_METAFILE:
+            # A display list, not pixels, and serif.metafile reads it from a
+            # path — so the embedded one goes through a temporary file. Small
+            # (a kilobyte or two) and deleted either way.
+            tmp = None
+            try:
+                fd, tmp = tempfile.mkstemp(suffix=WPP_METAFILE)
+                with os.fdopen(fd, 'wb') as fh:
+                    fh.write(data)
+                key = metafile_asset(tmp, name or part)
+            finally:
+                if tmp:
+                    try: os.unlink(tmp)
+                    except OSError: pass
+            assets[part] = key
+            return key
+        mime = MIME.get(ext.lstrip('.'), 'application/octet-stream')
         key = add_asset(site, f'data:{mime};base64,' + base64.b64encode(data).decode())
         site['assetnames'][key] = os.path.basename((name or part).replace('\\', '/'))
         assets[part] = key
         return key
 
     def file_asset(path_on_disk):
+        if os.path.splitext(str(path_on_disk))[1].lower() == WPP_METAFILE:
+            return metafile_asset(path_on_disk)
         try:
             data = open(path_on_disk, 'rb').read()
         except OSError:
@@ -6230,6 +6355,19 @@ def import_webplus_file(path, root, progress=None):
         key = add_asset(site, f'data:{MIME.get(ext, "application/octet-stream")};base64,'
                         + base64.b64encode(data).decode())
         site['assetnames'][key] = os.path.basename(str(path_on_disk))
+        return key
+
+    def theme_asset(filename):
+        """A picture the publication only names, found in Serif's own install
+        tree — the one case where a name is enough to recover the pixels."""
+        if not filename or themeassets is None:
+            return None
+        found = themeassets.find(filename)
+        if found is None:
+            return None
+        key = file_asset(found)
+        if key:
+            notes['themed'] += 1
         return key
 
     def link_for(link):
@@ -6271,7 +6409,12 @@ def import_webplus_file(path, root, progress=None):
         elif obj.kind == 'image':
             key = asset_for(obj.image_part, obj.image_name)
             if key is None and obj.image_name and not obj.image_part:
-                notes['linked'] += 1
+                # Linked rather than embedded, so the document holds a path and
+                # no pixels. Serif's own install tree ships with this app, so
+                # the path is worth following before calling it a gap.
+                key = theme_asset(obj.image_name)
+                if key is None:
+                    notes['linked'] += 1
             out.append(mk('picture', x, y, w, h, src=key, fit='stretch', **stroke, **common))
         elif obj.kind in ('shape', 'ellipse', 'line'):
             if obj.kind == 'line' or (h <= 2 and obj.fill is None):
@@ -6343,9 +6486,11 @@ def import_webplus_file(path, root, progress=None):
         out = []
         for bg in sp.background.images:
             key = asset_for(bg.part, bg.filename) if bg.part else (
-                file_asset(bg.theme_asset) if bg.theme_asset else None)
+                file_asset(bg.theme_asset) if bg.theme_asset else theme_asset(bg.filename))
             if not key:
                 continue
+            if bg.theme_asset:
+                notes['themed'] += 1
             pm = pixmap_for(site, key)
             iw = pm.width() if pm and not pm.isNull() else site['width']
             ih = pm.height() if pm and not pm.isNull() else 100
@@ -6403,6 +6548,7 @@ def import_pageplus_file(path, root):
     WebPlus mapping helpers (_wpp_box/_wpp_text_html/_wpp_text_face) and reads
     embedded pictures straight out of the publication's SerifContainer."""
     wpp_reader(root)                                   # puts `serif` on sys.path
+    themeassets = wpp_theme_assets()
     from serif import pageplus
     from serif.serifxml import SerifContainer
     doc = pageplus.read(path)
@@ -6416,8 +6562,9 @@ def import_pageplus_file(path, root):
                      palette=[c for c in (doc.scheme_colours or []) if c][:18])
     site['pages'] = []
     site['assetnames'] = {}
-    notes = dict(missing=0, unsupported=0, linked=0, pages=len(doc.pages))
+    notes = dict(missing=0, unsupported=0, linked=0, themed=0, pages=len(doc.pages))
     assets = {}
+    scheme = list(doc.scheme_colours or [])
     with SerifContainer.open(path) as container:
         def asset_for(part, name=None):
             if not part:
@@ -6425,14 +6572,63 @@ def import_pageplus_file(path, root):
             if part in assets:
                 return assets[part]
             assets[part] = None
+            ext = os.path.splitext(part)[1].lower()
             if not container.has(part):
                 notes['missing'] += 1
                 return None
             data = container.binary(part)
-            mime = MIME.get(os.path.splitext(part)[1].lower().lstrip('.'), 'application/octet-stream')
+            if ext == WPP_METAFILE:
+                # Serif's own metafile: a display list rather than pixels, and
+                # serif.metafile reads it from a path, so the embedded one goes
+                # through a temporary file. A kilobyte or two, deleted either way.
+                tmp, key = None, None
+                try:
+                    fd, tmp = tempfile.mkstemp(suffix=WPP_METAFILE)
+                    with os.fdopen(fd, 'wb') as fh:
+                        fh.write(data)
+                    svg = wpp_metafile_svg(tmp, scheme)
+                finally:
+                    if tmp:
+                        try: os.unlink(tmp)
+                        except OSError: pass
+                if svg is None:
+                    notes['unsupported'] += 1
+                else:
+                    key = add_asset(site, 'data:image/svg+xml;base64,'
+                                    + base64.b64encode(svg.encode()).decode())
+                    site['assetnames'][key] = os.path.basename((name or part).replace('\\', '/'))
+                assets[part] = key
+                return key
+            mime = MIME.get(ext.lstrip('.'), 'application/octet-stream')
             key = add_asset(site, f'data:{mime};base64,' + base64.b64encode(data).decode())
             site['assetnames'][key] = os.path.basename((name or part).replace('\\', '/'))
             assets[part] = key
+            return key
+
+        def theme_asset(filename):
+            """A picture the publication only names, found in Serif's own
+            install tree — the one case where a name recovers the pixels."""
+            if not filename or themeassets is None:
+                return None
+            found = themeassets.find(filename)
+            if found is None:
+                return None
+            if os.path.splitext(str(found))[1].lower() == WPP_METAFILE:
+                svg = wpp_metafile_svg(found, scheme)
+                if svg is None:
+                    return None
+                key = add_asset(site, 'data:image/svg+xml;base64,'
+                                + base64.b64encode(svg.encode()).decode())
+            else:
+                try:
+                    data = open(found, 'rb').read()
+                except OSError:
+                    return None
+                ext = os.path.splitext(str(found))[1].lower().lstrip('.')
+                key = add_asset(site, f'data:{MIME.get(ext, "application/octet-stream")};base64,'
+                                + base64.b64encode(data).decode())
+            site['assetnames'][key] = os.path.basename(str(found))
+            notes['themed'] += 1
             return key
 
         def convert(obj, out):
@@ -6454,7 +6650,12 @@ def import_pageplus_file(path, root):
             elif obj.kind == 'image':
                 key = asset_for(obj.image_part, obj.image_name)
                 if key is None and obj.image_name and not obj.image_part:
-                    notes['linked'] += 1          # image referenced externally, not stored in the .ppp
+                    # Referenced externally rather than stored in the .ppp. If
+                    # it is one of Serif's own, the install tree ships with this
+                    # app and the name is enough to get the pixels back.
+                    key = theme_asset(obj.image_name)
+                    if key is None:
+                        notes['linked'] += 1
                 out.append(mk('picture', x, y, w, h, src=key, fit='stretch', **stroke, **common))
             elif obj.kind in ('shape', 'ellipse', 'line'):
                 if obj.kind == 'line' or (h <= 2 and obj.fill is None):
@@ -6499,7 +6700,12 @@ def wpp_summary(site, path, notes):
                     'original path survives')
     if notes.get('undisplayable'):
         gaps.append(f'{notes["undisplayable"]} picture(s) are in a format nothing on Linux opens '
-                    '(JPEG XR or a Serif metafile)')
+                    '(JPEG XR)')
+    if notes.get('themed'):
+        lines += ['', f'{notes["themed"]} picture(s) were not in the publication at all — Serif '
+                      'linked them out of its own install folder and kept only the path. They are '
+                      'drawn from the copy of that folder installed with this app, in this '
+                      'publication’s own colour scheme.']
     if notes.get('placeholder'):
         worst = sorted(notes['placeholder'].items(), key=lambda kv: -kv[1])[:4]
         gaps.append('objects that had nothing to embed are kept as empty placeholders at their own '
@@ -15103,6 +15309,10 @@ class MainWindow(QMainWindow):
         if notes.get('missing'): extra.append(f'{notes["missing"]} picture(s) not embedded')
         if notes.get('linked'): extra.append(f'{notes["linked"]} linked picture(s) (stored outside the file)')
         if notes.get('unsupported'): extra.append(f'{notes["unsupported"]} object(s) not yet supported')
+        if notes.get('themed'):
+            msg += (f'\n\n{notes["themed"]} picture(s) were not in the publication at all — Serif '
+                    'linked them out of its own install folder and kept only the path. They are '
+                    'drawn from the copy of that folder installed with this app.')
         if extra: msg += '\n\nNot brought across: ' + ', '.join(extra) + '.'
         QMessageBox.information(self, 'Open PagePlus', msg)
         return True

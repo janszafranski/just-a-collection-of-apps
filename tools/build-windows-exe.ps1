@@ -49,15 +49,32 @@ $Matrix = @(
   # index and these are the files it indexes, and PAGEdesigner hides the whole
   # section unless both are present. Licensed Serif content, committed and
   # shipped on Jan's instruction of 3 Dec 2026 — see assets/README.md.
+  #
+  # assets/serif-reader is what OPENS them. A .ppp is read for real by the
+  # `serif` package, which on Linux can come from a serif-linux checkout; a
+  # Windows .exe has no checkout and never will, so without this the 698
+  # templates would install and none of them would open. 224 KB of pure Python.
+  #
+  # assets/theme-assets is what Serif installed with ITSELF: a theme background
+  # or social icon was linked rather than embedded, so the publication carries a
+  # C:\Program Files path and no pixels, and these 14 files (292 KB, off Jan's
+  # own install media) are the only way to get them back.
   @{ id = 'pagecreator'; product = 'just a... PAGEdesigner'; main = 'pagecreator.py';
      modules = @('page_templates.py', 'page_assets.py');
      data = @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'quickstart.html',
               'pageplus-templates.json');
-     assets = @(@{ from = 'pageplus-templates'; to = 'pageplus-templates' }) },
+     assets = @(@{ from = 'pageplus-templates'; to = 'pageplus-templates' },
+                @{ from = 'serif-reader';       to = 'serif-reader' },
+                @{ from = 'theme-assets';       to = 'theme-assets' }) },
+  # Same reader and the same theme images, for Open > WebPlus Site: a .wpp needs
+  # both exactly as a .ppp does, and the six background bands of Jan's 2015 site
+  # are the case that made it matter.
   @{ id = 'webcreator';  product = 'just a... WEBcreator';   main = 'webcreator.py';
      modules = @('test_webplus_import.py');
      data = @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'quickstart.html',
-              'serif-templates.json', 'guide_example_site.png') },
+              'serif-templates.json', 'guide_example_site.png');
+     assets = @(@{ from = 'serif-reader'; to = 'serif-reader' },
+                @{ from = 'theme-assets'; to = 'theme-assets' }) },
   # MOVIEeditor renders with ffmpeg, so its .exe bundles ffmpeg.exe + ffprobe.exe
   # (placed in <repo>\ffmpeg\ by the CI workflow before this script runs).
   @{ id = 'movie';       product = 'just a... MOVIEeditor';  main = 'movie.py';

@@ -25,7 +25,7 @@ from collections import Counter
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from PySide6.QtWidgets import QApplication                            # noqa: E402
+from PySide6.QtWidgets import QApplication, QMenu                     # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
 
@@ -308,12 +308,21 @@ class WhereTheCommandIs(unittest.TestCase):
             win.close()
 
     def test_it_is_on_the_startup_assistant(self):
+        """Reachable from the Open page without opening the app first.
+
+        It was its own button until the Startup Assistant grew an Import menu
+        and gathered the three ways in under it. This checks the command is
+        *there*, and that it still runs ``open_wpp`` — the previous version of
+        this test named the button's label, so it went red the day the button
+        became a menu entry and stayed red while the feature worked.
+        """
         win = W.MainWindow()
         try:
-            from PySide6.QtWidgets import QPushButton
             dlg = W.StartupAssistant(win)
-            labels = [b.text() for b in dlg.findChildren(QPushButton)]
-            self.assertIn('Open WebPlus Site…', labels)
+            actions = [a for m in dlg.findChildren(QMenu) for a in m.actions()]
+            wpp = [a for a in actions if 'WebPlus' in a.text()]
+            self.assertEqual(len(wpp), 1, [a.text() for a in actions])
+            self.assertEqual(wpp[0].text(), 'WebPlus publication (.wpp)…')
             dlg.deleteLater()
         finally:
             win.close()

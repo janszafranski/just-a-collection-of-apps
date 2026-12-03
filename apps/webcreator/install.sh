@@ -109,6 +109,17 @@ for d in manual.pdf quickstart.pdf manual.html quickstart.html; do
   [[ -f "$SELF/$d" ]] && install -Dm644 "$SELF/$d" "$DATA/webcreator/$d"
 done
 install -Dm644 "$SELF/guide_example_site.png" "$DATA/webcreator/guide_example_site.png"
+# The reader that opens a real .wpp. Until now this meant "a serif-linux
+# checkout on this machine", so Open ▸ WebPlus Site was a menu item that only
+# worked on the machine the reader was written on. It travels with the app now;
+# a checkout still wins where there is one (WPP_READER_BUNDLED in webcreator.py).
+jaca_install_asset_tree serif-reader
+# And what WebPlus installed with *itself*. A Serif theme background, social
+# icon or placeholder was linked rather than embedded: the publication holds an
+# absolute C:\Program Files path and no pixels at all, so without these the home
+# page of Jan's 2015 site opens white with his text floating on it. 14 files,
+# 292 KB, off his own install media — see assets/theme-assets/README.md.
+jaca_install_asset_tree theme-assets
 
 # Jan's own licensed typefaces, installed into the session's font directory so
 # every program sees them (assets/README.md). Shared by the whole suite, so any

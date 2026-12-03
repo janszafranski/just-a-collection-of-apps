@@ -119,9 +119,9 @@ Copy-Item -Force (Join-Path $Self $MainPy) (Join-Path $AppDir $MainPy)
 foreach ($m in $ExtraPy) {
   if (Test-Path (Join-Path $Self $m)) { Copy-Item -Force (Join-Path $Self $m) (Join-Path $AppDir $m) }
 }
-# pageplus-templates.json is the PagePlus X8 template catalogue: metadata only (names,
-# page sizes, colour schemes). The .ppp files and their previews are licensed Serif
-# content and are never bundled — the app leaves that section out when it can't find them.
+# pageplus-templates.json is the PagePlus X8 template catalogue: the index (names,
+# page sizes, colour schemes) of the .ppp files and previews installed further down
+# from assets\pageplus-templates. The app leaves that section out unless it has both.
 foreach ($d in @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'quickstart.html',
                  'pageplus-templates.json',
                  'icon-32.png', 'icon-48.png', 'icon-64.png', 'icon-128.png', 'icon-256.png')) {
@@ -189,6 +189,27 @@ if ($Assets -and (Test-Path (Join-Path $Assets 'pageplus-templates'))) {
   $tdst = Join-Path $AppDir 'pageplus-templates'
   New-Item -ItemType Directory -Force -Path $tdst | Out-Null
   Copy-Item -Recurse -Force (Join-Path $Assets 'pageplus-templates\*') $tdst
+}
+
+# ----- the reader that opens them (assets\serif-reader) ----------------------
+# A .ppp is read for real, by the `serif` package. On Linux that can come from a
+# serif-linux checkout; on Windows there is no checkout, so without this the
+# templates above would install and not one of them would open.
+if ($Assets -and (Test-Path (Join-Path $Assets 'serif-reader'))) {
+  Log 'Installing the PagePlus/WebPlus reader'
+  $rdst = Join-Path $AppDir 'serif-reader'
+  New-Item -ItemType Directory -Force -Path $rdst | Out-Null
+  Copy-Item -Recurse -Force (Join-Path $Assets 'serif-reader\*') $rdst
+}
+
+# ----- what Serif installed with itself (assets\theme-assets) ----------------
+# A theme background, social icon or placeholder was linked, not embedded: the
+# publication holds a C:\Program Files path and no pixels. 14 files, 292 KB.
+if ($Assets -and (Test-Path (Join-Path $Assets 'theme-assets'))) {
+  Log 'Installing Serif''s own theme images'
+  $tadst = Join-Path $AppDir 'theme-assets'
+  New-Item -ItemType Directory -Force -Path $tadst | Out-Null
+  Copy-Item -Recurse -Force (Join-Path $Assets 'theme-assets\*') $tadst
 }
 
 # ----- launchers: a silent .vbs (runs pythonw, no console) + a .cmd ----------
