@@ -22,3 +22,6 @@ apps/*/licensed-fonts/
 apps/*/pageplus-templates/
 dist/
 build/
+
+# build scratch
+tools/_tmp_tex.png

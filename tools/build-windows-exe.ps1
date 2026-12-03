@@ -39,16 +39,21 @@ $Matrix = @(
   @{ id = 'paint';       product = 'just a... PAINTcanvas';  main = 'paint.py';
      modules = @();
      data = @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'quickstart.html') },
-  @{ id = 'draw';        product = 'just a... DRAWmaster';   main = 'draw.py';
+  # Renamed from 'just a... DRAWmaster' for v1.0.4. The product name is what
+  # names the .exe, and the .exe name is what the website's Windows button and
+  # the launcher's winexe fetch by, so the three move together with a release.
+  @{ id = 'draw';        product = 'just a... GRAPHICartist'; main = 'draw.py';
      modules = @();
      data = @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'quickstart.html') },
-  # pageplus-templates.json is metadata only. Jan's .ppp templates and their preview
-  # JPEGs are licensed Serif content and are deliberately NOT bundled (same reason the
-  # Serif X8 PDF guide is held out) — the app hides that section when they're absent.
+  # assets/pageplus-templates travels inside this one: the catalogue is the
+  # index and these are the files it indexes, and PAGEdesigner hides the whole
+  # section unless both are present. Licensed Serif content, committed and
+  # shipped on Jan's instruction of 3 Dec 2026 — see assets/README.md.
   @{ id = 'pagecreator'; product = 'just a... PAGEdesigner'; main = 'pagecreator.py';
      modules = @('page_templates.py', 'page_assets.py');
      data = @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'quickstart.html',
-              'pageplus-templates.json') },
+              'pageplus-templates.json');
+     assets = @(@{ from = 'pageplus-templates'; to = 'pageplus-templates' }) },
   @{ id = 'webcreator';  product = 'just a... WEBcreator';   main = 'webcreator.py';
      modules = @('test_webplus_import.py');
      data = @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'quickstart.html',
@@ -59,9 +64,15 @@ $Matrix = @(
      modules = @();
      data = @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'quickstart.html');
      ffmpeg = $true },
+  # The launcher carries assets/fonts for the whole suite and unpacks it to
+  # LOCALAPPDATA on first run (win_install_fonts). One copy, not six: these are
+  # one-file builds, and a one-file build unpacks its WHOLE bundle to %TEMP% on
+  # every launch, so 55 MB of typefaces inside each app is 55 MB unpacked every
+  # time any app starts.
   @{ id = 'collectionofapps'; product = 'just a... CREATORsuite'; main = 'collectionofapps.py';
      modules = @();
-     data = @('banner.png', 'manual.html') }
+     data = @('banner.png', 'manual.html');
+     assets = @(@{ from = 'fonts'; to = 'licensed-fonts' }) }
 )
 
 function Log  ($m) { Write-Host ":: $m" -ForegroundColor Cyan }
@@ -126,6 +137,21 @@ function Build-One {
     $src = Join-Path $AppDir $d
     if (Test-Path $src) { $pyargs += @('--add-data', "$src$Sep.") }
     else { Warn "  (data file $d not present — skipping)" }
+  }
+
+  # Shared resources out of <repo>\assets\ — Jan's typefaces and the PagePlus
+  # template pack. These are whole directory trees rather than single files, so
+  # they go in with SOURCE<sep>DESTDIR and land under that name in the bundle.
+  foreach ($a in @($entry.assets)) {
+    if (-not $a) { continue }
+    $src = Join-Path (Join-Path $RepoRoot 'assets') $a.from
+    if (Test-Path $src) {
+      $n = (Get-ChildItem -Recurse -File $src | Measure-Object).Count
+      Log "  bundling assets\$($a.from) -> $($a.to) ($n files)"
+      $pyargs += @('--add-data', ($src + $Sep + $a.to))
+    } else {
+      Warn "  (assets\$($a.from) not present — $($entry.id) will ship without it)"
+    }
   }
 
   # MOVIEeditor: bundle ffmpeg.exe + ffprobe.exe (its render engine) from <repo>\ffmpeg\

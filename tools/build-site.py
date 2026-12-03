@@ -312,6 +312,8 @@ APPS_META = [
                 "Interactive crop tools (square, crop-to-shape, feather); decorative picture frames",
                 "Fill & Transparency tools; live colour-scheme switch; Group / Ungroup",
                 "Tables with AutoFormats; Calendar wizard, CSV mail merge, My Templates",
+                "698 PagePlus X8 publications in the Startup Assistant — business packs, "
+                "greeting cards and home packs, each opened for real at its own page size",
                 "Vector PDF export with PDF/X-style profiles; eBook export; Export as Picture"],
          based="PagePlus",
          grid=dict(dir="page", heading="Start from a template",
