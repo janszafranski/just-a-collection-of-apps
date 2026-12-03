@@ -178,6 +178,28 @@ if ($Assets -and (Test-Path (Join-Path $Assets 'fonts'))) {
   }
 }
 
+# ----- the WebPlus reader (assets\serif-reader) ------------------------------
+# Open > WebPlus Site reads a .wpp through the `serif` package. On Linux that can
+# come from a serif-linux checkout; on Windows there is none, so without this the
+# menu item only ever worked on the machine the reader was written on.
+if ($Assets -and (Test-Path (Join-Path $Assets 'serif-reader'))) {
+  Log 'Installing the WebPlus reader'
+  $rdst = Join-Path $AppDir 'serif-reader'
+  New-Item -ItemType Directory -Force -Path $rdst | Out-Null
+  Copy-Item -Recurse -Force (Join-Path $Assets 'serif-reader\*') $rdst
+}
+
+# ----- what WebPlus installed with itself (assets\theme-assets) --------------
+# A Serif theme background or social icon was linked, not embedded: the .wpp
+# holds a C:\Program Files path and no pixels. Without these the home page of
+# Jan's 2015 site opens white. 14 files, 292 KB.
+if ($Assets -and (Test-Path (Join-Path $Assets 'theme-assets'))) {
+  Log 'Installing Serif''s own theme images'
+  $tadst = Join-Path $AppDir 'theme-assets'
+  New-Item -ItemType Directory -Force -Path $tadst | Out-Null
+  Copy-Item -Recurse -Force (Join-Path $Assets 'theme-assets\*') $tadst
+}
+
 # ----- launchers: a silent .vbs (runs pythonw, no console) + a .cmd ----------
 Log 'Installing the launcher'
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null

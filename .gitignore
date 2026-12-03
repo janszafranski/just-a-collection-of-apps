@@ -20,6 +20,8 @@ apps/*/gallery/
 # Windows build. The source is assets/; these are duplicates of it.
 apps/*/licensed-fonts/
 apps/*/pageplus-templates/
+apps/*/serif-reader/
+apps/*/theme-assets/
 dist/
 build/
 
