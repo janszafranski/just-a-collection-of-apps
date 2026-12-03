@@ -395,7 +395,29 @@ settings, not the media itself). Use <b>File ▸ Save</b> ({K('Ctrl')}+{K('S')})
 {proc('start a new project',
   f"Choose <b>File ▸ New</b> ({K('Ctrl')}+{K('N')}) for a blank three-track project.",
   f"Or import media straight away ({K('Ctrl')}+{K('I')}) and drag it onto the timeline.",
-  f"Save it with <b>File ▸ Save</b> ({K('Ctrl')}+{K('S')}).")}""")]))
+  f"Save it with <b>File ▸ Save</b> ({K('Ctrl')}+{K('S')}).")}"""),
+      ("Opening a Serif MoviePlus project", f"""
+<p>MOVIEeditor opens a Serif <b>MoviePlus</b> project &mdash; a <code>.mvp</code> file
+&mdash; on its timeline: the tracks in their order, every cut with its trim, the
+cross-fades, and the titles with the words, font and size you typed. Use
+<b>File ▸ Open MoviePlus project…</b>, or <b>File ▸ Open…</b> and pick the
+<code>.mvp</code>, or open one from your file manager.</p>
+<p>It opens as an <i>untitled</i> project. Nothing is written back to the
+<code>.mvp</code>: saving asks for a new <code>{ME.EXT}</code> file, so the original
+project stays exactly as MoviePlus left it.</p>
+<p><b>A MoviePlus project holds no media.</b> It is a record of an edit, and every clip
+in it is a <i>path</i> to a file somewhere else. Where that file is no longer on this
+machine, MOVIEeditor puts a <b>named gap</b> on the track instead &mdash; a hatched clip,
+in the right place and of the right length, labelled with the name of the file that is
+missing. Hover it to see where MoviePlus had it. The edit is all there and you can see
+its shape; only the pictures and sound are absent, and the project still exports.</p>
+{proc('bring the missing clips back',
+  "Plug in or mount the disk the media is on.",
+  "Choose <b>File ▸ Relink missing media…</b>.",
+  "Point at the folder &mdash; or the whole drive &mdash; to look in. Everything inside "
+  "it is searched, so the closer you can point, the quicker it is.",
+  "Clips it finds stop being gaps. The folder is remembered, so the next project you "
+  "open looks there first.")}""")]))
 
     ch.append(("Bringing in Media", "<p class='lede'>Everything starts in the media bin.</p>", [
       ("Importing", f"""
@@ -685,6 +707,8 @@ out of the edit.</p>"""),
       ("File menu", _tbl(["Command", "Shortcut"], [
         ("New", K("Ctrl") + "+" + K("N")),
         ("Open…", K("Ctrl") + "+" + K("O")),
+        ("Open MoviePlus project…", "—"),
+        ("Relink missing media…", "—"),
         ("Save", K("Ctrl") + "+" + K("S")),
         ("Save As…", K("Ctrl") + "+" + K("Shift") + "+" + K("S")),
         ("QuickMovie…", "—"),

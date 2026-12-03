@@ -1713,6 +1713,526 @@ def kind_for_path(path):
     return None
 
 
+# ============================================================== MoviePlus (.mvp) import
+# Jan has 30 Serif MoviePlus X6 projects — 1,829 cuts and 246 titles he made
+# between 2014 and 2017 — and before JAN-194 this app could not open one of
+# them. The reader for the format was already written (serif/movieplus.py); it
+# was simply not connected to anything, so what follows is the join.
+#
+# Two things about a .mvp set the shape of everything below:
+#
+#   It holds no media. All 30 come to 757 KB between them, because a .mvp is an
+#   edit and not footage: every clip is a *Windows path* into a 2016 profile.
+#   So importing one is two jobs — read the cut, then go looking for the files.
+#
+#   The files are largely gone. 337 distinct clips are referenced, 178 are
+#   accounted for somewhere, and 114 of the 159 that are not are
+#   `Narration*.wav` that MoviePlus wrote into its own working folder and
+#   nothing ever backed up (serif-archive/reports/movieplus-media.txt).
+#
+# Hence the rule this import follows, and it is a deliberate one: a clip whose
+# file cannot be found becomes a **named gap on the track** — a black clip of
+# exactly the right length carrying the missing file's name and the path it
+# came from — never a silent omission and never a refusal to open. Jan should
+# be able to see the shape of an edit he made in 2015 even where the source
+# files are gone, and relink it later if a disk turns up.
+MVP_EXT = '.mvp'
+
+#: Where a Serif-for-Linux checkout usually is. Same list and same order as
+#: PAGEdesigner's and WEBcreator's, so "the reader this app uses" is one
+#: question rather than three.
+MVP_READER_DIRS = ('~/src/serif-linux', '~/Documents/Development/serif-linux',
+                   '~/serif-linux', '~/.local/opt/serif-linux')
+
+#: The reader that travels with the app, as a last resort: a fresh install has
+#: no checkout and a Windows .exe cannot have one, and without it his thirty
+#: projects are thirty files nothing can open. tools/sync-serif-reader.py keeps
+#: assets/serif-reader current; install.sh copies it in beside this file.
+MVP_READER_BUNDLED = (os.path.join(HERE, 'serif-reader'),
+                      os.path.join(os.path.dirname(os.path.dirname(HERE)),
+                                   'assets', 'serif-reader'))
+
+
+def mvp_reader_root(hint=None, only_hint=False):
+    """The Serif-for-Linux reader that can read a .mvp, or None.
+
+    ``only_hint`` checks nothing but the folder given, which is what the
+    "where is it?" dialog needs: falling back to somewhere else after Jan has
+    pointed at a folder would use a reader he did not choose and say nothing.
+    """
+    tried = [hint] if hint else []
+    if not only_hint:
+        tried += [os.path.expanduser(p) for p in MVP_READER_DIRS]
+        tried += list(MVP_READER_BUNDLED)
+    for root in tried:
+        if root and os.path.isfile(os.path.join(root, 'serif', 'movieplus.py')):
+            return os.path.realpath(root)
+    return None
+
+
+def mvp_reader(root):
+    """``serif.movieplus``, with ``root`` on the import path."""
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from serif import movieplus
+    return movieplus
+
+
+#: Folders to look for a project's clips in, as a *fallback* after the
+#: project's own folder. These are paths on this machine, and the paths in a
+#: .mvp are paths on a Windows machine that is not on this network, so finding
+#: a clip means matching the *tail* of the path under one of these rather than
+#: the path itself.
+#:
+#: `/run/media/<user>/<volume>` is here because that is where his Seagate
+#: Backup Plus Drive mounts, and `/mnt/seagate` because that is where it has
+#: also been mounted by hand. With neither there this list still works: it
+#: finds nothing, and every clip becomes a named gap that File ▸ Relink
+#: missing media… can fill in once a disk is plugged in.
+#:
+#: Measured against the file indexes of both his disks (JAN-106's sweeps):
+#: of the 293 clips his timelines point at, 165 survive on one or the other —
+#: 148 of them on the NAS, under `home/OneDrive` and `home/Dropbox`, and 161
+#: on the Seagate. A network share has no predictable mount point, so that one
+#: is what relinking is for.
+MVP_MEDIA_ROOTS = ('~/Videos', '~/Pictures', '~/Music', '~/Documents', '~/Downloads',
+                   '/mnt/seagate', '/run/media')
+
+#: How one root of his Windows profile is spelled on the backup drive, which is
+#: not how it is spelled in the projects. His OneDrive documents folder — where
+#: a .mvp keeps its own footage, because `root="C:\Users\Jan\OneDrive\Documents"`
+#: is on every one of these projects — is `My Online Documents/Documents` at the
+#: top of the Seagate, 5,451 files of it. Nothing else is renamed: the drive's
+#: other copy of the profile is the Seagate Dashboard backup tree, which holds
+#: `.../C/Users/Jan/OneDrive/Pictures/...` verbatim.
+#:
+#: Written as a rewrite of a path's *leading* segments so that the rest of the
+#: path still has to match — the difference between finding his clip and
+#: finding a file of the same name in someone else's folder.
+#:
+#: Worth exactly what it is measured to be: with the Seagate mounted and this
+#: rewrite, 12 of the 293 clips resolve on opening; without it, none do.
+MVP_PATH_ALIASES = (
+    (('onedrive', 'documents'), ('My Online Documents', 'Documents')),
+)
+
+
+def mvp_media_roots(project_path, extra=()):
+    """Where to look for one project's clips, most specific first.
+
+    The project's own folder comes first and matters most: a .mvp names its
+    own footage relatively (`path="rape1MGTOW.mp4"`), so a project kept beside
+    its media needs no searching at all.
+    """
+    roots = [os.path.dirname(os.path.abspath(project_path))]
+    roots += [p for p in extra if p]
+    for p in MVP_MEDIA_ROOTS:
+        p = os.path.expanduser(p)
+        if p == '/run/media' and os.path.isdir(p):
+            # One level of mount points: /run/media/<user>/<volume>.
+            for user in sorted(_mvp_listdir(p)):
+                for vol in sorted(_mvp_listdir(os.path.join(p, user))):
+                    roots.append(os.path.join(p, user, vol))
+        else:
+            roots.append(p)
+    seen, out = set(), []
+    for r in roots:
+        if r not in seen and os.path.isdir(r):
+            seen.add(r); out.append(r)
+    return out
+
+
+def _mvp_listdir(path):
+    try:
+        return [e.name for e in os.scandir(path) if e.is_dir()]
+    except OSError:
+        return []
+
+
+def _mvp_child(directory, name, cache):
+    """``name`` inside ``directory``, case-insensitively, or None.
+
+    Windows paths are case-insensitive and this filesystem is not, so an exact
+    match is tried first and a folded one only when that misses. Listings are
+    cached per directory because one project asks about the same handful of
+    folders a few hundred times.
+    """
+    exact = os.path.join(directory, name)
+    if os.path.exists(exact):
+        return exact
+    if directory not in cache:
+        try:
+            cache[directory] = {e.name.lower(): e.name for e in os.scandir(directory)}
+        except OSError:
+            cache[directory] = {}
+        if len(cache) > 4000:      # a bounded cache, for a NAS-sized tree
+            cache.clear()
+            cache[directory] = {}
+    real = cache[directory].get(name.lower())
+    return os.path.join(directory, real) if real else None
+
+
+def mvp_find_media(windows_path, roots, cache=None):
+    """One clip's file on this machine, or None.
+
+    ``windows_path`` is where the clip *was* — an absolute path out of a 2016
+    Windows profile, as ``serif.movieplus.resolve`` reconstructs it. Nothing
+    on this machine has that path, so the match is on a *suffix* of it, tried
+    longest-first under each root: the whole profile-relative path, then
+    without its leading folder, and so on down to the filename alone.
+
+    Longest-first is the part that matters. ``credits.mvp`` alone exists in
+    four of Jan's project folders, and matching on the filename before trying
+    the folder it was in is how one project quietly acquires another's clip.
+    """
+    cache = {} if cache is None else cache
+    parts = [p for p in str(windows_path).replace('\\', '/').split('/')
+             if p and not p.endswith(':')]
+    if not parts:
+        return None
+    for start in range(len(parts)):
+        tail = parts[start:]
+        for alias_from, alias_to in MVP_PATH_ALIASES:
+            n = len(alias_from)
+            if tuple(p.lower() for p in tail[:n]) == alias_from:
+                tails = (tail, list(alias_to) + tail[n:])
+                break
+        else:
+            tails = (tail,)
+        for candidate in tails:
+            for root in roots:
+                found = root
+                for segment in candidate:
+                    found = _mvp_child(found, segment, cache)
+                    if found is None:
+                        break
+                if found and os.path.isfile(found):
+                    return found
+    return None
+
+
+#: What a named gap looks like: a clip of exactly the missing clip's length,
+#: dark red-brown rather than black so that it reads as "something was here"
+#: on the timeline, carrying the name of the file and where it came from.
+MVP_GAP_COLOR = '#3a2422'
+
+#: MoviePlus names its cross-fades; this app names its transitions after
+#: ffmpeg's. Everything Jan actually used is a dissolve of one sort or another.
+MVP_TRANSITIONS = {'cross-fade': 'fade', 'fade': 'fade', 'dissolve': 'dissolve',
+                   'fade to black': 'fadeblack', 'fade through black': 'fadeblack'}
+
+
+def _mvp_text_clip(clip):
+    """One ``CDrawSource`` as this app's title clip.
+
+    Size converts through points, and absolutely rather than relative to the
+    frame: Serif counts text in 1/1000 pt, a point is 4/3 of a pixel at 96 dpi,
+    and a title's own ``FlowBox`` measures the same fraction of its frame on his
+    720x576 projects as on his 1920x1080 ones — so 36 pt is 48 px on both,
+    which is bigger relative to the PAL frame exactly as MoviePlus drew it.
+    ``scale`` is what he then resized the title to on screen.
+
+    Position comes off the title's motion envelope, a fraction of the frame
+    from its centre with y downwards, and lands on this app's nine-way grid:
+    the titles are the words rather than the typography, and a title that was
+    31% left of centre reads better pinned left than centred.
+    """
+    title = clip.title
+    text = (title.text if title else '') or clip.name or 'Title'
+    points = (title.points if title and title.points else 36.0)
+    points *= (title.scale if title and title.scale else 1.0)
+    dx, dy = title.offset if title else (0.0, 0.0)
+    out = new_clip('', 'text', {'duration': max(0.2, clip.duration)})
+    out['name'] = text.splitlines()[0][:40] if text.strip() else 'Title'
+    out['text'] = {'content': text, 'size': max(8, int(round(points / 0.75))),
+                   'color': '#ffffff', 'bg': '#000000',
+                   'x': 'left' if dx < -0.15 else ('right' if dx > 0.15 else 'center'),
+                   'y': 'top' if dy < -0.15 else ('bottom' if dy > 0.15 else 'center'),
+                   'box': False, 'bold': False, 'italic': False, 'outline': 0,
+                   'anim': 'fade', 'scroll': 'none', 'scroll_speed': 0}
+    if title and title.font:
+        out['text']['font'] = title.font
+    return out
+
+
+def _mvp_gap_clip(clip, where):
+    """A clip whose file could not be found, as a named gap on the track.
+
+    Deliberately a plain colour clip and not a kind of its own: that way every
+    part of this app that already knows how to draw, trim, move and *render* a
+    clip keeps working on it, so a project with 114 missing narration files
+    still exports — as silence of the right length in the right places, which
+    is what the edit says. ``missing`` is what marks it, and is what File ▸
+    Relink missing media… looks for.
+    """
+    out = new_clip('', 'color', {'duration': max(0.04, clip.duration)})
+    out['name'] = clip.name or os.path.basename(str(clip.raw_path or '')) or 'Missing clip'
+    out['color'] = MVP_GAP_COLOR
+    out['missing'] = {'name': out['name'], 'path': clip.raw_path or '',
+                      'was': str(where) if where else '', 'kind': clip.kind}
+    return out
+
+
+def import_movieplus(path, root, extra_roots=()):
+    """One ``.mvp`` as a MOVIEeditor project, plus what it cost to open it.
+
+    Returns ``(proj, report)``. ``proj`` is this app's own project dict, so
+    everything downstream — timeline, clip dialog, export — needs to know
+    nothing about MoviePlus. ``report`` is the honest account of the import:
+    what was found, what was not, and what was approximated.
+
+    Never raises for a project with missing media: that is the normal case
+    here, not an error.
+    """
+    movieplus = mvp_reader(root)
+    project = movieplus.read(path)
+    if not project.is_movieplus:
+        raise ValueError(project.notes[0] if project.notes
+                         else 'Not a Serif MoviePlus project.')
+
+    width, height = project.display_size or (1280, 720)
+    width, height = max(2, width // 2 * 2), max(2, height // 2 * 2)
+    # The rate this app runs the project at is a whole number; the rate the
+    # source frame counts are *in* is the project's exact one, 24000/1001 and
+    # not 24, so the two are kept apart rather than one standing in for both.
+    rate = float(project.frame_rate) if project.frame_rate else 30.0
+    fps = int(round(rate))
+    proj = {'format': FMT, 'version': VERSION, 'width': width, 'height': height,
+            'fps': fps, 'tracks': []}
+
+    roots = mvp_media_roots(path, extra_roots)
+    cache, resolved = {}, {}
+    report = {'path': path, 'name': os.path.basename(path),
+              'app_version': project.app_version, 'fps': fps, 'size': (width, height),
+              'duration': project.duration, 'tracks': len(project.tracks),
+              'clips': 0, 'found': 0, 'missing': [], 'titles': 0, 'empty_titles': 0,
+              'generated': 0, 'stretched': 0, 'notes': list(project.notes),
+              'roots': roots}
+
+    videos = [t for t in project.tracks if t.kind == 'video']
+    audios = [t for t in project.tracks if t.kind == 'audio']
+    for order, track in enumerate(videos + audios):
+        # Track ids run bottom-up (V1 is the base video track, the one every
+        # other video track composites over) because that is the convention
+        # the rest of this app is written to.
+        if track.kind == 'video':
+            tid = f'V{len(videos) - order}'
+        else:
+            tid = f'A{order - len(videos) + 1}'
+        name = ' / '.join(track.group + (track.name,))
+        out = {'id': tid, 'kind': track.kind, 'name': name, 'clips': []}
+        previous = None
+        for clip in track.clips:
+            report['clips'] += 1
+            if clip.time_scale not in (0, 1.0):
+                report['stretched'] += 1
+            if clip.kind == 'title':
+                new = _mvp_text_clip(clip)
+                report['titles'] += 1
+                if not (clip.title and clip.title.text):
+                    report['empty_titles'] += 1
+            elif clip.kind == 'generated':
+                # A QuickShape, a colour, a QuickMovie's own background: there
+                # is no file to find and never was, so this is not a gap.
+                new = new_clip('', 'color', {'duration': max(0.04, clip.duration)})
+                new['name'] = clip.name or 'Generated'
+                new['color'] = '#55606e'
+                report['generated'] += 1
+            else:
+                where = movieplus.resolve(clip, project.document_root)
+                key = str(where or clip.raw_path or '')
+                if key not in resolved:
+                    resolved[key] = mvp_find_media(key, roots, cache) if key else None
+                local = resolved[key]
+                if local:
+                    kind = 'audio' if clip.kind == 'audio' else (kind_for_path(local) or 'video')
+                    new = new_clip(local, kind, {'duration': max(0.04, clip.duration)})
+                    new['name'] = clip.name or os.path.basename(local)
+                    new['in'] = round(clip.source_in, 3)
+                    report['found'] += 1
+                else:
+                    new = _mvp_gap_clip(clip, where)
+                    report['missing'].append(new['missing'])
+            new['start'] = round(clip.start, 3)
+            new['dur'] = round(max(0.04, clip.duration), 3)
+            # How long the source is, for the trim handles and the waveform.
+            # MoviePlus caches a frame count on each source, which is the real
+            # answer where it has one; otherwise the clip's own end is the only
+            # thing known to be inside the file.
+            whole = clip.source_samples / rate if clip.kind == 'video' else 0.0
+            new['src_dur'] = round(max(new['dur'], new['in'] + new['dur'], whole), 3)
+            # A clip longer than its own file is not damage — MoviePlus holds
+            # the last frame (`repeat_mode="Static"`) or starts it again, and
+            # 16 of the 18 clips in his projects that outrun their source do
+            # it on purpose. This app holds a last frame too, so say so;
+            # without it those clips end early and the cut after them slides.
+            if clip.repeat and whole and new['in'] + new['dur'] > whole + 0.05:
+                new['freeze'] = {'hold': round(new['in'] + new['dur'] - whole, 3)}
+                new['src_dur'] = round(whole, 3)
+            if clip.opacity is not None:
+                new['opacity'] = max(0.0, min(1.0, clip.opacity))
+            if clip.reversed_:
+                new['reverse'] = True
+            # MoviePlus writes a cross-fade as two clips OVERLAPPING by its
+            # length, which is exactly how this app's base track stitches one:
+            # so the overlap becomes the transition, and the edit keeps its
+            # total running time instead of growing by every fade in it.
+            #
+            # Only where the overlap fits inside both clips, though. 652 of the
+            # 676 overlaps in his projects do; the other 24 are not fades at
+            # all but clips genuinely stacked on one track — a 16-minute music
+            # bed with a 13-second sound effect over it — and calling that a
+            # 13-minute dissolve would be a worse answer than calling it
+            # nothing. Those keep their positions and get no transition.
+            overlap = (previous['start'] + previous['dur'] - new['start']) if previous else 0.0
+            if 0.05 < overlap <= min(previous['dur'], new['dur']) + 0.01:
+                named = clip.in_transition or clip.out_transition
+                new['transition'] = {
+                    'type': MVP_TRANSITIONS.get((named.name or '').lower(), 'fade')
+                            if named else 'fade',
+                    'dur': round(overlap, 3)}
+            if track.kind == 'audio':
+                # An audio transition in MoviePlus is a volume fade, and this
+                # app has one of those per clip; a video one is the cross-fade
+                # handled just above.
+                if clip.in_transition:
+                    new['fade_in'] = round(clip.in_transition.seconds, 3)
+                if clip.out_transition:
+                    new['fade_out'] = round(clip.out_transition.seconds, 3)
+            out['clips'].append(new)
+            previous = new
+        proj['tracks'].append(out)
+
+    # An empty project would leave the app with nothing to show and no track
+    # to drop anything on, so give it the usual three. (None of Jan's are.)
+    if not any(t['kind'] == 'video' for t in proj['tracks']):
+        proj['tracks'].append({'id': 'V1', 'kind': 'video', 'name': 'Video', 'clips': []})
+    if not any(t['kind'] == 'audio' for t in proj['tracks']):
+        proj['tracks'].append({'id': 'A1', 'kind': 'audio', 'name': 'Audio', 'clips': []})
+    report['missing_names'] = sorted({m['name'] for m in report['missing']})
+    return proj, report
+
+
+def mvp_gaps(proj):
+    """Every named gap in a project, as (track, clip) pairs."""
+    return [(t, c) for t in proj.get('tracks', [])
+            for c in t.get('clips', []) if c.get('missing')]
+
+
+#: How many files relinking will look at before it gives up on a folder. His
+#: Seagate holds 1,350,540 of them, so "point at the drive" has to be a bounded
+#: promise: this is a few seconds of walking, and pointing at the folder the
+#: clips are actually in costs nothing like it.
+MVP_RELINK_LIMIT = 400_000
+
+
+def mvp_relink_index(folder, wanted, limit=MVP_RELINK_LIMIT, tick=None):
+    """Walk ``folder`` once, collecting every path whose name is ``wanted``.
+
+    Returns ``{lowercase name: [paths]}``. One walk for the whole project
+    rather than one per gap, because the gaps are many (114 of his missing
+    files are narration takes from one folder) and the folder is big.
+
+    ``tick(count)`` is called as it goes and may return False to stop, which is
+    what lets the dialog have a Cancel button that works.
+    """
+    found, seen = {}, 0
+    for base, dirs, files in os.walk(folder, followlinks=False):
+        dirs.sort()
+        for name in files:
+            seen += 1
+            key = name.lower()
+            if key in wanted:
+                found.setdefault(key, []).append(os.path.join(base, name))
+        if tick and not tick(seen):
+            break
+        if seen >= limit:
+            break
+    return found
+
+
+def mvp_relink(proj, folder, tick=None):
+    """Fill in every named gap in ``proj`` that can be found under ``folder``.
+
+    Returns ``(relinked, remaining)``. This is Jan plugging in the drive and
+    saying "they're in there somewhere", so unlike the import itself it looks
+    *recursively* — his clips are nested six folders deep inside a Seagate
+    Dashboard backup, which no amount of guessing at search roots would reach.
+
+    Where a name turns up more than once the one whose folder matches most of
+    the original Windows path wins. ``credits.mvp`` alone exists in four of his
+    project folders; picking the first match found would be picking at random.
+    """
+    gaps = mvp_gaps(proj)
+    wanted = {(c['missing'].get('name') or '').lower() for _t, c in gaps}
+    wanted.discard('')
+    index = mvp_relink_index(folder, wanted, tick=tick)
+    relinked = 0
+    for _track, clip in gaps:
+        gap = clip['missing']
+        candidates = index.get((gap.get('name') or '').lower()) or []
+        if not candidates:
+            continue
+        local = max(candidates, key=lambda p: _mvp_tail_match(p, gap.get('was') or gap.get('path')))
+        clip['src'] = local
+        clip['kind'] = ('audio' if gap.get('kind') == 'audio'
+                        else (kind_for_path(local) or 'video'))
+        clip['color'] = '#3366cc'
+        clip.pop('missing', None)
+        relinked += 1
+    return relinked, len(gaps) - relinked
+
+
+def _mvp_tail_match(local, windows_path):
+    """How many trailing path segments ``local`` and ``windows_path`` share."""
+    a = [p.lower() for p in str(local).replace('\\', '/').split('/') if p]
+    b = [p.lower() for p in str(windows_path or '').replace('\\', '/').split('/') if p]
+    shared = 0
+    while shared < min(len(a), len(b)) and a[-1 - shared] == b[-1 - shared]:
+        shared += 1
+    return shared
+
+
+def mvp_summary(report):
+    """What one import found and what it lost, for the dialog after it."""
+    name = report['name']
+    width, height = report['size']
+    lines = [f'<b>{name}</b> opened on the timeline.', '',
+             f"{report['clips']} clip(s) across {report['tracks']} track(s) — "
+             f"{_mvp_hms(report['duration'])}, {width}×{height} at {report['fps']} fps"
+             f" (MoviePlus {report['app_version'] or '?'})."]
+    if report['titles']:
+        lines.append(f"{report['titles']} on-screen title(s) came across with their words.")
+    if report['generated']:
+        lines.append(f"{report['generated']} generated source(s) (QuickShapes, colour "
+                     'backgrounds) became plain colour clips.')
+    if report['stretched']:
+        lines.append(f"{report['stretched']} clip(s) were time-stretched in MoviePlus; "
+                     'they are in the right place at normal speed.')
+    missing = report['missing']
+    if missing:
+        names = report['missing_names']
+        lines += ['', f'<b>{len(missing)} clip(s) could not be found</b> — '
+                  f'{len(names)} distinct file(s). They are on the timeline as named '
+                  'gaps, in the right places and the right lengths, so the edit is '
+                  'intact and you can see what was where:',
+                  '<ul>' + ''.join(f'<li>{n}</li>' for n in names[:8])
+                  + (f'<li>… and {len(names) - 8} more</li>' if len(names) > 8 else '')
+                  + '</ul>',
+                  'If the drive they were on is here, use <b>File ▸ Relink missing '
+                  'media…</b> and point at it.']
+    else:
+        lines += ['', 'Every clip it points at was found.']
+    for note in report['notes']:
+        lines.append(f'<i>{note}</i>')
+    return '<br>'.join(lines)
+
+
+def _mvp_hms(seconds):
+    seconds = int(round(seconds or 0))
+    return f'{seconds // 60}m {seconds % 60:02d}s'
+
+
 # ===================================================================== render engine
 class RenderWorker(QThread):
     progress = Signal(int, str)   # percent, message
@@ -2571,7 +3091,13 @@ class Timeline(QWidget):
 
     def _paint_clip(self, p, ti, c):
         r = self.clip_rect(ti, c)
-        col = QColor(CLIP_COLORS.get(c['kind'], '#555'))
+        # A named gap — a clip imported from a MoviePlus project whose file
+        # could not be found — is drawn hatched and labelled rather than left
+        # looking like a colour clip Jan chose. The point of importing a 2015
+        # edit whose footage is gone is being able to SEE where the footage
+        # was, so the gap has to be legible as a gap.
+        gap = c.get('missing')
+        col = QColor(MVP_GAP_COLOR if gap else CLIP_COLORS.get(c['kind'], '#555'))
         grad = QLinearGradient(r.topLeft(), r.bottomLeft())
         grad.setColorAt(0, col.lighter(120)); grad.setColorAt(1, col.darker(115))
         sel = self.sel and self.sel[0] == ti and self.sel[1] == c['id']
@@ -2579,6 +3105,15 @@ class Timeline(QWidget):
         p.setPen(QPen(QColor('#ffd166') if sel else self.palette().shadow().color(),
                       2 if sel else 1))
         p.drawRoundedRect(r, 5, 5)
+        if gap:
+            p.save()
+            p.setClipRect(r.adjusted(1, 1, -1, -1))
+            p.setPen(QPen(QColor('#8a5c52'), 1))
+            for x in range(r.left() - r.height(), r.right(), 9):
+                p.drawLine(x, r.bottom(), x + r.height(), r.top())
+            p.restore()
+            p.setPen(QPen(QColor('#c76b5c'), 1, Qt.DashLine)); p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(r, 5, 5)
         # audio waveform (the portion of the source this clip plays)
         if c['kind'] == 'audio':
             img = self.main.waves.get(c['src'])
@@ -2607,6 +3142,8 @@ class Timeline(QWidget):
             p.drawLine(r.right() - fw, r.top(), r.right(), r.bottom())
         p.setPen(QColor('#ffffff')); f = QFont(); f.setPixelSize(11); p.setFont(f)
         label = c['text']['content'] if c['kind'] == 'text' and c.get('text') else c['name']
+        if gap:
+            label = f"⚠ {label} — missing"
         p.setClipRect(r.adjusted(6, 0, -6, 0))
         p.drawText(r.adjusted(8, 0, -6, 0), Qt.AlignVCenter | Qt.AlignLeft,
                    QFontMetrics(f).elidedText(label, Qt.ElideRight, r.width() - 14))
@@ -2707,13 +3244,22 @@ class Timeline(QWidget):
         if not self._drag:
             ti, c = self.clip_at(pos)
             cur = Qt.ArrowCursor
+            tip = ''
             if c is not None:
                 r = self.clip_rect(ti, c)
                 if abs(pos.x() - r.left()) <= self.EDGE or abs(pos.x() - r.right()) <= self.EDGE:
                     cur = Qt.SizeHorCursor
                 else:
                     cur = Qt.OpenHandCursor
+                gap = c.get('missing')
+                if gap:
+                    # Where it was is the only thing left of the file, so it is
+                    # worth showing rather than keeping in the project dict.
+                    tip = (f"{gap.get('name')} — not found on this machine.\n"
+                           f"MoviePlus had it at:\n{gap.get('was') or gap.get('path')}\n\n"
+                           'File ▸ Relink missing media… to point at the disk it is on.')
             self.setCursor(cur)
+            self.setToolTip(tip)
             return
         d = self._drag
         c = self.main.find_clip(d['ti'], d['cid'])
@@ -4670,8 +5216,9 @@ class StartupAssistant(QDialog):
         return rp
 
     def _recent_files(self):
-        """Recent MOVIEeditor projects from the shared just-a-apps recents log (best-effort).
-        Only .movp projects are offered to open (mp4 renders are also logged under 'movie')."""
+        """Recent projects from the shared just-a-apps recents log (best-effort).
+        Only things this app can OPEN are offered — its own .movp and a Serif
+        MoviePlus .mvp (mp4 renders are also logged under 'movie')."""
         out = []
         try:
             log = os.path.join(os.path.expanduser('~/.local/share/justapps'), 'recents.json')
@@ -4682,7 +5229,7 @@ class StartupAssistant(QDialog):
                     if not isinstance(e, dict) or e.get('app') != 'movie':
                         continue
                     p = e.get('path')
-                    if (isinstance(p, str) and p.lower().endswith(EXT)
+                    if (isinstance(p, str) and p.lower().endswith((EXT, MVP_EXT))
                             and os.path.isfile(p) and p not in out):
                         out.append(p)
         except Exception:
@@ -4690,8 +5237,10 @@ class StartupAssistant(QDialog):
         return out[:10]
 
     def _browse(self):
-        path, _ = QFileDialog.getOpenFileName(self, 'Open project', _just_dir('docs'),
-                                              f'MOVIEeditor projects (*{EXT});;All files (*)')
+        path, _ = QFileDialog.getOpenFileName(
+            self, 'Open project', _just_dir('docs'),
+            f'Projects (*{EXT} *{MVP_EXT});;MOVIEeditor projects (*{EXT});;'
+            f'Serif MoviePlus projects (*{MVP_EXT});;All files (*)')
         if path:
             self.result_path = path; self.accept()
 
@@ -5218,6 +5767,8 @@ class Main(QMainWindow):
         fm = mb.addMenu('&File')
         self._act(fm, 'New', self.new_project, QKeySequence.New)
         self._act(fm, 'Open…', self.open_project, QKeySequence.Open)
+        self._act(fm, 'Open MoviePlus project…', self.open_movieplus)
+        self._act(fm, 'Relink missing media…', self.relink_missing)
         self._act(fm, 'Save', self.save_project, QKeySequence.Save)
         self._act(fm, 'Save As…', self.save_project_as, QKeySequence('Ctrl+Shift+S'))
         fm.addSeparator()
@@ -5277,6 +5828,8 @@ class Main(QMainWindow):
         self._act(hm, 'Quick Start', lambda: self._open_doc(QUICKSTART))
         self._act(hm, 'User Guide', lambda: self._open_doc(MANUAL))
         self._act(hm, f'About {APP}', self.about)
+        hm.addSeparator()
+        self._act(hm, 'Buy Me a Coffee  ☕', self.buy_coffee)
 
         tb = QToolBar('Main'); tb.setMovable(False); self.addToolBar(tb)
         self.main_toolbar = tb       # kept so build_autohide can add the 📌 pin buttons
@@ -5294,6 +5847,11 @@ class Main(QMainWindow):
         if shortcut:
             a.setShortcut(shortcut)
         menu.addAction(a); return a
+
+    def buy_coffee(self):
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+        QDesktopServices.openUrl(QUrl('https://buymeacoffee.com/IryQXWM5Id'))
 
     def _icon(self, sp):
         return self.style().standardIcon(sp)
@@ -6489,13 +7047,17 @@ class Main(QMainWindow):
 
     def open_project(self, path=None):
         if not path:
-            path, _ = QFileDialog.getOpenFileName(self, 'Open project', _just_dir('docs'),
-                                                  f'MOVIEeditor projects (*{EXT});;All files (*)')
+            path, _ = QFileDialog.getOpenFileName(
+                self, 'Open project', _just_dir('docs'),
+                f'Projects (*{EXT} *{MVP_EXT});;MOVIEeditor projects (*{EXT});;'
+                f'Serif MoviePlus projects (*{MVP_EXT});;All files (*)')
         if not path:
             return
         self._open_path(path)
 
     def _open_path(self, path):
+        if path.lower().endswith(MVP_EXT):
+            return self.load_movieplus(path)
         try:
             with open(path) as fh:
                 data = json.load(fh)
@@ -6508,6 +7070,123 @@ class Main(QMainWindow):
             self.statusBar().showMessage(f'Opened {path}', 4000)
         except Exception as e:
             QMessageBox.warning(self, 'Open failed', str(e))
+
+    # -- Serif MoviePlus (.mvp) ------------------------------------------------
+    def movieplus_root(self):
+        """The Serif-for-Linux reader, asking Jan for it only if it is missing."""
+        root = mvp_reader_root(self.settings.value('serifRoot', '') or None)
+        if root:
+            return root
+        QMessageBox.information(
+            self, 'Open MoviePlus project',
+            'Reading a Serif MoviePlus .mvp needs the Serif-for-Linux reader, which '
+            'this app could not find.\n\nChoose the folder of the serif-linux '
+            'checkout — the one that holds a “serif” folder with movieplus.py in it.')
+        folder = QFileDialog.getExistingDirectory(self, 'Where is the serif-linux checkout?',
+                                                  os.path.expanduser('~'))
+        if not folder:
+            return None
+        root = mvp_reader_root(folder, only_hint=True)
+        if not root:
+            QMessageBox.warning(self, 'Open MoviePlus project',
+                                f'{folder} does not hold serif/movieplus.py, so it '
+                                'cannot read a .mvp.')
+            return None
+        self.settings.setValue('serifRoot', root)
+        return root
+
+    def open_movieplus(self):
+        root = self.movieplus_root()
+        if not root:
+            return
+        last = self.settings.value('mvpDir', os.path.expanduser('~'))
+        path, _ = QFileDialog.getOpenFileName(self, 'Open MoviePlus project', last,
+                                              f'Serif MoviePlus projects (*{MVP_EXT});;'
+                                              'All files (*)')
+        if not path:
+            return
+        self.settings.setValue('mvpDir', os.path.dirname(path))
+        self.load_movieplus(path, root)
+
+    def load_movieplus(self, path, root=None):
+        """Open one .mvp on the timeline, and say what came across.
+
+        The project is left **untitled**: a .mvp is read, never written, so
+        saving has to ask for a .movp rather than quietly overwrite 2016 work
+        with this app's idea of it.
+        """
+        root = root or self.movieplus_root()
+        if not root:
+            return False
+        extra = self.settings.value('mvpMediaRoots', []) or []
+        if isinstance(extra, str):
+            extra = [extra]
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            proj, report = import_movieplus(path, root, extra)
+        except Exception as ex:
+            QMessageBox.warning(self, 'Open MoviePlus project',
+                                f"Couldn't open {os.path.basename(path)}.\n\n{ex}")
+            return False
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.proj = proj; self.path = None; self.timeline.sel = None
+        self._undo.clear(); self._redo.clear()
+        self._clips_changed(); self._refresh_title()
+        self.settings.setValue('serifRoot', root)
+        _justapps_recent('movie', path)
+        self.statusBar().showMessage(
+            f"Opened {os.path.basename(path)} — {report['clips']} clip(s), "
+            f"{len(report['missing'])} missing", 8000)
+        QMessageBox.information(self, 'Open MoviePlus project', mvp_summary(report))
+        return True
+
+    def relink_missing(self):
+        """Point at a folder and fill in whichever named gaps are inside it."""
+        gaps = mvp_gaps(self.proj)
+        if not gaps:
+            QMessageBox.information(self, 'Relink missing media',
+                                    'Nothing on this timeline is missing.')
+            return
+        names = len({c['missing'].get('name') for _t, c in gaps})
+        QMessageBox.information(
+            self, 'Relink missing media',
+            f'{len(gaps)} clip(s) on this timeline are named gaps — {names} file(s) '
+            'this app could not find.\n\nChoose the folder (or the whole drive) to '
+            'look in. Everything inside it is searched, so pointing at the folder '
+            'the clips were in is much quicker than pointing at the drive.')
+        folder = QFileDialog.getExistingDirectory(
+            self, 'Look for the missing media in…',
+            self.settings.value('mvpMediaDir', os.path.expanduser('~')))
+        if not folder:
+            return
+        self.settings.setValue('mvpMediaDir', folder)
+        prog = QProgressDialog(f'Looking in {folder}…', 'Cancel', 0, 0, self)
+        prog.setWindowTitle('Relink missing media'); prog.setMinimumDuration(0)
+        prog.setWindowModality(Qt.WindowModal)
+
+        def tick(seen):
+            prog.setLabelText(f'Looked at {seen:,} file(s) in {folder}…')
+            QApplication.processEvents()
+            return not prog.wasCanceled()
+
+        relinked, remaining = mvp_relink(self.proj, folder, tick)
+        prog.close()
+        if relinked:
+            # Remember the folder: the next .mvp opened looks here first, so a
+            # drive that has been pointed at once stops needing to be.
+            roots = list(self.settings.value('mvpMediaRoots', []) or [])
+            if isinstance(roots, str):
+                roots = [roots]
+            if folder not in roots:
+                self.settings.setValue('mvpMediaRoots', roots + [folder])
+            self._clips_changed(); self.push_undo()
+        QMessageBox.information(
+            self, 'Relink missing media',
+            f'{relinked} clip(s) relinked.' +
+            (f'\n\n{remaining} are still missing. '
+             'They may be on another disk, or gone.' if remaining else
+             '\n\nNothing is missing from this timeline now.'))
 
     def save_project(self):
         if not self.path:
@@ -6583,7 +7262,7 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith('-')]
     if args and os.path.isfile(args[0]):
         p = args[0]
-        if p.lower().endswith(EXT):
+        if p.lower().endswith((EXT, MVP_EXT)):
             QTimer.singleShot(0, lambda: w._open_path(p))
         elif kind_for_path(p):
             QTimer.singleShot(0, lambda: w._add_media_paths([p]))

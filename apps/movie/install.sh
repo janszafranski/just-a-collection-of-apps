@@ -10,6 +10,7 @@ log(){ printf '\033[1;33m::\033[0m %s\n' "$*"; }
 warn(){ printf '\033[1;33m!!\033[0m %s\n' "$*" >&2; }
 die(){ printf '\033[1;31mxx\033[0m %s\n' "$*" >&2; exit 1; }
 [[ ${EUID:-$(id -u)} -eq 0 ]] && die "Run as your normal user, not root."
+JACA_MIME=1   # this one registers file types (.movp and .mvp), so --where lists them
 # BIN / DATA / APPS / APPDIR come from the SESSION, not from this shell — see
 # tools/install-common.sh for the /tmp sandbox this replaces (JAN-157).
 for candidate in "$SELF/../../tools/install-common.sh" "$SELF/install-common.sh"; do
@@ -94,6 +95,15 @@ for d in manual.pdf quickstart.pdf manual.html quickstart.html; do
   [[ -f "$SELF/$d" ]] && install -Dm644 "$SELF/$d" "$APPDIR/$d"
 done
 
+# The reader that opens a Serif MoviePlus .mvp (JAN-194). Jan has 30 of those
+# projects — 1,829 cuts and 246 titles he made between 2014 and 2017 — and
+# reading one means the `serif` package, which until now meant "a serif-linux
+# checkout on this machine". That is one folder on one disk with no git remote,
+# so without this the File ▸ Open MoviePlus project… entry would be an entry
+# that asks for a folder which is not there. A checkout still wins where there
+# is one (see MVP_READER_BUNDLED in movie.py).
+jaca_install_asset_tree serif-reader
+
 # Jan's own licensed typefaces, installed into the session's font directory so
 # every program sees them (assets/README.md). Shared by the whole suite, so any
 # one app's installer puts them in place and the rest find them already there.
@@ -122,8 +132,18 @@ log "Installing the menu entry"
 install -d "$APPS"
 sed "s|^Exec=movie|Exec=$BIN/movie|" "$SELF/movie.desktop" > "$APPS/movie.desktop"
 chmod 644 "$APPS/movie.desktop"
+# The file types: this app's own .movp, and the Serif MoviePlus .mvp it can now
+# read. Registering .mvp is what gives his 30 projects an icon and a
+# double-click in the file manager instead of "no application knows this".
+install -Dm644 "$SELF/movie-mime.xml" "$MIME/packages/movie.xml"
+# A reference build registers nothing with the desktop: these write caches into
+# the tree they are given, and xdg-mime would change your real default
+# application in order to answer a question about which files are installed.
 if [[ -z "$JACA_REFERENCE" ]]; then
+  command -v update-mime-database    >/dev/null && update-mime-database "$MIME" 2>/dev/null || true
   command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true
+  command -v xdg-mime >/dev/null && xdg-mime default movie.desktop application/x-movieeditor-project 2>/dev/null || true
+  command -v xdg-mime >/dev/null && xdg-mime default movie.desktop application/vnd.serif.movieplus 2>/dev/null || true
 fi
 if [[ -z "$JACA_REFERENCE" ]]; then
   log 'Done. Open "just a... MOVIEeditor" from your app menu, or run: movie'
