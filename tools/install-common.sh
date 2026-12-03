@@ -109,6 +109,98 @@ jaca_init() { # jaca_init <installer dir> <id> <label> [args...]
     fi
 }
 
+# ---- assets/ ---------------------------------------------------------------
+# The fonts and PagePlus templates are repository resources like any other
+# (assets/README.md says why they stopped being held out of git). They are
+# shared by the whole suite rather than owned by one app, so finding and
+# installing them lives here rather than six times over.
+
+#: Echo the path of the repository's assets/ directory, or nothing.
+#: An app directory is sometimes copied out on its own, without the rest of the
+#: checkout around it — the same reason this file is looked for in two places.
+jaca_assets_dir() {
+    local c
+    for c in "$JACA_SELF/../../assets" "$JACA_SELF/assets" "$_JACA_TOOLS/../assets"; do
+        if [ -d "$c" ]; then (cd -- "$c" && pwd); return 0; fi
+    done
+    return 1
+}
+
+#: Install assets/fonts into the session's font directory, so every program on
+#: the machine sees them and not just this suite — the Linux half of "a new
+#: machine gets EVERYTHING". Idempotent: unchanged faces are left alone.
+#:
+#: The destination is one directory, `just-a-licensed`, holding the roots
+#: assets/fonts uses, so the provenance survives the install and an uninstall
+#: is one `rm -rf`.
+#: A face that is already installed SOMEWHERE ELSE under the font root is left
+#: where it is rather than installed a second time. Jan's machine already has
+#: 249 of these, put there by serif-archive/tools/fontinstall.py before any of
+#: them were in git; copying them in again would give fontconfig two identical
+#: files per family to choose between, which is the exact thing fontinstall.py
+#: refuses to do. Identity is the SHA-256, not the name.
+jaca_install_licensed_fonts() {
+    local assets dest n copied skipped src rel out sum other
+    assets="$(jaca_assets_dir)" || return 0
+    [ -d "$assets/fonts" ] || return 0
+
+    dest="$DATA/fonts/just-a-licensed"
+    n="$(find "$assets/fonts" -type f \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.ttc' \) | wc -l)"
+    [ "$n" -gt 0 ] || return 0
+    printf '\033[1;36m::\033[0m %s\n' "Installing $n licensed typefaces"
+
+    copied=0; skipped=0
+    while IFS= read -r src; do
+        rel="${src#"$assets/fonts/"}"
+        out="$dest/$rel"
+        [ -f "$out" ] && { skipped=$((skipped + 1)); continue; }
+
+        # Same basename elsewhere under the font root: compare the bytes before
+        # deciding it is the same face.
+        other=""
+        if [ -d "$DATA/fonts" ]; then
+            sum="$(sha256sum "$src" | cut -d' ' -f1)"
+            while IFS= read -r cand; do
+                # find printing nothing still feeds one empty line through a
+                # heredoc, and sha256sum '' is an error per face, 817 times.
+                [ -n "$cand" ] || continue
+                case "$cand" in "$dest"/*) continue ;; esac
+                if [ "$(sha256sum "$cand" | cut -d' ' -f1)" = "$sum" ]; then other="$cand"; break; fi
+            done <<EOF
+$(find "$DATA/fonts" -type f -name "$(basename "$src")" 2>/dev/null)
+EOF
+        fi
+        if [ -n "$other" ]; then skipped=$((skipped + 1)); continue; fi
+
+        install -Dm644 "$src" "$out"
+        copied=$((copied + 1))
+    done <<EOF
+$(find "$assets/fonts" -type f \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.ttc' \) | sort)
+EOF
+
+    # The manifest travels with them: it is how "what is installed is what is
+    # committed" is answerable on the machine rather than only in the checkout.
+    [ -f "$assets/fonts/MANIFEST.tsv" ] && install -Dm644 "$assets/fonts/MANIFEST.tsv" "$dest/MANIFEST.tsv"
+
+    printf '   %s\n' "$copied installed, $skipped already on this machine"
+    if [ -z "$JACA_REFERENCE" ] && [ "$copied" -gt 0 ]; then
+        command -v fc-cache >/dev/null && fc-cache -f "$dest" >/dev/null 2>&1 || true
+    fi
+}
+
+#: Copy a directory out of assets/ into the app's payload, where the app looks
+#: for it. Used for the PagePlus templates, which only PAGEdesigner reads.
+jaca_install_asset_tree() { # jaca_install_asset_tree <name> [dest name]
+    local assets src dest
+    assets="$(jaca_assets_dir)" || return 0
+    src="$assets/$1"
+    [ -d "$src" ] || return 0
+    dest="$APPDIR/${2:-$1}"
+    printf '\033[1;36m::\033[0m %s\n' "Installing $1 ($(du -sh "$src" | cut -f1))"
+    install -d "$dest"
+    cp -ru "$src/." "$dest/" 2>/dev/null || cp -r "$src/." "$dest/"
+}
+
 jaca_where() {
     printf '%s destinations:\n' "$JACA_LABEL"
     xdg_session_paths_report

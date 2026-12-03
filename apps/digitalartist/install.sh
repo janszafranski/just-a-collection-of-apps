@@ -95,6 +95,11 @@ install -Dm644 "$SELF/banner.png" "$DATA/digitalartist/banner.png"
 for d in manual.pdf quickstart.pdf manual.html quickstart.html; do
   [[ -f "$SELF/$d" ]] && install -Dm644 "$SELF/$d" "$DATA/digitalartist/$d"
 done
+# Jan's own licensed typefaces, installed into the session's font directory so
+# every program sees them (assets/README.md). Shared by the whole suite, so any
+# one app's installer puts them in place and the rest find them already there.
+jaca_install_licensed_fonts
+
 log "Installing the icon"
 for sz in 32 48 64 128 256; do
   [[ -f "$SELF/icon-$sz.png" ]] && install -Dm644 "$SELF/icon-$sz.png" "$DATA/icons/hicolor/${sz}x${sz}/apps/digitalartist.png"
