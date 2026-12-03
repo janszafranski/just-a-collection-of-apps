@@ -2827,7 +2827,7 @@ class StoryboardCard(QWidget):
         v = QVBoxLayout(self); v.setContentsMargins(6, 6, 6, 6); v.setSpacing(4)
         self.thumb = QLabel(); self.thumb.setAlignment(Qt.AlignCenter)
         self.thumb.setFixedSize(self.THUMB_W, self.THUMB_H)
-        self.thumb.setStyleSheet('background:#000; border-radius:3px;')
+        self.thumb.setStyleSheet('background:black; border-radius:3px;')
         pm = self.main.storyboard_thumb(clip, self.THUMB_W, self.THUMB_H)
         if pm is not None:
             self.thumb.setPixmap(pm)
