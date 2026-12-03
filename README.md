@@ -77,6 +77,30 @@ default is honoured, and an installer run from a sandbox whose `$HOME` is a
 temporary directory installs into your real home rather than installing
 perfectly into the sandbox and reporting success.
 
+## Colours
+
+The apps follow your desktop's light and dark on their own, the way a browser
+follows the system through `prefers-color-scheme`. There is nothing to turn on.
+
+On a desktop that publishes the setting — Windows, macOS, GNOME, KDE — that is
+all it is. On a Material You session (caelestia, matugen) they go further and
+read the scheme itself out of `~/.local/state/caelestia/scheme.json`, so the
+windows wear the colours your wallpaper generated rather than a generic dark.
+Regenerate the scheme and open windows repaint where they stand, no restart.
+
+To make an app disagree with the desktop, **View ▸ Appearance** — the `?` menu
+in the launcher — offers *Follow desktop*, *Light* and *Dark*. The choice is
+shared by the whole suite and remembered. `JUSTA_THEME=auto|light|dark` does the
+same for a single launch, and `JUSTA_SCHEME_FILE` points the resolver at a
+scheme file of your choosing:
+
+```bash
+JUSTA_SCHEME_FILE=tools/fixtures/scheme-light.json apps/draw/draw.py
+```
+
+`tools/check-theme.py` is what keeps this true: no colour literals in chrome,
+and the resolver has to come out dark on a dark scheme and light on a light one.
+
 ## Layout
 
 ```
@@ -89,6 +113,8 @@ just-a-collection-of-apps/
 ├── tools/                   the site builder, and the installers' shared parts
 │   ├── xdg-session-paths.sh  where the session reads from; why it is not $HOME
 │   ├── install-common.sh     the destinations, --where and --check
+│   ├── check-theme.py        the desktop theme kit, and the guard on it
+│   ├── fixtures/             one dark scheme and one light, for that guard
 │   └── test-install-destinations.sh   their tests
 └── docs/                    the site at janszafranski.github.io
 ```
