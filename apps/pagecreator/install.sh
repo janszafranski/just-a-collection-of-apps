@@ -107,6 +107,18 @@ done
 # an index of files that are not there, which is what shipped until 3 December.
 install -Dm644 "$SELF/pageplus-templates.json" "$APPDIR/pageplus-templates.json"
 jaca_install_asset_tree pageplus-templates
+# And the reader that opens them. A .ppp is read for real, by the `serif`
+# package, which until now meant "by a serif-linux checkout on this machine" —
+# so on any machine but Jan's the templates installed above were a shelf of
+# files this app could not open, and Open ▸ PagePlus/WebPlus asked for a folder
+# that was not there. The reader travels with the app now; a checkout still
+# wins where there is one (see WPP_READER_BUNDLED in pagecreator.py).
+jaca_install_asset_tree serif-reader
+# And what Serif installed with *itself*. A theme background, social icon or
+# placeholder was linked rather than embedded: the publication holds an absolute
+# C:\Program Files path and no pixels at all. 14 files, 292 KB, off Jan's own
+# install media — see assets/theme-assets/README.md.
+jaca_install_asset_tree theme-assets
 
 # Bundled display/script fonts: keep a copy beside the app (so it loads them even
 # where they aren't installed) and register them with the desktop for every app.
