@@ -9268,7 +9268,7 @@ class MainWindow(QMainWindow):
         self.a['quickstart'] = self.act('&Quick Start Guide', self.open_quickstart, None, ['help-contents', 'system-help', 'help-browser'])
         self.a['userguide'] = self.act('&User Guide', self.open_manual, None, ['help-contents', 'help-browser', 'x-office-document'])
         self.a['updatesettings'] = self.act('&Settings…', self.update_settings, None, ['configure', 'preferences-system'])
-        self.a['donate'] = self.act('&Buy Me a Coffee  ☕', lambda: open_external('https://buymeacoffee.com/janszafranski'),
+        self.a['donate'] = self.act('&Buy Me a Coffee  ☕', lambda: open_external('https://buymeacoffee.com/IryQXWM5Id'),
                                     None, ['help-donate', 'emblem-favorite', 'face-smile-big'])
         self.a['donate'].setToolTip('Enjoying WEBcreator? Buy its maker a coffee — opens buymeacoffee.com in your browser')
         menu('&Help', [self.a['userguide'], self.a['quickstart'], None, self.a['update'], self.a['checkupdate'], self.a['updatesettings'], None, a['about'], None, self.a['donate']])
@@ -11241,7 +11241,7 @@ class MainWindow(QMainWindow):
         if not url:
             txt, ok = QInputDialog.getText(self, 'Buy Me a Coffee',
                 'Your Buy Me a Coffee page — paste the link or just your username\n'
-                '(e.g. https://buymeacoffee.com/janszafranski  or  janszafranski):')
+                '(e.g. https://buymeacoffee.com/IryQXWM5Id  or  IryQXWM5Id):')
             if not ok or not txt.strip(): return
             url = txt.strip()
         if not url.lower().startswith('http'):

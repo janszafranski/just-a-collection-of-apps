@@ -9613,7 +9613,7 @@ class MainWindow(QMainWindow):
         self.a['welcome'] = self.act('&Welcome Screen…', self.startup, None, ['go-home', 'user-home', 'window-new'])
         self.a['welcome'].setToolTip('Open the Startup Assistant — tick “Show this when PAGEdesigner opens” to see it on every launch')
         self.a['updatesettings'] = self.act('&Settings…', self.update_settings, None, ['configure', 'preferences-system'])
-        self.a['donate'] = self.act('&Buy Me a Coffee  ☕', lambda: open_external('https://buymeacoffee.com/janszafranski'),
+        self.a['donate'] = self.act('&Buy Me a Coffee  ☕', lambda: open_external('https://buymeacoffee.com/IryQXWM5Id'),
                                     None, ['help-donate', 'emblem-favorite', 'face-smile-big'])
         self.a['donate'].setToolTip('Enjoying PAGEdesigner? Buy its maker a coffee — opens buymeacoffee.com in your browser')
         menu('&Help', [self.a['welcome'], None, self.a['userguide'], self.a['quickstart'], None, self.a['update'], self.a['checkupdate'], self.a['updatesettings'], None, a['about'], None, self.a['donate']])
@@ -11440,7 +11440,7 @@ class MainWindow(QMainWindow):
         if not url:
             txt, ok = QInputDialog.getText(self, 'Buy Me a Coffee',
                 'Your Buy Me a Coffee page — paste the link or just your username\n'
-                '(e.g. https://buymeacoffee.com/janszafranski  or  janszafranski):')
+                '(e.g. https://buymeacoffee.com/IryQXWM5Id  or  IryQXWM5Id):')
             if not ok or not txt.strip(): return
             url = txt.strip()
         if not url.lower().startswith('http'):
