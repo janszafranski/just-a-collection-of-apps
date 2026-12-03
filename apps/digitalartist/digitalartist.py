@@ -10,7 +10,7 @@
 # The painting sibling of just a... PAINTcanvas (raster) and just a... DRAW (vector),
 # in the "just a..." CREATORsuite. Clean-room replica written from published docs.
 # Single file, PySide6 (UI + compositing) + NumPy (the paint engine) + Pillow (IO).
-import sys, os, math, json, base64, time
+import sys, os, math, json, base64, time, shutil, subprocess
 
 try:
     from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, QColorDialog,
@@ -51,6 +51,69 @@ NATIVE_EXT = ".ardigital"
 
 
 # ===================================================================== shared plumbing
+def open_external(target, is_file=False):
+    """Open a URL or local file/folder in the user's default app.
+
+    Qt's QDesktopServices.openUrl is broken on some Wayland desktops: it can
+    return True and still open nothing, so even checking its result does not
+    catch the failure (JAN-197). xdg-open honours the user's defaults and works
+    there, so we use it first and fall back to Qt only if it isn't available.
+
+    A local .html page is a *preview of a website*, so it must open in a web
+    BROWSER — not whatever happens to be registered for .html files (which can
+    be an office suite or a browser the desktop can't keep open). We launch the
+    default web browser directly for HTML; everything else uses xdg-open.
+
+    The body is kept in step with the copies in the other apps: every app here
+    installs as one standalone .py (install.sh copies the single file), so there
+    is no shared module to import it from (JAN-196).
+    """
+    is_html = is_file and str(target).lower().endswith(('.html', '.htm'))
+    try:
+        if is_html:
+            # Ask the desktop for its default browser, resolve its launcher.
+            try:
+                bid = subprocess.run(['xdg-settings', 'get', 'default-web-browser'],
+                                     capture_output=True, text=True, timeout=5).stdout.strip()
+            except Exception:
+                bid = ''
+            cmd = None
+            if bid:
+                for d in (os.path.expanduser('~/.local/share/applications'),
+                          '/usr/share/applications', '/usr/local/share/applications'):
+                    p = os.path.join(d, bid)
+                    if os.path.exists(p):
+                        for line in open(p, encoding='utf-8', errors='ignore'):
+                            if line.startswith('Exec='):
+                                exe = line[5:].split()[0]
+                                if shutil.which(exe): cmd = exe
+                                break
+                        if cmd: break
+            # Known-good fallbacks in preference order.
+            if not cmd:
+                for c in ('floorp', 'firefox', 'chromium', 'google-chrome-stable', 'brave'):
+                    if shutil.which(c): cmd = c; break
+            if cmd:
+                subprocess.Popen([cmd, target],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
+                return True
+        opener = shutil.which('xdg-open')
+        if opener:
+            subprocess.Popen([opener, target],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+            return True
+    except Exception:
+        pass
+    try:
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+        return QDesktopServices.openUrl(QUrl.fromLocalFile(target) if is_file else QUrl(target))
+    except Exception:
+        return False
+
+
 def _just_dir(kind):
     """The shared 'just a...' folder (kind='docs' → Documents, 'pics' → Pictures)."""
     base = os.path.expanduser('~/Documents' if kind == 'docs' else '~/Pictures')
@@ -1050,9 +1113,11 @@ class Main(QMainWindow):
     # ---------------------------------------------------------------- tools pod
 
     def buy_coffee(self):
-        from PySide6.QtGui import QDesktopServices
-        from PySide6.QtCore import QUrl
-        QDesktopServices.openUrl(QUrl('https://buymeacoffee.com/IryQXWM5Id'))
+        url = 'https://buymeacoffee.com/IryQXWM5Id'
+        if not open_external(url):
+            QMessageBox.warning(self, APP,
+                                "Couldn't open a web browser for the Buy Me a Coffee page.\n\n"
+                                f"The address is:\n{url}")
 
     def _build_tools_pod(self):
         self.tools_pod = Pod('Tools', self)
