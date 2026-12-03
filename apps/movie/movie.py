@@ -156,24 +156,23 @@ QUICKSTART = next((p for p in (os.path.join(HERE, 'quickstart.pdf'), os.path.joi
 def open_external(target, is_file=False):
     """Open a URL or local file/folder in the user's default app.
 
-    Qt's QDesktopServices.openUrl silently fails on some Wayland desktops
-    (returns False, nothing happens), which left every link and 'open folder'
-    button dead. xdg-open honours the user's defaults and works there, so we
-    use it first and fall back to Qt only if it isn't available.
+    Qt's QDesktopServices.openUrl is broken on some Wayland desktops: it can
+    return True and still open nothing, so even checking its result does not
+    catch the failure (JAN-197). xdg-open honours the user's defaults and works
+    there, so we use it first and fall back to Qt only if it isn't available.
 
     A local .html page is a *preview of a website*, so it must open in a web
     BROWSER — not whatever happens to be registered for .html files (which can
     be an office suite or a browser the desktop can't keep open). We launch the
     default web browser directly for HTML; everything else uses xdg-open.
 
-    The body is kept in step with the copy in webcreator.py / pagecreator.py:
-    every app here installs as one standalone .py (install.sh copies the single
-    file), so there is no shared module to import it from (JAN-196).
+    The body is kept in step with the copies in the other apps: every app here
+    installs as one standalone .py (install.sh copies the single file), so there
+    is no shared module to import it from (JAN-196).
     """
     is_html = is_file and str(target).lower().endswith(('.html', '.htm'))
     try:
         if is_html:
-            browser = None
             # Ask the desktop for its default browser, resolve its launcher.
             try:
                 bid = subprocess.run(['xdg-settings', 'get', 'default-web-browser'],
