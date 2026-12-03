@@ -65,6 +65,11 @@ PALETTES = {
         tl=(232, 186, 46), tr=(158, 104, 8), bl=(224, 178, 42), br=(148, 96, 8),
         tagline=(252, 238, 186), head=(255, 255, 255), tail=(252, 236, 178),
     ),
+    # just a... GRAPHICartist -- true orange, lighter top-left to deep burnt-orange.
+    "orange": dict(
+        tl=(240, 140, 38), tr=(168, 70, 12), bl=(232, 132, 34), br=(156, 62, 10),
+        tagline=(250, 222, 190), head=(255, 255, 255), tail=(250, 220, 186),
+    ),
 }
 
 FONT_DIRS = ["/usr/share/fonts/noto", "/usr/share/fonts/truetype/noto"]
