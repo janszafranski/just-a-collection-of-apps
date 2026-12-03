@@ -110,7 +110,8 @@ FEATURES = {
             "Export page or selection as a picture (PNG, JPEG, TIFF, BMP, WebP)",
             "Publishes plain static HTML / CSS / JS you can upload anywhere",
             "Self-contained .webc project files (assets embedded as data URIs)",
-            "Open Serif WebPlus .wpp sites as editable sites",
+            "Open Serif WebPlus .wpp sites as editable sites, including the theme backgrounds "
+            "WebPlus installed with itself and the publication only names",
             "Import an existing website folder",
         ],
     },
@@ -283,7 +284,8 @@ FEATURES = {
             "Import from Canva: PPTX, PDF, SVG and images",
             "Print / PDF Preview dialog with imposition; print to system printer (vector)",
             "Place PDF page as a graphic (rasterised, multi-page pick)",
-            "Open PagePlus (.ppp) and WebPlus (.wpp) publications; image import (PNG/JPG/GIF/WebP/SVG/BMP/TIFF)",
+            "Open PagePlus (.ppp) and WebPlus (.wpp) publications, with Serif's own linked theme "
+            "images resolved; image import (PNG/JPG/GIF/WebP/SVG/BMP/TIFF)",
         ],
     },
 
