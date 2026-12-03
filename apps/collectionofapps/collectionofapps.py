@@ -26,7 +26,7 @@ except ImportError:
 
 APP = "just a... CREATORsuite"
 ORG = "justacollectionofapps"
-VERSION = "1.6-00"
+VERSION = "1.6-01"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHARE = os.path.dirname(HERE)            # ~/.local/share
@@ -85,12 +85,18 @@ DRAW_QT = dict(
     name='just a... GRAPHICartist',
     # What the description must not do is name as missing something the window
     # plainly has: rulers, a units selector and the Grid/Guides/Snap toggles
-    # are all there to be seen on opening it. What is actually absent is the
-    # frame's memory — no startup screen, and nothing about the last run is
-    # restored.
+    # are all there to be seen on opening it, and so is the Startup Assistant
+    # — it is the *first* thing on screen, with eleven page presets, the recent
+    # list and the guides. Chapter A's "Startup screen" box is unticked for the
+    # templates it does not offer, which is not the same as not being there.
+    #
+    # What is actually absent is the frame's memory: nothing about the last run
+    # is restored (no QSettings or saveState anywhere in app/src), and the
+    # Studio dock cannot be floated or saved as a layout (it is not a
+    # QDockWidget).
     desc='The native rebuild — the same drawing app in C++, faster and closer to '
-         'DrawPlus. Pre-release: no startup screen, and it forgets your layout '
-         'between runs.')
+         'DrawPlus. Pre-release: nothing about your last run is restored, and '
+         'panels cannot be floated or saved as a layout.')
 
 GRAPHIC_SLOT = DRAW_PY if (
     IS_WINDOWS or not os.path.isfile(
