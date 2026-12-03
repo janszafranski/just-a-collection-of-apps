@@ -1044,8 +1044,16 @@ class Main(QMainWindow):
         hm.addAction('&About', lambda: QMessageBox.about(self, APP,
             '%s %s\nA natural-media painting studio modelled on ArtRage 6.\n'
             'Paint is a 3-D, lit, wet material on a textured canvas.' % (APP, VERSION)))
+        hm.addSeparator()
+        hm.addAction('Buy Me a Coffee  ☕', self.buy_coffee)
 
     # ---------------------------------------------------------------- tools pod
+
+    def buy_coffee(self):
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+        QDesktopServices.openUrl(QUrl('https://buymeacoffee.com/IryQXWM5Id'))
+
     def _build_tools_pod(self):
         self.tools_pod = Pod('Tools', self)
         grid = QGridLayout(); grid.setSpacing(4)

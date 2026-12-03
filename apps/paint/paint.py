@@ -9722,6 +9722,14 @@ class Main(QMainWindow):
         h.addAction(self.act('&Quick Start', self.open_quickstart))
         h.addAction(self.act('&User Guide', self.open_manual))
         h.addAction(self.act('&About', self.about))
+        h.addSeparator()
+        h.addAction(self.act('&Buy Me a Coffee  ☕', self.buy_coffee))
+
+
+    def buy_coffee(self):
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+        QDesktopServices.openUrl(QUrl('https://buymeacoffee.com/IryQXWM5Id'))
 
     def act(self, text, slot, sc=None):
         a = QAction(text, self);  a.triggered.connect(slot)
