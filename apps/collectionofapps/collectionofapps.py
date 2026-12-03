@@ -10,7 +10,7 @@
 # WINDOWS: an app is a standalone <key>.exe under %LOCALAPPDATA%; Install/Update
 # download that .exe straight from the latest GitHub Release (no Python needed),
 # and launching runs the .exe. Apps with no Windows build show "coming".
-import os, re, sys, subprocess, json
+import os, re, sys, subprocess, json, shutil
 
 try:
     from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, QPushButton,
@@ -26,7 +26,7 @@ except ImportError:
 
 APP = "just a... CREATORsuite"
 ORG = "justacollectionofapps"
-VERSION = "1.5-02"
+VERSION = "1.6-00"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHARE = os.path.dirname(HERE)            # ~/.local/share
@@ -49,6 +49,54 @@ IS_WINDOWS = (os.name == 'nt')
 WIN_APPS_DIR = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'),
                             'just-a-collection-of-apps')
 
+# ---- the GRAPHICartist slot ------------------------------------------------
+# There are two builds of GRAPHICartist and only one product, so the column
+# shows ONE row for it, in the place the drawing app has always sat — fourth,
+# between PAINTcanvas and DIGITALartist. Two rows wearing the same artwork,
+# which is what used to be here, is one app's banner shown twice.
+#
+# Which build fills the slot is decided by what is actually on the machine:
+#
+#   * Windows gets the Python build. The native rebuild is a Linux Qt binary;
+#     there is no Windows .exe of it to offer, so on Windows the Python one is
+#     not the "old" GRAPHICartist, it is the only one.
+#   * Linux gets the native build once its installer has put it in
+#     ~/.local/bin, and the Python build until then. The fallback matters: the
+#     native row cannot install itself (its source is another repository), so
+#     filling the slot with it unconditionally would hand a machine without it
+#     a row that does nothing.
+
+#: The Python build: a .py under ~/.local/share/draw, and the .exe on Windows.
+DRAW_PY = dict(
+    key='draw', dir='apps/draw', name='just a... GRAPHICartist',
+    winexe='just.a.GRAPHICartist.exe',
+    desc='Draw with vectors — shapes, lines and paths — and save a scalable SVG.')
+
+#: The native rebuild: a Qt/C++ binary, not a .py, and it lives in its own
+#: repository rather than under apps/ here. `native` is what that costs —
+#: there is no <key>.py to read a VERSION out of and no install.sh in this
+#: tarball to run, so the row neither offers Install nor checks for updates; it
+#: only launches what its own installer put in ~/.local/bin. Its label is read
+#: from the desktop entry that installer wrote, because the installer offers a
+#: choice of two (see its --help) and the row should say whichever one Jan
+#: picked rather than guess.
+DRAW_QT = dict(
+    key='graphicartist', native=True, bannerdir='apps/draw',
+    name='just a... GRAPHICartist',
+    # What the description must not do is name as missing something the window
+    # plainly has: rulers, a units selector and the Grid/Guides/Snap toggles
+    # are all there to be seen on opening it. What is actually absent is the
+    # frame's memory — no startup screen, and nothing about the last run is
+    # restored.
+    desc='The native rebuild — the same drawing app in C++, faster and closer to '
+         'DrawPlus. Pre-release: no startup screen, and it forgets your layout '
+         'between runs.')
+
+GRAPHIC_SLOT = DRAW_PY if (
+    IS_WINDOWS or not os.path.isfile(
+        os.path.join(os.path.expanduser('~/.local/bin'), DRAW_QT['key']))
+) else DRAW_QT
+
 # The app family. Each app is a directory under ~/.local/share/<key>/ holding
 # <key>.py, with a launcher at ~/.local/bin/<key>. `dir` is the app's folder in
 # the repository (holds <key>.py, banner.png and install.sh).
@@ -62,34 +110,12 @@ APPS = [
     dict(key='paint', dir='apps/paint', name='just a... PAINTcanvas',
          winexe='just.a.PAINTcanvas.exe',
          desc='Edit and paint images — brush, shapes, fill and text — then save a PNG or JPG.'),
-    dict(key='draw', dir='apps/draw', name='just a... GRAPHICartist',
-         # The Windows build is still published under its old asset name; that
-         # changes with the next release, not with the display name.
-         winexe='just.a.DRAWmaster.exe',
-         desc='Draw with vectors — shapes, lines and paths — and save a scalable SVG.'),
+    GRAPHIC_SLOT,
     dict(key='digitalartist', dir='apps/digitalartist', name='just a... DIGITALartist',
          desc='Paint with natural media — oil, watercolour, pencil and palette knife on real canvas.'),
     dict(key='movie', dir='apps/movie', name='just a... MOVIEeditor',
          winexe='just.a.MOVIEeditor.exe',
          desc='Edit home video on a timeline — trim, transitions, titles — and export an MP4.'),
-    # The native rebuild of GRAPHICartist: a Qt/C++ binary, not a .py, and it
-    # lives in its own repository rather than under apps/ here. `native` is
-    # what that costs — there is no <key>.py to read a VERSION out of and no
-    # install.sh in this tarball to run, so the row neither offers Install nor
-    # checks for updates; it only launches what its own installer put in
-    # ~/.local/bin. Its label is read from the desktop entry that installer
-    # wrote, because the installer offers a choice of two (see its --help) and
-    # the row should say whichever one Jan picked rather than guess.
-    dict(key='graphicartist', native=True, bannerdir='apps/draw',
-         name='just a... GRAPHICartist (Qt preview)',
-         # What the description must not do is name as missing something the
-         # window plainly has: rulers, a units selector and the Grid/Guides/Snap
-         # toggles are all there to be seen on opening it. What is actually
-         # absent is the frame's memory — no startup screen, and nothing about
-         # the last run is restored.
-         desc='The native rebuild — the same drawing app in C++, faster and closer to '
-              'DrawPlus. Pre-release: no startup screen, and it forgets your layout '
-              'between runs.'),
     # add more apps here
 ]
 
@@ -110,7 +136,10 @@ APP_EXTS = {'webcreator': ['.webc'], 'pagecreator': ['.pagc'],
             # nothing; leaving the key out would filter to everything.
             'graphicartist': []}
 EXT_APP = {e: k for k, exts in APP_EXTS.items() for e in exts}
-APP_LABELS = {a['key']: a['name'] for a in APPS}
+# Seeded from both GRAPHICartist builds, not just the one with a row: the file
+# pane names the app a file opens in, and an .svg still opens in the Python
+# build whichever build is showing in the column above it.
+APP_LABELS = {a['key']: a['name'] for a in APPS + [DRAW_PY, DRAW_QT]}
 # badge glyph + colour for non-image files (image files show a real thumbnail)
 APP_BADGE = {'webcreator': ('W', '#1f6f63'), 'pagecreator': ('P', '#9e2f2f'),
              'draw': ('D', '#3a6ea5'),
@@ -298,6 +327,73 @@ def win_write_marker(key, data):
             json.dump(data, fh)
     except OSError:
         pass
+
+
+# ---- the shared licensed resources, on Windows ------------------------------
+# On Linux every install.sh copies assets/fonts into the session's font
+# directory and runs fc-cache, and every program on the machine sees them. This
+# is the Windows half of that: the launcher carries the payload and unpacks it
+# once into LOCALAPPDATA, and each app registers that directory at startup
+# (register_licensed_fonts in draw/paint/pagecreator/webcreator).
+#
+# It is the launcher that carries it, rather than each app, because these are
+# one-file PyInstaller builds: the same 55 MB inside six executables is 330 MB
+# of release assets, and a one-file build unpacks its whole bundle to %TEMP%
+# on EVERY launch. Delivered once, read from disk thereafter.
+WIN_FONTS_DIR = os.path.join(WIN_APPS_DIR, 'fonts')
+#: Written beside the unpacked fonts so a later launcher knows the payload it
+#: unpacked is the payload it is carrying, and skips the copy when it is.
+WIN_FONTS_STAMP = os.path.join(WIN_FONTS_DIR, '.installed-from.json')
+
+
+def bundled_asset_dir(name):
+    """<bundle>/<name> when running from a PyInstaller build, else None.
+
+    PyInstaller unpacks --add-data next to the entry point, so this is the same
+    question as "is there a <name> directory beside me".
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    d = os.path.join(here, name)
+    return d if os.path.isdir(d) else None
+
+
+def win_install_fonts():
+    """Unpack the bundled typefaces to LOCALAPPDATA, once. Returns how many.
+
+    Silent and best-effort: a launcher that cannot write its font cache should
+    still open and still launch apps.
+    """
+    if not IS_WINDOWS:
+        return 0
+    src = bundled_asset_dir('licensed-fonts')
+    if not src:
+        return 0
+    want = sum(len([f for f in files
+                    if f.lower().endswith(('.ttf', '.otf', '.ttc'))])
+               for _d, _s, files in os.walk(src))
+    try:
+        with open(WIN_FONTS_STAMP, encoding='utf-8') as fh:
+            if json.load(fh).get('faces') == want:
+                return 0            # already unpacked, and the same payload
+    except (OSError, ValueError):
+        pass
+    n = 0
+    try:
+        for dirpath, _dirs, files in os.walk(src):
+            rel = os.path.relpath(dirpath, src)
+            out = WIN_FONTS_DIR if rel == '.' else os.path.join(WIN_FONTS_DIR, rel)
+            os.makedirs(out, exist_ok=True)
+            for fn in files:
+                dst = os.path.join(out, fn)
+                if not os.path.exists(dst):
+                    shutil.copy2(os.path.join(dirpath, fn), dst)
+                if fn.lower().endswith(('.ttf', '.otf', '.ttc')):
+                    n += 1
+        with open(WIN_FONTS_STAMP, 'w', encoding='utf-8') as fh:
+            json.dump({'faces': want}, fh)
+    except OSError:
+        return n
+    return n
 
 
 class AppRow(QFrame):
@@ -778,9 +874,14 @@ class Launcher(QMainWindow):
         for row in self.rows:
             row.set_banner_width(self.BANNER_W)
         screen = QApplication.primaryScreen().availableGeometry()
-        w = min(600, int(screen.width() * 0.95)); h = min(480, int(screen.height() * 0.9))
-        self._max_h = h          # the tallest the popup is ever allowed to get
-        self.setFixedSize(w, h)
+        w = min(600, int(screen.width() * 0.95))
+        # The popup is as tall as its banners: the app column is not to scroll
+        # while there is screen to show it on (Jan, 3 Dec). So the only cap on
+        # the height is the screen — _fit_height asks the column what it needs
+        # and the window becomes that. 480 is just the height to open at before
+        # the rows have been measured; showEvent corrects it.
+        self._max_h = int(screen.height() * 0.9)
+        self.setFixedSize(w, min(480, self._max_h))
         self._position_winbtns()
         self._center_on_screen()
 
@@ -924,8 +1025,13 @@ class Launcher(QMainWindow):
                 self.header.setPixmap(self._header_pm.scaledToWidth(w, Qt.SmoothTransformation))
 
     def _fit_height(self):
-        """Shrink the popup to its rows when they all fit, but never grow past
-        the height __init__ asked for — beyond that the app column scrolls."""
+        """Size the popup to its rows, so the app column does not scroll.
+
+        It still can: the scroll area stays, and the screen is still the limit
+        — a suite of twenty apps on a short screen would scroll rather than run
+        off the bottom. But at the size the suite actually is, the window is
+        the height of its banners and the scrollbar never appears.
+        """
         if not getattr(self, 'rows', None):
             return
         # heightForWidth, not sizeHint: the descriptions are word-wrapped labels,
@@ -1030,6 +1136,12 @@ class Launcher(QMainWindow):
                 if reply.error() == QNetworkReply.NoError:
                     pm = QPixmap(); pm.loadFromData(bytes(reply.readAll()))
                     row.set_banner_pixmap(pm)
+                    # A row that arrives with artwork is taller than the row
+                    # that was holding its place, and the window is sized to
+                    # the rows. Measure again — on Windows every row comes
+                    # this way, so without this the popup keeps the height it
+                    # had when every banner was still a line of text.
+                    QTimer.singleShot(0, self._fit_height)
             finally:
                 reply.deleteLater()
         reply.finished.connect(done)
@@ -1157,6 +1269,9 @@ def main():
     app.setOrganizationName(ORG)
     app.setApplicationVersion(VERSION)
     app.setWindowIcon(QIcon(ICON) if os.path.isfile(ICON) else QIcon.fromTheme('collectionofapps'))
+    # Before any window: on Windows this is what puts Jan's typefaces on the
+    # machine, and the apps launched from here read them off disk.
+    win_install_fonts()
     w = Launcher()
     w.show()
     sys.exit(app.exec())
