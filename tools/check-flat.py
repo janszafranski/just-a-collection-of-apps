@@ -351,7 +351,7 @@ DESKED = {
     "draw": 2,
     "movie": 1,
     "pagecreator": 3,
-    "paint": 3,
+    "paint": 4,
     "webcreator": 3,
 }
 

@@ -9598,7 +9598,7 @@ class Main(QMainWindow):
         self.load_bundled_fonts()
         from PySide6.QtWidgets import QScrollArea
         sa = QScrollArea(); sa.setWidget(self.canvas); sa.setAlignment(Qt.AlignCenter)
-        sa.setStyleSheet('QScrollArea{background:palette(window);border:none}')
+        flat_desk(sa)                          # the stage, one rung under the docks
         self.scroll = sa                       # kept so Canvas.wheelEvent can zoom-at-cursor
         self.canvas.scroll = sa
         self.setCentralWidget(sa)
