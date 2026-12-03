@@ -89,6 +89,11 @@ install -Dm755 "$SELF/collectionofapps.py" "$DATA/collectionofapps/collectionofa
 install -Dm644 "$SELF/banner.png" "$DATA/collectionofapps/banner.png"
 [[ -f "$SELF/manual.html" ]] && install -Dm644 "$SELF/manual.html" "$DATA/collectionofapps/manual.html"
 
+# Jan's own licensed typefaces, installed into the session's font directory so
+# every program sees them (assets/README.md). Shared by the whole suite, so any
+# one app's installer puts them in place and the rest find them already there.
+jaca_install_licensed_fonts
+
 log "Installing the icon"
 for sz in 32 48 64 128 256; do
   [[ -f "$SELF/icon-$sz.png" ]] && install -Dm644 "$SELF/icon-$sz.png" "$DATA/icons/hicolor/${sz}x${sz}/apps/collectionofapps.png"

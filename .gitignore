@@ -3,11 +3,22 @@ __pycache__/
 *.new
 .claude/
 
-# Serif template content is licensed, not redistributable: the .ppp publications
-# and their preview JPEGs stay in the archive on disk and never enter the repo or
-# a release. Only the metadata catalogues (serif-templates.json,
-# pageplus-templates.json) are committed. A copy dropped in here to test with
-# must not be committed by accident.
-*.ppp
+# The licensed content USED to be excluded here — the .ppp publications, their
+# preview JPEGs and Jan's font discs stayed on his disk and never entered the
+# repository. Jan reversed that on 3 December 2026: it is his content, it is
+# what his apps are made of, and a fresh machine that clones this repository
+# and runs the installers should come up with everything, whatever its origin.
+# It now lives in assets/ and is committed like any other resource; see
+# assets/README.md.
+#
+# What is still excluded is a template dropped into an app directory to try
+# something out. assets/ is where the real copy lives.
 apps/*/Templates/
 apps/*/gallery/
+
+# Installed/derived copies of assets/, written by the installers and the
+# Windows build. The source is assets/; these are duplicates of it.
+apps/*/licensed-fonts/
+apps/*/pageplus-templates/
+dist/
+build/

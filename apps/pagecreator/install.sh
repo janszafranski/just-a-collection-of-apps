@@ -101,11 +101,12 @@ install -Dm644 "$SELF/banner.png" "$APPDIR/banner.png"
 for d in manual.pdf quickstart.pdf manual.html quickstart.html; do
   [[ -f "$SELF/$d" ]] && install -Dm644 "$SELF/$d" "$APPDIR/$d"
 done
-# The PagePlus X8 template catalogue: metadata only — names, page sizes and colour
-# schemes. The .ppp files and their previews are licensed Serif content and are NOT
-# installed; the app looks for them under ~/serif-archive/pageplus-templates (or
-# PAGEDESIGNER_PAGEPLUS_TEMPLATES) and leaves the section out when they aren't there.
+# The PagePlus X8 template catalogue — names, page sizes and colour schemes —
+# and the 698 publications and preview JPEGs it indexes. Both have to be here
+# for the Startup Assistant to offer the section; the catalogue on its own is
+# an index of files that are not there, which is what shipped until 3 December.
 install -Dm644 "$SELF/pageplus-templates.json" "$APPDIR/pageplus-templates.json"
+jaca_install_asset_tree pageplus-templates
 
 # Bundled display/script fonts: keep a copy beside the app (so it loads them even
 # where they aren't installed) and register them with the desktop for every app.
@@ -121,6 +122,11 @@ if compgen -G "$SELF/fonts/*.ttf" >/dev/null; then
     command -v fc-cache >/dev/null && fc-cache -f "$FONTDIR" >/dev/null 2>&1 || true
   fi
 fi
+
+# Jan's own licensed typefaces, installed into the session's font directory so
+# every program sees them (assets/README.md). Shared by the whole suite, so any
+# one app's installer puts them in place and the rest find them already there.
+jaca_install_licensed_fonts
 
 log "Installing the icon"
 for sz in 32 48 64 128 256; do

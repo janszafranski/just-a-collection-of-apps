@@ -1086,9 +1086,15 @@ def serif_pages(row):
 
 PAGEPLUS_CATALOGUE = os.path.join(_HERE, 'pageplus-templates.json')
 
-#: Where the template pack usually is. The install script can put it anywhere
-#: and say so with PAGEDESIGNER_PAGEPLUS_TEMPLATES.
-PAGEPLUS_ARCHIVE_DIRS = ('~/serif-archive/pageplus-templates',
+#: Where the template pack is. The first entry is the one that matters now: the
+#: pack is a repository resource (assets/pageplus-templates), the installer
+#: copies it in beside this file and the Windows build bundles it, so a fresh
+#: install has the templates rather than only the index of them. The rest are
+#: the archive on Jan's own disk, kept so a machine that already has it keeps
+#: working, and so a pack kept elsewhere can still be named with
+#: PAGEDESIGNER_PAGEPLUS_TEMPLATES.
+PAGEPLUS_ARCHIVE_DIRS = (os.path.join(_HERE, 'pageplus-templates'),
+                         '~/serif-archive/pageplus-templates',
                          '~/Documents/Development/serif-archive/pageplus-templates',
                          '~/.local/share/pagedesigner/pageplus-templates')
 _PAGEPLUS = None
@@ -9859,6 +9865,40 @@ class MainWindow(QMainWindow):
         try: w.setTextElideMode(Qt.ElideNone)   # show the whole label, don't truncate to '…'
         except Exception: pass
 
+    #: Where the installers put Jan's own licensed typefaces (assets/fonts).
+    #: On Linux they also go through fc-cache, so Qt has already listed them
+    #: from the system font database and registering them again would show
+    #: every family twice. Windows has no fontconfig: the CREATORsuite
+    #: launcher unpacks them to LOCALAPPDATA and each app registers them here.
+    LICENSED_FONT_DIRS = (
+        os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'),
+                     'just-a-collection-of-apps', 'fonts'),
+    )
+
+    def register_licensed_fonts(self):
+        """Register assets/fonts where the platform has not already done it.
+
+        Returns the family names added, sorted; an empty list on Linux, where
+        fontconfig owns the job.
+        """
+        if os.name != 'nt':
+            return []
+        from PySide6.QtGui import QFontDatabase
+        fams, seen = [], set()
+        for root in self.LICENSED_FONT_DIRS:
+            if not os.path.isdir(root):
+                continue
+            for dirpath, _dirs, files in os.walk(root):
+                for fn in sorted(files):
+                    if not fn.lower().endswith(('.ttf', '.otf', '.ttc')):
+                        continue
+                    fid = QFontDatabase.addApplicationFont(os.path.join(dirpath, fn))
+                    for fam in QFontDatabase.applicationFontFamilies(fid):
+                        if fam and fam not in seen:
+                            seen.add(fam); fams.append(fam)
+        fams.sort(key=str.lower)
+        return fams
+
     def load_bundled_fonts(self):
         """Register the display/script fonts that ship in the app's fonts/ folder so they
         appear in every font picker — and remember their family names for the Fonts panel.
@@ -9876,9 +9916,10 @@ class MainWindow(QMainWindow):
                         if fam not in seen:
                             seen.add(fam); self.bundled_fonts.append(fam)
         self.bundled_fonts.sort(key=str.lower)
-        # Also surface the user's OWN installed fonts (e.g. commercial font discs) from a
-        # drop-in folder, listed separately in the Fonts panel. These are NOT bundled with
-        # the app or committed anywhere — just shown so they're one click away too.
+        # Also surface the drop-in folder, listed separately in the Fonts panel.
+        # Its contents ARE committed now (assets/fonts/just-a-fonts) and the
+        # installer puts them in just-a-licensed/ — this stays because the
+        # folder is still a place to drop a face without reinstalling.
         self.user_fonts = []
         ud = os.path.expanduser('~/.local/share/fonts/just-a-fonts')
         if os.path.isdir(ud):
@@ -9890,6 +9931,9 @@ class MainWindow(QMainWindow):
                         if fam and fam not in useen:
                             useen.add(fam); self.user_fonts.append(fam)
             self.user_fonts.sort(key=str.lower)
+        # Jan's own licensed faces, on the platforms that need them said out
+        # loud. No-op on Linux: the installer fc-cached them.
+        self.register_licensed_fonts()
 
     def apply_font_family(self, fam):
         """Apply a font to the selected text (or the highlighted words if you're editing)."""
