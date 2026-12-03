@@ -828,6 +828,7 @@ class Launcher(QMainWindow):
         self.help_btn.setText('?'); self.help_btn.setCursor(Qt.PointingHandCursor); self.help_btn.setToolTip('Help')
         self.help_btn.setPopupMode(QToolButton.InstantPopup)
         hm = QMenu(self.help_btn); hm.addAction('User Guide', self.open_manual); hm.addAction('About', self.about)
+        hm.addSeparator(); hm.addAction('Buy Me a Coffee  ☕', self.buy_coffee)
         self.help_btn.setMenu(hm)
         self.close_btn = QToolButton(central); self.close_btn.setObjectName('closebtn')
         self.close_btn.setText('✕'); self.close_btn.setCursor(Qt.PointingHandCursor)
@@ -986,6 +987,12 @@ class Launcher(QMainWindow):
         from PySide6.QtGui import QDesktopServices as _QDS
         from PySide6.QtCore import QUrl as _U2
         _QDS.openUrl(_U2.fromLocalFile(_t) if os.path.isfile(_t) else _U2(_t))
+
+
+    def buy_coffee(self):
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+        QDesktopServices.openUrl(QUrl('https://buymeacoffee.com/IryQXWM5Id'))
 
     def about(self):
         from PySide6.QtWidgets import QMessageBox
