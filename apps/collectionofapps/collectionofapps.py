@@ -26,7 +26,7 @@ except ImportError:
 
 APP = "just a... CREATORsuite"
 ORG = "justacollectionofapps"
-VERSION = "1.6-01"
+VERSION = "1.7-00"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHARE = os.path.dirname(HERE)            # ~/.local/share
@@ -432,7 +432,8 @@ class AppRow(QFrame):
         if self._pm is None or self._pm.isNull():
             self._pm = None
             self.logo.setText(display_name)
-            self.logo.setStyleSheet('font-size:22px;font-weight:bold;padding:26px;color:#e6e8ea;background:#2b2f36;')
+            self.logo.setStyleSheet('font-size:22px;font-weight:bold;padding:26px;'
+                                       'color:palette(window-text);background:palette(base);')
         lay.addWidget(self.logo)
 
         # The banner is artwork, one per product, so two builds of the same
@@ -510,7 +511,8 @@ class AppRow(QFrame):
             self.caption.mouseDoubleClickEvent = lambda e: self.launch()
 
     def set_selected(self, on):
-        self.setStyleSheet('#approw{background:#283642;}' if on else '#approw{background:transparent;}')
+        self.setStyleSheet('#approw{background:palette(highlight);}' if on
+                           else '#approw{background:transparent;}')
 
     def set_banner_width(self, w):
         self._bw = w
@@ -783,7 +785,8 @@ class Launcher(QMainWindow):
         if self._header_pm is None or self._header_pm.isNull():
             self._header_pm = None
             self.header.setText(APP)
-            self.header.setStyleSheet('font-size:22px;font-weight:bold;padding:30px;background:#2b2f36;color:#f4f4f4;')
+            self.header.setStyleSheet('font-size:22px;font-weight:bold;padding:30px;'
+                                         'background:palette(base);color:palette(window-text);')
         outer.addWidget(self.header)
 
         # BODY — the apps column beside the file hub
@@ -832,49 +835,70 @@ class Launcher(QMainWindow):
         for b in (self.help_btn, self.close_btn):
             b.setFixedSize(20, 20)
 
+        # Every colour here is a palette() reference, so the popup is whatever
+        # colour the desktop is. It used to be a fixed dark slate — #1c1f24
+        # panels, #dfe3e8 text — which looked right beside a dark Plasma theme
+        # and like a foreign window beside Jan's (MaterialYouLight, generated
+        # from his wallpaper: a lavender #e9eaf4 window and an olive #4b6723
+        # highlight). Qt resolves palette() against the live palette, so this
+        # follows a theme *change* too, rather than being correct until the
+        # next wallpaper (Jan, 3 Dec).
+        #
+        # Three colours are deliberately not palette references, because they
+        # are not chrome: the update pill stays red because "there is an update"
+        # is a signal and not a surface; the row badge stays a translucent dark
+        # pill because it sits on the banner artwork rather than on the window,
+        # and artwork does not change with the theme; and the close button's
+        # hover stays red for the same reason as every other close button.
         self.setStyleSheet('''
             QMainWindow { background: transparent; }
-            #popuproot { background: #1c1f24; border: 1px solid #343b44; }
-            #winbtn, #closebtn { background: rgba(18,21,26,.55); color: #e8eaec; border: none;
-                border-radius: 10px; font-size: 13px; font-weight: 700; }
-            #winbtn:hover { background: rgba(70,80,92,.95); }
+            #popuproot { background: palette(window); border: 1px solid palette(mid); }
+            #winbtn, #closebtn { background: palette(button); color: palette(button-text);
+                border: none; border-radius: 10px; font-size: 13px; font-weight: 700; }
+            #winbtn:hover { background: palette(midlight); }
             #closebtn:hover { background: rgba(192,57,43,.95); color: #ffffff; }
             #winbtn::menu-indicator, #closebtn::menu-indicator { image: none; width: 0; }
-            #leftscroll { background: #1c1f24; border: none; border-right: 1px solid #2b2f36; }
-            #leftcol { background: #1c1f24; }
-            #leftscroll QScrollBar:vertical { background: #1c1f24; width: 10px; margin: 0; }
-            #leftscroll QScrollBar::handle:vertical { background: #3a424c; border-radius: 5px; min-height: 24px; }
-            #leftscroll QScrollBar::handle:vertical:hover { background: #4b5561; }
+            #leftscroll { background: palette(window); border: none;
+                border-right: 1px solid palette(mid); }
+            #leftcol { background: palette(window); }
+            #leftscroll QScrollBar:vertical { background: palette(window); width: 10px; margin: 0; }
+            #leftscroll QScrollBar::handle:vertical { background: palette(mid);
+                border-radius: 5px; min-height: 24px; }
+            #leftscroll QScrollBar::handle:vertical:hover { background: palette(dark); }
             #leftscroll QScrollBar::add-line:vertical, #leftscroll QScrollBar::sub-line:vertical { height: 0; }
             #leftscroll QScrollBar::add-page:vertical, #leftscroll QScrollBar::sub-page:vertical { background: none; }
             #approw { background: transparent; }
-            #appdesc { color: #c7ccd2; font-size: 12px; padding: 9px 14px 13px 14px; background: #22262c; }
+            #appdesc { color: palette(placeholder-text); font-size: 12px;
+                padding: 9px 14px 13px 14px; background: palette(base); }
             #updatebtn { padding: 7px 14px; border-radius: 8px; font-weight: 600; font-size: 12px;
                 background: #c0392b; color: #ffffff; border: 1px solid rgba(255,255,255,.25); }
             #updatebtn:hover { background: #d9483b; }
-            #updatebtn:disabled { background: #8a8f96; color: #e8e8e8; }
+            #updatebtn:disabled { background: palette(mid); color: palette(placeholder-text); }
             #installbtn { padding: 7px 14px; border-radius: 8px; font-weight: 600; font-size: 12px;
-                background: #2a7d6b; color: #ffffff; border: 1px solid rgba(255,255,255,.25); }
-            #installbtn:hover { background: #329181; }
-            #installbtn:disabled { background: #8a8f96; color: #e8e8e8; }
-            /* A label, not a button: dark and quiet so it reads as a note on
-               the artwork rather than something else to click. */
+                background: palette(highlight); color: palette(highlighted-text);
+                border: 1px solid palette(mid); }
+            #installbtn:hover { background: palette(dark); }
+            #installbtn:disabled { background: palette(mid); color: palette(placeholder-text); }
+            /* A label, not a button, and it sits on the banner artwork rather
+               than on the window: dark and quiet so it reads as a note on the
+               picture rather than something else to click. */
             #rowbadge { padding: 3px 8px; border-radius: 7px; font-size: 11px; font-weight: 600;
                 background: rgba(18,21,26,.72); color: #f0f2f4; border: 1px solid rgba(255,255,255,.22); }
-            #filepane { background: #191c21; }
-            #panetitle { color: #f0f2f4; font-size: 18px; font-weight: 700; }
-            #panesub { color: #8b929b; font-size: 12px; }
-            QToolButton#section { color: #cfd4da; font-size: 13px; font-weight: 600; border: none;
-                padding: 6px 0; text-align: left; }
-            QLabel#section { color: #9aa1a9; font-size: 12px; font-weight: 600; padding-top: 4px; }
-            #filelist { background: #20242b; border: 1px solid #2c313a; border-radius: 8px;
-                color: #dfe3e8; padding: 4px; outline: none; }
+            #filepane { background: palette(window); }
+            #panetitle { color: palette(window-text); font-size: 18px; font-weight: 700; }
+            #panesub { color: palette(placeholder-text); font-size: 12px; }
+            QToolButton#section { color: palette(window-text); font-size: 13px; font-weight: 600;
+                border: none; padding: 6px 0; text-align: left; }
+            QLabel#section { color: palette(placeholder-text); font-size: 12px; font-weight: 600;
+                padding-top: 4px; }
+            #filelist { background: palette(base); border: 1px solid palette(mid); border-radius: 8px;
+                color: palette(text); padding: 4px; outline: none; }
             #filelist::item { padding: 7px; border-radius: 6px; }
-            #filelist::item:selected { background: #2f6f8f; color: #ffffff; }
-            #empty { color: #7a828c; font-size: 13px; }
-            #importbtn { background: #2b3a44; color: #cfe3ef; border: 1px solid #3a4a55;
-                border-radius: 7px; padding: 5px 10px; font-size: 11px; }
-            #importbtn:hover { background: #34454f; }
+            #filelist::item:selected { background: palette(highlight); color: palette(highlighted-text); }
+            #empty { color: palette(placeholder-text); font-size: 13px; }
+            #importbtn { background: palette(button); color: palette(button-text);
+                border: 1px solid palette(mid); border-radius: 7px; padding: 5px 10px; font-size: 11px; }
+            #importbtn:hover { background: palette(midlight); }
         ''')
 
         for row in self.rows:
