@@ -31,8 +31,14 @@ section 6 sets out, so a check that demanded all of it today would just be red.
 `REMAINING` is therefore a budget: how many sites each rule still has to go.
 A number that goes **up** is a regression and fails. A number that goes **down**
 also fails, with the line to edit, so the budget cannot quietly rust at a figure
-nobody has re-read. `FLATTENED` is the same ratchet pointing the other way: how
-many item views have been through `flat_list()`, which may only grow.
+nobody has re-read. `FLATTENED` and `DESKED` are the same ratchet pointing the
+other way: how many item views have been through `flat_list()` and how many desks
+through the L0 rung, both of which may only grow.
+
+**The ladder, measured.** Tone is the only thing separating surfaces here, so
+`REFERENCE_PALETTES` x `LADDER_RUNGS` is checked in CIE L* under `--live` and
+printed by `--ladder`. All four rungs are enforced, desk included, which they
+could not be until JAN-208 moved Window off the scheme's `background`.
 
 **What is deliberately not checked.** Documents. The gradient tool, object
 fills, reflections, feathering, the colour picker's ramps, title cards, video
@@ -95,7 +101,8 @@ KIT = '''\
 # one. Never a literal, which is what `tools/check-theme.py` is watching for.
 from PySide6.QtCore import QEvent as _FQEvent, QObject as _FQObject, Qt as _FQt
 from PySide6.QtGui import QColor as _FQColor, QPalette as _FQPalette
-from PySide6.QtWidgets import QApplication as _FQApp, QFrame as _FQFrame
+from PySide6.QtWidgets import (QAbstractScrollArea as _FQScrollArea,
+                               QApplication as _FQApp, QFrame as _FQFrame)
 
 #: Three radii and no others. Flush for anything full-bleed -- panels, docks, list
 #: rows, bars; card for what sits on top of something -- cards, fields, bubbles,
@@ -117,11 +124,14 @@ def flat_step(base, n=1, toward=None):
     palette() reference in a stylesheet does.
 
     A negative `n` steps away from the text colour instead -- the desk a document
-    floats on. That rung is the one with no headroom: on a window already at the
-    end of the cube it clamps and hands back the base unchanged, so the desk and
-    the panel become one colour. Catppuccin mocha's `background` is pure #000000
-    and does exactly this (measured, JAN-205), which is why the desk wants a
-    palette role of its own rather than a tone derived from the window.
+    floats on. That is the rung that needs headroom *under* the window, and it is
+    why Window is `surfaceContainer` rather than `background` (JAN-208). Off
+    mocha's `background` of pure #000000 there was none: it clamped, handed the
+    base back, and desk and panel became one field at dL* 0.00. Off
+    `surfaceContainer` #0d0d0d it lands on #000000 -- which *is* mocha's
+    `background`, so the desk is literally the desktop's own backdrop, the
+    relationship the screenshot Jan pointed at has. All four rungs are enforced;
+    the workings are `check-flat.py --ladder`.
     """
     col = _FQColor(base)
     if not n:
@@ -147,6 +157,32 @@ def flat_tone(n=1, base=None, toward=None):
     if base is None:
         base = _FQApp.palette().color(_FQPalette.Window)
     return flat_step(base, n, toward).name()
+
+
+def flat_desk_colour(w=None):
+    """The L0 rung as a QColor: the desk a document floats on.
+
+    One function instead of the `window().darker(104..130)` the suite used to
+    spell this with, which was wrong twice over once the palette became real
+    (measured, JAN-208). On Jan's scheme a Window of #0d0d0d sends every factor
+    from 104 to 112 to the same #0c0c0c -- dL* 0.31, a desk you cannot see --
+    because `darker()` scales HSV value, and near black there is almost nothing
+    to scale. And it is direction-blind: on a light scheme it steps *toward* the
+    text colour, the same side as the header, so the desk read as an elevated
+    surface rather than the thing everything else sits on.
+
+    `flat_step(-1)` is neither: it is the ladder's own rung, so it goes away from
+    the text in both polarities, and on mocha it lands on #000000 -- the scheme's
+    own `background`, which is exactly what the desk should be.
+
+    `w` is the widget being painted, so the tone comes off the palette that
+    widget actually resolves rather than the application's. A dialog given its
+    own palette gets its own desk, which is the same reason `flat_step` reads
+    `toward` off a palette instead of taking a constant.
+    """
+    pal = w.palette() if w is not None else _FQApp.palette()
+    return flat_step(pal.color(_FQPalette.Window), -1,
+                     pal.color(_FQPalette.WindowText))
 
 
 class _FlatRestyler(_FQObject):
@@ -188,6 +224,33 @@ def flat_restyle(w, build):
     w._flat_restyler = _FlatRestyler(w)     # parented to w so it outlives this call
     w.installEventFilter(w._flat_restyler)
     apply()
+
+
+def flat_desk(w, extra=''):
+    """Paint `w` as the desk, and keep it painted across scheme changes.
+
+    The stage a page or a canvas floats on. It used to be `palette(mid)`, which
+    was always a borrowed role -- Mid is the suite's hairline colour, 45 panel
+    outlines deep -- and once the palette carried Jan's real scheme it was a
+    borrowed role pointing the wrong way: `outlineVariant` is L* 30.1 against a
+    panel at L* 3.6, so the stage came out a mid grey 26 L* *lighter* than the
+    dock beside it, where the screenshot has it darker. Mid keeps its hairline
+    job (JAN-208 ratified that); the desk gets the rung that was made for it.
+
+    A stylesheet rather than a paintEvent because these are scroll areas, whose
+    viewport is Qt's to draw; `flat_desk_colour` is the same tone for the widgets
+    that do paint themselves. `extra` is appended as further rules, as in
+    `flat_list`.
+    """
+    def sheet(v):
+        desk = flat_desk_colour(v).name()
+        if isinstance(v, _FQScrollArea):
+            return (f'QAbstractScrollArea{{background:{desk};border:none;'
+                    f'border-radius:{FLAT_R_FLUSH}px;}}' + extra)
+        return f'background:{desk};' + extra
+
+    flat_restyle(w, sheet)
+    return w
 
 
 def flat_list(w, level=1, extra=''):
@@ -276,6 +339,22 @@ FLATTENED = {
     "webcreator": 2,
 }
 
+#: Desks routed through the kit's L0 rung -- `flat_desk()` for the scroll areas
+#: Qt draws, `flat_desk_colour()` for the widgets that paint themselves. May only
+#: grow, the same ratchet as FLATTENED and for the same reason: a desk that goes
+#: back to `window().darker(112)` or to `palette(mid)` is a desk that has gone
+#: back to being invisible on Jan's scheme (dL* 0.31 and the wrong way round
+#: respectively -- JAN-208 measured both).
+DESKED = {
+    "collectionofapps": 0,
+    "digitalartist": 1,
+    "draw": 2,
+    "movie": 1,
+    "pagecreator": 3,
+    "paint": 3,
+    "webcreator": 3,
+}
+
 #: The three chrome gradients, by the function they are in. Every other
 #: QLinearGradient in the suite is a document feature and is none of this
 #: check's business: the gradient tool, object gradient fills, reflections,
@@ -294,14 +373,26 @@ CHROME = {
 #: a ladder whose rungs land on the same colour is not a style quibble -- it is
 #: the panel and the list inside it merging into one field. sRGB is not linear in
 #: lightness, so a fixed 6% step buys a different amount of visible separation
-#: near black than it does in the middle, and these four are the ends that matter:
-#: the scheme Jan's desktop actually has, the palette his Qt apps actually get
-#: today, the one `flat-design-spec` rev 1 assumed, and the screenshot's own tones.
+#: near black than it does in the middle, and these are the ends that matter.
+#:
+#: `window` here is what the theme kit's mapping actually resolves QPalette.Window
+#: to, not the scheme's `background` -- since JAN-208 those are different roles,
+#: and testing the one no app is handed is how the desk rung came to be measured
+#: as collapsed after it had already been fixed. The first and last two entries
+#: are therefore `surfaceContainer` out of `tools/fixtures/`, which for the dark
+#: one is byte-for-byte Jan's own ~/.local/state/caelestia/scheme.json.
 REFERENCE_PALETTES = (
-    ("catppuccin mocha", "#000000", "#e5e1e7"),         # his desktop scheme (JAN-206)
+    # his desktop scheme: scheme-dark.json surfaceContainer/onSurface (JAN-206/208)
+    ("catppuccin mocha", "#0d0d0d", "#e5e1e7"),
     ("Fusion grey", "#efefef", "#000000"),              # what a Qt app in his session gets
     ("MaterialYouLight", "#e9eaf4", "#1b1b1f"),         # spec rev 1's assumption
     ("Zoom dark, the screenshot", "#131619", "#ffffff"),
+    # scheme-light.json surfaceContainer/onSurface -- the light fixture as resolved
+    ("light fixture", "#fbebe1", "#221a14"),
+    # and the same fixture with `surfaceContainer` deleted, so Window falls through
+    # to surfaceContainerLow: the chain check-theme.py's probe 2a exercises, measured
+    # here as well because falling back is only correct if the ladder survives it.
+    ("light fixture, no surfaceContainer", "#fff1e8", "#221a14"),
 )
 
 #: Minimum CIE L* between neighbouring rungs. 2.0 is about where a step across a
@@ -309,10 +400,15 @@ REFERENCE_PALETTES = (
 #: measure 3.6 to 6.9, so this fails on a collapse rather than on a tight fit.
 LADDER_MIN_DL = 2.0
 
-#: Rungs `flat_list()` paints: body, hover, selected for a panel-level view. The
-#: desk rung (-1) is deliberately not here -- it clamps on mocha's pure black, is
-#: recorded in `flat_step`'s docstring, and belongs to spec section 6 step 4.
-LADDER_RUNGS = (0, 1, 2)
+#: Every rung of the ladder, desk included: L0 desk, L1 panel+rows, L2 header or
+#: card, L3 field or selected row.
+#:
+#: -1 used to be left out of here because it clamped on mocha's pure black and
+#: enforcing it would only have been red. JAN-208 moved Window to
+#: `surfaceContainer`, which is what gave the rung its headroom back, so it is
+#: enforced now rather than described in a docstring. It passes on all six
+#: reference palettes; the margins are in `--ladder`.
+LADDER_RUNGS = (-1, 0, 1, 2)
 
 #: A swatch needs an edge to read against paper, so these two keep a hairline.
 #: Named here rather than silently skipped, the way check-theme.py names paper.
@@ -413,6 +509,24 @@ for w in (QListWidget(), QTreeWidget(), QTableWidget(2, 2)):
     mod.flat_list(w)
     assert 'QAbstractItemView' in w.styleSheet(), 'flat_list left no sheet'
     assert 'border:none' in w.styleSheet(), 'flat_list left a border'
+
+# The desk, on the scheme Jan actually has: the L0 rung, which is mocha's own
+# `background`, and never the clamped near-nothing `darker()` used to give.
+from PySide6.QtWidgets import QScrollArea, QWidget
+use('#0d0d0d', '#e5e1e7')
+assert mod.flat_desk_colour().name() == '#000000', (
+    f'the desk on mocha is {mod.flat_desk_colour().name()}, not the scheme background')
+for w, want in ((QScrollArea(), 'QAbstractScrollArea{background:#000000;'),
+                (QWidget(), 'background:#000000;')):
+    mod.flat_desk(w)
+    assert w.styleSheet().startswith(want), f'flat_desk left {w.styleSheet()!r}'
+# and it reads the widget's own palette, not just the application's
+solo = QWidget()
+p = QPalette()
+p.setColor(QPalette.Window, QColor('#131619')); p.setColor(QPalette.WindowText, QColor('#ffffff'))
+solo.setPalette(p)
+assert mod.flat_desk_colour(solo).name() == '#05080b', (
+    f'flat_desk_colour ignored the widget palette: {mod.flat_desk_colour(solo).name()}')
 
 # Section 2.1: tone is the only thing telling two surfaces apart, so every rung
 # flat_list() paints has to be visibly clear of its neighbour on every palette the
@@ -545,6 +659,19 @@ def flattened(app: str) -> int:
                if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "flat_list")
 
 
+def desked(app: str) -> int:
+    """Calls to either desk helper. The kit's own two calls to `flat_desk_colour`
+    -- the one inside `flat_desk` -- would double-count, so only calls outside the
+    kit block are counted."""
+    text = source(app)
+    block = kit_block(text)
+    if block:
+        text = text.replace(block, "")
+    return sum(1 for n in ast.walk(ast.parse(text))
+               if isinstance(n, ast.Call)
+               and getattr(n.func, "id", None) in ("flat_desk", "flat_desk_colour"))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--counts", action="store_true",
@@ -573,6 +700,10 @@ def main() -> int:
         print("FLATTENED = {")
         for app in APPS:
             print(f'    "{app}": {flattened(app)},')
+        print("}")
+        print("DESKED = {")
+        for app in APPS:
+            print(f'    "{app}": {desked(app)},')
         print("}")
         return 0
 
@@ -614,6 +745,13 @@ def main() -> int:
         elif done > FLATTENED[app]:
             faults.append(f'{app}: {done} flat_list() calls now; set '
                           f'FLATTENED["{app}"] = {done}')
+        desks = desked(app)
+        if desks < DESKED[app]:
+            faults.append(f"{app}: {desks} desk(s) on the L0 rung, was {DESKED[app]} "
+                          f"-- a desk went back to darker() or to palette(mid)")
+        elif desks > DESKED[app]:
+            faults.append(f'{app}: {desks} desk call(s) now; set '
+                          f'DESKED["{app}"] = {desks}')
 
     if args.live:
         try:

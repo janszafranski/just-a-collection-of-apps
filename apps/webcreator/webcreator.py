@@ -80,7 +80,50 @@ THEME_LABELS = {'auto': 'Follow desktop', 'light': 'Light', 'dark': 'Dark'}
 #: argument as ~/.local/share/justapps/recents.json being one recents list.
 THEME_SETTINGS = _TOs.path.expanduser('~/.local/share/justapps/theme.json')
 
+#: Where Window comes from, in order of preference. Named separately because
+#: `theme_palette_from_scheme` also asks it "is there a window colour at all?",
+#: and the two must not be able to disagree about the answer.
+THEME_WINDOW_ROLES = ('surfaceContainer', 'surfaceContainerLow',
+                      'surfaceContainerHigh', 'surface', 'background')
+
 #: QPalette role <- the first scheme role that the file actually carries.
+#:
+#: `surfaceContainer` is Window, not `background` -- JAN-208. Qt's Window is a
+#: panel/window background; Material You's `background` is the backdrop *behind*
+#: everything and is where the desk rung comes from. Mapping `background` onto
+#: Window left no headroom under it on Jan's own scheme, whose `background` is
+#: pure #000000: `flat_step(-1)` clamped and handed the base back, so the canvas
+#: stage and the dock beside it were one unbroken black field (dL* 0.00) exactly
+#: where the screenshot Jan pointed at has a clear edge. Off `surfaceContainer`
+#: the desk rung lands on #000000 -- mocha's own `background`, the relationship
+#: the screenshot has -- and all four rungs separate. Measured on JAN-208.
+#:
+#: The chain never falls through to `background` while any container role exists,
+#: because landing there is the collapse this mapping exists to avoid. A scheme
+#: carrying nothing but `background` reaches it and has no desk rung, which is a
+#: property of that scheme rather than of this table; caelestia's 110 roles and
+#: matugen's 50 both carry `surfaceContainer`.
+#:
+#: Base is `surfaceContainerHigh`, the role `surfaceContainer` vacated. JAN-208
+#: offered `surface` or `surfaceContainerLow`; both were measured and both go
+#: the wrong way. Against the new Window they sit *away* from the text colour in
+#: both polarities -- `surface` dL* -3.64 on mocha and +3.99 on the light fixture,
+#: `surfaceContainerLow` -0.89 and +1.96 -- so a text field would recede behind
+#: its own panel, and on mocha `surfaceContainerLow` is a 0.89 near-collapse of
+#: exactly the kind this remap is undoing. `surfaceContainerHigh` is the only
+#: candidate that steps *toward* the text colour in both polarities (+2.68 on
+#: mocha, -2.10 on the light fixture), which is the direction the whole tone
+#: ladder is defined in. It reads the same way in Material You's own terms: a
+#: field sitting on a panel is one container step above it, not below.
+#:
+#: It now equals AlternateBase, and that is wanted rather than tolerated: spec
+#: R4 says a list is one unbroken fill, so a zebra stripe that cannot be seen is
+#: the correct amount of zebra stripe.
+#:
+#: WindowText follows Window off `background` for the same reason -- `onSurface`
+#: is the contrast pair the scheme designed for a surface role. Both fixtures
+#: give onSurface and onBackground the same value, so nothing moves today; the
+#: point is that it cannot drift apart on a scheme where they differ.
 #:
 #: Mid and Dark are the one place this reads the spec rather than quoting it:
 #: JAN-206 says outline -> Mid/Dark, but giving both roles one colour makes
@@ -88,10 +131,12 @@ THEME_SETTINGS = _TOs.path.expanduser('~/.local/share/justapps/theme.json')
 #: is the quieter outlineVariant and Dark the stronger outline, which is also
 #: the right way round in Qt's own terms in both polarities: on a light scheme
 #: outline is the darker of the two, on a dark scheme it is the more prominent.
+#: Ratified on JAN-208, so it is not a deviation any more.
 THEME_ROLES = (
-    ('Window',          ('background', 'surface')),
-    ('WindowText',      ('onBackground', 'onSurface')),
-    ('Base',            ('surfaceContainer', 'surfaceContainerLow', 'surface')),
+    ('Window',          THEME_WINDOW_ROLES),
+    ('WindowText',      ('onSurface', 'onBackground')),
+    ('Base',            ('surfaceContainerHigh', 'surfaceContainerHighest',
+                         'surfaceBright', 'surface')),
     ('AlternateBase',   ('surfaceContainerHigh', 'surfaceContainer')),
     ('Text',            ('onSurface', 'onBackground')),
     ('Button',          ('surfaceContainerHigh', 'surfaceContainer', 'surface')),
@@ -208,9 +253,8 @@ def theme_palette_from_scheme(scheme):
                 return _TColor(colours[n])
         return None
 
-    window = pick(('background', 'surface'))
-    if window is None:
-        return None
+    if pick(THEME_WINDOW_ROLES) is None:
+        return None                         # the one role the rest is hung off
     pal = _TPalette()
     for role, names in THEME_ROLES:
         col = pick(names)
@@ -542,7 +586,8 @@ def theme_menu(parent=None, title='&Appearance'):
 # one. Never a literal, which is what `tools/check-theme.py` is watching for.
 from PySide6.QtCore import QEvent as _FQEvent, QObject as _FQObject, Qt as _FQt
 from PySide6.QtGui import QColor as _FQColor, QPalette as _FQPalette
-from PySide6.QtWidgets import QApplication as _FQApp, QFrame as _FQFrame
+from PySide6.QtWidgets import (QAbstractScrollArea as _FQScrollArea,
+                               QApplication as _FQApp, QFrame as _FQFrame)
 
 #: Three radii and no others. Flush for anything full-bleed -- panels, docks, list
 #: rows, bars; card for what sits on top of something -- cards, fields, bubbles,
@@ -564,11 +609,14 @@ def flat_step(base, n=1, toward=None):
     palette() reference in a stylesheet does.
 
     A negative `n` steps away from the text colour instead -- the desk a document
-    floats on. That rung is the one with no headroom: on a window already at the
-    end of the cube it clamps and hands back the base unchanged, so the desk and
-    the panel become one colour. Catppuccin mocha's `background` is pure #000000
-    and does exactly this (measured, JAN-205), which is why the desk wants a
-    palette role of its own rather than a tone derived from the window.
+    floats on. That is the rung that needs headroom *under* the window, and it is
+    why Window is `surfaceContainer` rather than `background` (JAN-208). Off
+    mocha's `background` of pure #000000 there was none: it clamped, handed the
+    base back, and desk and panel became one field at dL* 0.00. Off
+    `surfaceContainer` #0d0d0d it lands on #000000 -- which *is* mocha's
+    `background`, so the desk is literally the desktop's own backdrop, the
+    relationship the screenshot Jan pointed at has. All four rungs are enforced;
+    the workings are `check-flat.py --ladder`.
     """
     col = _FQColor(base)
     if not n:
@@ -594,6 +642,32 @@ def flat_tone(n=1, base=None, toward=None):
     if base is None:
         base = _FQApp.palette().color(_FQPalette.Window)
     return flat_step(base, n, toward).name()
+
+
+def flat_desk_colour(w=None):
+    """The L0 rung as a QColor: the desk a document floats on.
+
+    One function instead of the `window().darker(104..130)` the suite used to
+    spell this with, which was wrong twice over once the palette became real
+    (measured, JAN-208). On Jan's scheme a Window of #0d0d0d sends every factor
+    from 104 to 112 to the same #0c0c0c -- dL* 0.31, a desk you cannot see --
+    because `darker()` scales HSV value, and near black there is almost nothing
+    to scale. And it is direction-blind: on a light scheme it steps *toward* the
+    text colour, the same side as the header, so the desk read as an elevated
+    surface rather than the thing everything else sits on.
+
+    `flat_step(-1)` is neither: it is the ladder's own rung, so it goes away from
+    the text in both polarities, and on mocha it lands on #000000 -- the scheme's
+    own `background`, which is exactly what the desk should be.
+
+    `w` is the widget being painted, so the tone comes off the palette that
+    widget actually resolves rather than the application's. A dialog given its
+    own palette gets its own desk, which is the same reason `flat_step` reads
+    `toward` off a palette instead of taking a constant.
+    """
+    pal = w.palette() if w is not None else _FQApp.palette()
+    return flat_step(pal.color(_FQPalette.Window), -1,
+                     pal.color(_FQPalette.WindowText))
 
 
 class _FlatRestyler(_FQObject):
@@ -635,6 +709,33 @@ def flat_restyle(w, build):
     w._flat_restyler = _FlatRestyler(w)     # parented to w so it outlives this call
     w.installEventFilter(w._flat_restyler)
     apply()
+
+
+def flat_desk(w, extra=''):
+    """Paint `w` as the desk, and keep it painted across scheme changes.
+
+    The stage a page or a canvas floats on. It used to be `palette(mid)`, which
+    was always a borrowed role -- Mid is the suite's hairline colour, 45 panel
+    outlines deep -- and once the palette carried Jan's real scheme it was a
+    borrowed role pointing the wrong way: `outlineVariant` is L* 30.1 against a
+    panel at L* 3.6, so the stage came out a mid grey 26 L* *lighter* than the
+    dock beside it, where the screenshot has it darker. Mid keeps its hairline
+    job (JAN-208 ratified that); the desk gets the rung that was made for it.
+
+    A stylesheet rather than a paintEvent because these are scroll areas, whose
+    viewport is Qt's to draw; `flat_desk_colour` is the same tone for the widgets
+    that do paint themselves. `extra` is appended as further rules, as in
+    `flat_list`.
+    """
+    def sheet(v):
+        desk = flat_desk_colour(v).name()
+        if isinstance(v, _FQScrollArea):
+            return (f'QAbstractScrollArea{{background:{desk};border:none;'
+                    f'border-radius:{FLAT_R_FLUSH}px;}}' + extra)
+        return f'background:{desk};' + extra
+
+    flat_restyle(w, sheet)
+    return w
 
 
 def flat_list(w, level=1, extra=''):
@@ -8036,7 +8137,7 @@ class CropWidget(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self); p.setRenderHint(QPainter.SmoothPixmapTransform)
-        p.fillRect(self.rect(), self.palette().color(QPalette.Window).darker(130))
+        p.fillRect(self.rect(), flat_desk_colour(self))
         disp, _ = self._fit()
         p.drawImage(disp, self.img)
         if self.sel:
@@ -9348,8 +9449,8 @@ class DevicePreviewDialog(QDialog):
 
         # Light stage the "device" sits centred on.
         self.stage = QScrollArea(); self.stage.setWidgetResizable(True)
-        self.stage.setStyleSheet('QScrollArea{background:palette(mid);border:none}')
-        holder = QWidget(); holder.setStyleSheet('background:palette(mid)')
+        flat_desk(self.stage)
+        holder = QWidget(); flat_desk(holder)
         hl = QVBoxLayout(holder); hl.setAlignment(Qt.AlignCenter)
         self.frame = QFrame()
         self.frame.setStyleSheet('QFrame{background:#fff;border:1px solid #111}')

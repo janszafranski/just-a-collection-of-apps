@@ -143,7 +143,50 @@ THEME_LABELS = {'auto': 'Follow desktop', 'light': 'Light', 'dark': 'Dark'}
 #: argument as ~/.local/share/justapps/recents.json being one recents list.
 THEME_SETTINGS = _TOs.path.expanduser('~/.local/share/justapps/theme.json')
 
+#: Where Window comes from, in order of preference. Named separately because
+#: `theme_palette_from_scheme` also asks it "is there a window colour at all?",
+#: and the two must not be able to disagree about the answer.
+THEME_WINDOW_ROLES = ('surfaceContainer', 'surfaceContainerLow',
+                      'surfaceContainerHigh', 'surface', 'background')
+
 #: QPalette role <- the first scheme role that the file actually carries.
+#:
+#: `surfaceContainer` is Window, not `background` -- JAN-208. Qt's Window is a
+#: panel/window background; Material You's `background` is the backdrop *behind*
+#: everything and is where the desk rung comes from. Mapping `background` onto
+#: Window left no headroom under it on Jan's own scheme, whose `background` is
+#: pure #000000: `flat_step(-1)` clamped and handed the base back, so the canvas
+#: stage and the dock beside it were one unbroken black field (dL* 0.00) exactly
+#: where the screenshot Jan pointed at has a clear edge. Off `surfaceContainer`
+#: the desk rung lands on #000000 -- mocha's own `background`, the relationship
+#: the screenshot has -- and all four rungs separate. Measured on JAN-208.
+#:
+#: The chain never falls through to `background` while any container role exists,
+#: because landing there is the collapse this mapping exists to avoid. A scheme
+#: carrying nothing but `background` reaches it and has no desk rung, which is a
+#: property of that scheme rather than of this table; caelestia's 110 roles and
+#: matugen's 50 both carry `surfaceContainer`.
+#:
+#: Base is `surfaceContainerHigh`, the role `surfaceContainer` vacated. JAN-208
+#: offered `surface` or `surfaceContainerLow`; both were measured and both go
+#: the wrong way. Against the new Window they sit *away* from the text colour in
+#: both polarities -- `surface` dL* -3.64 on mocha and +3.99 on the light fixture,
+#: `surfaceContainerLow` -0.89 and +1.96 -- so a text field would recede behind
+#: its own panel, and on mocha `surfaceContainerLow` is a 0.89 near-collapse of
+#: exactly the kind this remap is undoing. `surfaceContainerHigh` is the only
+#: candidate that steps *toward* the text colour in both polarities (+2.68 on
+#: mocha, -2.10 on the light fixture), which is the direction the whole tone
+#: ladder is defined in. It reads the same way in Material You's own terms: a
+#: field sitting on a panel is one container step above it, not below.
+#:
+#: It now equals AlternateBase, and that is wanted rather than tolerated: spec
+#: R4 says a list is one unbroken fill, so a zebra stripe that cannot be seen is
+#: the correct amount of zebra stripe.
+#:
+#: WindowText follows Window off `background` for the same reason -- `onSurface`
+#: is the contrast pair the scheme designed for a surface role. Both fixtures
+#: give onSurface and onBackground the same value, so nothing moves today; the
+#: point is that it cannot drift apart on a scheme where they differ.
 #:
 #: Mid and Dark are the one place this reads the spec rather than quoting it:
 #: JAN-206 says outline -> Mid/Dark, but giving both roles one colour makes
@@ -151,10 +194,12 @@ THEME_SETTINGS = _TOs.path.expanduser('~/.local/share/justapps/theme.json')
 #: is the quieter outlineVariant and Dark the stronger outline, which is also
 #: the right way round in Qt's own terms in both polarities: on a light scheme
 #: outline is the darker of the two, on a dark scheme it is the more prominent.
+#: Ratified on JAN-208, so it is not a deviation any more.
 THEME_ROLES = (
-    ('Window',          ('background', 'surface')),
-    ('WindowText',      ('onBackground', 'onSurface')),
-    ('Base',            ('surfaceContainer', 'surfaceContainerLow', 'surface')),
+    ('Window',          THEME_WINDOW_ROLES),
+    ('WindowText',      ('onSurface', 'onBackground')),
+    ('Base',            ('surfaceContainerHigh', 'surfaceContainerHighest',
+                         'surfaceBright', 'surface')),
     ('AlternateBase',   ('surfaceContainerHigh', 'surfaceContainer')),
     ('Text',            ('onSurface', 'onBackground')),
     ('Button',          ('surfaceContainerHigh', 'surfaceContainer', 'surface')),
@@ -271,9 +316,8 @@ def theme_palette_from_scheme(scheme):
                 return _TColor(colours[n])
         return None
 
-    window = pick(('background', 'surface'))
-    if window is None:
-        return None
+    if pick(THEME_WINDOW_ROLES) is None:
+        return None                         # the one role the rest is hung off
     pal = _TPalette()
     for role, names in THEME_ROLES:
         col = pick(names)
@@ -690,21 +734,47 @@ def hexof(d, role):
 pal, polarity, src = mod.theme_resolve('auto')
 assert polarity == 'dark', f'dark scheme.json resolved {polarity} ({src})'
 assert src == 'scheme.json', f'dark scheme.json was not the source: {src}'
-for role, want in (('Window', hexof(dark, 'background')),
-                   ('WindowText', hexof(dark, 'onBackground')),
-                   ('Base', hexof(dark, 'surfaceContainer')),
+for role, want in (('Window', hexof(dark, 'surfaceContainer')),
+                   ('WindowText', hexof(dark, 'onSurface')),
+                   ('Base', hexof(dark, 'surfaceContainerHigh')),
                    ('Highlight', hexof(dark, 'primary')),
                    ('HighlightedText', hexof(dark, 'onPrimary'))):
     got = pal.color(getattr(QPalette, role)).name()
     assert got == want, f'{role} is {got}, scheme.json says {want}'
 
+# 1a. JAN-208, stated as the property rather than as a role name: whatever Window
+#     resolves to, the desk rung must have somewhere to go underneath it. This is
+#     exactly what `background -> Window` failed -- mocha's `background` is pure
+#     #000000, so flat_step(-1) clamped and handed the base straight back. It is
+#     asserted here, against the real scheme on disk, as well as in check-flat.py,
+#     because this is the half that can be broken by editing THEME_ROLES.
+win = pal.color(QPalette.Window)
+desk = mod.flat_step(win, -1)
+assert desk.name() != win.name(), (
+    f'the desk rung clamped: Window is {win.name()} and there is no headroom '
+    f'below it, so the stage and the panel on it are one field')
+
 # 2. A light scheme yields a light one. Same code, no name anywhere in it.
 install(light_fx)
 pal, polarity, src = mod.theme_resolve('auto')
 assert polarity == 'light', f'light scheme.json resolved {polarity} ({src})'
-assert pal.color(QPalette.Window).name() == hexof(light, 'background')
+assert pal.color(QPalette.Window).name() == hexof(light, 'surfaceContainer')
 assert pal.color(QPalette.Window).lightnessF() > 0.5, 'light window is not light'
 assert pal.color(QPalette.WindowText).lightnessF() < 0.5, 'light text is not dark'
+
+# 2a. And the fallback chain holds when a scheme simply has not got
+#     `surfaceContainer`. It must step along to the next container role rather
+#     than drop to `background`, which is where the desk rung dies.
+thin = dict(light)
+del thin['surfaceContainer']
+json.dump({'mode': 'light', 'colours': thin}, open(live + '.thin', 'w'))
+os.replace(live + '.thin', live)
+pal, polarity, src = mod.theme_resolve('auto')
+assert polarity == 'light', f'surfaceContainer-less scheme resolved {polarity}'
+win = pal.color(QPalette.Window).name()
+assert win == hexof(light, 'surfaceContainerLow'), \
+    f'with no surfaceContainer, Window fell to {win} instead of surfaceContainerLow'
+assert win != hexof(light, 'background'), 'the fallback chain landed on `background`'
 
 # 3. The override overrides, both ways, and keeps its contrast pairs apart.
 for fixture, mode in ((light_fx, 'dark'), (dark_fx, 'light')):
@@ -730,7 +800,7 @@ install(dark_fx)
 follower = mod.theme_follow_desktop(app)
 assert follower is not None, 'theme_follow_desktop returned nothing'
 assert mod.theme_follow_desktop(app) is follower, 'theme_follow_desktop is not idempotent'
-assert app.palette().color(QPalette.Window).name() == hexof(dark, 'background'), \
+assert app.palette().color(QPalette.Window).name() == hexof(dark, 'surfaceContainer'), \
     'theme_follow_desktop did not apply the dark scheme'
 
 def settle(want, what):
@@ -761,14 +831,14 @@ assert desk_colour() == hexof(dark, 'outlineVariant'), \
     f'palette(mid) resolved to {desk_colour()}, not the scheme outline'
 
 install(light_fx)
-settle(hexof(light, 'background'), 'first scheme change')
+settle(hexof(light, 'surfaceContainer'), 'first scheme change')
 app.processEvents()
 assert desk_colour() == hexof(light, 'outlineVariant'), \
     f'palette(mid) in a stylesheet stayed {desk_colour()} after the scheme changed'
 install(dark_fx)
-settle(hexof(dark, 'background'), 'second scheme change (the rename a path watch misses)')
+settle(hexof(dark, 'surfaceContainer'), 'second scheme change (the rename a path watch misses)')
 install(light_fx)
-settle(hexof(light, 'background'), 'third scheme change')
+settle(hexof(light, 'surfaceContainer'), 'third scheme change')
 
 # 6. The menu is three modes, exclusive, with Follow desktop ticked by default.
 menu = mod.theme_menu()
