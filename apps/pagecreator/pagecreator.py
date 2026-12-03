@@ -10167,7 +10167,7 @@ class MainWindow(QMainWindow):
             b = QPushButton(PANGRAM); b.setCursor(Qt.PointingHandCursor); b.setToolTip(f'Apply {fam}')
             f = QFont(fam); f.setPixelSize(20); b.setFont(f)
             b.setStyleSheet('QPushButton{text-align:left;padding:6px 10px 0;border:0;'
-                            'border-bottom:1px solid palette(mid);background:transparent}QPushButton:hover{background:#eef5f3}')
+                            'border-bottom:1px solid palette(mid);background:transparent}QPushButton:hover{background:palette(midlight)}')
             b.clicked.connect(lambda _=False, fam=fam: self.apply_font_family(fam))
             lab = QLabel(fam); lab.setStyleSheet('color:palette(placeholder-text);font-size:10px;padding:0 10px 6px;border-bottom:1px solid palette(mid)')
             row = QWidget(); rl = QVBoxLayout(row); rl.setContentsMargins(0, 0, 0, 0); rl.setSpacing(0)
