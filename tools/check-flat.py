@@ -11,6 +11,7 @@ itself and won.
     tools/check-flat.py             # non-zero if the flat look has slipped
     tools/check-flat.py --live      # also run each app's kit, not just read it
     tools/check-flat.py --counts    # print the ratchet table as it stands
+    tools/check-flat.py --ladder    # print the tone ladder on each test palette
     tools/check-flat.py --write     # stamp the flat chrome kit into the apps
 
 Two different jobs, because the look has two different kinds of rule.
@@ -46,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import json
 import re
 import sys
 from pathlib import Path
@@ -79,9 +81,12 @@ KIT = '''\
 # `flat-design-spec`). Jan liked a flat tab bar and a flat popup in a screenshot of
 # his Zoom. Two things about that screenshot are worth keeping straight:
 #
-#   * it is dark because Jan's *Zoom* is dark. His session is MaterialYouLight, a
-#     lavender window generated from his wallpaper, and since cfa119f these apps
-#     follow it. Flat is theme-agnostic, and flat is the part that is work.
+#   * it is dark because Jan's *Zoom* is dark, and flat does not mean dark. His
+#     desktop scheme is catppuccin mocha, but a Qt app in his session gets Fusion
+#     grey: the one setting Qt consults -- portal `org.freedesktop.appearance
+#     color-scheme` -- says "no preference", so cfa119f's palette() references all
+#     resolve to grey. Filling the palette from the real scheme is JAN-206. Either
+#     way flat is theme-agnostic, and flat is the part that is work.
 #   * surfaces in it are told apart by tone alone -- four solid fills, no gradient,
 #     no border, no shadow anywhere in the ladder.
 #
@@ -107,10 +112,16 @@ FLAT_TONE_STEP = 0.06
 def flat_step(base, n=1, toward=None):
     """`n` tone-steps from `base` toward the text colour.
 
-    On a dark theme that lightens; on Jan's lavender MaterialYouLight it darkens.
-    The direction is read off the live palette, so this follows a theme *change*
-    the way a palette() reference in a stylesheet does. A negative `n` steps away
-    from the text colour instead -- the desk a document floats on.
+    On a dark theme that lightens; on a light one it darkens. The direction is
+    read off the live palette, so this follows a theme *change* the way a
+    palette() reference in a stylesheet does.
+
+    A negative `n` steps away from the text colour instead -- the desk a document
+    floats on. That rung is the one with no headroom: on a window already at the
+    end of the cube it clamps and hands back the base unchanged, so the desk and
+    the panel become one colour. Catppuccin mocha's `background` is pure #000000
+    and does exactly this (measured, JAN-205), which is why the desk wants a
+    palette role of its own rather than a tone derived from the window.
     """
     col = _FQColor(base)
     if not n:
@@ -277,6 +288,32 @@ CHROME = {
     ("movie", "_paint_clip"),
 }
 
+#: The palettes the ladder has to hold up on, as (name, window, text).
+#:
+#: Tone is the only thing separating surfaces in this look (spec section 2.1), so
+#: a ladder whose rungs land on the same colour is not a style quibble -- it is
+#: the panel and the list inside it merging into one field. sRGB is not linear in
+#: lightness, so a fixed 6% step buys a different amount of visible separation
+#: near black than it does in the middle, and these four are the ends that matter:
+#: the scheme Jan's desktop actually has, the palette his Qt apps actually get
+#: today, the one `flat-design-spec` rev 1 assumed, and the screenshot's own tones.
+REFERENCE_PALETTES = (
+    ("catppuccin mocha", "#000000", "#e5e1e7"),         # his desktop scheme (JAN-206)
+    ("Fusion grey", "#efefef", "#000000"),              # what a Qt app in his session gets
+    ("MaterialYouLight", "#e9eaf4", "#1b1b1f"),         # spec rev 1's assumption
+    ("Zoom dark, the screenshot", "#131619", "#ffffff"),
+)
+
+#: Minimum CIE L* between neighbouring rungs. 2.0 is about where a step across a
+#: large flat field stops being visible; the rungs these palettes actually get
+#: measure 3.6 to 6.9, so this fails on a collapse rather than on a tight fit.
+LADDER_MIN_DL = 2.0
+
+#: Rungs `flat_list()` paints: body, hover, selected for a panel-level view. The
+#: desk rung (-1) is deliberately not here -- it clamps on mocha's pure black, is
+#: recorded in `flat_step`'s docstring, and belongs to spec section 6 step 4.
+LADDER_RUNGS = (0, 1, 2)
+
 #: A swatch needs an edge to read against paper, so these two keep a hairline.
 #: Named here rather than silently skipped, the way check-theme.py names paper.
 BEVEL_EXEMPT = (
@@ -343,7 +380,7 @@ def live(app: str) -> list[str]:
     """
     import subprocess
     probe = r'''
-import importlib.util, os, sys
+import importlib.util, json, os, sys
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtWidgets import QApplication, QListWidget, QTreeWidget, QTableWidget
 from PySide6.QtGui import QPalette, QColor
@@ -351,6 +388,25 @@ app = QApplication(['check-flat'])
 spec = importlib.util.spec_from_file_location('appmod', sys.argv[1])
 mod = importlib.util.module_from_spec(spec); sys.modules['appmod'] = mod
 spec.loader.exec_module(mod)
+palettes, rungs, min_dl = json.loads(sys.argv[2])
+
+
+def use(window, text):
+    p = QPalette()
+    for grp in (QPalette.Active, QPalette.Inactive, QPalette.Disabled):
+        p.setColor(grp, QPalette.Window, QColor(window))
+        p.setColor(grp, QPalette.WindowText, QColor(text))
+    app.setPalette(p)
+
+
+def lstar(c):
+    """CIE L* of a QColor. A step in sRGB is not a step in lightness, which is
+    the whole reason the ladder has to be measured and not just counted."""
+    def lin(v):
+        v /= 255.0
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    y = 0.2126 * lin(c.red()) + 0.7152 * lin(c.green()) + 0.0722 * lin(c.blue())
+    return 116 * (y ** (1 / 3)) - 16 if y > 0.008856 else 903.3 * y
 
 # R4: every kind of item view the suite uses comes back frameless and styled.
 for w in (QListWidget(), QTreeWidget(), QTableWidget(2, 2)):
@@ -358,12 +414,22 @@ for w in (QListWidget(), QTreeWidget(), QTableWidget(2, 2)):
     assert 'QAbstractItemView' in w.styleSheet(), 'flat_list left no sheet'
     assert 'border:none' in w.styleSheet(), 'flat_list left a border'
 
+# Section 2.1: tone is the only thing telling two surfaces apart, so every rung
+# flat_list() paints has to be visibly clear of its neighbour on every palette the
+# suite can be handed -- including the pure black one Jan's own scheme supplies.
+for name, window, text in palettes:
+    use(window, text)
+    seen = [(n, mod.flat_step(QColor(window), n)) for n in rungs]
+    for (a, lo), (b, hi) in zip(seen, seen[1:]):
+        d = abs(lstar(hi) - lstar(lo))
+        assert d >= min_dl, (
+            f'{name} ({window} on {text}): rungs {a} and {b} are {lo.name()} and '
+            f'{hi.name()}, dL*={d:.2f} -- under {min_dl}, the surfaces merge')
+
 # Section 3: the ladder is relative and direction-aware. Light session: down.
 # Dark session: up. Same code, same call, opposite directions.
 for window, text, up in (('#15161c', '#e4e5ec', True), ('#e9eaf4', '#1a1b21', False)):
-    p = QPalette()
-    p.setColor(QPalette.Window, QColor(window)); p.setColor(QPalette.WindowText, QColor(text))
-    app.setPalette(p)
+    use(window, text)
     base = QColor(window)
     one, two = mod.flat_step(base, 1), mod.flat_step(base, 2)
     assert (one.lightness() > base.lightness()) is up, f'step 1 went the wrong way on {window}'
@@ -373,12 +439,73 @@ for window, text, up in (('#15161c', '#e4e5ec', True), ('#e9eaf4', '#1a1b21', Fa
     assert mod.flat_tone(1) == one.name(), 'flat_tone disagrees with flat_step'
 assert (mod.FLAT_R_FLUSH, mod.FLAT_R_CARD, mod.FLAT_R_PILL) == (0, 6, 999), 'radius tokens'
 '''
-    r = subprocess.run([sys.executable, "-c", probe, str(ROOT / "apps" / app / f"{app}.py")],
+    table = json.dumps([[list(p) for p in REFERENCE_PALETTES],
+                        list(LADDER_RUNGS), LADDER_MIN_DL])
+    r = subprocess.run([sys.executable, "-c", probe,
+                        str(ROOT / "apps" / app / f"{app}.py"), table],
                        capture_output=True, text=True, timeout=300)
     if r.returncode == 0:
         return []
     last = [ln for ln in r.stderr.strip().splitlines() if ln.strip()]
     return [f"{app}: the kit does not work when run -- {last[-1] if last else 'no output'}"]
+
+
+def ladder() -> int:
+    """Print the ladder as it measures out on every REFERENCE_PALETTES entry.
+
+    `--live` asserts the rungs are clear of each other; this is the same numbers
+    with the workings shown, for when a palette argument needs settling rather
+    than policing -- which is how the mocha pure-black case got answered.
+    """
+    import subprocess
+    probe = r'''
+import importlib.util, json, os, sys
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+from PySide6.QtGui import QColor, QPalette
+from PySide6.QtWidgets import QApplication
+app = QApplication(['check-flat'])
+spec = importlib.util.spec_from_file_location('appmod', sys.argv[1])
+mod = importlib.util.module_from_spec(spec); sys.modules['appmod'] = mod
+spec.loader.exec_module(mod)
+palettes, rungs, min_dl = json.loads(sys.argv[2])
+
+def lstar(c):
+    def lin(v):
+        v /= 255.0
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    y = 0.2126 * lin(c.red()) + 0.7152 * lin(c.green()) + 0.0722 * lin(c.blue())
+    return 116 * (y ** (1 / 3)) - 16 if y > 0.008856 else 903.3 * y
+
+NAMES = {-1: 'L0 desk', 0: 'L1 panel+rows', 1: 'L2 header/card', 2: 'L3 field/selected'}
+for name, window, text in palettes:
+    p = QPalette()
+    for grp in (QPalette.Active, QPalette.Inactive, QPalette.Disabled):
+        p.setColor(grp, QPalette.Window, QColor(window))
+        p.setColor(grp, QPalette.WindowText, QColor(text))
+    app.setPalette(p)
+    print(f'\n{name}  window={window} text={text}')
+    prev = None
+    for n in (-1, 0, 1, 2, 3):
+        c = mod.flat_step(QColor(window), n)
+        rung = NAMES.get(n, f'(spare {n})')
+        gap = '' if prev is None else f'dL*={lstar(c) - lstar(prev):+5.2f}'
+        note = ''
+        if prev is not None and c.name() == prev.name():
+            note = '  <-- same colour, rung lost'
+        elif n in rungs and prev is not None and abs(lstar(c) - lstar(prev)) < min_dl:
+            note = f'  <-- under dL* {min_dl}'
+        print(f'  {rung:<18}step({n:>2})  {c.name()}  L*={lstar(c):6.2f}  {gap}{note}')
+        prev = c
+'''
+    table = json.dumps([[list(p) for p in REFERENCE_PALETTES],
+                        list(LADDER_RUNGS), LADDER_MIN_DL])
+    r = subprocess.run([sys.executable, "-c", probe,
+                        str(ROOT / "apps" / "paint" / "paint.py"), table],
+                       capture_output=True, text=True, timeout=300)
+    print(r.stdout.strip())
+    if r.returncode:
+        print(r.stderr.strip(), file=sys.stderr)
+    return r.returncode
 
 
 def gradient_sites(app: str, tree: ast.AST) -> int:
@@ -422,6 +549,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--counts", action="store_true",
                     help="print the ratchet table as the checkout stands")
+    ap.add_argument("--ladder", action="store_true",
+                    help="print the tone ladder measured on each reference palette")
     ap.add_argument("--write", action="store_true",
                     help="stamp KIT into every app (after the VERSION line)")
     ap.add_argument("--live", action="store_true",
@@ -430,6 +559,9 @@ def main() -> int:
 
     if args.write:
         return write()
+
+    if args.ladder:
+        return ladder()
 
     if args.counts:
         print("REMAINING = {")

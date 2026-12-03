@@ -54,9 +54,12 @@ VERSION = "1.1-00"
 # `flat-design-spec`). Jan liked a flat tab bar and a flat popup in a screenshot of
 # his Zoom. Two things about that screenshot are worth keeping straight:
 #
-#   * it is dark because Jan's *Zoom* is dark. His session is MaterialYouLight, a
-#     lavender window generated from his wallpaper, and since cfa119f these apps
-#     follow it. Flat is theme-agnostic, and flat is the part that is work.
+#   * it is dark because Jan's *Zoom* is dark, and flat does not mean dark. His
+#     desktop scheme is catppuccin mocha, but a Qt app in his session gets Fusion
+#     grey: the one setting Qt consults -- portal `org.freedesktop.appearance
+#     color-scheme` -- says "no preference", so cfa119f's palette() references all
+#     resolve to grey. Filling the palette from the real scheme is JAN-206. Either
+#     way flat is theme-agnostic, and flat is the part that is work.
 #   * surfaces in it are told apart by tone alone -- four solid fills, no gradient,
 #     no border, no shadow anywhere in the ladder.
 #
@@ -82,10 +85,16 @@ FLAT_TONE_STEP = 0.06
 def flat_step(base, n=1, toward=None):
     """`n` tone-steps from `base` toward the text colour.
 
-    On a dark theme that lightens; on Jan's lavender MaterialYouLight it darkens.
-    The direction is read off the live palette, so this follows a theme *change*
-    the way a palette() reference in a stylesheet does. A negative `n` steps away
-    from the text colour instead -- the desk a document floats on.
+    On a dark theme that lightens; on a light one it darkens. The direction is
+    read off the live palette, so this follows a theme *change* the way a
+    palette() reference in a stylesheet does.
+
+    A negative `n` steps away from the text colour instead -- the desk a document
+    floats on. That rung is the one with no headroom: on a window already at the
+    end of the cube it clamps and hands back the base unchanged, so the desk and
+    the panel become one colour. Catppuccin mocha's `background` is pure #000000
+    and does exactly this (measured, JAN-205), which is why the desk wants a
+    palette role of its own rather than a tone derived from the window.
     """
     col = _FQColor(base)
     if not n:
