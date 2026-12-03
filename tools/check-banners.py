@@ -29,6 +29,15 @@ the tool reproduces them closely but not to the byte, so their name is not
 checked. Renaming one of those means generating it, which moves it onto the
 check. Everything else -- the app/docs pair matching, the 1200x320 size, and
 no two apps sharing one image -- is checked for every app.
+
+A fifth fault, on 2026-12-03, was in a place nothing above looks: the banner is
+also the *cover of the guide PDFs*, which make_pdfs.py bakes in. Recolouring
+apps/draw/banner.png left manual.pdf and quickstart.pdf wearing the superseded
+artwork, so `Help > User Guide` opened on the old colour while the launcher,
+the app and the website were all on the new one. QtWebEngine re-encodes the
+cover, so the bytes cannot be compared; the colour can, and the two palettes
+were 14 degrees of hue apart. Hence the cover check below -- it samples the
+cover and the banner at the same points and fails when they disagree.
 """
 
 from __future__ import annotations
@@ -64,12 +73,98 @@ def site_banner(key: str) -> Path:
     return ROOT / "docs" / "assets" / f"banner-{key}.png"
 
 
+#: The guides whose cover page is the app's banner (see tools/make_pdfs.py).
+GUIDES = ("manual.pdf", "quickstart.pdf")
+
+#: How far apart two renderings of the same artwork may be, per channel, at the
+#: sample points below. Measured on all ten covers the suite ships: a cover
+#: built from its own banner comes back *identical*, delta 0, because the print
+#: path embeds it at full size. The gold cover against the orange banner that
+#: replaced it was 45 away. 12 is headroom for a print path that one day
+#: rescales, and still nowhere near telling two palettes apart.
+COVER_TOLERANCE = 12
+
+#: Relative points to compare, as fractions of the image. The four corners of
+#: the gradient (inset, so the rounded cover corner is not sampled) plus the
+#: midpoints, which is where the two weights of the name sit.
+COVER_POINTS = ((.06, .12), (.94, .12), (.06, .88), (.94, .88),
+                (.5, .12), (.5, .88), (.06, .5), (.94, .5))
+
+
 def render(key: str, spec: dict, out: Path) -> None:
     """Draw key's banner to out, through the same tool the repo ships."""
     subprocess.run(
         [sys.executable, str(MAKE), spec["head"], spec["tail"],
          "-p", spec["palette"], "-o", str(out)],
         check=True, capture_output=True)
+
+
+def cover_image(pdf: Path, into: Path):
+    """The banner off a guide PDF's first page, as QtWebEngine re-encoded it.
+
+    pdfimages writes every image on the page; the cover's is the one shaped
+    like a banner, so the widest-aspect image wins rather than the first.
+    """
+    from PIL import Image
+
+    subprocess.run(["pdfimages", "-f", "1", "-l", "1", "-png",
+                    str(pdf), str(into / "p")], check=True, capture_output=True)
+    best = None
+    for out in sorted(into.glob("p-*.png")):
+        im = Image.open(out).convert("RGB")
+        if im.width < 200:
+            continue  # an icon or a rule, not the cover artwork
+        if best is None or im.width / im.height > best.width / best.height:
+            best = im
+    return best
+
+
+def cover_problems(key: str, banner: Path, write: bool) -> list[str]:
+    """Compare each guide PDF's cover with the banner it is supposed to be."""
+    import shutil
+    import tempfile
+
+    from PIL import Image
+
+    guides = [p for p in (ROOT / "apps" / key / g for g in GUIDES) if p.is_file()]
+    if not guides:
+        return []
+    if shutil.which("pdfimages") is None:
+        # Saying nothing here is how the fault got out in the first place.
+        return [f"apps/{key} ships {len(guides)} guide PDF(s) but pdfimages "
+                f"(poppler-utils) is not installed, so their covers are unchecked"]
+
+    want = Image.open(banner).convert("RGB")
+    stale: list[Path] = []
+    problems: list[str] = []
+    for pdf in guides:
+        with tempfile.TemporaryDirectory() as tmp:
+            got = cover_image(pdf, Path(tmp))
+            if got is None:
+                problems.append(f"apps/{key}/{pdf.name} has no cover image on "
+                                f"page 1 -- it should open on the banner")
+                continue
+            worst = 0
+            for fx, fy in COVER_POINTS:
+                a = want.getpixel((int(want.width * fx), int(want.height * fy)))
+                b = got.getpixel((int(got.width * fx), int(got.height * fy)))
+                worst = max(worst, max(abs(x - y) for x, y in zip(a, b)))
+            if worst > COVER_TOLERANCE:
+                stale.append(pdf)
+                problems.append(
+                    f"apps/{key}/{pdf.name}'s cover is not apps/{key}/banner.png "
+                    f"-- {worst} apart per channel, so `Help > User Guide` shows "
+                    f"the superseded artwork")
+
+    if stale and write:
+        try:
+            subprocess.run([sys.executable, str(ROOT / "tools" / "make_pdfs.py"), key],
+                           check=True, capture_output=True)
+        except (subprocess.CalledProcessError, OSError) as exc:
+            return [f"could not rebuild apps/{key}'s guide PDFs: {exc}"]
+        print(f"rebuilt apps/{key}/manual.pdf and quickstart.pdf on the new banner")
+        return [p for p in problems if "cover is not" not in p]
+    return problems
 
 
 def check(write: bool) -> list[str]:
@@ -114,6 +209,10 @@ def check(write: bool) -> list[str]:
                         f"rerun with --write, or `tools/make-banner.py "
                         f"{spec['head']} {spec['tail']} -p {spec['palette']}`")
 
+        # The banner is also the cover of this app's guide PDFs, which bake it
+        # in rather than reading it, so recolouring it leaves them behind.
+        problems += cover_problems(key, src, write)
+
         # docs/assets is build-site.py's copy of apps/, so a banner fixed only
         # on the site is undone by the next site build.
         dst = site_banner(key)
@@ -144,8 +243,11 @@ def main() -> int:
         for p in problems:
             print(f"  {p}", file=sys.stderr)
         return 1
+    covers = sum((ROOT / "apps" / k / g).is_file()
+                 for k in BANNERS for g in GUIDES)
     print(f"banners: OK -- {len(BANNERS)} apps, "
-          f"{sum('drawn' not in s for s in BANNERS.values())} checked against their name")
+          f"{sum('drawn' not in s for s in BANNERS.values())} checked against their "
+          f"name, {covers} guide covers checked against their banner")
     return 0
 
 
