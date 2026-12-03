@@ -46,7 +46,7 @@ SIZE = (1200, 320)
 # key -> what the banner reads and how it is drawn. head is the bold white part,
 # tail the tinted one, so ("GRAPHIC", "artist") is `just a... GRAPHICartist`.
 BANNERS = {
-    "draw":             dict(head="GRAPHIC",  tail="artist",  palette="amber"),
+    "draw":             dict(head="GRAPHIC",  tail="artist",  palette="gold"),
     "digitalartist":    dict(head="DIGITAL",  tail="artist",  palette="orchid"),
     "collectionofapps": dict(drawn="by hand"),
     "webcreator":       dict(drawn="by hand"),
