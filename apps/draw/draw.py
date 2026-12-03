@@ -29,7 +29,7 @@ except ImportError:
 
 APP = "just a... GRAPHICartist"
 ORG = "justadrawmaster"
-VERSION = "1.23-00"
+VERSION = "1.23-01"
 
 
 # ===================================================================== font grouping
@@ -4682,7 +4682,7 @@ class CutoutStudio(QDialog):
         self.view = _CutoutView(self)
         self.scroll = QScrollArea(); self.scroll.setWidget(self.view)
         self.scroll.setAlignment(Qt.AlignCenter)
-        self.scroll.setStyleSheet('QScrollArea{background:#5a5a5a;border:1px solid #888}')
+        self.scroll.setStyleSheet('QScrollArea{background:palette(mid);border:1px solid palette(dark)}')
         root.addWidget(self.scroll, 1)
 
         foot = QHBoxLayout(); root.addLayout(foot)
@@ -5368,7 +5368,7 @@ class Main(QMainWindow):
         self.canvas = Canvas(self)
         self.load_bundled_fonts()
         sa = QScrollArea(); sa.setWidget(self.canvas); sa.setAlignment(Qt.AlignCenter)
-        sa.setStyleSheet('QScrollArea{background:#cfd4da;border:none}')
+        sa.setStyleSheet('QScrollArea{background:palette(mid);border:none}')
         self.setCentralWidget(sa)
         self.build_menu(); self.build_tools()
         self.build_studio()
@@ -5722,7 +5722,7 @@ class Main(QMainWindow):
             if w: w.deleteLater()
         for c in self._recent_cols:
             b = QToolButton(); b.setFixedSize(20, 20)
-            b.setStyleSheet(f'QToolButton{{background:{c};border:1px solid #777;border-radius:3px}}')
+            b.setStyleSheet(f'QToolButton{{background:{c};border:1px solid palette(dark);border-radius:3px}}')
             b.clicked.connect(lambda _=0, col=c: self._apply_colour(col, self._swatch_target()))
             self.recent_row.addWidget(b)
         self.recent_row.addStretch(1)
@@ -5755,7 +5755,7 @@ class Main(QMainWindow):
         cols = SWATCH_PALETTES.get(name, SWATCH_PALETTES['Standard'])
         for i, c in enumerate(cols):
             b = QToolButton(); b.setFixedSize(26, 26); b.setToolTip(c)
-            b.setStyleSheet(f'QToolButton{{background:{c};border:1px solid #777;border-radius:3px}}')
+            b.setStyleSheet(f'QToolButton{{background:{c};border:1px solid palette(dark);border-radius:3px}}')
             b.clicked.connect(lambda _=0, col=c: self._apply_colour(col, self._swatch_target()))
             self.swatch_grid.addWidget(b, i // 6, i % 6)
 
@@ -7767,13 +7767,13 @@ class Main(QMainWindow):
         qrow = QHBoxLayout(); qrow.addWidget(quality); qrow.addWidget(qlbl); qwrap = QWidget(); qwrap.setLayout(qrow)
         transp = QCheckBox('32-bit transparent background'); transp.setChecked(True)
         ssample = QCheckBox('Supersample (render 2× then downscale)'); ssample.setChecked(True)
-        size_lbl = QLabel('—'); size_lbl.setStyleSheet('color:gray')
+        size_lbl = QLabel('—'); size_lbl.setStyleSheet('color:palette(placeholder-text)')
         form.addRow('Area:', area); form.addRow('Format:', fmt); form.addRow('Size by:', method)
         form.addRow('Scale:', scale); form.addRow('Resolution:', dpi); form.addRow('Pixel width:', pxw)
         form.addRow('Quality:', qwrap); form.addRow('', transp); form.addRow('', ssample)
         form.addRow('Output size:', size_lbl)
         prev = QLabel(); prev.setFixedSize(300, 300); prev.setAlignment(Qt.AlignCenter)
-        prev.setStyleSheet('QLabel{background:#e9edf0;border:1px solid #bbb}')
+        prev.setStyleSheet('QLabel{background:palette(base);border:1px solid palette(mid)}')
         pv = QVBoxLayout(); pv.addWidget(QLabel('Preview')); pv.addWidget(prev); pv.addStretch(1); lay.addLayout(pv, 1)
         def src_size():
             _, _x, _y, ww, hh = self._export_src_rect(bool(area.currentData()))

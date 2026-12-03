@@ -46,7 +46,7 @@ except ImportError:
 
 APP = "just a... DIGITALartist"
 ORG = "justadigitalartist"
-VERSION = "1.0-00"
+VERSION = "1.1-00"
 NATIVE_EXT = ".ardigital"
 
 
@@ -827,7 +827,10 @@ class Canvas(QWidget):
 
     def paintEvent(self, ev):
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor('#1a1c1f'))
+        # The desk around the canvas: chrome, so the desktop's own grey
+        # rather than a fixed #1a1c1f. The canvas itself is below and is
+        # whatever colour the painting says it is.
+        p.fillRect(self.rect(), self.palette().window().color().darker(112))
         r = self._img_rect()
         p.save()
         if self.flip_h or self.flip_v:
@@ -836,7 +839,7 @@ class Canvas(QWidget):
             p.translate(-r.center())
         p.drawImage(r, self._cache)
         p.restore()
-        p.setPen(QPen(QColor('#000'), 1)); p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(self.palette().shadow().color(), 1)); p.setBrush(Qt.NoBrush)
         p.drawRect(r)
         p.end()
 
@@ -952,22 +955,38 @@ class Canvas(QWidget):
 
 
 # ===================================================================== main window
-DARK_QSS = """
-QMainWindow, QWidget { background:#24262b; color:#d7dadf; }
-#pod { background:#2c2f35; border:1px solid #16171a; border-radius:9px; }
-#podhdr { color:#9aa0a8; font-weight:bold; font-size:11px; padding-bottom:2px; }
-QLabel { color:#c7ccd2; font-size:11px; }
-QPushButton, QToolButton { background:#3a3e45; border:1px solid #16171a; border-radius:5px;
-                           padding:4px 8px; color:#e3e6ea; }
-QPushButton:hover, QToolButton:hover { background:#464b53; }
-QToolButton:checked { background:#5a6b86; border-color:#8aa0c4; }
-QComboBox, QLineEdit, QSpinBox { background:#1f2125; border:1px solid #14151a; border-radius:4px;
-                                 padding:2px 5px; color:#e3e6ea; }
-QListWidget { background:#1f2125; border:1px solid #14151a; }
-QSlider::groove:horizontal { height:4px; background:#15161a; border-radius:2px; }
-QSlider::handle:horizontal { background:#9fb2d0; width:12px; margin:-5px 0; border-radius:6px; }
-QMenuBar { background:#1d1f23; } QMenuBar::item:selected { background:#3a3e45; }
-QMenu { background:#2c2f35; border:1px solid #14151a; } QMenu::item:selected { background:#46506a; }
+# The app's chrome, in the desktop's own colours.
+#
+# This was a hand-written dark skin — #24262b panels, #d7dadf text — which is
+# a theme of its own and not the one the desktop is wearing. Every colour is a
+# palette() reference now, so the pods, menus and fields are whatever the
+# session says they are, and they follow a theme *change* rather than being
+# right until the next one (Jan, 3 Dec). The shape of the sheet is unchanged:
+# the same selectors and the same geometry, only the colours moved.
+#
+# The canvas is deliberately not in here. A painting is painted on paper, and
+# the paper is the colour the painting says it is, not the colour the desktop
+# happens to be.
+THEME_QSS = """
+QMainWindow, QWidget { background:palette(window); color:palette(window-text); }
+#pod { background:palette(window); border:1px solid palette(mid); border-radius:9px; }
+#podhdr { color:palette(placeholder-text); font-weight:bold; font-size:11px; padding-bottom:2px; }
+QLabel { color:palette(window-text); font-size:11px; }
+QPushButton, QToolButton { background:palette(button); border:1px solid palette(mid);
+                           border-radius:5px; padding:4px 8px; color:palette(button-text); }
+QPushButton:hover, QToolButton:hover { background:palette(midlight); }
+QToolButton:checked { background:palette(highlight); color:palette(highlighted-text);
+                      border-color:palette(dark); }
+QComboBox, QLineEdit, QSpinBox { background:palette(base); border:1px solid palette(mid);
+                                 border-radius:4px; padding:2px 5px; color:palette(text); }
+QListWidget { background:palette(base); border:1px solid palette(mid); color:palette(text); }
+QSlider::groove:horizontal { height:4px; background:palette(mid); border-radius:2px; }
+QSlider::handle:horizontal { background:palette(highlight); width:12px; margin:-5px 0;
+                             border-radius:6px; }
+QMenuBar { background:palette(window); }
+QMenuBar::item:selected { background:palette(highlight); color:palette(highlighted-text); }
+QMenu { background:palette(window); border:1px solid palette(mid); }
+QMenu::item:selected { background:palette(highlight); color:palette(highlighted-text); }
 """
 
 
@@ -977,7 +996,7 @@ class Main(QMainWindow):
         self.settings = QSettings(ORG, 'DIGITALartist')
         self.setWindowTitle(APP)
         self.resize(1280, 820)
-        self.setStyleSheet(DARK_QSS)
+        self.setStyleSheet(THEME_QSS)
         self.doc = Document(1000, 700)
         self.tool = 'oil'
         self.size = 28
@@ -1051,7 +1070,7 @@ class Main(QMainWindow):
         sep = QFrame(); sep.setFrameShape(QFrame.HLine)
         self.tools_pod.body.addWidget(sep)
         self.tool_name_lbl = QLabel('')
-        self.tool_name_lbl.setStyleSheet('font-weight:bold;color:#a8c0e0;')
+        self.tool_name_lbl.setStyleSheet('font-weight:bold;color:palette(window-text);')
         self.tools_pod.body.addWidget(self.tool_name_lbl)
         self.tool_strip = QVBoxLayout(); self.tool_strip.setSpacing(3)
         self.tools_pod.body.addLayout(self.tool_strip)
@@ -1102,7 +1121,7 @@ class Main(QMainWindow):
         # swatch preview + precise entry
         row = QHBoxLayout()
         self.swatch = QLabel(); self.swatch.setFixedSize(42, 28)
-        self.swatch.setStyleSheet('border:1px solid #000;')
+        self.swatch.setStyleSheet('border:1px solid palette(shadow);')
         row.addWidget(self.swatch)
         self.hex_edit = QLineEdit(); self.hex_edit.setFixedWidth(84)
         self.hex_edit.setPlaceholderText('#rrggbb')
@@ -1127,7 +1146,7 @@ class Main(QMainWindow):
                   '#2980b9', '#8e44ad', '#795548', '#ecf0f1', '#2c3e50', '#16a085']
         for i, c in enumerate(preset):
             b = QToolButton(); b.setFixedSize(20, 20)
-            b.setStyleSheet('background:%s;border:1px solid #000;' % c)
+            b.setStyleSheet('background:%s;border:1px solid palette(shadow);' % c)
             b.clicked.connect(lambda _=False, cc=c: self._set_hex(cc))
             b.setContextMenuPolicy(Qt.CustomContextMenu)
             sw.addWidget(b, i // 6, i % 6)
@@ -1143,7 +1162,7 @@ class Main(QMainWindow):
         r, g, b = self.color_rgb()
         c = '#%02x%02x%02x' % (int(r * 255), int(g * 255), int(b * 255))
         b2 = QToolButton(); b2.setFixedSize(20, 20)
-        b2.setStyleSheet('background:%s;border:1px solid #000;' % c)
+        b2.setStyleSheet('background:%s;border:1px solid palette(shadow);' % c)
         b2.clicked.connect(lambda _=False, cc=c: self._set_hex(cc))
         self._sample_grid.addWidget(b2, self._sample_n // 6, self._sample_n % 6)
         self._sample_n += 1
@@ -1151,7 +1170,7 @@ class Main(QMainWindow):
     def _refresh_swatch(self):
         r, g, b = self.picker.rgb()
         R, G, B = int(r * 255), int(g * 255), int(b * 255)
-        self.swatch.setStyleSheet('background:#%02x%02x%02x;border:1px solid #000;' % (R, G, B))
+        self.swatch.setStyleSheet('background:#%02x%02x%02x;border:1px solid palette(shadow);' % (R, G, B))
         self.hex_edit.setText('#%02x%02x%02x' % (R, G, B))
         for sp, v in zip(self.rgb_spins, (R, G, B)):
             sp.blockSignals(True); sp.setValue(v); sp.blockSignals(False)

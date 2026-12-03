@@ -39,7 +39,7 @@ except ImportError:
 APP = "just a... WEBcreator"
 ORG = "justawebcreator"
 EXT = ".webc"
-VERSION = "1.34-00"
+VERSION = "1.35-00"
 
 
 # ===================================================================== font grouping
@@ -236,7 +236,7 @@ def library_picker(parent, title='Picture from Library'):
     v = QVBoxLayout(dlg)
     v.addWidget(QLabel('Browse your local stock-photo library by category and drop a photo '
                        'straight in — or Browse for any image on your computer.'))
-    sel_lbl = QLabel('Nothing chosen yet.'); sel_lbl.setStyleSheet('color:#5c6b73')
+    sel_lbl = QLabel('Nothing chosen yet.'); sel_lbl.setStyleSheet('color:palette(placeholder-text)')
     row = QHBoxLayout(); bbrowse = QPushButton('Browse for an image…')
     row.addWidget(bbrowse); row.addWidget(sel_lbl, 1); v.addLayout(row)
 
@@ -2206,7 +2206,7 @@ class CutoutStudio(QDialog):
         self.view = _CutoutView(self)
         self.scroll = QScrollArea(); self.scroll.setWidget(self.view)
         self.scroll.setAlignment(Qt.AlignCenter)
-        self.scroll.setStyleSheet('QScrollArea{background:#5a5a5a;border:1px solid #888}')
+        self.scroll.setStyleSheet('QScrollArea{background:palette(mid);border:1px solid palette(dark)}')
         root.addWidget(self.scroll, 1)
 
         foot = QHBoxLayout(); root.addLayout(foot)
@@ -8691,17 +8691,17 @@ class DevicePreviewDialog(QDialog):
         self.rotate.setToolTip('Swap width and height (portrait ↔ landscape)')
         self.rotate.clicked.connect(self.toggle_rotate); bar.addWidget(self.rotate)
         bar.addStretch()
-        self.sizelbl = QLabel(''); self.sizelbl.setStyleSheet('color:#888'); bar.addWidget(self.sizelbl)
+        self.sizelbl = QLabel(''); self.sizelbl.setStyleSheet('color:palette(placeholder-text)'); bar.addWidget(self.sizelbl)
         obtn = QPushButton(ticon(['internet-web-browser'], ''), 'Open in Browser')
         obtn.setToolTip('Open this preview in your default web browser instead')
         obtn.clicked.connect(self.open_in_browser); bar.addWidget(obtn)
-        barw = QWidget(); barw.setLayout(bar); barw.setStyleSheet('background:#f2f2f2;color:#222;border-bottom:1px solid #d0d0d0')
+        barw = QWidget(); barw.setLayout(bar); barw.setStyleSheet('background:palette(window);color:palette(window-text);border-bottom:1px solid palette(mid)')
         root.addWidget(barw)
 
         # Light stage the "device" sits centred on.
         self.stage = QScrollArea(); self.stage.setWidgetResizable(True)
-        self.stage.setStyleSheet('QScrollArea{background:#e9e9e9;border:none}')
-        holder = QWidget(); holder.setStyleSheet('background:#e9e9e9')
+        self.stage.setStyleSheet('QScrollArea{background:palette(mid);border:none}')
+        holder = QWidget(); holder.setStyleSheet('background:palette(mid)')
         hl = QVBoxLayout(holder); hl.setAlignment(Qt.AlignCenter)
         self.frame = QFrame()
         self.frame.setStyleSheet('QFrame{background:#fff;border:1px solid #111}')
@@ -9797,9 +9797,9 @@ class MainWindow(QMainWindow):
             b = QPushButton(PANGRAM); b.setCursor(Qt.PointingHandCursor); b.setToolTip(f'Apply {fam}')
             f = QFont(fam); f.setPixelSize(20); b.setFont(f)
             b.setStyleSheet('QPushButton{text-align:left;padding:6px 10px 0;border:0;'
-                            'border-bottom:1px solid #eef1f3;background:transparent}QPushButton:hover{background:#eef5f3}')
+                            'border-bottom:1px solid palette(mid);background:transparent}QPushButton:hover{background:#eef5f3}')
             b.clicked.connect(lambda _=False, fam=fam: self.apply_font_family(fam))
-            lab = QLabel(fam); lab.setStyleSheet('color:#8b97a0;font-size:10px;padding:0 10px 6px;border-bottom:1px solid #eef1f3')
+            lab = QLabel(fam); lab.setStyleSheet('color:palette(placeholder-text);font-size:10px;padding:0 10px 6px;border-bottom:1px solid palette(mid)')
             row = QWidget(); rl = QVBoxLayout(row); rl.setContentsMargins(0, 0, 0, 0); rl.setSpacing(0)
             rl.addWidget(b); rl.addWidget(lab); return row
 
@@ -9817,7 +9817,7 @@ class MainWindow(QMainWindow):
         self._font_sections = []
         for i, (title, fams) in enumerate(groups):
             hdr = QToolButton(); hdr.setCheckable(True); hdr.setChecked(i == 0); hdr.setCursor(Qt.PointingHandCursor)
-            hdr.setStyleSheet('QToolButton{text-align:left;border:0;font-weight:700;color:#2a7d6b;padding:8px 10px;background:#f2f7f5}')
+            hdr.setStyleSheet('QToolButton{text-align:left;border:0;font-weight:700;color:palette(highlight);padding:8px 10px;background:palette(alternate-base)}')
             body = QWidget(); bl = QVBoxLayout(body); bl.setContentsMargins(0, 0, 0, 0); bl.setSpacing(0)
             st = {'title': title, 'fams': fams, 'hdr': hdr, 'body': body, 'bl': bl, 'built': False}
             def build_body(st=st):
@@ -10916,10 +10916,10 @@ class MainWindow(QMainWindow):
 
         transp = QCheckBox('32-bit transparent background'); form.addRow('', transp)
         ssample = QCheckBox('Supersample (render 2× then downscale)'); ssample.setChecked(True); form.addRow('', ssample)
-        dim = QLabel(''); dim.setStyleSheet('color:gray'); form.addRow('Output:', dim)
+        dim = QLabel(''); dim.setStyleSheet('color:palette(placeholder-text)'); form.addRow('Output:', dim)
 
         prev = QLabel(); prev.setFixedSize(220, 260); prev.setAlignment(Qt.AlignCenter)
-        prev.setStyleSheet('border:1px solid #888; background:#f2f2f2')
+        prev.setStyleSheet('border:1px solid palette(mid); background:palette(base)')
         pv = QVBoxLayout(); pv.addWidget(QLabel('Preview')); pv.addWidget(prev); pv.addStretch(1); root.addLayout(pv)
 
         def src():
@@ -11548,7 +11548,7 @@ class MainWindow(QMainWindow):
         for s, sp, v in zip(self.col_sliders, self.col_spins, vals): s.setValue(v); sp.setValue(v)
         self._updating_col = False
         self.col_hex.setText(c.name())
-        self.col_preview.setStyleSheet(f'background:{c.name()}; border:1px solid #888;')
+        self.col_preview.setStyleSheet(f'background:{c.name()}; border:1px solid palette(mid);')
 
     def _sliders_colour(self):
         a, b, c = [s.value() for s in self.col_sliders]
@@ -11592,7 +11592,7 @@ class MainWindow(QMainWindow):
 
     def colour_live(self, hexc):
         """Apply a colour from the mixer, coalescing a drag into one undo step."""
-        self.col_hex.setText(hexc); self.col_preview.setStyleSheet(f'background:{hexc}; border:1px solid #888;')
+        self.col_hex.setText(hexc); self.col_preview.setStyleSheet(f'background:{hexc}; border:1px solid palette(mid);')
         if self._text_colour_target():       # colour the selected words (or the next ones typed)
             ed = self.editor; c = ed.textCursor()
             fmt = QTextCharFormat(); fmt.setForeground(QColor(hexc))
@@ -11685,13 +11685,13 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(dlg)
         lay.addWidget(QLabel('<b>Rollover image</b> — a second picture that appears while the mouse is over this one.'))
         rrow = QHBoxLayout()
-        rstat = QLabel('Set' if o.get('rollover') else 'None'); rstat.setStyleSheet('color:#555')
+        rstat = QLabel('Set' if o.get('rollover') else 'None'); rstat.setStyleSheet('color:palette(placeholder-text)')
         rpick = QPushButton('Choose image…'); rclear = QPushButton('Clear')
         rrow.addWidget(rstat, 1); rrow.addWidget(rpick); rrow.addWidget(rclear); lay.addLayout(rrow)
         lay.addSpacing(8)
         lay.addWidget(QLabel('<b>Pop-up rollover</b> — a little panel (image and/or caption) that pops up on hover.'))
         prow = QHBoxLayout()
-        pstat = QLabel('Set' if o.get('popup') else 'None'); pstat.setStyleSheet('color:#555')
+        pstat = QLabel('Set' if o.get('popup') else 'None'); pstat.setStyleSheet('color:palette(placeholder-text)')
         ppick = QPushButton('Choose image…'); pclear = QPushButton('Clear')
         prow.addWidget(pstat, 1); prow.addWidget(ppick); prow.addWidget(pclear); lay.addLayout(prow)
         ptxt = QLineEdit(o.get('popuptext') or '')
@@ -11708,7 +11708,7 @@ class MainWindow(QMainWindow):
         pclear.clicked.connect(lambda: (state.update(popup=None), pstat.setText('None')))
         note = QLabel('The main picture shows on the page; the rollover swap and pop-up appear '
                       'on the published site when a visitor hovers (or tabs to) the picture.')
-        note.setWordWrap(True); note.setStyleSheet('color:#555'); lay.addWidget(note)
+        note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); lay.addWidget(note)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); lay.addWidget(bb)
         if dlg.exec():
@@ -12494,7 +12494,7 @@ class MainWindow(QMainWindow):
         cur.setCurrentIndex(max(0, PAYPAL_CURRENCIES.index(o.get('currency', 'GBP')) if o.get('currency', 'GBP') in PAYPAL_CURRENCIES else 0))
         note = QLabel('Enter either your PayPal email (with an item and price) or a PayPal hosted-button ID. '
                       'The button publishes as PayPal’s own secure hosted form — payments go straight to '
-                      'PayPal, with no server of your own.'); note.setWordWrap(True); note.setStyleSheet('color:#555')
+                      'PayPal, with no server of your own.'); note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)')
         def upd():
             has_hosted = bool(hosted.text().strip())
             for w in (biz, item, amount, cur): w.setEnabled(not has_hosted)
@@ -13122,7 +13122,7 @@ class MainWindow(QMainWindow):
         fspree = QLineEdit(o.get('formspree', '')); fspree.setPlaceholderText('https://formspree.io/f/xxxxxxxx')
         email = QLineEdit(o.get('email', '')); email.setPlaceholderText('you@example.com')
         acc = [o.get('accent', '#2a7d6b')]; accb = ColorButton(acc[0], lambda c: acc.__setitem__(0, c or '#2a7d6b'), 'Accent colour')
-        note = QLabel(); note.setWordWrap(True); note.setStyleSheet('color:#555')
+        note = QLabel(); note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)')
         def upd():
             k = modes[send.currentIndex()][0]
             fname.setEnabled(k == 'netlify'); fspree.setEnabled(k == 'formspree'); email.setEnabled(k == 'email')
@@ -13202,7 +13202,7 @@ class MainWindow(QMainWindow):
         fname = QLineEdit(o.get('formname', 'contact'))
         fspree = QLineEdit(o.get('formspree', '')); fspree.setPlaceholderText('https://formspree.io/f/xxxxxxxx')
         email = QLineEdit(o.get('email', '')); email.setPlaceholderText('you@example.com')
-        note = QLabel(); note.setWordWrap(True); note.setStyleSheet('color:#555')
+        note = QLabel(); note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)')
         def upd():
             k = modes[send.currentIndex()][0]
             fname.setEnabled(k == 'netlify'); fspree.setEnabled(k == 'formspree'); email.setEnabled(k == 'email')
@@ -14508,7 +14508,7 @@ class MainWindow(QMainWindow):
         v.addWidget(use_ai)
         note = QLabel('The built-in generator writes a tidy description from each page’s own text — '
                       'no account needed, and it’s instant.')
-        note.setWordWrap(True); note.setStyleSheet('color:gray'); v.addWidget(note)
+        note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(note)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText('Generate')
         bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); v.addWidget(bb)
@@ -15395,7 +15395,7 @@ class MainWindow(QMainWindow):
                           + (f'<br>{esc(live)}' if live else ''))
             head.setWordWrap(True); head.setTextFormat(Qt.RichText); dv.addWidget(head)
             if changed_line:
-                cl = QLabel(changed_line); cl.setWordWrap(True); cl.setStyleSheet('color:gray'); dv.addWidget(cl)
+                cl = QLabel(changed_line); cl.setWordWrap(True); cl.setStyleSheet('color:palette(placeholder-text)'); dv.addWidget(cl)
             row = QHBoxLayout()
             if live:
                 b = QPushButton('Open the live site'); b.clicked.connect(lambda: open_external(live)); row.addWidget(b)
@@ -15511,7 +15511,7 @@ class MainWindow(QMainWindow):
                           + (f'<br>{esc(live)}' if live else ''))
             head.setWordWrap(True); head.setTextFormat(Qt.RichText); dv.addWidget(head)
             note = QLabel('GitHub Pages can take up to a minute to show the change after a push.')
-            note.setWordWrap(True); note.setStyleSheet('color:gray'); dv.addWidget(note)
+            note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); dv.addWidget(note)
             row = QHBoxLayout()
             if live:
                 b = QPushButton('Open the live site'); b.clicked.connect(lambda: open_external(live)); row.addWidget(b)
@@ -15584,7 +15584,7 @@ class MainWindow(QMainWindow):
         dl.addWidget(rb_static); dl.addWidget(rb_resp)
         note = QLabel('Responsive keeps your exact design and shrinks the whole page to fit '
                       'narrow screens, so visitors see the full layout without side-scrolling.')
-        note.setWordWrap(True); note.setStyleSheet('color:gray'); dl.addWidget(note)
+        note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); dl.addWidget(note)
         from PySide6.QtWidgets import QCheckBox as _QCheckBox
         from PySide6.QtWidgets import QHBoxLayout as _QHBoxLayout, QPushButton as _QPushButton
         smooth = _QCheckBox('Smooth scrolling — anchor jumps glide instead of snapping')
@@ -15819,7 +15819,7 @@ class MainWindow(QMainWindow):
         root.addWidget(g0)
 
         fb = QLabel('<i>No Netlify account yet? Use drag-and-drop instead:</i>')
-        fb.setTextFormat(Qt.RichText); fb.setStyleSheet('color:gray'); root.addWidget(fb)
+        fb.setTextFormat(Qt.RichText); fb.setStyleSheet('color:palette(placeholder-text)'); root.addWidget(fb)
 
         # --- Netlify Drop (recommended) ---
         g1 = QGroupBox('1.  Netlify Drop  —  easiest, recommended')
@@ -15888,7 +15888,7 @@ class MainWindow(QMainWindow):
 
         tip = QLabel('<i>Tip: whenever you change your site, just Publish again and re-upload (or re-drag) the '
                      'folder — your web address stays the same.</i>')
-        tip.setWordWrap(True); tip.setTextFormat(Qt.RichText); tip.setStyleSheet('color:gray'); root.addWidget(tip)
+        tip.setWordWrap(True); tip.setTextFormat(Qt.RichText); tip.setStyleSheet('color:palette(placeholder-text)'); root.addWidget(tip)
 
         bb = QDialogButtonBox(QDialogButtonBox.Close); bb.rejected.connect(dlg.reject); bb.accepted.connect(dlg.accept)
         root.addWidget(bb)
@@ -16138,7 +16138,7 @@ class MainWindow(QMainWindow):
         auto = QCheckBox('Check for updates when the app starts'); auto.setChecked(self.settings.value('autoUpdate', True, type=bool))
 
         def section(txt, hint):
-            lab = QLabel(hint); lab.setStyleSheet('color:gray'); return (f'— {txt} —', lab)
+            lab = QLabel(hint); lab.setStyleSheet('color:palette(placeholder-text)'); return (f'— {txt} —', lab)
         rows = [section('Site', 'Name, size and background of this site'),
                 ('Site name:', name), ('Page width:', w), ('Default page height:', h),
                 ('Browser background:', bgb), ('Background picture:', picb),
@@ -16160,7 +16160,7 @@ class MainWindow(QMainWindow):
         area.setWidget(inner); outer.addWidget(area, 1)
         note = QLabel('The browser background (and picture, tiled) fills the window around your pages when '
                       f'published. App updates are read from the public repository above.\nNow: {self.update_url()}')
-        note.setWordWrap(True); note.setStyleSheet('color:gray'); outer.addWidget(note)
+        note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); outer.addWidget(note)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); outer.addWidget(bb)
         if not dlg.exec(): return

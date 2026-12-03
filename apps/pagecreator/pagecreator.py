@@ -38,7 +38,7 @@ except ImportError:
 APP = "just a... PAGEdesigner"
 ORG = "justapagecreator"
 EXT = ".pagc"
-VERSION = "1.48-00"
+VERSION = "1.49-00"
 
 
 def _just_dir(kind):
@@ -168,7 +168,7 @@ def library_picker(parent, title='Picture from Library'):
     v = QVBoxLayout(dlg)
     v.addWidget(QLabel('Browse your local stock-photo library by category and drop a photo '
                        'straight in — or Browse for any image on your computer.'))
-    sel_lbl = QLabel('Nothing chosen yet.'); sel_lbl.setStyleSheet('color:#5c6b73')
+    sel_lbl = QLabel('Nothing chosen yet.'); sel_lbl.setStyleSheet('color:palette(placeholder-text)')
     row = QHBoxLayout(); bbrowse = QPushButton('Browse for an image…')
     row.addWidget(bbrowse); row.addWidget(sel_lbl, 1); v.addLayout(row)
 
@@ -1785,7 +1785,7 @@ class CutoutStudio(QDialog):
         self.view = _CutoutView(self)
         self.scroll = QScrollArea(); self.scroll.setWidget(self.view)
         self.scroll.setAlignment(Qt.AlignCenter)
-        self.scroll.setStyleSheet('QScrollArea{background:#5a5a5a;border:1px solid #888}')
+        self.scroll.setStyleSheet('QScrollArea{background:palette(mid);border:1px solid palette(dark)}')
         root.addWidget(self.scroll, 1)
 
         foot = QHBoxLayout(); root.addLayout(foot)
@@ -8674,7 +8674,7 @@ class StartupAssistant(QDialog):
         # Ignored both ways: the preview fits the pane it is given, rather than the
         # pane growing to fit a 400px JPEG and shoving the tree out of the dialog.
         self.ppprev.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        self.ppprev.setStyleSheet('background:#f4f6f7;border:1px solid #d6dde2')
+        self.ppprev.setStyleSheet('background:palette(base);border:1px solid palette(mid)')
         # Refit on the label's own resize, not the dialog's: the splitter and the
         # stacked page settle after the dialog has finished resizing, so sizing the
         # preview from the dialog hands it a box the pane no longer has.
@@ -8820,7 +8820,7 @@ class StartupAssistant(QDialog):
         for t in tpls:
             cats.setdefault(t['cat'], []).append(t)
         for cat in sorted(cats):
-            lab = QLabel(cat); lab.setStyleSheet('font-weight:600;margin-top:12px;color:#2a7d6b'); vl.addWidget(lab)
+            lab = QLabel(cat); lab.setStyleSheet('font-weight:600;margin-top:12px;color:palette(highlight)'); vl.addWidget(lab)
             grid = QGridLayout(); grid.setSpacing(12); grid.setColumnStretch(4, 1); vl.addLayout(grid)
             for i, t in enumerate(cats[cat]):
                 b = QToolButton(); b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
@@ -8919,17 +8919,17 @@ class DevicePreviewDialog(QDialog):
         self.rotate.setToolTip('Swap width and height (portrait ↔ landscape)')
         self.rotate.clicked.connect(self.toggle_rotate); bar.addWidget(self.rotate)
         bar.addStretch()
-        self.sizelbl = QLabel(''); self.sizelbl.setStyleSheet('color:#888'); bar.addWidget(self.sizelbl)
+        self.sizelbl = QLabel(''); self.sizelbl.setStyleSheet('color:palette(placeholder-text)'); bar.addWidget(self.sizelbl)
         obtn = QPushButton(ticon(['internet-web-browser'], ''), 'Open in Browser')
         obtn.setToolTip('Open this preview in your default web browser instead')
         obtn.clicked.connect(self.open_in_browser); bar.addWidget(obtn)
-        barw = QWidget(); barw.setLayout(bar); barw.setStyleSheet('background:#f2f2f2;color:#222;border-bottom:1px solid #d0d0d0')
+        barw = QWidget(); barw.setLayout(bar); barw.setStyleSheet('background:palette(window);color:palette(window-text);border-bottom:1px solid palette(mid)')
         root.addWidget(barw)
 
         # Light stage the "device" sits centred on.
         self.stage = QScrollArea(); self.stage.setWidgetResizable(True)
-        self.stage.setStyleSheet('QScrollArea{background:#e9e9e9;border:none}')
-        holder = QWidget(); holder.setStyleSheet('background:#e9e9e9')
+        self.stage.setStyleSheet('QScrollArea{background:palette(mid);border:none}')
+        holder = QWidget(); holder.setStyleSheet('background:palette(mid)')
         hl = QVBoxLayout(holder); hl.setAlignment(Qt.AlignCenter)
         self.frame = QFrame()
         self.frame.setStyleSheet('QFrame{background:#fff;border:1px solid #111}')
@@ -10167,9 +10167,9 @@ class MainWindow(QMainWindow):
             b = QPushButton(PANGRAM); b.setCursor(Qt.PointingHandCursor); b.setToolTip(f'Apply {fam}')
             f = QFont(fam); f.setPixelSize(20); b.setFont(f)
             b.setStyleSheet('QPushButton{text-align:left;padding:6px 10px 0;border:0;'
-                            'border-bottom:1px solid #eef1f3;background:transparent}QPushButton:hover{background:#eef5f3}')
+                            'border-bottom:1px solid palette(mid);background:transparent}QPushButton:hover{background:#eef5f3}')
             b.clicked.connect(lambda _=False, fam=fam: self.apply_font_family(fam))
-            lab = QLabel(fam); lab.setStyleSheet('color:#8b97a0;font-size:10px;padding:0 10px 6px;border-bottom:1px solid #eef1f3')
+            lab = QLabel(fam); lab.setStyleSheet('color:palette(placeholder-text);font-size:10px;padding:0 10px 6px;border-bottom:1px solid palette(mid)')
             row = QWidget(); rl = QVBoxLayout(row); rl.setContentsMargins(0, 0, 0, 0); rl.setSpacing(0)
             rl.addWidget(b); rl.addWidget(lab); return row
 
@@ -10184,7 +10184,7 @@ class MainWindow(QMainWindow):
         self._font_sections = []
         for i, (title, fams) in enumerate(groups):
             hdr = QToolButton(); hdr.setCheckable(True); hdr.setChecked(i == 0); hdr.setCursor(Qt.PointingHandCursor)
-            hdr.setStyleSheet('QToolButton{text-align:left;border:0;font-weight:700;color:#2a7d6b;padding:8px 10px;background:#f2f7f5}')
+            hdr.setStyleSheet('QToolButton{text-align:left;border:0;font-weight:700;color:palette(highlight);padding:8px 10px;background:palette(alternate-base)}')
             body = QWidget(); bl = QVBoxLayout(body); bl.setContentsMargins(0, 0, 0, 0); bl.setSpacing(0)
             st = {'title': title, 'fams': fams, 'hdr': hdr, 'body': body, 'bl': bl, 'built': False}
             def build_body(st=st):
@@ -12057,7 +12057,7 @@ class MainWindow(QMainWindow):
         for s, sp, v in zip(self.col_sliders, self.col_spins, vals): s.setValue(v); sp.setValue(v)
         self._updating_col = False
         self.col_hex.setText(c.name())
-        self.col_preview.setStyleSheet(f'background:{c.name()}; border:1px solid #888;')
+        self.col_preview.setStyleSheet(f'background:{c.name()}; border:1px solid palette(mid);')
 
     def _sliders_colour(self):
         v = [s.value() for s in self.col_sliders]
@@ -12105,7 +12105,7 @@ class MainWindow(QMainWindow):
 
     def colour_live(self, hexc):
         """Apply a colour from the mixer, coalescing a drag into one undo step."""
-        self.col_hex.setText(hexc); self.col_preview.setStyleSheet(f'background:{hexc}; border:1px solid #888;')
+        self.col_hex.setText(hexc); self.col_preview.setStyleSheet(f'background:{hexc}; border:1px solid palette(mid);')
         if self._text_colour_target():       # colour the selected words (or the next ones typed)
             ed = self.editor; c = ed.textCursor()
             fmt = QTextCharFormat(); fmt.setForeground(QColor(hexc))
@@ -13483,7 +13483,7 @@ class MainWindow(QMainWindow):
         for cat in ('Callouts', 'Badges', 'Banners', 'Arrows & pointers', 'Decorative'):
             if cat not in cats:
                 continue
-            lab = QLabel(cat); lab.setStyleSheet('font-weight:600;margin-top:12px;color:#2a7d6b'); vl.addWidget(lab)
+            lab = QLabel(cat); lab.setStyleSheet('font-weight:600;margin-top:12px;color:palette(highlight)'); vl.addWidget(lab)
             grid = QGridLayout(); grid.setSpacing(10); grid.setColumnStretch(5, 1); vl.addLayout(grid)
             for i, a in enumerate(cats[cat]):
                 b = QToolButton(); b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
@@ -13889,7 +13889,7 @@ class MainWindow(QMainWindow):
         case = QCheckBox('Match case'); case.setChecked(False); form.addRow('', case)
         info = QLabel('Searches the text on every page (and master pages). Replacement is '
                       'tag-safe, so formatting stays intact.')
-        info.setWordWrap(True); info.setStyleSheet('color:gray'); v.addWidget(info)
+        info.setWordWrap(True); info.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(info)
         row = QHBoxLayout(); row.addStretch()
         bReplace = QPushButton('Replace'); bAll = QPushButton('Replace All'); bClose = QPushButton('Close')
         for b in (bReplace, bAll, bClose): row.addWidget(b)
@@ -14290,7 +14290,7 @@ class MainWindow(QMainWindow):
         v = QVBoxLayout(dlg)
         v.addWidget(QLabel('Fill the selected shape with a picture or a texture instead of a flat colour. '
                            'Outline, corners and shadow still apply over the top.'))
-        sel_lbl = QLabel('No fill image chosen yet.'); sel_lbl.setStyleSheet('color:#5c6b73')
+        sel_lbl = QLabel('No fill image chosen yet.'); sel_lbl.setStyleSheet('color:palette(placeholder-text)')
         row = QHBoxLayout(); bbrowse = QPushButton('Browse for an image…'); row.addWidget(bbrowse); row.addWidget(sel_lbl, 1)
         v.addLayout(row)
 
@@ -14628,7 +14628,7 @@ class MainWindow(QMainWindow):
         v.addWidget(use_ai)
         note = QLabel('The built-in generator writes a tidy description from each page’s own text — '
                       'no account needed, and it’s instant.')
-        note.setWordWrap(True); note.setStyleSheet('color:gray'); v.addWidget(note)
+        note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(note)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText('Generate')
         bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); v.addWidget(bb)
@@ -15625,7 +15625,7 @@ class MainWindow(QMainWindow):
                           + (f'<br>{esc(live)}' if live else ''))
             head.setWordWrap(True); head.setTextFormat(Qt.RichText); dv.addWidget(head)
             if changed_line:
-                cl = QLabel(changed_line); cl.setWordWrap(True); cl.setStyleSheet('color:gray'); dv.addWidget(cl)
+                cl = QLabel(changed_line); cl.setWordWrap(True); cl.setStyleSheet('color:palette(placeholder-text)'); dv.addWidget(cl)
             row = QHBoxLayout()
             if live:
                 b = QPushButton('Open the live site'); b.clicked.connect(lambda: open_external(live)); row.addWidget(b)
@@ -15741,7 +15741,7 @@ class MainWindow(QMainWindow):
                           + (f'<br>{esc(live)}' if live else ''))
             head.setWordWrap(True); head.setTextFormat(Qt.RichText); dv.addWidget(head)
             note = QLabel('GitHub Pages can take up to a minute to show the change after a push.')
-            note.setWordWrap(True); note.setStyleSheet('color:gray'); dv.addWidget(note)
+            note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); dv.addWidget(note)
             row = QHBoxLayout()
             if live:
                 b = QPushButton('Open the live site'); b.clicked.connect(lambda: open_external(live)); row.addWidget(b)
@@ -15867,7 +15867,7 @@ class MainWindow(QMainWindow):
         top.addWidget(imp)
         outer.addLayout(top)
         area = QScrollArea(); area.setWidgetResizable(True)
-        area.setStyleSheet('QScrollArea{background:#8a929a;border:1px solid #6f7a82}')
+        area.setStyleSheet('QScrollArea{background:palette(mid);border:1px solid palette(dark)}')
         outer.addWidget(area, 1)
         def rebuild():
             layout = imp.currentData()
@@ -15878,10 +15878,10 @@ class MainWindow(QMainWindow):
                 for i, pg in enumerate(pages, 1):
                     img = render_page_image(self.site, pg, width=460)
                     lab = QLabel(); lab.setPixmap(QPixmap.fromImage(img)); lab.setAlignment(Qt.AlignCenter)
-                    lab.setStyleSheet('background:#ffffff;border:1px solid #3a4248')
+                    lab.setStyleSheet('background:#ffffff;border:1px solid palette(dark)')
                     col.addWidget(lab, 0, Qt.AlignHCenter)
                     cap = QLabel(f'Page {i}' + (f' — {pg.get("title")}' if pg.get('title') else ''))
-                    cap.setAlignment(Qt.AlignHCenter); cap.setStyleSheet('color:#e8edf0;font-size:12px')
+                    cap.setAlignment(Qt.AlignHCenter); cap.setStyleSheet('color:palette(window-text);font-size:12px')
                     col.addWidget(cap)
             else:
                 _, cols, rows = IMPOSITION[layout]
@@ -15893,11 +15893,11 @@ class MainWindow(QMainWindow):
                 for si, sheet in enumerate(sheets, 1):
                     img = self._render_sheet_image(pages, sheet, cols, rows)
                     lab = QLabel(); lab.setPixmap(QPixmap.fromImage(img)); lab.setAlignment(Qt.AlignCenter)
-                    lab.setStyleSheet('background:#ffffff;border:1px solid #3a4248')
+                    lab.setStyleSheet('background:#ffffff;border:1px solid palette(dark)')
                     col.addWidget(lab, 0, Qt.AlignHCenter)
                     nums = ', '.join('blank' if x is None else str(x + 1) for x in sheet)
                     cap = QLabel(f'Sheet {si} — pages {nums}')
-                    cap.setAlignment(Qt.AlignHCenter); cap.setStyleSheet('color:#e8edf0;font-size:12px')
+                    cap.setAlignment(Qt.AlignHCenter); cap.setStyleSheet('color:palette(window-text);font-size:12px')
                     col.addWidget(cap)
             col.addStretch()
             area.setWidget(inner)
@@ -16168,7 +16168,7 @@ class MainWindow(QMainWindow):
             note = QLabel("Canva has no file you can open directly: this bridges through the "
                           "formats Canva's Upload supports. PowerPoint (.pptx) is the round-trip "
                           "format Canva both reads and writes — your text frames stay editable.")
-            note.setWordWrap(True); note.setStyleSheet('color:gray')
+            note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)')
             dlg = form_dialog(self, 'For Canva', [('Format:', pick)], note)
             if not dlg.exec(): return
             fmt = pick.currentData()
@@ -16249,10 +16249,10 @@ class MainWindow(QMainWindow):
 
         transp = QCheckBox('32-bit transparent background'); form.addRow('', transp)
         ssample = QCheckBox('Supersample (render 2× then downscale)'); ssample.setChecked(True); form.addRow('', ssample)
-        dim = QLabel(''); dim.setStyleSheet('color:gray'); form.addRow('Output:', dim)
+        dim = QLabel(''); dim.setStyleSheet('color:palette(placeholder-text)'); form.addRow('Output:', dim)
 
         prev = QLabel(); prev.setFixedSize(220, 260); prev.setAlignment(Qt.AlignCenter)
-        prev.setStyleSheet('border:1px solid #888; background:#f2f2f2')
+        prev.setStyleSheet('border:1px solid palette(mid); background:palette(base)')
         pv = QVBoxLayout(); pv.addWidget(QLabel('Preview')); pv.addWidget(prev); pv.addStretch(1); root.addLayout(pv)
 
         def src():
@@ -16373,7 +16373,7 @@ class MainWindow(QMainWindow):
         dl.addWidget(rb_static); dl.addWidget(rb_resp)
         note = QLabel('Responsive keeps your exact design and shrinks the whole page to fit '
                       'narrow screens, so visitors see the full layout without side-scrolling.')
-        note.setWordWrap(True); note.setStyleSheet('color:gray'); dl.addWidget(note)
+        note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); dl.addWidget(note)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText('Publish')
         bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); dl.addWidget(bb)
@@ -16475,7 +16475,7 @@ class MainWindow(QMainWindow):
         root.addWidget(g0)
 
         fb = QLabel('<i>No Netlify account yet? Use drag-and-drop instead:</i>')
-        fb.setTextFormat(Qt.RichText); fb.setStyleSheet('color:gray'); root.addWidget(fb)
+        fb.setTextFormat(Qt.RichText); fb.setStyleSheet('color:palette(placeholder-text)'); root.addWidget(fb)
 
         # --- Netlify Drop (recommended) ---
         g1 = QGroupBox('1.  Netlify Drop  —  easiest, recommended')
@@ -16531,7 +16531,7 @@ class MainWindow(QMainWindow):
 
         tip = QLabel('<i>Tip: whenever you change your site, just Publish again and re-upload (or re-drag) the '
                      'folder — your web address stays the same.</i>')
-        tip.setWordWrap(True); tip.setTextFormat(Qt.RichText); tip.setStyleSheet('color:gray'); root.addWidget(tip)
+        tip.setWordWrap(True); tip.setTextFormat(Qt.RichText); tip.setStyleSheet('color:palette(placeholder-text)'); root.addWidget(tip)
 
         bb = QDialogButtonBox(QDialogButtonBox.Close); bb.rejected.connect(dlg.reject); bb.accepted.connect(dlg.accept)
         root.addWidget(bb)
@@ -16682,7 +16682,7 @@ class MainWindow(QMainWindow):
         auto = QCheckBox('Check for updates when the app starts'); auto.setChecked(self.settings.value('autoUpdate', True, type=bool))
 
         def section(txt, hint):
-            lab = QLabel(hint); lab.setStyleSheet('color:gray'); return (f'— {txt} —', lab)
+            lab = QLabel(hint); lab.setStyleSheet('color:palette(placeholder-text)'); return (f'— {txt} —', lab)
         rows = [section('Document', 'Name and page background of this document'),
                 ('Document name:', name), ('Page background:', bgb),
                 section('Contact details', 'For letterheads and business documents'),
@@ -16701,7 +16701,7 @@ class MainWindow(QMainWindow):
         for lbl, wdg in rows: form.addRow(lbl, wdg)
         area.setWidget(inner); outer.addWidget(area, 1)
         note = QLabel(f'App updates are read from the public repository above.\nNow: {self.update_url()}')
-        note.setWordWrap(True); note.setStyleSheet('color:gray'); outer.addWidget(note)
+        note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); outer.addWidget(note)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); outer.addWidget(bb)
         if not dlg.exec(): return

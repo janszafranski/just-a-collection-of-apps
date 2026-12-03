@@ -25,7 +25,7 @@ except ImportError:
 
 APP = "just a... PAINTcanvas"
 ORG = "justapaint"
-VERSION = "1.33-00"
+VERSION = "1.33-01"
 
 
 # ===================================================================== font grouping
@@ -236,7 +236,7 @@ def library_picker(parent, title='Open from Library'):
     lbl = QLabel('Browse your local stock-photo library by category and open a photo '
                  'straight in — or Browse for any image on your computer.')
     lbl.setWordWrap(True); v.addWidget(lbl)
-    sel_lbl = QLabel('Nothing chosen yet.'); sel_lbl.setStyleSheet('color:#5c6b73')
+    sel_lbl = QLabel('Nothing chosen yet.'); sel_lbl.setStyleSheet('color:palette(placeholder-text)')
     row = QHBoxLayout(); bbrowse = QPushButton('Browse for an image…')
     row.addWidget(bbrowse); row.addWidget(sel_lbl, 1); v.addLayout(row)
 
@@ -3994,7 +3994,10 @@ class Canvas(QWidget):
     def paintEvent(self, e):
         p = QPainter(self)
         r = QRectF(0, 0, self.img.width() * self.zoom, self.img.height() * self.zoom)
-        p.fillRect(self.rect(), QColor('#2b2f36'))
+        # The desk around the picture, in the desktop's own grey rather than a
+        # fixed #2b2f36 slate — it is chrome, not part of the picture. The
+        # picture itself sits on the chequerboard above and is untouched.
+        p.fillRect(self.rect(), self.palette().window().color().darker(112))
         p.setBrush(QBrush(checker())); p.setPen(Qt.NoPen); p.drawRect(r)
         p.setRenderHint(QPainter.SmoothPixmapTransform, self.zoom < 1)
         comp = self.composited()
@@ -5479,7 +5482,7 @@ class FlarePreview(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor('#14181d'))
+        p.fillRect(self.rect(), self.palette().window().color().darker(112))
         r, s = self._rect()
         p.drawImage(r, self.base, QRectF(0, 0, self.base.width(), self.base.height()))
         if self.flare is not None:
@@ -5560,7 +5563,7 @@ class LensFlareDialog(QDialog):
             cb.toggled.connect(self._refresh); panel.addWidget(cb)
 
         hint = QLabel('Drag the crosshair on the preview to place the light.')
-        hint.setWordWrap(True); hint.setStyleSheet('color:#889'); panel.addWidget(hint)
+        hint.setWordWrap(True); hint.setStyleSheet('color:palette(placeholder-text)'); panel.addWidget(hint)
         panel.addStretch(1)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText('Add flare layer')
@@ -5642,7 +5645,7 @@ class EnlargeDialog(QDialog):
                       'sharpen restores the detail a plain resize would blur — far better '
                       'than ordinary resizing for blowing a picture up.<br>'
                       f'<i>Resampler: {engine}.</i>')
-        info.setWordWrap(True); info.setStyleSheet('color:#889'); v.addWidget(info)
+        info.setWordWrap(True); info.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(info)
 
         from PySide6.QtWidgets import QRadioButton, QButtonGroup
         form = QFormLayout(); v.addLayout(form)
@@ -5683,16 +5686,16 @@ class EnlargeDialog(QDialog):
         self.s_sharpen.valueChanged.connect(self._update_preview)
         self.s_denoise.valueChanged.connect(self._update_preview)
 
-        self.dims = QLabel(); self.dims.setStyleSheet('color:#ccd; font-weight:bold')
+        self.dims = QLabel(); self.dims.setStyleSheet('color:palette(window-text); font-weight:bold')
         v.addWidget(self.dims)
 
         # 100%-crop before/after preview (a centre crop, blown up through the engine)
         prow2 = QHBoxLayout()
         self.pv_before = QLabel('before'); self.pv_after = QLabel('after')
         for lab, pv in (('Before (100%)', self.pv_before), ('After (100%)', self.pv_after)):
-            col = QVBoxLayout(); cap = QLabel(lab); cap.setStyleSheet('color:#889')
+            col = QVBoxLayout(); cap = QLabel(lab); cap.setStyleSheet('color:palette(placeholder-text)')
             pv.setFixedSize(150, 110); pv.setAlignment(Qt.AlignCenter)
-            pv.setStyleSheet('border:1px solid #556; background:#222')
+            pv.setStyleSheet('border:1px solid palette(mid); background:palette(base)')
             col.addWidget(cap); col.addWidget(pv); cw = QWidget(); cw.setLayout(col)
             prow2.addWidget(cw)
         v.addLayout(prow2)
@@ -5812,7 +5815,7 @@ class SmoothSkinDialog(QDialog):
                       'filter, so eyes, lips, brows and hair stay sharp. Keep some Detail so '
                       'the skin does not look plastic.<br>'
                       f'<i>Engine: {engine}.</i>')
-        info.setWordWrap(True); info.setStyleSheet('color:#889'); v.addWidget(info)
+        info.setWordWrap(True); info.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(info)
 
         form = QFormLayout(); v.addLayout(form)
         self.s_amount = self._slider(0, 100, 70)
@@ -5832,7 +5835,7 @@ class SmoothSkinDialog(QDialog):
             cb.toggled.connect(self._refresh); v.addWidget(cb)
         note = QLabel('With "Skin only" off, the retouch is limited to the current selection '
                       '(or the whole picture if nothing is selected).')
-        note.setWordWrap(True); note.setStyleSheet('color:#889'); v.addWidget(note)
+        note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(note)
 
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText('Apply')
@@ -5993,14 +5996,14 @@ class FilmLookDialog(_PhotoFXDialog):
         info = QLabel('One-click photographic grades in the spirit of a film-emulation plug-in: each is a '
                       'combination of tone curve, colour grade / split-tone, grain and vignette. Pick a look, '
                       'then dial the Grain and Vignette to taste.')
-        info.setWordWrap(True); info.setStyleSheet('color:#889'); v.addWidget(info)
+        info.setWordWrap(True); info.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(info)
 
         self.preset_cb = QComboBox()
         for key in FILM_LOOK_ORDER:
             self.preset_cb.addItem(FILM_LOOKS[key]['label'], key)
         self.preset_cb.currentIndexChanged.connect(self._preset_changed)
         v.addWidget(self.preset_cb)
-        self.desc = QLabel(); self.desc.setWordWrap(True); self.desc.setStyleSheet('color:#aab; font-style:italic')
+        self.desc = QLabel(); self.desc.setWordWrap(True); self.desc.setStyleSheet('color:palette(placeholder-text); font-style:italic')
         v.addWidget(self.desc)
 
         form = QFormLayout(); v.addLayout(form)
@@ -6060,14 +6063,14 @@ class ArtStyleDialog(_PhotoFXDialog):
         info = QLabel('Re-render your photo as a painting, drawing or comic, in the spirit of a photo-to-art '
                       'plug-in. Pick a style and set how strongly it is applied.<br>'
                       f'<i>Engine: {engine}.</i>')
-        info.setWordWrap(True); info.setStyleSheet('color:#889'); v.addWidget(info)
+        info.setWordWrap(True); info.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(info)
 
         self.style_cb = QComboBox()
         for key in ART_STYLE_ORDER:
             self.style_cb.addItem(ART_STYLES[key]['label'], key)
         self.style_cb.currentIndexChanged.connect(self._style_changed)
         v.addWidget(self.style_cb)
-        self.desc = QLabel(); self.desc.setWordWrap(True); self.desc.setStyleSheet('color:#aab; font-style:italic')
+        self.desc = QLabel(); self.desc.setWordWrap(True); self.desc.setStyleSheet('color:palette(placeholder-text); font-style:italic')
         v.addWidget(self.desc)
 
         form = QFormLayout(); v.addLayout(form)
@@ -6079,7 +6082,7 @@ class ArtStyleDialog(_PhotoFXDialog):
         self.cb_newlayer = QCheckBox('Put the result on a new layer'); self.cb_newlayer.setChecked(True)
         v.addWidget(self.cb_newlayer)
         note = QLabel('A larger picture takes a moment to render each time you change a setting.')
-        note.setWordWrap(True); note.setStyleSheet('color:#889'); v.addWidget(note)
+        note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(note)
 
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText('Apply')
@@ -6154,7 +6157,7 @@ class _EffectDialog(QDialog):
         v.addWidget(self.cb_newlayer)
         self.preview = QLabel('preview'); self.preview.setFixedHeight(120)
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setStyleSheet('border:1px solid #556; background:#222')
+        self.preview.setStyleSheet('border:1px solid palette(mid); background:palette(base)')
         v.addWidget(self.preview)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText('Apply')
@@ -6226,7 +6229,7 @@ class BevelDialog(_EffectDialog):
         info = QLabel('Raises a bevelled, lit edge on the opaque shape of the active layer, '
                       'as if it were embossed out of the page. Works best on a cut-out subject '
                       'or lettering on a transparent layer.')
-        info.setWordWrap(True); info.setStyleSheet('color:#889'); v.addWidget(info)
+        info.setWordWrap(True); info.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(info)
         form = QFormLayout(); v.addLayout(form)
         self.profile = QComboBox(); self.profile.addItems(['Round', 'Flat', 'Button'])
         self.profile.currentIndexChanged.connect(self._refresh)
@@ -6270,7 +6273,7 @@ class ChromeDialog(_EffectDialog):
         v.addWidget(QLabel('<b>Chrome — reflective metal</b>'))
         info = QLabel('Turns the active layer’s shape into polished metal by mapping a '
                       'sky-to-ground reflection ramp across a bevelled edge.')
-        info.setWordWrap(True); info.setStyleSheet('color:#889'); v.addWidget(info)
+        info.setWordWrap(True); info.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(info)
         form = QFormLayout(); v.addLayout(form)
         self.ramp = QComboBox()
         for k in CHROME_RAMP_ORDER:
@@ -6312,7 +6315,7 @@ class GlassDialog(_EffectDialog):
         v.addWidget(QLabel('<b>Glass — a clear glassy bevel</b>'))
         info = QLabel('Gives the layer’s shape a clear-glass edge: a soft inner bevel, a small '
                       'refraction that bends the pixels at the rim, and a bright specular highlight.')
-        info.setWordWrap(True); info.setStyleSheet('color:#889'); v.addWidget(info)
+        info.setWordWrap(True); info.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(info)
         form = QFormLayout(); v.addLayout(form)
         self.s_width = self._slider(1, 60, 12); self.l_width = self._val()
         self.s_refr = self._slider(0, 40, 6); self.l_refr = self._val()
@@ -6349,7 +6352,7 @@ class GradientGlowDialog(_EffectDialog):
         info = QLabel('Surrounds the layer’s shape with a halo that fades through up to four '
                       'colours as it spreads out — a richer Outer Glow. Needs transparency around '
                       'the artwork for the glow to show.')
-        info.setWordWrap(True); info.setStyleSheet('color:#889'); v.addWidget(info)
+        info.setWordWrap(True); info.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(info)
         form = QFormLayout(); v.addLayout(form)
         crow = QHBoxLayout()
         self.b1 = self._colour_btn(self, 's1', (255, 240, 120))
@@ -6401,7 +6404,7 @@ class MotionTrailDialog(_EffectDialog):
         v.addWidget(QLabel('<b>Motion Trail — a sense of speed</b>'))
         info = QLabel('Smears the active layer into a directional trail of fading echoes, as if it '
                       'were moving fast. Works on the whole layer.')
-        info.setWordWrap(True); info.setStyleSheet('color:#889'); v.addWidget(info)
+        info.setWordWrap(True); info.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(info)
         form = QFormLayout(); v.addLayout(form)
         self.s_angle = self._slider(0, 359, 0); self.l_angle = self._val()
         self.s_len = self._slider(1, 200, 28); self.l_len = self._val()
@@ -6437,7 +6440,7 @@ class TwirlDialog(_EffectDialog):
         v.addWidget(QLabel('<b>Twirl — a radial swirl</b>'))
         info = QLabel('Twists the active layer around its centre, strongest in the middle and easing '
                       'out to the chosen radius.')
-        info.setWordWrap(True); info.setStyleSheet('color:#889'); v.addWidget(info)
+        info.setWordWrap(True); info.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(info)
         form = QFormLayout(); v.addLayout(form)
         self.s_angle = self._slider(-720, 720, 150); self.l_angle = self._val()
         self.s_radius = self._slider(5, 100, 70); self.l_radius = self._val()
@@ -6474,7 +6477,7 @@ class DepthOfFieldDialog(_EffectDialog):
         v.addWidget(QLabel('<b>Depth of Field — selective focus</b>'))
         info = QLabel('Keeps a focal band sharp and blurs the rest, for a shallow-focus / '
                       'tilt-shift look. Radial focuses a central spot; Linear focuses a strip.')
-        info.setWordWrap(True); info.setStyleSheet('color:#889'); v.addWidget(info)
+        info.setWordWrap(True); info.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(info)
         form = QFormLayout(); v.addLayout(form)
         self.mode = QComboBox(); self.mode.addItems(['Radial (central spot)', 'Linear (tilt-shift strip)'])
         form.addRow('Focus shape:', self.mode)
@@ -6552,7 +6555,7 @@ class WoodDialog(_TextureDialog):
         v.addWidget(QLabel('<b>Wood — procedural grain</b>'))
         info = QLabel('Fills the current selection (or the opaque pixels of the active layer) with '
                       'generated wood grain — turbulent growth rings between two wood tones.')
-        info.setWordWrap(True); info.setStyleSheet('color:#889'); v.addWidget(info)
+        info.setWordWrap(True); info.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(info)
         form = QFormLayout(); v.addLayout(form)
         self.ba = self._colour_btn(self, 'a', (150, 95, 45))
         self.bb = self._colour_btn(self, 'b', (95, 55, 22))
@@ -6591,7 +6594,7 @@ class MarbleDialog(_TextureDialog):
         v.addWidget(QLabel('<b>Marble — procedural veining</b>'))
         info = QLabel('Fills the current selection (or the opaque pixels of the active layer) with '
                       'generated marble — turbulent veins over a stone background.')
-        info.setWordWrap(True); info.setStyleSheet('color:#889'); v.addWidget(info)
+        info.setWordWrap(True); info.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(info)
         form = QFormLayout(); v.addLayout(form)
         self.bv = self._colour_btn(self, 'vein', (240, 240, 245))
         self.bg = self._colour_btn(self, 'bg', (60, 70, 90))
@@ -6631,7 +6634,7 @@ class WeaveDialog(_TextureDialog):
         v.addWidget(QLabel('<b>Weave — a basket-weave pattern</b>'))
         info = QLabel('Fills the current selection (or the opaque pixels of the active layer) with '
                       'an interlaced basket weave — two colours of strand passing over and under.')
-        info.setWordWrap(True); info.setStyleSheet('color:#889'); v.addWidget(info)
+        info.setWordWrap(True); info.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(info)
         form = QFormLayout(); v.addLayout(form)
         self.ba = self._colour_btn(self, 'a', (170, 120, 70))
         self.bb = self._colour_btn(self, 'b', (120, 80, 45))
@@ -6688,13 +6691,14 @@ class CurveWidget(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
-        p.fillRect(self.rect(), QColor('#1f242b'))
+        pal = self.palette()
+        p.fillRect(self.rect(), pal.base().color())
         m = 10; w = self.width() - 2 * m; h = self.height() - 2 * m
-        p.setPen(QPen(QColor('#3a424c'), 1))
+        p.setPen(QPen(pal.mid().color(), 1))
         for i in range(1, 4):
             p.drawLine(QPointF(m + i / 4 * w, m), QPointF(m + i / 4 * w, m + h))
             p.drawLine(QPointF(m, m + i / 4 * h), QPointF(m + w, m + i / 4 * h))
-        p.setPen(QPen(QColor('#55606c'), 1, Qt.DashLine))
+        p.setPen(QPen(pal.dark().color(), 1, Qt.DashLine))
         p.drawLine(self._to_w(0, 0), self._to_w(255, 255))
         lut = self.lut()                          # the live curve
         path = QPainterPath(); path.moveTo(self._to_w(0, lut[0]))
@@ -7028,7 +7032,7 @@ class _LiquifyCanvas(QWidget):
         self.setMinimumSize(360, 300); self._last = None
 
     def paintEvent(self, _e):
-        qp = QPainter(self); qp.fillRect(self.rect(), QColor(40, 40, 40))
+        qp = QPainter(self); qp.fillRect(self.rect(), self.palette().window().color().darker(112))
         pm = self.dlg.preview_pm
         if pm is None: return
         scaled = pm.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
@@ -7175,7 +7179,7 @@ class ExportDialog(QDialog):
         self.alpha_cb.toggled.connect(lambda _=0: self._estimate())
         form.addRow('', self.alpha_cb)
         # estimate
-        self.size_lbl = QLabel('—'); self.size_lbl.setStyleSheet('color:#8a94a0')
+        self.size_lbl = QLabel('—'); self.size_lbl.setStyleSheet('color:palette(placeholder-text)')
         form.addRow('Estimated size:', self.size_lbl)
         bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Save).setText('Export…')
@@ -7281,7 +7285,7 @@ class OptimiseDialog(QDialog):
         dh = QWidget(); dh.setLayout(drow)
         form.addRow('Max dimension:', dh)
         note = QLabel('Shrinking the dimensions is the single biggest way to cut file size.')
-        note.setWordWrap(True); note.setStyleSheet('color:#8a94a0;font-size:11px')
+        note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text);font-size:11px')
         form.addRow('', note)
 
         # strip metadata
@@ -7292,7 +7296,7 @@ class OptimiseDialog(QDialog):
 
         # live readout
         self.read_lbl = QLabel('—'); self.read_lbl.setWordWrap(True)
-        self.read_lbl.setStyleSheet('color:#cdd3da')
+        self.read_lbl.setStyleSheet('color:palette(window-text)')
         form.addRow('Savings:', self.read_lbl)
 
         bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
@@ -7836,7 +7840,7 @@ class LensCorrectionDialog(QDialog):
             form.addRow(lbl, s); s.valueChanged.connect(self._refresh)
         self.preview = QLabel('preview'); self.preview.setFixedHeight(130)
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setStyleSheet('border:1px solid #556;background:#222'); v.addWidget(self.preview)
+        self.preview.setStyleSheet('border:1px solid palette(mid);background:palette(base)'); v.addWidget(self.preview)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText('Apply')
         bb.accepted.connect(self.accept); bb.rejected.connect(self.reject); v.addWidget(bb)
@@ -7923,7 +7927,7 @@ class FilterGalleryDialog(QDialog):
         clr = QPushButton('Clear'); clr.clicked.connect(self._clear)
         srow.addWidget(rm); srow.addWidget(clr); right.addLayout(srow)
         self.preview = QLabel(); self.preview.setFixedHeight(150)
-        self.preview.setAlignment(Qt.AlignCenter); self.preview.setStyleSheet('border:1px solid #556;background:#222')
+        self.preview.setAlignment(Qt.AlignCenter); self.preview.setStyleSheet('border:1px solid palette(mid);background:palette(base)')
         right.addWidget(self.preview)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText('Apply')
@@ -7983,7 +7987,7 @@ class HistogramWidget(QWidget):
     def __init__(self):
         super().__init__()
         self._bins = None; self._mode = 'Luminosity'
-        self.setStyleSheet('background:#1b1e22;border:1px solid #556')
+        self.setStyleSheet('background:palette(base);border:1px solid palette(mid)')
 
     def set_data(self, rgb, mode):
         self._mode = mode
@@ -8000,9 +8004,11 @@ class HistogramWidget(QWidget):
 
     def paintEvent(self, _e):
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor('#1b1e22'))
+        pal = self.palette()
+        p.fillRect(self.rect(), pal.base().color())
         if not self._bins:
-            p.setPen(QColor('#6a7078')); p.drawText(self.rect(), Qt.AlignCenter, 'No data'); p.end(); return
+            p.setPen(pal.placeholderText().color())
+            p.drawText(self.rect(), Qt.AlignCenter, 'No data'); p.end(); return
         W = self.width(); H = self.height()
         if self._mode == 'RGB':
             chans = [('r', QColor(255, 80, 80, 150)), ('g', QColor(80, 220, 80, 150)), ('b', QColor(90, 120, 255, 150))]
@@ -8723,7 +8729,7 @@ class SamplesPanel(QWidget):
         area = QScrollArea(); area.setWidgetResizable(True); area.setFrameShape(QFrame.NoFrame)
         inner = QWidget(); iv = QVBoxLayout(inner); iv.setContentsMargins(8, 8, 8, 8); iv.setSpacing(10)
         for cat, motifs in STICKER_CATEGORIES:
-            lbl = QLabel(cat); lbl.setStyleSheet('font-weight:600;color:#9aa4ad')
+            lbl = QLabel(cat); lbl.setStyleSheet('font-weight:600;color:palette(placeholder-text)')
             iv.addWidget(lbl)
             grid = QGridLayout(); grid.setSpacing(6)
             for i, (name, fn) in enumerate(motifs):
@@ -8745,7 +8751,7 @@ class SamplesPanel(QWidget):
         pm = QPixmap.fromImage(img).scaled(self.THUMB, self.THUMB, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         b = QToolButton(); b.setIcon(QIcon(pm)); b.setIconSize(QSize(self.THUMB, self.THUMB))
         b.setToolTip('Insert "%s" as a new layer' % name)
-        b.setAutoRaise(True); b.setStyleSheet('QToolButton{border:1px solid #3a3f47;border-radius:4px;padding:2px}'
+        b.setAutoRaise(True); b.setStyleSheet('QToolButton{border:1px solid palette(mid);border-radius:4px;padding:2px}'
                                               'QToolButton:hover{border-color:#5aa9e6}')
         b.clicked.connect(lambda _=0, n=name, f=fn: self.win.insert_sample(n, self._sticker(n, f)))
         return b
@@ -8783,7 +8789,7 @@ class Main(QMainWindow):
         self.load_bundled_fonts()
         from PySide6.QtWidgets import QScrollArea
         sa = QScrollArea(); sa.setWidget(self.canvas); sa.setAlignment(Qt.AlignCenter)
-        sa.setStyleSheet('QScrollArea{background:#20242a;border:none}')
+        sa.setStyleSheet('QScrollArea{background:palette(window);border:none}')
         self.scroll = sa                       # kept so Canvas.wheelEvent can zoom-at-cursor
         self.canvas.scroll = sa
         self.setCentralWidget(sa)
@@ -8825,11 +8831,11 @@ class Main(QMainWindow):
         v.addLayout(btns)
         # ---- mask panel ----
         mbox = QWidget(); mv = QVBoxLayout(mbox); mv.setContentsMargins(0, 2, 0, 0); mv.setSpacing(4)
-        line = QLabel('Layer mask'); line.setStyleSheet('font-weight:600;color:#9aa4ad')
+        line = QLabel('Layer mask'); line.setStyleSheet('font-weight:600;color:palette(placeholder-text)')
         mv.addWidget(line)
         mrow = QHBoxLayout()
         self.mask_thumb = QLabel(); self.mask_thumb.setFixedSize(48, 36)
-        self.mask_thumb.setStyleSheet('border:1px solid #556; background:#333')
+        self.mask_thumb.setStyleSheet('border:1px solid palette(mid); background:palette(base)')
         self.mask_thumb.setAlignment(Qt.AlignCenter)
         mrow.addWidget(self.mask_thumb)
         self.edit_mask_cb = QCheckBox('Edit mask')
@@ -8925,7 +8931,7 @@ class Main(QMainWindow):
                    '#ff00c0', '#804000', '#1f2a30', '#f0d8b0']
         for i, hexc in enumerate(PALETTE):
             b = QToolButton(); b.setFixedSize(22, 22); b.setToolTip(hexc)
-            b.setStyleSheet(f'QToolButton{{background:{hexc};border:1px solid #666}}')
+            b.setStyleSheet(f'QToolButton{{background:{hexc};border:1px solid palette(mid)}}')
             b.clicked.connect(lambda _=0, c=hexc: self.set_color(QColor(c)))
             sw.addWidget(b, i // 8, i % 8)
         v.addLayout(sw)
@@ -8944,7 +8950,7 @@ class Main(QMainWindow):
             if it.widget(): it.widget().deleteLater()
         for i, c in enumerate(self._recent_cols[:8]):
             b = QToolButton(); b.setFixedSize(22, 22); b.setToolTip(c.name())
-            b.setStyleSheet(f'QToolButton{{background:{c.name()};border:1px solid #666}}')
+            b.setStyleSheet(f'QToolButton{{background:{c.name()};border:1px solid palette(mid)}}')
             b.clicked.connect(lambda _=0, col=QColor(c): self.set_color(col))
             self._recent_row.addWidget(b, 0, i)
 
@@ -9065,7 +9071,7 @@ class Main(QMainWindow):
         sa, v = self._panel()
         self.nav_thumb = QLabel(); self.nav_thumb.setMinimumHeight(140)
         self.nav_thumb.setAlignment(Qt.AlignCenter)
-        self.nav_thumb.setStyleSheet('border:1px solid #556; background:#2b2f36')
+        self.nav_thumb.setStyleSheet('border:1px solid palette(mid); background:palette(base)')
         v.addWidget(self.nav_thumb)
         zrow = QHBoxLayout(); zrow.addWidget(QLabel('Zoom'))
         self.nav_zoom = QSlider(Qt.Horizontal); self.nav_zoom.setRange(10, 400)
@@ -9089,7 +9095,7 @@ class Main(QMainWindow):
         self.histo_widget.setMinimumHeight(150)
         v.addWidget(self.histo_widget)
         self.histo_stats = QLabel('—'); self.histo_stats.setWordWrap(True)
-        self.histo_stats.setStyleSheet('color:#9aa4ad')
+        self.histo_stats.setStyleSheet('color:palette(placeholder-text)')
         v.addWidget(self.histo_stats)
         v.addStretch(1)
         return sa
@@ -9115,7 +9121,7 @@ class Main(QMainWindow):
         self.info_cursor = QLabel('Cursor:  —'); v.addWidget(self.info_cursor)
         self.info_colour = QLabel('Colour:  —'); v.addWidget(self.info_colour)
         self.info_swatch = QLabel(); self.info_swatch.setFixedHeight(20)
-        self.info_swatch.setStyleSheet('border:1px solid #556;background:#333')
+        self.info_swatch.setStyleSheet('border:1px solid palette(mid);background:palette(base)')
         v.addWidget(self.info_swatch)
         v.addWidget(QLabel('Samplers (Shift-click with the Pick tool)'))
         self.info_samplers = QLabel('No samplers placed.'); self.info_samplers.setWordWrap(True)
@@ -9136,7 +9142,7 @@ class Main(QMainWindow):
                 self.info_cursor.setText(f'Cursor:  {pos.x()}, {pos.y()}')
                 hsl = f'H {c.hslHue() if c.hslHue() >= 0 else 0}  S {int(c.hslSaturationF()*100)}%  L {int(c.lightnessF()*100)}%'
                 self.info_colour.setText(f'RGBA  {c.red()}, {c.green()}, {c.blue()}, {c.alpha()}\n{hsl}')
-                self.info_swatch.setStyleSheet(f'border:1px solid #556;background:{c.name()}')
+                self.info_swatch.setStyleSheet(f'border:1px solid palette(mid);background:{c.name()}')
         rows = []
         for n, p, c in self.canvas.sampler_colours():
             rows.append(f'<b>#{n}</b> ({p.x()},{p.y()}) '
@@ -9162,7 +9168,7 @@ class Main(QMainWindow):
         v.addLayout(grid)
         note = QLabel('Click a preset to load its size / hardness / opacity / flow into the '
                       'Tool Options, then paint with the Brush.')
-        note.setWordWrap(True); note.setStyleSheet('color:#9aa4ad'); v.addWidget(note)
+        note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(note)
         v.addStretch(1)
         return sa
 
@@ -9181,7 +9187,7 @@ class Main(QMainWindow):
         sa, v = self._panel()
         v.addWidget(QLabel('Character'))
         self.char_hint = QLabel('Select an editable Text layer (or use the Text tool) to edit it here.')
-        self.char_hint.setWordWrap(True); self.char_hint.setStyleSheet('color:#9aa4ad')
+        self.char_hint.setWordWrap(True); self.char_hint.setStyleSheet('color:palette(placeholder-text)')
         v.addWidget(self.char_hint)
         from PySide6.QtWidgets import QPlainTextEdit
         self.char_text = QPlainTextEdit(); self.char_text.setFixedHeight(60)
@@ -10330,7 +10336,7 @@ class Main(QMainWindow):
         dlg = QDialog(self); dlg.setWindowTitle(title); dlg.resize(580, 640)
         v = QVBoxLayout(dlg)
         lbl = QLabel(intro); lbl.setWordWrap(True); v.addWidget(lbl)
-        sel_lbl = QLabel('Nothing chosen yet.'); sel_lbl.setStyleSheet('color:#5c6b73')
+        sel_lbl = QLabel('Nothing chosen yet.'); sel_lbl.setStyleSheet('color:palette(placeholder-text)')
         row = QHBoxLayout(); bbrowse = QPushButton('Browse for an image…')
         row.addWidget(bbrowse); row.addWidget(sel_lbl, 1); v.addLayout(row)
 

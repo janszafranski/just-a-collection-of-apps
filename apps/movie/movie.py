@@ -35,7 +35,7 @@ except ImportError:
 
 APP = "just a... MOVIEeditor"
 ORG = "justamovieeditor"
-VERSION = "1.17-00"
+VERSION = "1.17-01"
 
 
 # ===================================================================== font grouping
@@ -2489,30 +2489,41 @@ class Timeline(QWidget):
     # -- painting --------------------------------------------------------------
     def paintEvent(self, ev):
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor('#1c1f24'))
+        # The timeline is drawn rather than styled, so its chrome comes off the
+        # palette here instead of out of a stylesheet. It used to be a fixed
+        # dark slate (#1c1f24 desk, #2a2e35 ruler, #dfe4ea labels), which is a
+        # theme of its own: beside Jan's light desktop the app came up with
+        # light panels around a dark timeline. Same relationships, read off the
+        # session's colours — which is also what the rail at `_Rail.paintEvent`
+        # has always done.
+        pal = self.palette()
+        desk = pal.window().color().darker(106)
+        rule = pal.mid().color()
+        quiet = pal.placeholderText().color()
+        p.fillRect(self.rect(), desk)
         W = self.width()
         tracks = self.proj()['tracks']
         # ruler
-        p.fillRect(QRect(0, 0, W, RULER_H), QColor('#2a2e35'))
-        p.setPen(QColor('#8891a0'))
+        p.fillRect(QRect(0, 0, W, RULER_H), pal.window().color())
+        p.setPen(quiet)
         f = QFont(); f.setPixelSize(10); p.setFont(f)
         step = 1 if self.pps >= 40 else (5 if self.pps >= 12 else 10)
         t = 0
         while self.x_for(t) < W:
             x = self.x_for(t)
-            p.setPen(QColor('#454b55')); p.drawLine(x, 0, x, RULER_H)
-            p.setPen(QColor('#9aa4b2'))
+            p.setPen(rule); p.drawLine(x, 0, x, RULER_H)
+            p.setPen(quiet)
             p.drawText(x + 3, RULER_H - 7, f"{int(t)//60}:{int(t)%60:02d}")
             t += step
         # tracks
         for ti, tr in enumerate(tracks):
             r = self.track_rect(ti)
-            p.fillRect(r, QColor('#23272e' if ti % 2 == 0 else '#20242b'))
+            p.fillRect(r, pal.base().color() if ti % 2 == 0 else pal.alternateBase().color())
             hdr = QRect(0, r.y(), HEADER_W, TRACK_H)
-            p.fillRect(hdr, QColor('#2b3038'))
-            p.setPen(QColor('#dfe4ea')); fb = QFont(); fb.setBold(True); fb.setPixelSize(12); p.setFont(fb)
+            p.fillRect(hdr, pal.window().color())
+            p.setPen(pal.windowText().color()); fb = QFont(); fb.setBold(True); fb.setPixelSize(12); p.setFont(fb)
             p.drawText(hdr.adjusted(8, 0, -4, -TRACK_H // 2), Qt.AlignVCenter | Qt.AlignLeft, tr['id'])
-            p.setPen(QColor('#8891a0')); fn = QFont(); fn.setPixelSize(10); p.setFont(fn)
+            p.setPen(quiet); fn = QFont(); fn.setPixelSize(10); p.setFont(fn)
             nm = tr['name']
             if tr['kind'] == 'video':   # show non-default opacity/blend inline
                 op = float(tr.get('opacity', 1.0) or 1.0); bl = tr.get('blend', 'normal') or 'normal'
@@ -2529,12 +2540,16 @@ class Timeline(QWidget):
             for key, glyph in self._TRK_BTNS:
                 br = self.track_btn_rect(ti, key)
                 on = bool(tr.get(key))
+                # Mute/solo/lock keep their own inks when they are ON: those
+                # three are states rather than surfaces, and a muted track that
+                # went lavender with the rest of the window would stop reading
+                # as muted.
                 oncol = {'mute': '#e2574c', 'solo': '#f2c14e', 'lock': '#6aa6e8'}[key]
-                p.setBrush(QColor(oncol) if on else QColor('#3a404a'))
-                p.setPen(QPen(QColor('#11141a'), 1)); p.drawRoundedRect(br, 3, 3)
-                p.setPen(QColor('#11141a') if on else QColor('#9aa4b2')); p.setFont(fbtn)
+                p.setBrush(QColor(oncol) if on else pal.button().color())
+                p.setPen(QPen(rule, 1)); p.drawRoundedRect(br, 3, 3)
+                p.setPen(QColor('#11141a') if on else quiet); p.setFont(fbtn)
                 p.drawText(br, Qt.AlignCenter, glyph)
-            p.setPen(QColor('#14161a')); p.drawLine(0, r.bottom(), W, r.bottom())
+            p.setPen(rule); p.drawLine(0, r.bottom(), W, r.bottom())
             for c in tr['clips']:
                 self._paint_clip(p, ti, c)
         # markers (chapters drawn gold with their title, plain markers blue)
@@ -2561,7 +2576,8 @@ class Timeline(QWidget):
         grad.setColorAt(0, col.lighter(120)); grad.setColorAt(1, col.darker(115))
         sel = self.sel and self.sel[0] == ti and self.sel[1] == c['id']
         p.setBrush(QBrush(grad))
-        p.setPen(QPen(QColor('#ffd166' if sel else '#11141a'), 2 if sel else 1))
+        p.setPen(QPen(QColor('#ffd166') if sel else self.palette().shadow().color(),
+                      2 if sel else 1))
         p.drawRoundedRect(r, 5, 5)
         # audio waveform (the portion of the source this clip plays)
         if c['kind'] == 'audio':
@@ -2819,9 +2835,9 @@ class StoryboardCard(QWidget):
             self.thumb.setText('(no preview)'); self.thumb.setStyleSheet('background:#111; color:#667;')
         v.addWidget(self.thumb, 0, Qt.AlignHCenter)
         name = QLabel(storyboard_title(clip)); name.setWordWrap(True)
-        name.setStyleSheet('color:#e6ebf2; font-weight:bold;'); name.setFixedHeight(32)
+        name.setStyleSheet('color:palette(window-text); font-weight:bold;'); name.setFixedHeight(32)
         v.addWidget(name)
-        dur = QLabel(f"#{idx + 1} · {clip['dur']:.1f}s"); dur.setStyleSheet('color:#8891a0;')
+        dur = QLabel(f"#{idx + 1} · {clip['dur']:.1f}s"); dur.setStyleSheet('color:palette(placeholder-text);')
         v.addWidget(dur)
         row = QHBoxLayout(); row.setSpacing(2)
         lb = QToolButton(); lb.setText('◀'); lb.setToolTip('Move earlier')
@@ -2837,8 +2853,8 @@ class StoryboardCard(QWidget):
     def _refresh_border(self):
         selected = (self.main.timeline.sel == (self.ti, self.cid))
         self.setStyleSheet('StoryboardCard{background:%s; border:2px solid %s; border-radius:5px;}'
-                           % ('#2c3a4e' if selected else '#23272e',
-                              '#4a9eff' if selected else '#31363f'))
+                           % ('palette(highlight)' if selected else 'palette(base)',
+                              'palette(dark)' if selected else 'palette(mid)'))
 
     def mousePressEvent(self, ev):
         self.view.select_card(self.ti, self.cid)
@@ -2872,7 +2888,7 @@ class StoryboardView(QScrollArea):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.setFocusPolicy(Qt.StrongFocus)
         self._inner = QWidget()
-        self._inner.setStyleSheet('background:#1c1f24;')
+        self._inner.setStyleSheet('background:palette(window);')
         self._lay = QHBoxLayout(self._inner)
         self._lay.setContentsMargins(10, 10, 10, 10); self._lay.setSpacing(10)
         self._lay.setAlignment(Qt.AlignLeft | Qt.AlignTop)
@@ -2903,7 +2919,7 @@ class StoryboardView(QScrollArea):
         clips = sorted(self.main.proj['tracks'][ti]['clips'], key=lambda c: c['start'])
         if not clips:
             hint = QLabel('No clips on the base video track yet.\nAdd media, then switch here to storyboard them.')
-            hint.setStyleSheet('color:#8891a0;'); hint.setAlignment(Qt.AlignCenter)
+            hint.setStyleSheet('color:palette(placeholder-text);'); hint.setAlignment(Qt.AlignCenter)
             self._lay.addWidget(hint); return
         for i, c in enumerate(clips):
             card = StoryboardCard(self, ti, c, i, len(clips))
@@ -3483,7 +3499,7 @@ class CgDialog(QDialog):
         self.shape_bg = self._cbtn(self.cg.get('bg') or '#000000')
         form.addRow('', self.transp); form.addRow('Shape background', self.shape_bg)
         outer.addLayout(form)
-        self.prev = QLabel(); self.prev.setFixedSize(240, 135); self.prev.setStyleSheet('border:1px solid #445;')
+        self.prev = QLabel(); self.prev.setFixedSize(240, 135); self.prev.setStyleSheet('border:1px solid palette(mid);')
         outer.addWidget(self.prev, 0, Qt.AlignCenter)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
@@ -3558,7 +3574,7 @@ class MaskDialog(QDialog):
         self.feather = self._sb(self.m.get('feather', 0.08), 0, 0.5)
         form.addRow('Feather (soft edge)', self.feather)
         outer.addLayout(form)
-        self.prev = QLabel(); self.prev.setFixedSize(240, 135); self.prev.setStyleSheet('border:1px solid #445;')
+        self.prev = QLabel(); self.prev.setFixedSize(240, 135); self.prev.setStyleSheet('border:1px solid palette(mid);')
         outer.addWidget(self.prev, 0, Qt.AlignCenter)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
@@ -4218,9 +4234,10 @@ class LevelMeter(QWidget):
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor('#1c1f24'))
+        pal = self.palette()
+        p.fillRect(self.rect(), pal.window().color().darker(106))
         # clip indicator
-        clip_col = QColor('#e2574c') if self._clip else QColor('#3a2222')
+        clip_col = QColor('#e2574c') if self._clip else pal.mid().color()
         p.fillRect(QRect(6, 3, self.width() - 12, 9), clip_col)
         p.setPen(QColor('#11141a')); f = QFont(); f.setPixelSize(7); f.setBold(True); p.setFont(f)
         p.drawText(QRect(6, 2, self.width() - 12, 10), Qt.AlignCenter, 'CLIP')
@@ -4548,7 +4565,7 @@ class StartupAssistant(QDialog):
             if not pm.isNull():
                 lab = QLabel(); lab.setAlignment(Qt.AlignCenter)
                 lab.setPixmap(pm.scaledToWidth(820, Qt.SmoothTransformation))
-                lab.setStyleSheet('background:#15181d;')
+                lab.setStyleSheet('background:palette(window);')
                 return lab
         # Fallback: a drawn gradient banner.
         head = QFrame(); head.setFixedHeight(84); head.setAutoFillBackground(True)
@@ -4799,7 +4816,7 @@ class Main(QMainWindow):
         self.media.itemDoubleClicked.connect(lambda it: self.add_to_timeline(it))
         v.addWidget(self.media, 1)
         hint = QLabel('Double-click an item to add it to the timeline.\nVideo/photos → Video track, sound → Audio track.')
-        hint.setWordWrap(True); hint.setStyleSheet('color:#889;'); v.addWidget(hint)
+        hint.setWordWrap(True); hint.setStyleSheet('color:palette(placeholder-text);'); v.addWidget(hint)
         addrow = QHBoxLayout()
         at = QPushButton('+ Add to timeline'); at.clicked.connect(lambda: self.add_to_timeline())
         tt = QPushButton('+ Title'); tt.clicked.connect(self.add_title)
@@ -4876,9 +4893,9 @@ class Main(QMainWindow):
         self.split.setChildrenCollapsible(False)
         self.split.setHandleWidth(7)
         self.split.setStyleSheet(
-            'QSplitter::handle{background:#2a2e37;border-top:1px solid #11141a;'
-            'border-bottom:1px solid #11141a;}'
-            'QSplitter::handle:hover{background:#3a7bd5;}')
+            'QSplitter::handle{background:palette(window);border-top:1px solid palette(mid);'
+            'border-bottom:1px solid palette(mid);}'
+            'QSplitter::handle:hover{background:palette(highlight);}')
         self.split.addWidget(self.preview_pane)
         self.split.addWidget(wrap)
         self.split.setStretchFactor(0, 3)
@@ -5035,7 +5052,7 @@ class Main(QMainWindow):
         edit.clicked.connect(self.edit_selected)
         v.addWidget(edit)
         self.fx_hint = QLabel('Select a clip on the timeline to apply effects.')
-        self.fx_hint.setWordWrap(True); self.fx_hint.setStyleSheet('color:#889;')
+        self.fx_hint.setWordWrap(True); self.fx_hint.setStyleSheet('color:palette(placeholder-text);')
         v.addWidget(self.fx_hint)
         v.addStretch(1)
         sa = QScrollArea(); sa.setWidgetResizable(True); sa.setFrameShape(QFrame.NoFrame); sa.setWidget(w)
