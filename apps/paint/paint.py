@@ -8752,7 +8752,7 @@ class SamplesPanel(QWidget):
         b = QToolButton(); b.setIcon(QIcon(pm)); b.setIconSize(QSize(self.THUMB, self.THUMB))
         b.setToolTip('Insert "%s" as a new layer' % name)
         b.setAutoRaise(True); b.setStyleSheet('QToolButton{border:1px solid palette(mid);border-radius:4px;padding:2px}'
-                                              'QToolButton:hover{border-color:#5aa9e6}')
+                                              'QToolButton:hover{border-color:palette(highlight)}')
         b.clicked.connect(lambda _=0, n=name, f=fn: self.win.insert_sample(n, self._sticker(n, f)))
         return b
 
