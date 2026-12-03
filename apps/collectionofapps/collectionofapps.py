@@ -33,6 +33,8 @@ SHARE = os.path.dirname(HERE)            # ~/.local/share
 BANNER_IMG = os.path.join(HERE, 'banner.png')
 MANUAL = os.path.join(HERE, 'manual.html')
 ICON = os.path.join(HERE, 'icon.png')
+BMC_QR = os.path.join(HERE, 'bmc-qr.png')       # Buy-Me-a-Coffee QR (links to BMC_URL)
+BMC_URL = 'https://buymeacoffee.com/IryQXWM5Id'
 
 UPDATE_REPO = "janszafranski/just-a-collection-of-apps"
 UPDATE_BRANCH = "main"
@@ -764,6 +766,15 @@ class FilePane(QWidget):
         if d:
             self.win.launch_file(d[0], d[1])
 
+    def open_current(self):
+        """Open whichever list has a highlighted, real file — the full list
+        first, then Recent. Returns True if something was opened."""
+        for lw in (self.files_list, self.rec_list):
+            it = lw.currentItem()
+            if it is not None and it.isSelected() and it.data(Qt.UserRole):
+                self.open_item(it); return True
+        return False
+
 
 class Launcher(QMainWindow):
     def __init__(self):
@@ -820,6 +831,35 @@ class Launcher(QMainWindow):
         # RIGHT — the file hub
         self.filepane = FilePane(self)
         body.addWidget(self.filepane, 1)
+
+        # RIGHT — a slim actions strip: open the file selected in the hub, close
+        # the window, and a Buy-Me-a-Coffee QR to tap or scan.
+        side = QWidget(); side.setObjectName('sidebar'); side.setFixedWidth(148)
+        sv = QVBoxLayout(side); sv.setContentsMargins(12, 12, 12, 12); sv.setSpacing(8)
+        self.ok_btn = QPushButton('OK'); self.ok_btn.setObjectName('sideok')
+        self.ok_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.ok_btn.setToolTip('Open the file selected in the list')
+        self.ok_btn.clicked.connect(self.open_selected_file)
+        sv.addWidget(self.ok_btn)
+        self.sideclose_btn = QPushButton('Close'); self.sideclose_btn.setObjectName('sideclose')
+        self.sideclose_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.sideclose_btn.setToolTip('Close this window (Esc)')
+        self.sideclose_btn.clicked.connect(self.close)
+        sv.addWidget(self.sideclose_btn)
+        sv.addStretch(1)
+        self.qr_lbl = QLabel(); self.qr_lbl.setObjectName('bmcqr'); self.qr_lbl.setAlignment(Qt.AlignCenter)
+        self.qr_lbl.setCursor(QCursor(Qt.PointingHandCursor))
+        self.qr_lbl.setToolTip('Buy me a coffee — tap, or scan with your phone')
+        if os.path.isfile(BMC_QR):
+            self.qr_lbl.setPixmap(QPixmap(BMC_QR).scaledToWidth(118, Qt.SmoothTransformation))
+        else:
+            self.qr_lbl.setText('☕')
+        self.qr_lbl.mousePressEvent = lambda e: self.buy_coffee()
+        qcap = QLabel('Buy me a coffee'); qcap.setObjectName('bmccap')
+        qcap.setAlignment(Qt.AlignCenter); qcap.setWordWrap(True)
+        sv.addWidget(self.qr_lbl); sv.addWidget(qcap)
+        body.addWidget(side)
+
         self._scale_header()
 
         # Frameless window controls, overlaid on the top-right of the banner.
@@ -900,12 +940,23 @@ class Launcher(QMainWindow):
             #importbtn { background: palette(button); color: palette(button-text);
                 border: 1px solid palette(mid); border-radius: 7px; padding: 5px 10px; font-size: 11px; }
             #importbtn:hover { background: palette(midlight); }
+            #sidebar { background: palette(window); border-left: 1px solid palette(mid); }
+            #sideok, #sideclose { padding: 8px 10px; border-radius: 8px;
+                font-weight: 600; font-size: 13px; border: 1px solid palette(mid); }
+            #sideok { background: palette(highlight); color: palette(highlighted-text); }
+            #sideok:hover { background: palette(dark); }
+            #sideclose { background: palette(button); color: palette(button-text); }
+            #sideclose:hover { background: palette(midlight); }
+            /* White plate under the QR so it scans whatever the desktop theme. */
+            #bmcqr { background: #ffffff; border: 1px solid palette(mid);
+                border-radius: 10px; padding: 5px; }
+            #bmccap { color: palette(placeholder-text); font-size: 11px; }
         ''')
 
         for row in self.rows:
             row.set_banner_width(self.BANNER_W)
         screen = QApplication.primaryScreen().availableGeometry()
-        w = min(600, int(screen.width() * 0.95))
+        w = min(760, int(screen.width() * 0.98))
         # The popup is as tall as its banners: the app column is not to scroll
         # while there is screen to show it on (Jan, 3 Dec). So the only cap on
         # the height is the screen — _fit_height asks the column what it needs
@@ -924,6 +975,14 @@ class Launcher(QMainWindow):
                 # VERSION against, so there is nothing here to check.
                 if row.installed and not row.info.get('native'):
                     self.check_update(row)
+
+    def open_selected_file(self):
+        """The side 'OK' button: open the file highlighted in the hub. If none
+        is selected, nudge the user rather than doing nothing."""
+        if not self.filepane.open_current():
+            from PySide6.QtWidgets import QToolTip
+            QToolTip.showText(self.ok_btn.mapToGlobal(self.ok_btn.rect().center()),
+                              'Select a file in the list first', self.ok_btn)
 
     def select_app(self, row):
         key = row.info['key']
