@@ -152,6 +152,71 @@ BANNER_IMG = os.path.join(HERE, 'banner.png')
 MANUAL = next((p for p in (os.path.join(HERE, 'manual.pdf'), os.path.join(HERE, 'manual.html')) if os.path.isfile(p)), os.path.join(HERE, 'manual.pdf'))
 QUICKSTART = next((p for p in (os.path.join(HERE, 'quickstart.pdf'), os.path.join(HERE, 'quickstart.html')) if os.path.isfile(p)), os.path.join(HERE, 'quickstart.pdf'))
 
+
+def open_external(target, is_file=False):
+    """Open a URL or local file/folder in the user's default app.
+
+    Qt's QDesktopServices.openUrl silently fails on some Wayland desktops
+    (returns False, nothing happens), which left every link and 'open folder'
+    button dead. xdg-open honours the user's defaults and works there, so we
+    use it first and fall back to Qt only if it isn't available.
+
+    A local .html page is a *preview of a website*, so it must open in a web
+    BROWSER — not whatever happens to be registered for .html files (which can
+    be an office suite or a browser the desktop can't keep open). We launch the
+    default web browser directly for HTML; everything else uses xdg-open.
+
+    The body is kept in step with the copy in webcreator.py / pagecreator.py:
+    every app here installs as one standalone .py (install.sh copies the single
+    file), so there is no shared module to import it from (JAN-196).
+    """
+    is_html = is_file and str(target).lower().endswith(('.html', '.htm'))
+    try:
+        if is_html:
+            browser = None
+            # Ask the desktop for its default browser, resolve its launcher.
+            try:
+                bid = subprocess.run(['xdg-settings', 'get', 'default-web-browser'],
+                                     capture_output=True, text=True, timeout=5).stdout.strip()
+            except Exception:
+                bid = ''
+            cmd = None
+            if bid:
+                for d in (os.path.expanduser('~/.local/share/applications'),
+                          '/usr/share/applications', '/usr/local/share/applications'):
+                    p = os.path.join(d, bid)
+                    if os.path.exists(p):
+                        for line in open(p, encoding='utf-8', errors='ignore'):
+                            if line.startswith('Exec='):
+                                exe = line[5:].split()[0]
+                                if shutil.which(exe): cmd = exe
+                                break
+                        if cmd: break
+            # Known-good fallbacks in preference order.
+            if not cmd:
+                for c in ('floorp', 'firefox', 'chromium', 'google-chrome-stable', 'brave'):
+                    if shutil.which(c): cmd = c; break
+            if cmd:
+                subprocess.Popen([cmd, target],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
+                return True
+        opener = shutil.which('xdg-open')
+        if opener:
+            subprocess.Popen([opener, target],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+            return True
+    except Exception:
+        pass
+    try:
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+        return QDesktopServices.openUrl(QUrl.fromLocalFile(target) if is_file else QUrl(target))
+    except Exception:
+        return False
+
+
 def _bundled_tool(name):
     """A copy of ffmpeg/ffprobe shipped inside a PyInstaller bundle (Windows .exe),
     or beside the app, takes priority over whatever is on PATH."""
@@ -5849,9 +5914,13 @@ class Main(QMainWindow):
         menu.addAction(a); return a
 
     def buy_coffee(self):
-        from PySide6.QtGui import QDesktopServices
-        from PySide6.QtCore import QUrl
-        QDesktopServices.openUrl(QUrl('https://buymeacoffee.com/IryQXWM5Id'))
+        url = 'https://buymeacoffee.com/IryQXWM5Id'
+        if not open_external(url):
+            QMessageBox.warning(self, APP,
+                                "Couldn't open a web browser for the Buy Me a Coffee page.\n\n"
+                                f"The address is:\n{url}")
+            return
+        self.statusBar().showMessage('Buy Me a Coffee opened in your web browser.', 4000)
 
     def _icon(self, sp):
         return self.style().standardIcon(sp)
@@ -7219,11 +7288,15 @@ class Main(QMainWindow):
         self.setWindowTitle(f'{name} — {APP}')
 
     def _open_doc(self, path):
-        if os.path.isfile(path):
-            from PySide6.QtGui import QDesktopServices
-            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
-        else:
+        if not os.path.isfile(path):
             QMessageBox.information(self, 'Not installed', 'The documentation was not installed with the app.')
+            return
+        if not open_external(path, is_file=True):
+            QMessageBox.warning(self, APP,
+                                "Couldn't open a viewer for the documentation.\n\n"
+                                f"The file is:\n{path}")
+            return
+        self.statusBar().showMessage(f'Opened {os.path.basename(path)}.', 4000)
 
     def startup(self):
         """Show the suite-style Startup Assistant and apply its chosen action. Additive —
