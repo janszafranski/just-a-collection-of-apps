@@ -83,9 +83,19 @@ perfectly into the sandbox and reporting success.
 just-a-collection-of-apps/
 ├── apps/
 │   └── webcreator/          the app, its installer, its data
+├── assets/                  the resources the apps are made of — see its README
+│   ├── fonts/                817 typefaces, 575 families
+│   └── pageplus-templates/   698 PagePlus X8 publications and their previews
 ├── tools/                   the site builder, and the installers' shared parts
 │   ├── xdg-session-paths.sh  where the session reads from; why it is not $HOME
 │   ├── install-common.sh     the destinations, --where and --check
 │   └── test-install-destinations.sh   their tests
 └── docs/                    the site at janszafranski.github.io
 ```
+
+`assets/` is why a clone of this repository is ~140 MB. The fonts and the
+template pack are committed on purpose: installing the apps on a new machine
+should bring back everything they are made of, not just their code. Every
+installer puts the typefaces in the session's font directory and runs
+`fc-cache`, so the whole machine gets them; PAGEdesigner's also copies the
+template pack beside the app. See [`assets/README.md`](assets/README.md).
