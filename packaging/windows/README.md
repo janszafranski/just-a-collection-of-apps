@@ -7,12 +7,34 @@ are **two ways** to get them on Windows — pick whichever suits you.
 
 Each app is packaged as a single self-contained executable:
 
-| App | File |
-| --- | --- |
-| just a... PAINTcanvas  | `just a... PAINTcanvas.exe` |
-| just a... DRAWmaster   | `just a... DRAWmaster.exe` |
-| just a... PAGEdesigner | `just a... PAGEdesigner.exe` |
-| just a... WEBcreator   | `just a... WEBcreator.exe` |
+| App | File | Carries |
+| --- | --- | --- |
+| just a... CREATORsuite  | `just a... CREATORsuite.exe` | Jan's 817 licensed typefaces |
+| just a... PAINTcanvas   | `just a... PAINTcanvas.exe` | |
+| just a... GRAPHICartist | `just a... GRAPHICartist.exe` | |
+| just a... PAGEdesigner  | `just a... PAGEdesigner.exe` | the 698 PagePlus X8 templates |
+| just a... WEBcreator    | `just a... WEBcreator.exe` | |
+| just a... MOVIEeditor   | `just a... MOVIEeditor.exe` | ffmpeg + ffprobe |
+
+**GRAPHICartist was `just a... DRAWmaster.exe` up to and including release
+`v1.0.3`.** The product name is what names the `.exe`, and the `.exe` name is
+what the website's Windows button and the launcher's `winexe` fetch *by name* —
+so the rename and a release have to happen together, or every Windows download
+404s. They did, in `v1.0.4`.
+
+### Where the fonts and templates come from
+
+`assets/` is committed (see [`assets/README.md`](../../assets/README.md)), so a
+Windows machine gets the same resources a Linux one does. The delivery differs:
+
+* **the launcher carries the typefaces**, and unpacks them once to
+  `%LOCALAPPDATA%\just-a-collection-of-apps\fonts` on first run; the apps
+  register that directory at startup. One copy rather than six — these are
+  one-file builds, and a one-file build unpacks its *whole* bundle to `%TEMP%`
+  on every launch, so 55 MB inside each app would be 55 MB unpacked every time
+  any app starts.
+* **PAGEdesigner carries its template pack**, because it is the only app that
+  reads it.
 
 Get them from the project's **Releases** page:
 
