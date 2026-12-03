@@ -49,10 +49,21 @@ PALETTES = {
         tagline=(168, 175, 188), head=(255, 255, 255), tail=(190, 196, 206),
     ),
     # just a... GRAPHICartist -- warm amber, lighter top-left to deep burnt-amber
-    # bottom-right, in the same style as the blues.
+    # bottom-right, in the same style as the blues. Superseded by 'gold' below;
+    # kept because it is what shipped between 2 and 3 December.
     "amber": dict(
         tl=(214, 142, 46), tr=(140, 82, 18), bl=(206, 135, 42), br=(130, 74, 15),
         tagline=(240, 221, 186), head=(255, 255, 255), tail=(243, 220, 184),
+    ),
+    # just a... GRAPHICartist -- the amber taken yellow (Jan, 3 Dec). Same four
+    # corners and the same mostly-horizontal fall as the amber, with the left
+    # pair's hue moved from ~33 deg to ~48 deg. The right pair is held nearer
+    # the amber's hue and given MORE chroma rather than less: a straight hue
+    # rotation of the dark corners lands on olive, which reads as a dirty
+    # banner rather than a yellow one. Deep honey instead.
+    "gold": dict(
+        tl=(232, 186, 46), tr=(158, 104, 8), bl=(224, 178, 42), br=(148, 96, 8),
+        tagline=(252, 238, 186), head=(255, 255, 255), tail=(252, 236, 178),
     ),
 }
 
