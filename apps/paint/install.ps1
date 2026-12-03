@@ -151,6 +151,34 @@ if (Test-Path $FontSrc) {
   }
 }
 
+# ----- Jan's licensed typefaces (assets\fonts) -------------------------------
+# Repository resources like any other (assets\README.md). Installed per-user,
+# no admin: copied into the user font store and registered in HKCU, exactly the
+# way the bundled display faces above are.
+$Assets = $null
+foreach ($c in @((Join-Path $Self '..\..\assets'), (Join-Path $Self 'assets'))) {
+  if (Test-Path $c) { $Assets = (Resolve-Path $c).Path; break }
+}
+if ($Assets -and (Test-Path (Join-Path $Assets 'fonts'))) {
+  $lic = Get-ChildItem -Path (Join-Path $Assets 'fonts') -Recurse -File -Include *.ttf, *.otf, *.ttc -ErrorAction SilentlyContinue
+  if ($lic) {
+    Log "Installing $($lic.Count) licensed typefaces"
+    $UserFonts = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts'
+    New-Item -ItemType Directory -Force -Path $UserFonts | Out-Null
+    $regKey = 'HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'
+    $failed = 0
+    foreach ($f in $lic) {
+      try {
+        $dest = Join-Path $UserFonts $f.Name
+        Copy-Item -Force $f.FullName $dest
+        $kind = if ($f.Extension -ieq '.otf') { ' (OpenType)' } else { ' (TrueType)' }
+        New-ItemProperty -Path $regKey -Name ($f.BaseName + $kind) -Value $dest -PropertyType String -Force | Out-Null
+      } catch { $failed++ }
+    }
+    if ($failed) { Warn "$failed typeface(s) could not be registered." }
+  }
+}
+
 # ----- launchers: a silent .vbs (runs pythonw, no console) + a .cmd ----------
 Log 'Installing the launcher'
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null

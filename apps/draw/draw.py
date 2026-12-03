@@ -5384,6 +5384,40 @@ class Main(QMainWindow):
         super().showEvent(e)
         QTimer.singleShot(0, self._install_adaptive_tabs)
 
+    #: Where the installers put Jan's own licensed typefaces (assets/fonts).
+    #: On Linux they also go through fc-cache, so Qt has already listed them
+    #: from the system font database and registering them again would show
+    #: every family twice. Windows has no fontconfig: the CREATORsuite
+    #: launcher unpacks them to LOCALAPPDATA and each app registers them here.
+    LICENSED_FONT_DIRS = (
+        os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'),
+                     'just-a-collection-of-apps', 'fonts'),
+    )
+
+    def register_licensed_fonts(self):
+        """Register assets/fonts where the platform has not already done it.
+
+        Returns the family names added, sorted; an empty list on Linux, where
+        fontconfig owns the job.
+        """
+        if os.name != 'nt':
+            return []
+        from PySide6.QtGui import QFontDatabase
+        fams, seen = [], set()
+        for root in self.LICENSED_FONT_DIRS:
+            if not os.path.isdir(root):
+                continue
+            for dirpath, _dirs, files in os.walk(root):
+                for fn in sorted(files):
+                    if not fn.lower().endswith(('.ttf', '.otf', '.ttc')):
+                        continue
+                    fid = QFontDatabase.addApplicationFont(os.path.join(dirpath, fn))
+                    for fam in QFontDatabase.applicationFontFamilies(fid):
+                        if fam and fam not in seen:
+                            seen.add(fam); fams.append(fam)
+        fams.sort(key=str.lower)
+        return fams
+
     def load_bundled_fonts(self):
         """Register the display/script fonts shipped in fonts/ (shared with the rest of
         the just a... suite) so they're available desktop-wide."""
@@ -5393,6 +5427,9 @@ class Main(QMainWindow):
             for fn in sorted(os.listdir(d)):
                 if fn.lower().endswith(('.ttf', '.otf')):
                     QFontDatabase.addApplicationFont(os.path.join(d, fn))
+        # Jan's own licensed faces, on the platforms that need them said out
+        # loud. No-op on Linux: the installer fc-cached them.
+        self.register_licensed_fonts()
 
     # ==================================================================== Studio docks
     # The right-hand "studio" mirrors the rest of the just a... suite: a Colour dock on
