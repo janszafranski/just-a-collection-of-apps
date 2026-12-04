@@ -1349,6 +1349,55 @@ def flat_scroll(w, level=1, extra=''):
     return w
 # --- end flat chrome kit ------------------------------------------------------
 
+# ======================================================================= letterbox
+# MOVIEeditor's document is not a page, and this is the only app where that is
+# true -- which is why this lives here and not in the kit above.
+
+#: The film. Black whatever the desktop is, because a frame with nothing in it is
+#: black and the bars either side of a 4:3 clip in a 16:9 frame are the same
+#: black. `check-theme.py` allows the literal at each site by name, as the
+#: document rather than the chrome; this names it once more for the one job that
+#: is not painting it -- `flat_desk_colour` reads the document to work out which
+#: way *away from* it is, and on a dark scheme that is the opposite of the way a
+#: white page sends it.
+LETTERBOX = '#000000'
+
+#: How much of the desk shows round a letterbox.
+#:
+#: A desk is only a visible pixel where the document does not cover it, and
+#: until JAN-219 every preview in this app filled its wrapper edge to edge --
+#: so the black frame met the window directly and the separation the rest of the
+#: suite gets from its desk was, here, dL* 3.64 on Jan's own scheme and 1.43 in
+#: the Trim dialog. Measured, JAN-217/219.
+#:
+#: 6px because that is what `_build_preview` already insets the whole preview
+#: column by: the gap round the film is then the same gap as the gap round the
+#: column it is in, and the window gains a frame rather than a second rhythm.
+LETTERBOX_M = 6
+
+
+def letterbox_desk(box, margin=LETTERBOX_M):
+    """Return `box` -- a letterbox -- standing on a desk, in a widget to be laid out.
+
+    The desk is `flat_desk(paper=LETTERBOX)`, so it is worked out from the film
+    the way every other desk in the suite is worked out from the page: away from
+    the document, far enough to clear `FLAT_DESK_MIN_DL` off it and
+    `FLAT_TONE_MIN_DL` off the window it sits in. Because the document here is
+    black rather than white, "away" points the other way -- on Jan's mocha the
+    desk comes out #1a1a1a, *lighter* than the #0d0d0d panel, where a page would
+    send it to #000000.
+
+    A wrapper widget rather than a margin on `box` itself: a margin inside a
+    QLabel is still the label's own background, so there would be nothing for the
+    desk to be painted on. The wrapper is the desk and `box` is the film on it.
+    """
+    wrap = QWidget()
+    lay = QVBoxLayout(wrap)
+    lay.setContentsMargins(margin, margin, margin, margin)
+    lay.addWidget(box, 1)
+    return flat_desk(wrap, paper=LETTERBOX)
+
+
 # ===================================================================== font grouping
 # FontManager-style grouping of the system fonts by broad style, shared with the rest
 # of the just a... CREATORsuite (classifier copied verbatim from PAGEdesigner).
@@ -4770,7 +4819,15 @@ class StoryboardCard(QWidget):
         if pm is not None:
             self.thumb.setPixmap(pm)
         else:
-            self.thumb.setText('(no preview)'); self.thumb.setStyleSheet('background:#111; color:#667;')
+            # An absent document is not a document: there is no film to letterbox,
+            # so the slot is the surface the film would have stood on -- here the
+            # card, which `_refresh_border` already paints at the tone one step
+            # off the window. It had a `#111` of its own, which on Jan's scheme
+            # was a near-black rectangle dL* 4.20 off that card and, in the Light
+            # arm, a dark hole in a light one. Nothing to paint is the whole
+            # change; the label keeps only the quiet ink the duration line uses.
+            self.thumb.setText('(no preview)')
+            self.thumb.setStyleSheet('color:palette(placeholder-text);')
         v.addWidget(self.thumb, 0, Qt.AlignHCenter)
         name = QLabel(storyboard_title(clip)); name.setWordWrap(True)
         name.setStyleSheet('color:palette(window-text); font-weight:bold;'); name.setFixedHeight(32)
@@ -5340,9 +5397,15 @@ class TrimDialog(QDialog):
         self.src = float(clip.get('src_dur') or clip['dur'])
         # a cheap still preview at the In point (video only, reuses _frame_pixmap)
         self.preview = QLabel(); self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setFixedHeight(96); self.preview.setStyleSheet('background:#111;')
+        self.preview.setFixedHeight(96); self.preview.setStyleSheet('background:black;')
         if clip['kind'] in ('video', 'image'):
-            v.addWidget(self.preview)
+            # `background:#111` until JAN-219, which was the worst surface in the
+            # app on Jan's scheme: dL* 1.43 off the #0d0d0d dialog, under the
+            # look's own 2.0 floor. It is a letterbox like the other three -- the
+            # 160x90 frame is centred in a 96px-tall label, so most of what shows
+            # is the black round it -- so it is spelt the same and stands on the
+            # same desk, rather than being a near-black of its own.
+            v.addWidget(letterbox_desk(self.preview))
         self.s_in = QDoubleSpinBox(); self.s_in.setDecimals(2); self.s_in.setSingleStep(0.1)
         self.s_in.setRange(0.0, max(0.0, self.src - 0.1)); self.s_in.setSuffix(' s')
         self.s_in.setValue(float(clip.get('in', 0)))
@@ -6298,7 +6361,7 @@ class DiscAuthorDialog(QDialog):
         form.addRow('Output', self.fmt)
         self.preview = QLabel(); self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setMinimumHeight(220); self.preview.setStyleSheet('background:black;')
-        v.addWidget(self.preview, 1)
+        v.addWidget(letterbox_desk(self.preview), 1)
         bb = QDialogButtonBox(QDialogButtonBox.Cancel)
         self.write_btn = QPushButton('Build disc…'); bb.addButton(self.write_btn, QDialogButtonBox.AcceptRole)
         bb.accepted.connect(self._build); bb.rejected.connect(self.reject)
@@ -6712,7 +6775,14 @@ class Main(QMainWindow):
         vid_wrap = QWidget(); vv = QVBoxLayout(vid_wrap); vv.setContentsMargins(0, 0, 0, 0)
         vv.addWidget(self.video, 1); vv.addWidget(self.still, 1)
         self.level_meter = LevelMeter()
-        ph.addWidget(vid_wrap, 1); ph.addWidget(self.level_meter)
+        # The film goes on a desk, like every other document in the suite. Until
+        # JAN-219 it did not: `vid_wrap` had no margin, the video filled it edge
+        # to edge, and the black frame met the #0d0d0d window at dL* 3.64 on
+        # Jan's own scheme -- the preview, the largest thing in the window, with
+        # no boundary at all. The light arm never had the problem (95.49) and
+        # does not lose it: the desk is derived from the document, so there it
+        # comes out lighter than the panel rather than darker.
+        ph.addWidget(letterbox_desk(vid_wrap), 1); ph.addWidget(self.level_meter)
         v.addWidget(prow, 1)
         self.video.hide()
         # levels-meter envelope (computed from the cached preview; driven by playback pos)
@@ -7400,7 +7470,10 @@ class Main(QMainWindow):
         form2.addRow('Closing credit', outro_ed)
         prev2 = QLabel(); prev2.setAlignment(Qt.AlignCenter); prev2.setMinimumHeight(140)
         prev2.setStyleSheet('background:black;')
-        form2.addRow('Preview', prev2)
+        # Not in JAN-219's table, which was shot off the main window -- but it is
+        # the same black label on the same near-black dialog, and the same 3.64.
+        # Leaving it out would be a surface fixed because it was photographed.
+        form2.addRow('Preview', letterbox_desk(prev2))
         v2.addStretch(1)
         stack.addWidget(p2)
 
