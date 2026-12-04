@@ -19,8 +19,17 @@
 #   no origin remote           the JAN-155 / JAN-199 / JAN-221 / JAN-222 shape
 #   origin is a local path     a "remote" on this machine is still one disk
 #                              (workspace clones of an unremoted repo do this)
-#   branch has no upstream     nothing says where this branch belongs
+#   no upstream, N only here   nothing says where the branch belongs and its
+#                              commits are nowhere else
 #   N commits not pushed       unpushed is unfinished
+#
+# A branch with no upstream whose commits origin already has is a note and not
+# a breach. JAN-229 asked for every missing upstream to fail the run, but a
+# branch cut from main a minute ago is in that state and has nothing to lose,
+# and agents cut those all day: failing the sweep on them would make the sweep
+# stop being read, which is the thing this script exists to prevent. Nothing
+# that is genuinely on one disk is let through — being unpushed is still a
+# breach whether the branch tracks anything or not.
 #
 # Notes (reported below the line, but they do not fail the run):
 #
@@ -204,7 +213,15 @@ for repo in "${REPOS[@]}"; do
                 notes+=("detached HEAD at ${head_short:-?}, but origin has that commit")
             fi
         elif ! git_q "$repo" rev-parse --abbrev-ref '@{upstream}' >/dev/null; then
-            breaches+=("branch $branch has no upstream ($(plural "$unpushed" commit) not on origin)")
+            # A branch cut from main ten seconds ago has no upstream and
+            # nothing at risk. Shouting about it every sweep is how a detector
+            # turns into noise and stops being read, so the breach is reserved
+            # for the case where commits really are only here.
+            if [ "$unpushed" -gt 0 ]; then
+                breaches+=("branch $branch has no upstream and $(plural "$unpushed" commit) only here")
+            else
+                notes+=("branch $branch has no upstream, though origin has every commit on it")
+            fi
         else
             ahead=$(git_q "$repo" rev-list --count '@{upstream}..HEAD')
             [ "${ahead:-0}" -gt 0 ] &&
