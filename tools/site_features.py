@@ -423,6 +423,10 @@ FEATURES = {
             "Table-based keyframe editor",
         ],
         "Projects & authoring": [
+            "Open Serif MoviePlus .mvp projects on the timeline &mdash; tracks, cuts, trims, "
+            "cross-fades and the titles, with any clip whose file is missing shown as a named "
+            "gap in its own place rather than quietly dropped",
+            "Relink missing media by pointing at the disk the clips are on",
             "QuickMovie Studio theme gallery (Simple, Bold, Elegant, Slideshow, Carousel, Bedtime, Concrete)",
             "QuickMovie auto-assembles media + titles + music with transitions and Ken Burns",
             "Video groups (group tracks, group-level opacity/transform/blend)",
