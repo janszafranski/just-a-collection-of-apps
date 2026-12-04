@@ -324,7 +324,22 @@ jaca_check() {
         # fewer files HERE than a pristine reference tree does. Comparing paths
         # would call that 790 stale files; the question that matters is whether
         # every committed face is on the machine at all.
-        case "$relative" in fonts/just-a-licensed/*) continue ;; esac
+        #
+        # Compiled bytecode is skipped for a different reason: it is generated,
+        # not installed. Python rewrites a .pyc under the install directory the
+        # first time the app imports the bundled `serif` reader, so its bytes
+        # stop matching the reference tree's while saying nothing at all about
+        # whether the source beside it is current. MOVIEeditor reported exactly
+        # that as "2 problem(s)" on an install that was byte-for-byte this
+        # checkout (JAN-246). .gitignore already calls __pycache__ generated;
+        # the cost of comparing it anyway is that --check cries wolf, and a
+        # --check that cries wolf gets ignored along with its real findings —
+        # the same run that raised those two also caught PAINTcanvas genuinely
+        # missing JAN-195. The source files are still compared, bytecode or no.
+        case "$relative" in
+            fonts/just-a-licensed/*) continue ;;
+            *__pycache__/*|*.pyc) continue ;;
+        esac
         live="$DATA/$relative"
         if [ ! -e "$live" ]; then
             stale+=("$live is missing")
