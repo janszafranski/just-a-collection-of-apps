@@ -209,6 +209,96 @@ if [ "$PYC_SEEN" -eq 0 ]; then
 fi
 echo
 
+# --- a reinstall keeps a hide stamp another repository put on the entry --------
+# Every installer here used to rewrite its menu entry unconditionally, which
+# dropped the two lines `graphicartist/install.sh --replace-draw` appends to
+# hide the Python build's entry. So a routine reinstall reverted Jan's JAN-252
+# decision and put two identically named GRAPHICartist entries back in his menu
+# (JAN-254). Reinstall each app over its own reference install twice — once
+# plain, once with a stamp on the entry — and require the stamp to survive, the
+# unstamped entry not to change at all, and --check to stay quiet either way.
+echo "a reinstall keeps the hide stamp (JAN-254):"
+STAMP='NoDisplay=true
+X-GraphicArtist-Hidden-By=graphicartist'
+
+build() { # build <app> <tree>
+    JACA_REFERENCE_BUILD=1 \
+    XDG_SESSION_PATHS_HOME="$2" \
+    XDG_SESSION_PATHS_XDG_CONFIG_HOME="$2/config" \
+    XDG_SESSION_PATHS_XDG_DATA_HOME="$2/share" \
+    XDG_SESSION_PATHS_BIN_DIR="$2/bin" \
+        bash "$REPO/apps/$1/install.sh" >"$2/log" 2>&1
+}
+
+# How many problems --check reports about the install in a tree.
+problems() { # problems <app> <tree>
+    JACA_REFERENCE_BUILD= \
+    XDG_SESSION_PATHS_HOME="$2" \
+    XDG_SESSION_PATHS_XDG_CONFIG_HOME="$2/config" \
+    XDG_SESSION_PATHS_XDG_DATA_HOME="$2/share" \
+    XDG_SESSION_PATHS_BIN_DIR="$2/bin" \
+        bash "$REPO/apps/$1/install.sh" --check 2>&1 \
+        | grep -c '^  - ' || true
+}
+
+for app in "${APPS[@]}"; do
+    tree="$WORK/hide-$app"
+    mkdir -p "$tree"
+    if ! build "$app" "$tree"; then
+        bad "$app builds a reference install to reinstall over" "$(tail -3 "$tree/log")"
+        continue
+    fi
+    entry="$tree/share/applications/$app.desktop"
+    if [ ! -f "$entry" ]; then
+        bad "$app installs $app.desktop" "no $entry after a reference build"
+        continue
+    fi
+    cp -p "$entry" "$tree/pristine.desktop"
+    quiet="$(problems "$app" "$tree")"
+
+    # Unstamped: a reinstall must not add anything of its own.
+    if ! build "$app" "$tree"; then
+        bad "$app reinstalls over an unstamped entry" "$(tail -3 "$tree/log")"
+        continue
+    fi
+    if cmp -s "$tree/pristine.desktop" "$entry"; then
+        ok "$app leaves an unstamped $app.desktop byte-identical"
+    else
+        bad "$app leaves an unstamped $app.desktop byte-identical" \
+            "$(diff "$tree/pristine.desktop" "$entry" | tr '\n' ' ')"
+    fi
+
+    # Stamped, the way --replace-draw stamps it.
+    printf '%s\n' "$STAMP" >> "$entry"
+    cp -p "$entry" "$tree/stamped.desktop"
+    if ! build "$app" "$tree"; then
+        bad "$app reinstalls over a stamped entry" "$(tail -3 "$tree/log")"
+        continue
+    fi
+    if grep -q '^NoDisplay=true$' "$entry" && grep -q '^X-GraphicArtist-Hidden-By=' "$entry"; then
+        ok "$app leaves a stamped $app.desktop hidden"
+    else
+        bad "$app leaves a stamped $app.desktop hidden" \
+            "the stamp is gone after a reinstall: $(cat "$entry" | tr '\n' ' ')"
+    fi
+    if cmp -s "$tree/stamped.desktop" "$entry"; then
+        ok "$app keeps the stamped $app.desktop byte-identical"
+    else
+        bad "$app keeps the stamped $app.desktop byte-identical" \
+            "$(diff "$tree/stamped.desktop" "$entry" | tr '\n' ' ')"
+    fi
+
+    # And --check still calls a hidden entry the entry this checkout writes.
+    stamped="$(problems "$app" "$tree")"
+    if [ "$stamped" -eq "$quiet" ]; then
+        ok "$app --check stays quiet about a hidden $app.desktop (still $quiet problems)"
+    else
+        bad "$app --check stays quiet about a hidden $app.desktop" \
+            "it reported $quiet problems unstamped and $stamped stamped"
+    fi
+done
+echo
+
 # --- the flags themselves -----------------------------------------------------
 echo "flags:"
 for app in "${APPS[@]}"; do

@@ -114,9 +114,7 @@ LAUNCH
 chmod 755 "$BIN/collectionofapps"
 
 log "Installing the menu entry"
-install -d "$APPS"
-sed "s|^Exec=collectionofapps|Exec=$BIN/collectionofapps|" "$SELF/collectionofapps.desktop" > "$APPS/collectionofapps.desktop"
-chmod 644 "$APPS/collectionofapps.desktop"
+jaca_install_desktop_entry
 
 if [[ -z "$JACA_REFERENCE" ]]; then
   command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true

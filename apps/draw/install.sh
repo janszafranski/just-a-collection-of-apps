@@ -117,9 +117,7 @@ exec "$PYRUN" "$APPDIR/draw.py" "\$@"
 LAUNCH
 chmod 755 "$BIN/draw"
 log "Installing the menu entry"
-install -d "$APPS"
-sed "s|^Exec=draw|Exec=$BIN/draw|" "$SELF/draw.desktop" > "$APPS/draw.desktop"
-chmod 644 "$APPS/draw.desktop"
+jaca_install_desktop_entry
 if [[ -z "$JACA_REFERENCE" ]]; then
   command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true
 fi
