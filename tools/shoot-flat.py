@@ -83,6 +83,19 @@ SHOTS = [
      [f"project-{i:02d}.jacp" for i in range(1, 41)]),
 ]
 
+#: Chrome that is not a list, and so cannot be a region in SHOTS: `grabs` names
+#: widgets on the main window and the shot is the rectangle round the lot of
+#: them, plus `pad` pixels of whatever they sit on.
+#:
+#: The launcher's two window buttons are here because a border-radius Qt has
+#: dropped is only visible at the corner of the thing (JAN-216): a shot of the
+#: whole window puts those two corners twelve pixels wide in the top right of
+#: 760x480 and settles nothing. Anchoring the crop on the widgets rather than on
+#: a fixed rect means it stays on them whatever height the popup opens at.
+GRABS = [
+    ("collectionofapps", "CREATORsuite -- window buttons", ["help_btn", "close_btn"], 6),
+]
+
 #: Qt names the main window differently in each app and always has.
 WINDOW_CLASSES = ("Main", "MainWindow", "Launcher")
 
@@ -91,7 +104,7 @@ import importlib.util, json, os, sys
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication, QDockWidget
 app = QApplication(["shoot-flat"])
-path, attr, items, out, classes, whole, given = json.loads(sys.argv[1])
+path, attr, items, out, classes, whole, given, grabs, pad = json.loads(sys.argv[1])
 
 spec = importlib.util.spec_from_file_location("appmod", path)
 mod = importlib.util.module_from_spec(spec); sys.modules["appmod"] = mod
@@ -133,6 +146,27 @@ if hasattr(mod, "flat_scroll"):
     mod.flat_scroll(win)
 app.processEvents()
 
+def report(size):
+    print(json.dumps({"out": out, "polarity": polarity, "source": source,
+                      "window": app.palette().window().color().name(),
+                      "size": size}))
+
+if grabs:
+    # A crop round named widgets rather than a region: there is no list to fill
+    # and no panel to climb to, and the rectangle is worked out from where the
+    # widgets actually ended up.
+    from PySide6.QtCore import QRect
+    rect = QRect()
+    for name in grabs:
+        w = getattr(win, name, None)
+        if w is None:
+            raise SystemExit(name + " is not on " + cls.__name__)
+        rect = rect.united(QRect(w.mapTo(win, w.rect().topLeft()), w.size()))
+    rect = rect.adjusted(-pad, -pad, pad, pad).intersected(win.rect())
+    win.grab(rect).save(out)
+    report([rect.width(), rect.height()])
+    raise SystemExit(0)
+
 owner = win if hasattr(win, attr) else None
 view = getattr(win, attr, None)
 if view is None:
@@ -172,9 +206,7 @@ if isinstance(frame, QDockWidget):
 if whole:
     frame = win
 frame.grab().save(out)
-print(json.dumps({"out": out, "polarity": polarity, "source": source,
-                  "window": app.palette().window().color().name(),
-                  "size": [frame.width(), frame.height()]}))
+report([frame.width(), frame.height()])
 '''
 
 
@@ -221,13 +253,19 @@ def shoot(root: Path, out_dir: Path, only: str | None, scheme: str,
     env = dict(os.environ, JUSTA_SCHEME_FILE=scheme, QT_QPA_PLATFORM="offscreen")
     out_dir.mkdir(parents=True, exist_ok=True)
     bad = 0
-    for app, label, attr, items in SHOTS:
+    jobs = [(app, label, attr, items, [], 0) for app, label, attr, items in SHOTS]
+    # A crop is already a crop, so --window has nothing to say about one: it is
+    # the whole window that is being asked for instead.
+    if not whole:
+        jobs += [(app, label, None, [], grabs, pad)
+                 for app, label, grabs, pad in GRABS]
+    for app, label, attr, items, grabs, pad in jobs:
         if only and app != only:
             continue
         stem = label.replace(" -- ", "-").replace(" ", "-").lower()
         out = out_dir / (stem + ("-window" if whole else "") + ".png")
         arg = json.dumps([str(root / "apps" / app / f"{app}.py"), attr, items,
-                          str(out), list(WINDOW_CLASSES), whole, given])
+                          str(out), list(WINDOW_CLASSES), whole, given, grabs, pad])
         r = subprocess.run([sys.executable, "-c", PROBE, arg], env=env,
                            capture_output=True, text=True, timeout=600)
         if r.returncode != 0:
@@ -274,6 +312,8 @@ def main() -> int:
     if a.list:
         for app, label, attr, _ in SHOTS:
             print(f"{app:17s} {attr:14s} {label}")
+        for app, label, grabs, _ in GRABS:
+            print(f"{app:17s} {'+'.join(grabs):14s} {label}")
         return 0
     if not Path(a.scheme).exists():
         print(f"shoot-flat: no scheme file at {a.scheme} -- "

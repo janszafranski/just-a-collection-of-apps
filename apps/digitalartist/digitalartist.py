@@ -618,9 +618,18 @@ def flat_pill(px):
     meaning -- "as round as this box goes" -- and this is where that meaning is
     turned into a number Qt honours.
 
-    Chrome spelt in a stylesheet string cannot call this, so the eleven pills
-    the suite still spells as a literal 999px are a separate sweep; `flat_*`
-    helpers that know their own geometry use it.
+    So a pill in the suite's chrome is this call and never the token spelt out.
+    The four literal `999px` in app sheets went through here on JAN-216 -- the
+    launcher's two window buttons off their fixed 20px, its row badge off the
+    height the badge actually comes out, DIGITALartist's slider groove and
+    handle off the geometry stated beside them -- and a sheet that cannot call a
+    function became an f-string, which is what those sheets did.
+    `check-flat.py` fails a bare 999 in an app sheet now, so the next one cannot
+    go in unnoticed.
+
+    The generated site CSS in WEBcreator and PAGEdesigner keeps its 999px and is
+    right to: that is read by a browser, which does clamp. Flatten the window,
+    never the work (spec R10).
     """
     return min(FLAT_R_PILL, max(0, int(px) // 2))
 
@@ -2069,7 +2078,8 @@ class Canvas(QWidget):
 # kit's own (R5). The one thing a sheet of palette() references cannot say is a
 # *computed* tone, because Qt will not do arithmetic inside a stylesheet — so
 # the menu's rung is appended by `flat_restyle` below, which also re-states it
-# when the desktop scheme changes.
+# when the desktop scheme changes. The slider is appended there for the same
+# reason: a pill radius is arithmetic too (JAN-216).
 THEME_QSS = """
 QMainWindow, QWidget { background:palette(window); color:palette(window-text); }
 #pod { background:palette(window); border:none; border-radius:6px; }
@@ -2083,13 +2093,20 @@ QPushButton:hover, QToolButton:hover { background:palette(midlight); }
 QToolButton:checked { background:palette(highlight); color:palette(highlighted-text); }
 QComboBox, QLineEdit, QSpinBox { background:palette(base); border:none;
                                  border-radius:6px; padding:2px 5px; color:palette(text); }
-QSlider::groove:horizontal { height:4px; background:palette(mid); border-radius:999px; }
-QSlider::handle:horizontal { background:palette(highlight); width:12px; margin:-5px 0;
-                             border-radius:999px; }
 QMenuBar { background:palette(window); }
 QMenuBar::item:selected { background:palette(highlight); color:palette(highlighted-text); }
 QMenu::item:selected { background:palette(highlight); color:palette(highlighted-text); }
 """
+
+#: The slider, in the geometry its two pills are half of. A groove and a handle
+#: are the only pills in this app's chrome, and they are out here rather than in
+#: the sheet above because the radius is computed from them: Qt drops a
+#: border-radius larger than half the box instead of clamping it the way CSS
+#: does, so the `999px` these two used to carry drew square ends (JAN-216).
+SLIDER_GROOVE_H = 4
+SLIDER_HANDLE_W = 12
+SLIDER_HANDLE_GROW = 5                  # margin:-5px, so it stands 10px taller
+SLIDER_HANDLE_H = SLIDER_GROOVE_H + 2 * SLIDER_HANDLE_GROW
 
 
 class Main(QMainWindow):
@@ -2100,9 +2117,20 @@ class Main(QMainWindow):
         self.resize(1280, 820)
         # A menu is a card floating over the work, so it is one rung up from the
         # pods rather than a line drawn round the same colour as them (R3).
+        # The slider's groove and handle are the app's two pills, and a pill is
+        # `flat_pill()` of the box rather than the `FLAT_R_PILL` token spelt out:
+        # Qt honours a radius up to half the box and silently drops anything
+        # over it, so 999px drew square ends (JAN-216). The handle is 12 across
+        # and 14 tall, so the width is the side that decides.
         flat_restyle(self, lambda w: THEME_QSS + (
             f'QMenu{{background:{flat_tone(1)};border:none;'
-            f'border-radius:{FLAT_R_CARD}px;padding:4px;}}'))
+            f'border-radius:{FLAT_R_CARD}px;padding:4px;}}'
+            f'QSlider::groove:horizontal{{height:{SLIDER_GROOVE_H}px;'
+            f'background:palette(mid);'
+            f'border-radius:{flat_pill(SLIDER_GROOVE_H)}px;}}'
+            f'QSlider::handle:horizontal{{background:palette(highlight);'
+            f'width:{SLIDER_HANDLE_W}px;margin:-{SLIDER_HANDLE_GROW}px 0;'
+            f'border-radius:{flat_pill(min(SLIDER_HANDLE_W, SLIDER_HANDLE_H))}px;}}'))
         self.doc = Document(1000, 700)
         self.tool = 'oil'
         self.size = 28
