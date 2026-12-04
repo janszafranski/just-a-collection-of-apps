@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=just a... PAINTcanvas
-Comment=A tiny image editor — paint, shapes, fill and text
+Comment=A layer-based photo and image editor — paint, retouch, adjust and filter
 Exec=paint %f
 Icon=paint
 Terminal=false

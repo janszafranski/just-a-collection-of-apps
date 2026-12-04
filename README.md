@@ -31,14 +31,19 @@ ARTcraft can do, use ARTcraft.
 | App | What it is |
 | --- | --- |
 | **[just a... WEBcreator](apps/webcreator)** | A **WYSIWYG** website builder — design pages by laying them out visually: drag text, pictures, buttons and menus where you want them, share the header on a master page, preview in your browser, publish plain HTML to a folder you can upload anywhere. Starts from any of **92 templates**. Saves `.webc`. Also opens a Serif **WebPlus** `.wpp` site, read-only on your original. Needs `pyside6`. |
+| **[just a... PAINTcanvas](apps/paint)** | A **layer-based** photo and image editor — paint and draw, retouch a photograph, and work in a layer stack with 23 blend modes, masks, groups, adjustment and fill layers and editable text. **Adjust** and **Photo FX** for the corrections and the filters, **Cutout Studio** and **Smart Mask** for backgrounds, **Merge to Panorama** and **Merge to HDR** for several exposures at once. Opens PNG, JPEG, BMP, GIF and WebP; saves PNG and JPEG, exports those plus WebP, GIF and BMP. **Saving flattens** — there is no layered document format yet, so a layer stack lasts the session. Needs `pyside6`, `numpy` and `pillow`. |
 
 <p align="center"><a href="https://janszafranski.github.io/just-a-collection-of-apps/webcreator.html#templates"><img src="apps/webcreator/assets/chooser.png" alt="The Startup Assistant: the template tree, a preview, the colour scheme picker and the page tick boxes" width="820"></a></p>
 
 <p align="center"><em>Every new site starts here: pick one of the <strong>92 templates</strong>,
 pick a colour scheme, untick any pages you don't want.</em></p>
 
-More will join it. It is a collection, not a suite: each app stands on its own,
-installs on its own, and updates itself from this repository.
+More will join it — and more are already here: **PAGEdesigner**, **GRAPHICartist**,
+**DIGITALartist** and **MOVIEeditor** are in `apps/` and on
+[the site](https://janszafranski.github.io/just-a-collection-of-apps/), and are
+still to be written up in the table above. It is a collection, not a suite: each
+app stands on its own, installs on its own, and updates itself from this
+repository.
 
 ## Install
 
