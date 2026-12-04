@@ -298,20 +298,23 @@ LAYOUT_VERSION = 8
 def open_external(target, is_file=False):
     """Open a URL or local file/folder in the user's default app.
 
-    Qt's QDesktopServices.openUrl silently fails on some Wayland desktops
-    (returns False, nothing happens), which left every link and 'open folder'
-    button dead. xdg-open honours the user's defaults and works there, so we
-    use it first and fall back to Qt only if it isn't available.
+    Qt's QDesktopServices.openUrl is broken on some Wayland desktops: it can
+    return True and still open nothing, so even checking its result does not
+    catch the failure (JAN-197). xdg-open honours the user's defaults and works
+    there, so we use it first and fall back to Qt only if it isn't available.
 
     A local .html page is a *preview of a website*, so it must open in a web
     BROWSER — not whatever happens to be registered for .html files (which can
     be an office suite or a browser the desktop can't keep open). We launch the
     default web browser directly for HTML; everything else uses xdg-open.
+
+    The body is kept in step with the copies in the other apps: every app here
+    installs as one standalone .py (install.sh copies the single file), so there
+    is no shared module to import it from (JAN-196).
     """
     is_html = is_file and str(target).lower().endswith(('.html', '.htm'))
     try:
         if is_html:
-            browser = None
             # Ask the desktop for its default browser, resolve its launcher.
             try:
                 bid = subprocess.run(['xdg-settings', 'get', 'default-web-browser'],
@@ -9268,7 +9271,7 @@ class MainWindow(QMainWindow):
         self.a['quickstart'] = self.act('&Quick Start Guide', self.open_quickstart, None, ['help-contents', 'system-help', 'help-browser'])
         self.a['userguide'] = self.act('&User Guide', self.open_manual, None, ['help-contents', 'help-browser', 'x-office-document'])
         self.a['updatesettings'] = self.act('&Settings…', self.update_settings, None, ['configure', 'preferences-system'])
-        self.a['donate'] = self.act('&Buy Me a Coffee  ☕', lambda: open_external('https://buymeacoffee.com/janszafranski'),
+        self.a['donate'] = self.act('&Buy Me a Coffee  ☕', lambda: open_external('https://buymeacoffee.com/IryQXWM5Id'),
                                     None, ['help-donate', 'emblem-favorite', 'face-smile-big'])
         self.a['donate'].setToolTip('Enjoying WEBcreator? Buy its maker a coffee — opens buymeacoffee.com in your browser')
         menu('&Help', [self.a['userguide'], self.a['quickstart'], None, self.a['update'], self.a['checkupdate'], self.a['updatesettings'], None, a['about'], None, self.a['donate']])
@@ -11241,7 +11244,7 @@ class MainWindow(QMainWindow):
         if not url:
             txt, ok = QInputDialog.getText(self, 'Buy Me a Coffee',
                 'Your Buy Me a Coffee page — paste the link or just your username\n'
-                '(e.g. https://buymeacoffee.com/janszafranski  or  janszafranski):')
+                '(e.g. https://buymeacoffee.com/IryQXWM5Id  or  IryQXWM5Id):')
             if not ok or not txt.strip(): return
             url = txt.strip()
         if not url.lower().startswith('http'):

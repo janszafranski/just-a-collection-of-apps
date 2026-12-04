@@ -41,10 +41,13 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEST = os.path.join(REPO, 'assets', 'serif-reader', 'serif')
 
 #: What the apps import by name (pagecreator.py / webcreator.py: wpp_reader,
-#: wpp_theme_assets). `themeassets` and `metafile` are the pair that make a
-#: linked theme background *draw* rather than count as a gap: themeassets finds
-#: the file a document only names, metafile turns a .smf into SVG.
-ROOTS = ('pageplus', 'webplus', 'serifxml', 'themeassets', 'metafile')
+#: wpp_theme_assets; movie.py: mvp_reader). `themeassets` and `metafile` are
+#: the pair that make a linked theme background *draw* rather than count as a
+#: gap: themeassets finds the file a document only names, metafile turns a
+#: .smf into SVG. `movieplus` reads the timeline out of a MoviePlus .mvp so
+#: MOVIEeditor can open Jan's thirty projects (JAN-194); it imports nothing of
+#: the other five, so vendoring it costs one file.
+ROOTS = ('pageplus', 'webplus', 'serifxml', 'themeassets', 'metafile', 'movieplus')
 
 #: Where serif-linux usually is. Same list the apps search, so "the reader this
 #: was vendored from" and "the reader the app would use" are the same thing.

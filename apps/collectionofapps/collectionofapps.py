@@ -33,6 +33,8 @@ SHARE = os.path.dirname(HERE)            # ~/.local/share
 BANNER_IMG = os.path.join(HERE, 'banner.png')
 MANUAL = os.path.join(HERE, 'manual.html')
 ICON = os.path.join(HERE, 'icon.png')
+BMC_QR = os.path.join(HERE, 'bmc-qr.png')       # Buy-Me-a-Coffee QR (links to BMC_URL)
+BMC_URL = 'https://buymeacoffee.com/IryQXWM5Id'
 
 UPDATE_REPO = "janszafranski/just-a-collection-of-apps"
 UPDATE_BRANCH = "main"
@@ -152,6 +154,69 @@ APP_BADGE = {'webcreator': ('W', '#1f6f63'), 'pagecreator': ('P', '#9e2f2f'),
              'paint': ('A', '#b5651d'), 'digitalartist': ('✦', '#8e5bb0'),
              'movie': ('M', '#e67e22')}
 IMG_EXTS = ('.png', '.jpg', '.jpeg', '.bmp', '.gif', '.webp')
+
+
+def open_external(target, is_file=False):
+    """Open a URL or local file/folder in the user's default app.
+
+    Qt's QDesktopServices.openUrl is broken on some Wayland desktops: it can
+    return True and still open nothing, so even checking its result does not
+    catch the failure (JAN-197). xdg-open honours the user's defaults and works
+    there, so we use it first and fall back to Qt only if it isn't available.
+
+    A local .html page is a *preview of a website*, so it must open in a web
+    BROWSER — not whatever happens to be registered for .html files (which can
+    be an office suite or a browser the desktop can't keep open). We launch the
+    default web browser directly for HTML; everything else uses xdg-open.
+
+    The body is kept in step with the copies in the other apps: every app here
+    installs as one standalone .py (install.sh copies the single file), so there
+    is no shared module to import it from (JAN-196).
+    """
+    is_html = is_file and str(target).lower().endswith(('.html', '.htm'))
+    try:
+        if is_html:
+            # Ask the desktop for its default browser, resolve its launcher.
+            try:
+                bid = subprocess.run(['xdg-settings', 'get', 'default-web-browser'],
+                                     capture_output=True, text=True, timeout=5).stdout.strip()
+            except Exception:
+                bid = ''
+            cmd = None
+            if bid:
+                for d in (os.path.expanduser('~/.local/share/applications'),
+                          '/usr/share/applications', '/usr/local/share/applications'):
+                    p = os.path.join(d, bid)
+                    if os.path.exists(p):
+                        for line in open(p, encoding='utf-8', errors='ignore'):
+                            if line.startswith('Exec='):
+                                exe = line[5:].split()[0]
+                                if shutil.which(exe): cmd = exe
+                                break
+                        if cmd: break
+            # Known-good fallbacks in preference order.
+            if not cmd:
+                for c in ('floorp', 'firefox', 'chromium', 'google-chrome-stable', 'brave'):
+                    if shutil.which(c): cmd = c; break
+            if cmd:
+                subprocess.Popen([cmd, target],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
+                return True
+        opener = shutil.which('xdg-open')
+        if opener:
+            subprocess.Popen([opener, target],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+            return True
+    except Exception:
+        pass
+    try:
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+        return QDesktopServices.openUrl(QUrl.fromLocalFile(target) if is_file else QUrl(target))
+    except Exception:
+        return False
 
 
 def load_recents():
@@ -764,6 +829,15 @@ class FilePane(QWidget):
         if d:
             self.win.launch_file(d[0], d[1])
 
+    def open_current(self):
+        """Open whichever list has a highlighted, real file — the full list
+        first, then Recent. Returns True if something was opened."""
+        for lw in (self.files_list, self.rec_list):
+            it = lw.currentItem()
+            if it is not None and it.isSelected() and it.data(Qt.UserRole):
+                self.open_item(it); return True
+        return False
+
 
 class Launcher(QMainWindow):
     def __init__(self):
@@ -820,6 +894,35 @@ class Launcher(QMainWindow):
         # RIGHT — the file hub
         self.filepane = FilePane(self)
         body.addWidget(self.filepane, 1)
+
+        # RIGHT — a slim actions strip: open the file selected in the hub, close
+        # the window, and a Buy-Me-a-Coffee QR to tap or scan.
+        side = QWidget(); side.setObjectName('sidebar'); side.setFixedWidth(148)
+        sv = QVBoxLayout(side); sv.setContentsMargins(12, 12, 12, 12); sv.setSpacing(8)
+        self.ok_btn = QPushButton('OK'); self.ok_btn.setObjectName('sideok')
+        self.ok_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.ok_btn.setToolTip('Open the file selected in the list')
+        self.ok_btn.clicked.connect(self.open_selected_file)
+        sv.addWidget(self.ok_btn)
+        self.sideclose_btn = QPushButton('Close'); self.sideclose_btn.setObjectName('sideclose')
+        self.sideclose_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.sideclose_btn.setToolTip('Close this window (Esc)')
+        self.sideclose_btn.clicked.connect(self.close)
+        sv.addWidget(self.sideclose_btn)
+        sv.addStretch(1)
+        self.qr_lbl = QLabel(); self.qr_lbl.setObjectName('bmcqr'); self.qr_lbl.setAlignment(Qt.AlignCenter)
+        self.qr_lbl.setCursor(QCursor(Qt.PointingHandCursor))
+        self.qr_lbl.setToolTip('Buy me a coffee — tap, or scan with your phone')
+        if os.path.isfile(BMC_QR):
+            self.qr_lbl.setPixmap(QPixmap(BMC_QR).scaledToWidth(118, Qt.SmoothTransformation))
+        else:
+            self.qr_lbl.setText('☕')
+        self.qr_lbl.mousePressEvent = lambda e: self.buy_coffee()
+        qcap = QLabel('Buy me a coffee'); qcap.setObjectName('bmccap')
+        qcap.setAlignment(Qt.AlignCenter); qcap.setWordWrap(True)
+        sv.addWidget(self.qr_lbl); sv.addWidget(qcap)
+        body.addWidget(side)
+
         self._scale_header()
 
         # Frameless window controls, overlaid on the top-right of the banner.
@@ -828,6 +931,7 @@ class Launcher(QMainWindow):
         self.help_btn.setText('?'); self.help_btn.setCursor(Qt.PointingHandCursor); self.help_btn.setToolTip('Help')
         self.help_btn.setPopupMode(QToolButton.InstantPopup)
         hm = QMenu(self.help_btn); hm.addAction('User Guide', self.open_manual); hm.addAction('About', self.about)
+        hm.addSeparator(); hm.addAction('Buy Me a Coffee  ☕', self.buy_coffee)
         self.help_btn.setMenu(hm)
         self.close_btn = QToolButton(central); self.close_btn.setObjectName('closebtn')
         self.close_btn.setText('✕'); self.close_btn.setCursor(Qt.PointingHandCursor)
@@ -899,12 +1003,23 @@ class Launcher(QMainWindow):
             #importbtn { background: palette(button); color: palette(button-text);
                 border: 1px solid palette(mid); border-radius: 7px; padding: 5px 10px; font-size: 11px; }
             #importbtn:hover { background: palette(midlight); }
+            #sidebar { background: palette(window); border-left: 1px solid palette(mid); }
+            #sideok, #sideclose { padding: 8px 10px; border-radius: 8px;
+                font-weight: 600; font-size: 13px; border: 1px solid palette(mid); }
+            #sideok { background: palette(highlight); color: palette(highlighted-text); }
+            #sideok:hover { background: palette(dark); }
+            #sideclose { background: palette(button); color: palette(button-text); }
+            #sideclose:hover { background: palette(midlight); }
+            /* White plate under the QR so it scans whatever the desktop theme. */
+            #bmcqr { background: #ffffff; border: 1px solid palette(mid);
+                border-radius: 10px; padding: 5px; }
+            #bmccap { color: palette(placeholder-text); font-size: 11px; }
         ''')
 
         for row in self.rows:
             row.set_banner_width(self.BANNER_W)
         screen = QApplication.primaryScreen().availableGeometry()
-        w = min(600, int(screen.width() * 0.95))
+        w = min(760, int(screen.width() * 0.98))
         # The popup is as tall as its banners: the app column is not to scroll
         # while there is screen to show it on (Jan, 3 Dec). So the only cap on
         # the height is the screen — _fit_height asks the column what it needs
@@ -923,6 +1038,14 @@ class Launcher(QMainWindow):
                 # VERSION against, so there is nothing here to check.
                 if row.installed and not row.info.get('native'):
                     self.check_update(row)
+
+    def open_selected_file(self):
+        """The side 'OK' button: open the file highlighted in the hub. If none
+        is selected, nudge the user rather than doing nothing."""
+        if not self.filepane.open_current():
+            from PySide6.QtWidgets import QToolTip
+            QToolTip.showText(self.ok_btn.mapToGlobal(self.ok_btn.rect().center()),
+                              'Select a file in the list first', self.ok_btn)
 
     def select_app(self, row):
         key = row.info['key']
@@ -986,6 +1109,14 @@ class Launcher(QMainWindow):
         from PySide6.QtGui import QDesktopServices as _QDS
         from PySide6.QtCore import QUrl as _U2
         _QDS.openUrl(_U2.fromLocalFile(_t) if os.path.isfile(_t) else _U2(_t))
+
+
+    def buy_coffee(self):
+        if not open_external(BMC_URL):
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.warning(self, APP,
+                                "Couldn't open a web browser for the Buy Me a Coffee page.\n\n"
+                                f"The address is:\n{BMC_URL}")
 
     def about(self):
         from PySide6.QtWidgets import QMessageBox

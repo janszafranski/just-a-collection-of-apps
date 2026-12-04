@@ -6,4 +6,4 @@ Exec=movie %f
 Icon=movie
 Terminal=false
 Categories=AudioVideo;Video;AudioVideoEditing;
-MimeType=application/x-movieeditor-project;
+MimeType=application/x-movieeditor-project;application/vnd.serif.movieplus;
