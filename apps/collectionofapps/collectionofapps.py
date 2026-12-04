@@ -676,8 +676,18 @@ def flat_restyle(w, build):
     the remembered scheme: a restyle only happens when the colours the sheet was
     built from have actually moved, which also makes the handler free to run on
     every palette event the widget sees rather than only the interesting ones.
+
+    Calling this again on the same widget swaps the sheet and keeps the one
+    filter, so a widget whose sheet depends on something other than the palette
+    -- a storyboard card that is selected or not -- can re-state it as often as
+    it likes without stacking up an event filter per restatement.
     """
-    state = {'colours': None, 'busy': False}
+    state = getattr(w, '_flat_state', None)
+    if state is None:
+        state = w._flat_state = {'colours': None, 'busy': False, 'build': build}
+    else:
+        state['build'] = build
+        state['colours'] = None             # a different sheet, so build it again
 
     def apply():
         pal = _FQApp.palette()
@@ -688,14 +698,32 @@ def flat_restyle(w, build):
         state['busy'] = True
         try:
             state['colours'] = colours
-            w.setStyleSheet(build(w))
+            w.setStyleSheet(state['build'](w))
         finally:
             state['busy'] = False
 
     w._flat_restyle = apply
-    w._flat_restyler = _FlatRestyler(w)     # parented to w so it outlives this call
-    w.installEventFilter(w._flat_restyler)
+    if getattr(w, '_flat_restyler', None) is None:
+        w._flat_restyler = _FlatRestyler(w)  # parented to w so it outlives this call
+        w.installEventFilter(w._flat_restyler)
     apply()
+
+
+def _flat_id(w, fallback):
+    """An id selector for `w`, naming it `fallback` if it has no name yet.
+
+    A sheet that has to style both a surface and the controls on it cannot be a
+    bare declaration list -- Qt takes a sheet with no selector as a declaration
+    block for the widget and then has nowhere to hang `QToolButton:hover`. So
+    these helpers address the widget by id, which is what the apps already do
+    for the panels they name (`#assetpanel`, `#pod`). The widget's own name wins
+    when it has one, so an app-wide sheet keyed on it keeps working.
+    """
+    name = w.objectName()
+    if not name:
+        name = fallback
+        w.setObjectName(name)
+    return name
 
 
 def flat_desk(w, extra=''):
@@ -772,6 +800,161 @@ def flat_list(w, level=1, extra=''):
             + extra)
 
     flat_restyle(w, sheet)
+    return w
+
+
+def flat_toolbar(w, level=0, labels=None, extra=''):
+    """A toolbar with no chrome until it is touched, and its labels under its icons.
+
+    The bottom bar in Jan's screenshot -- Audio, Video, Chat, Participants,
+    React, Share -- is icon above label with *no* button chrome at all at rest:
+    the fill appears on hover and nowhere else (spec R6/R7, section 2.5). The
+    bar itself is the desk rung, which is what the screenshot measures (its
+    toolbar and its stage are the same #050505), so `level` defaults to 0.
+
+    Separators become space rather than a line, for the same reason rows in
+    `flat_list` have none.
+
+    One deliberate difference from `flat_list`: a *checked* tool keeps the
+    scheme's highlight rather than taking a tone step. A selected row is which
+    row you are looking at and tone says that well; a checked tool is the mode
+    the whole app is in, and "which brush am I holding" has to survive being
+    glanced at. Both are palette roles, so both still follow the desktop.
+
+    `labels` of True turns on icon-above-label, False forces icon-only, None
+    leaves whatever the bar was built with -- a vertical tool rail of 20 glyphs
+    is not the screenshot's bottom bar and does not want its labels spelt out.
+    """
+    if labels is not None:
+        w.setToolButtonStyle(_FQt.ToolButtonTextUnderIcon if labels
+                             else _FQt.ToolButtonIconOnly)
+
+    def sheet(bar):
+        body = flat_tone(level - 1)
+        hover = flat_tone(level)
+        return (
+            f'QToolBar{{background:{body};border:none;spacing:2px;padding:3px;}}'
+            f'QToolBar::separator{{background:transparent;width:9px;height:9px;'
+            f'margin:0 2px;}}'
+            f'QToolBar QToolButton{{background:transparent;border:none;'
+            f'border-radius:{FLAT_R_CARD}px;padding:4px 7px;'
+            f'color:palette(window-text);}}'
+            f'QToolBar QToolButton:hover{{background:{hover};}}'
+            f'QToolBar QToolButton:checked,QToolBar QToolButton:pressed{{'
+            f'background:palette(highlight);color:palette(highlighted-text);}}'
+            f'QToolBar QToolButton::menu-indicator{{width:0;}}'
+            + extra)
+
+    flat_restyle(w, sheet)
+    return w
+
+
+def flat_tabs(w, level=1, extra=''):
+    """A tab bar as one unbroken fill -- the "tab bar on the right" Jan pointed at.
+
+    It is the same thing as a list and gets the same treatment: no base line
+    under it, no box round a tab, hover and current are tone lifts off the fill
+    (spec R6 and section 2.3). Qt's own tab chrome -- the frame, the raised
+    shoulder, the base line that outlives `setDrawBase(False)` on some styles --
+    is what makes a docked panel stack look like a filing cabinet.
+    """
+    try:
+        w.setDrawBase(False)
+    except AttributeError:
+        pass
+
+    def sheet(bar):
+        body = flat_tone(level - 1)
+        hover = flat_tone(level)
+        chosen = flat_tone(level + 1)
+        return (
+            f'QTabBar{{background:{body};border:none;}}'
+            f'QTabBar::tab{{background:transparent;border:none;margin:1px;'
+            f'border-radius:{FLAT_R_CARD}px;padding:5px 9px;'
+            f'color:palette(window-text);}}'
+            f'QTabBar::tab:hover{{background:{hover};}}'
+            f'QTabBar::tab:selected{{background:{chosen};color:palette(text);}}'
+            + extra)
+
+    flat_restyle(w, sheet)
+    return w
+
+
+def flat_header(w, level=2, extra=''):
+    """A panel header as a flat strip: title left, bare glyphs right (spec R8).
+
+    One tone step up from the panel it titles and *no rule under it* -- the step
+    is what separates them, which is the whole of section 2.1. The glyph buttons
+    are chromeless until hovered, as on the screenshot's panel header.
+    """
+    name = _flat_id(w, 'flathdr')
+
+    def sheet(hdr):
+        body = flat_tone(level - 1)
+        hover = flat_tone(level)
+        return (
+            f'#{name}{{background:{body};border:none;'
+            f'border-radius:{FLAT_R_FLUSH}px;}}'
+            f'#{name} QLabel{{background:transparent;}}'
+            f'#{name} QToolButton,#{name} QPushButton{{background:transparent;'
+            f'border:none;border-radius:{FLAT_R_CARD}px;padding:2px 6px;'
+            f'color:palette(window-text);}}'
+            f'#{name} QToolButton:hover,#{name} QPushButton:hover{{'
+            f'background:{hover};}}'
+            + extra)
+
+    flat_restyle(w, sheet)
+    return w
+
+
+def flat_card(w, level=3, extra=''):
+    """A surface that sits on another surface: a card, a popup, a preview pane.
+
+    A tone step and a card radius instead of the `1px solid palette(mid)` box
+    the suite drew 45 times (spec R2/R3/R5). `level` 3 is the rung a field or a
+    preview sits on -- what `palette(base)` used to be spelled as -- and 2 is a
+    card on a panel.
+    """
+    try:
+        w.setFrameShape(_FQFrame.NoFrame)
+    except AttributeError:
+        pass                                # not every surface is a QFrame
+    name = _flat_id(w, 'flatcard')
+
+    def sheet(card):
+        return (f'#{name}{{background:{flat_tone(level - 1)};border:none;'
+                f'border-radius:{FLAT_R_CARD}px;}}' + extra)
+
+    flat_restyle(w, sheet)
+    return w
+
+
+def flat_swatch(w, colour=None, ink=False, extra=''):
+    """A swatch: a button or a plate showing the colour it *is*.
+
+    The one thing in this look that keeps a line round it, and the reason the
+    rule is "no outlines in chrome" rather than "no outlines". A swatch is a
+    document colour and not a surface (spec R10), it has to read against white
+    paper and against a white window alike, and tone cannot do that job because
+    the tone is the data. `check-theme.py` makes the same exception for the same
+    reason -- "a swatch is the colour it is" -- and this is where the suite's
+    eleven hand-spelt versions of it now live.
+
+    `colour` of None leaves whatever fill the widget had; empty means "no
+    colour", drawn as the bare hairline. `ink` is for a swatch with a word on it
+    -- Fill, Line -- where the text colour is not a theme colour either: it is
+    black or white depending on how dark the swatch under it is, which is the
+    one place in the suite where a literal #fff is the right answer.
+    """
+    fill = ''
+    col = None
+    if colour is not None:
+        col = _FQColor(colour)
+        fill = f'background:{col.name()};' if col.isValid() else 'background:transparent;'
+    if ink and col is not None and col.isValid():
+        extra = f'color:{"#ffffff" if col.lightness() < 140 else "#000000"};' + extra
+    w.setStyleSheet(f'{fill}border:1px solid palette(mid);'
+                    f'border-radius:{FLAT_R_CARD}px;' + extra)
     return w
 # --- end flat chrome kit ------------------------------------------------------
 
@@ -1504,15 +1687,23 @@ class FilePane(QWidget):
         self.rec_toggle = QToolButton(); self.rec_toggle.setObjectName('section')
         self.rec_toggle.setText('▾  Recent'); self.rec_toggle.setCheckable(True); self.rec_toggle.setChecked(True)
         self.rec_toggle.setCursor(QCursor(Qt.PointingHandCursor)); self.rec_toggle.clicked.connect(self.toggle_recent)
+        # A strip one tone up from the pane, and the full width of it: a header
+        # that stopped at the end of its own word would read as a label with a
+        # box round it rather than as the strip the flat look asks for (R8).
+        self.rec_toggle.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        flat_header(self.rec_toggle, 3)
         v.addWidget(self.rec_toggle)
         self.rec_list = QListWidget(); self.rec_list.setObjectName('filelist'); self.rec_list.setMaximumHeight(140)
-        self.rec_list.setIconSize(QSize(32, 32)); flat_list(self.rec_list)
+        # level 2: the pane itself is a card one step up from the app column, so
+        # its lists have to be that same tone or the seam R4 removes comes back.
+        self.rec_list.setIconSize(QSize(32, 32)); flat_list(self.rec_list, 2)
         self.rec_list.itemActivated.connect(self.open_item); self.rec_list.itemDoubleClicked.connect(self.open_item)
         v.addWidget(self.rec_list)
 
-        self.files_lbl = QLabel('All files'); self.files_lbl.setObjectName('section'); v.addWidget(self.files_lbl)
+        self.files_lbl = QLabel('All files'); self.files_lbl.setObjectName('section')
+        flat_header(self.files_lbl, 3); v.addWidget(self.files_lbl)
         self.files_list = QListWidget(); self.files_list.setObjectName('filelist'); self.files_list.setIconSize(QSize(32, 32))
-        flat_list(self.files_list)
+        flat_list(self.files_list, 2)
         self.files_list.itemActivated.connect(self.open_item); self.files_list.itemDoubleClicked.connect(self.open_item)
         v.addWidget(self.files_list, 1)
         self.empty = QLabel(''); self.empty.setObjectName('empty'); self.empty.setWordWrap(True)
@@ -1705,41 +1896,48 @@ class Launcher(QMainWindow):
         # pill because it sits on the banner artwork rather than on the window,
         # and artwork does not change with the theme; and the close button's
         # hover stays red for the same reason as every other close button.
+        #
+        # Nothing in here has a line round it any more except #popuproot, and
+        # that one stays because this is a frameless window: its border is the
+        # only edge the popup has against whatever is behind it on the desktop.
+        # Everything that used to be divided off by a 1px palette(mid) rule --
+        # the app column from the file pane, the file pane from the side bar --
+        # is divided off by a tone step instead (JAN-205, spec R3), and the
+        # radii are the kit's three (R5). The tone steps are the two
+        # `flat_restyle` calls below, because Qt cannot do arithmetic on
+        # palette() inside a stylesheet.
         self.setStyleSheet('''
             QMainWindow { background: transparent; }
             #popuproot { background: palette(window); border: 1px solid palette(mid); }
             #winbtn, #closebtn { background: palette(button); color: palette(button-text);
-                border: none; border-radius: 10px; font-size: 13px; font-weight: 700; }
+                border: none; border-radius: 999px; font-size: 13px; font-weight: 700; }
             #winbtn:hover { background: palette(midlight); }
             #closebtn:hover { background: rgba(192,57,43,.95); color: #ffffff; }
             #winbtn::menu-indicator, #closebtn::menu-indicator { image: none; width: 0; }
-            #leftscroll { background: palette(window); border: none;
-                border-right: 1px solid palette(mid); }
+            #leftscroll { background: palette(window); border: none; }
             #leftcol { background: palette(window); }
             #leftscroll QScrollBar:vertical { background: palette(window); width: 10px; margin: 0; }
             #leftscroll QScrollBar::handle:vertical { background: palette(mid);
-                border-radius: 5px; min-height: 24px; }
+                border-radius: 999px; min-height: 24px; }
             #leftscroll QScrollBar::handle:vertical:hover { background: palette(dark); }
             #leftscroll QScrollBar::add-line:vertical, #leftscroll QScrollBar::sub-line:vertical { height: 0; }
             #leftscroll QScrollBar::add-page:vertical, #leftscroll QScrollBar::sub-page:vertical { background: none; }
             #approw { background: transparent; }
             #appdesc { color: palette(placeholder-text); font-size: 12px;
                 padding: 9px 14px 13px 14px; background: palette(base); }
-            #updatebtn { padding: 7px 14px; border-radius: 8px; font-weight: 600; font-size: 12px;
-                background: #c0392b; color: #ffffff; border: 1px solid rgba(255,255,255,.25); }
+            #updatebtn { padding: 7px 14px; border-radius: 6px; font-weight: 600; font-size: 12px;
+                background: #c0392b; color: #ffffff; border: none; }
             #updatebtn:hover { background: #d9483b; }
             #updatebtn:disabled { background: palette(mid); color: palette(placeholder-text); }
-            #installbtn { padding: 7px 14px; border-radius: 8px; font-weight: 600; font-size: 12px;
-                background: palette(highlight); color: palette(highlighted-text);
-                border: 1px solid palette(mid); }
+            #installbtn { padding: 7px 14px; border-radius: 6px; font-weight: 600; font-size: 12px;
+                background: palette(highlight); color: palette(highlighted-text); border: none; }
             #installbtn:hover { background: palette(dark); }
             #installbtn:disabled { background: palette(mid); color: palette(placeholder-text); }
             /* A label, not a button, and it sits on the banner artwork rather
                than on the window: dark and quiet so it reads as a note on the
                picture rather than something else to click. */
-            #rowbadge { padding: 3px 8px; border-radius: 7px; font-size: 11px; font-weight: 600;
-                background: rgba(18,21,26,.72); color: #f0f2f4; border: 1px solid rgba(255,255,255,.22); }
-            #filepane { background: palette(window); }
+            #rowbadge { padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+                background: rgba(18,21,26,.72); color: #f0f2f4; border: none; }
             #panetitle { color: palette(window-text); font-size: 18px; font-weight: 700; }
             #panesub { color: palette(placeholder-text); font-size: 12px; }
             QToolButton#section { color: palette(window-text); font-size: 13px; font-weight: 600;
@@ -1752,20 +1950,24 @@ class Launcher(QMainWindow):
                the pane can still find them. */
             #empty { color: palette(placeholder-text); font-size: 13px; }
             #importbtn { background: palette(button); color: palette(button-text);
-                border: 1px solid palette(mid); border-radius: 7px; padding: 5px 10px; font-size: 11px; }
+                border: none; border-radius: 6px; padding: 5px 10px; font-size: 11px; }
             #importbtn:hover { background: palette(midlight); }
-            #sidebar { background: palette(window); border-left: 1px solid palette(mid); }
-            #sideok, #sideclose { padding: 8px 10px; border-radius: 8px;
-                font-weight: 600; font-size: 13px; border: 1px solid palette(mid); }
+            #sideok, #sideclose { padding: 8px 10px; border-radius: 6px;
+                font-weight: 600; font-size: 13px; border: none; }
             #sideok { background: palette(highlight); color: palette(highlighted-text); }
             #sideok:hover { background: palette(dark); }
             #sideclose { background: palette(button); color: palette(button-text); }
             #sideclose:hover { background: palette(midlight); }
             /* White plate under the QR so it scans whatever the desktop theme. */
-            #bmcqr { background: #ffffff; border: 1px solid palette(mid);
-                border-radius: 10px; padding: 5px; }
+            #bmcqr { background: #ffffff; border: none;
+                border-radius: 6px; padding: 5px; }
             #bmccap { color: palette(placeholder-text); font-size: 11px; }
         ''')
+        # The two tone steps that used to be lines: the file pane is a card on
+        # the app column, and the side bar is one more step again.
+        flat_restyle(self.filepane,
+                     lambda w: f'#filepane{{background:{flat_tone(1)};}}')
+        flat_restyle(side, lambda w: f'#sidebar{{background:{flat_tone(2)};}}')
 
         for row in self.rows:
             row.set_banner_width(self.BANNER_W)
