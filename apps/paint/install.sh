@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh — just a... PAINT: a tiny raster image editor. Run as your normal user.#
+# install.sh — just a... PAINTcanvas: a layer-based photo and image editor. Run as your normal user.#
 #   install.sh            install or upgrade
 #   install.sh --where    print the destinations and where each came from
 #   install.sh --check    report whether the install matches this checkout, and
