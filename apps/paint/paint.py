@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-# just a... PAINTcanvas — a tiny raster (bitmap) image editor: paint, erase, draw shapes,
-# fill, pick colours, add text, and save a PNG/JPG. The photo-editing companion to
-# just a... PAGEcreator / WEBcreator (and the vector sibling of just a... DRAW).
+# just a... PAINTcanvas — a layer-based raster (bitmap) photo and image editor: paint,
+# retouch, a layer stack with blend modes/masks/groups/adjustment layers, the Adjust and
+# Photo FX sets, and export to PNG/JPG/WebP/GIF/BMP. The photo-editing companion to
+# just a... PAGEdesigner / WEBcreator (and the raster sibling of just a... GRAPHICartist).
+# Saving flattens: there is no layered document format yet — see README.md.
 import sys, os, math, random, shutil, subprocess
 
 try:
@@ -12047,8 +12049,9 @@ class Main(QMainWindow):
 
     def about(self):
         QMessageBox.about(self, f'About {APP}',
-                          f'<b>{APP}</b><br>Version {VERSION}<br><br>A tiny raster image editor — paint, '
-                          'shapes, fill, text and save a PNG/JPG.<br>The companion to just a… PAGEdesigner '
+                          f'<b>{APP}</b><br>Version {VERSION}<br><br>A layer-based photo and image '
+                          'editor — paint, retouch, adjust and filter, in the spirit of PhotoPlus.<br>'
+                          'Saves PNG and JPG (flattened).<br>The companion to just a… PAGEdesigner '
                           'and WEBcreator.')
 
 
