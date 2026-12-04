@@ -689,8 +689,18 @@ def flat_restyle(w, build):
     the remembered scheme: a restyle only happens when the colours the sheet was
     built from have actually moved, which also makes the handler free to run on
     every palette event the widget sees rather than only the interesting ones.
+
+    Calling this again on the same widget swaps the sheet and keeps the one
+    filter, so a widget whose sheet depends on something other than the palette
+    -- a storyboard card that is selected or not -- can re-state it as often as
+    it likes without stacking up an event filter per restatement.
     """
-    state = {'colours': None, 'busy': False}
+    state = getattr(w, '_flat_state', None)
+    if state is None:
+        state = w._flat_state = {'colours': None, 'busy': False, 'build': build}
+    else:
+        state['build'] = build
+        state['colours'] = None             # a different sheet, so build it again
 
     def apply():
         pal = _FQApp.palette()
@@ -701,14 +711,32 @@ def flat_restyle(w, build):
         state['busy'] = True
         try:
             state['colours'] = colours
-            w.setStyleSheet(build(w))
+            w.setStyleSheet(state['build'](w))
         finally:
             state['busy'] = False
 
     w._flat_restyle = apply
-    w._flat_restyler = _FlatRestyler(w)     # parented to w so it outlives this call
-    w.installEventFilter(w._flat_restyler)
+    if getattr(w, '_flat_restyler', None) is None:
+        w._flat_restyler = _FlatRestyler(w)  # parented to w so it outlives this call
+        w.installEventFilter(w._flat_restyler)
     apply()
+
+
+def _flat_id(w, fallback):
+    """An id selector for `w`, naming it `fallback` if it has no name yet.
+
+    A sheet that has to style both a surface and the controls on it cannot be a
+    bare declaration list -- Qt takes a sheet with no selector as a declaration
+    block for the widget and then has nowhere to hang `QToolButton:hover`. So
+    these helpers address the widget by id, which is what the apps already do
+    for the panels they name (`#assetpanel`, `#pod`). The widget's own name wins
+    when it has one, so an app-wide sheet keyed on it keeps working.
+    """
+    name = w.objectName()
+    if not name:
+        name = fallback
+        w.setObjectName(name)
+    return name
 
 
 def flat_desk(w, extra=''):
@@ -785,6 +813,161 @@ def flat_list(w, level=1, extra=''):
             + extra)
 
     flat_restyle(w, sheet)
+    return w
+
+
+def flat_toolbar(w, level=0, labels=None, extra=''):
+    """A toolbar with no chrome until it is touched, and its labels under its icons.
+
+    The bottom bar in Jan's screenshot -- Audio, Video, Chat, Participants,
+    React, Share -- is icon above label with *no* button chrome at all at rest:
+    the fill appears on hover and nowhere else (spec R6/R7, section 2.5). The
+    bar itself is the desk rung, which is what the screenshot measures (its
+    toolbar and its stage are the same #050505), so `level` defaults to 0.
+
+    Separators become space rather than a line, for the same reason rows in
+    `flat_list` have none.
+
+    One deliberate difference from `flat_list`: a *checked* tool keeps the
+    scheme's highlight rather than taking a tone step. A selected row is which
+    row you are looking at and tone says that well; a checked tool is the mode
+    the whole app is in, and "which brush am I holding" has to survive being
+    glanced at. Both are palette roles, so both still follow the desktop.
+
+    `labels` of True turns on icon-above-label, False forces icon-only, None
+    leaves whatever the bar was built with -- a vertical tool rail of 20 glyphs
+    is not the screenshot's bottom bar and does not want its labels spelt out.
+    """
+    if labels is not None:
+        w.setToolButtonStyle(_FQt.ToolButtonTextUnderIcon if labels
+                             else _FQt.ToolButtonIconOnly)
+
+    def sheet(bar):
+        body = flat_tone(level - 1)
+        hover = flat_tone(level)
+        return (
+            f'QToolBar{{background:{body};border:none;spacing:2px;padding:3px;}}'
+            f'QToolBar::separator{{background:transparent;width:9px;height:9px;'
+            f'margin:0 2px;}}'
+            f'QToolBar QToolButton{{background:transparent;border:none;'
+            f'border-radius:{FLAT_R_CARD}px;padding:4px 7px;'
+            f'color:palette(window-text);}}'
+            f'QToolBar QToolButton:hover{{background:{hover};}}'
+            f'QToolBar QToolButton:checked,QToolBar QToolButton:pressed{{'
+            f'background:palette(highlight);color:palette(highlighted-text);}}'
+            f'QToolBar QToolButton::menu-indicator{{width:0;}}'
+            + extra)
+
+    flat_restyle(w, sheet)
+    return w
+
+
+def flat_tabs(w, level=1, extra=''):
+    """A tab bar as one unbroken fill -- the "tab bar on the right" Jan pointed at.
+
+    It is the same thing as a list and gets the same treatment: no base line
+    under it, no box round a tab, hover and current are tone lifts off the fill
+    (spec R6 and section 2.3). Qt's own tab chrome -- the frame, the raised
+    shoulder, the base line that outlives `setDrawBase(False)` on some styles --
+    is what makes a docked panel stack look like a filing cabinet.
+    """
+    try:
+        w.setDrawBase(False)
+    except AttributeError:
+        pass
+
+    def sheet(bar):
+        body = flat_tone(level - 1)
+        hover = flat_tone(level)
+        chosen = flat_tone(level + 1)
+        return (
+            f'QTabBar{{background:{body};border:none;}}'
+            f'QTabBar::tab{{background:transparent;border:none;margin:1px;'
+            f'border-radius:{FLAT_R_CARD}px;padding:5px 9px;'
+            f'color:palette(window-text);}}'
+            f'QTabBar::tab:hover{{background:{hover};}}'
+            f'QTabBar::tab:selected{{background:{chosen};color:palette(text);}}'
+            + extra)
+
+    flat_restyle(w, sheet)
+    return w
+
+
+def flat_header(w, level=2, extra=''):
+    """A panel header as a flat strip: title left, bare glyphs right (spec R8).
+
+    One tone step up from the panel it titles and *no rule under it* -- the step
+    is what separates them, which is the whole of section 2.1. The glyph buttons
+    are chromeless until hovered, as on the screenshot's panel header.
+    """
+    name = _flat_id(w, 'flathdr')
+
+    def sheet(hdr):
+        body = flat_tone(level - 1)
+        hover = flat_tone(level)
+        return (
+            f'#{name}{{background:{body};border:none;'
+            f'border-radius:{FLAT_R_FLUSH}px;}}'
+            f'#{name} QLabel{{background:transparent;}}'
+            f'#{name} QToolButton,#{name} QPushButton{{background:transparent;'
+            f'border:none;border-radius:{FLAT_R_CARD}px;padding:2px 6px;'
+            f'color:palette(window-text);}}'
+            f'#{name} QToolButton:hover,#{name} QPushButton:hover{{'
+            f'background:{hover};}}'
+            + extra)
+
+    flat_restyle(w, sheet)
+    return w
+
+
+def flat_card(w, level=3, extra=''):
+    """A surface that sits on another surface: a card, a popup, a preview pane.
+
+    A tone step and a card radius instead of the `1px solid palette(mid)` box
+    the suite drew 45 times (spec R2/R3/R5). `level` 3 is the rung a field or a
+    preview sits on -- what `palette(base)` used to be spelled as -- and 2 is a
+    card on a panel.
+    """
+    try:
+        w.setFrameShape(_FQFrame.NoFrame)
+    except AttributeError:
+        pass                                # not every surface is a QFrame
+    name = _flat_id(w, 'flatcard')
+
+    def sheet(card):
+        return (f'#{name}{{background:{flat_tone(level - 1)};border:none;'
+                f'border-radius:{FLAT_R_CARD}px;}}' + extra)
+
+    flat_restyle(w, sheet)
+    return w
+
+
+def flat_swatch(w, colour=None, ink=False, extra=''):
+    """A swatch: a button or a plate showing the colour it *is*.
+
+    The one thing in this look that keeps a line round it, and the reason the
+    rule is "no outlines in chrome" rather than "no outlines". A swatch is a
+    document colour and not a surface (spec R10), it has to read against white
+    paper and against a white window alike, and tone cannot do that job because
+    the tone is the data. `check-theme.py` makes the same exception for the same
+    reason -- "a swatch is the colour it is" -- and this is where the suite's
+    eleven hand-spelt versions of it now live.
+
+    `colour` of None leaves whatever fill the widget had; empty means "no
+    colour", drawn as the bare hairline. `ink` is for a swatch with a word on it
+    -- Fill, Line -- where the text colour is not a theme colour either: it is
+    black or white depending on how dark the swatch under it is, which is the
+    one place in the suite where a literal #fff is the right answer.
+    """
+    fill = ''
+    col = None
+    if colour is not None:
+        col = _FQColor(colour)
+        fill = f'background:{col.name()};' if col.isValid() else 'background:transparent;'
+    if ink and col is not None and col.isValid():
+        extra = f'color:{"#ffffff" if col.lightness() < 140 else "#000000"};' + extra
+    w.setStyleSheet(f'{fill}border:1px solid palette(mid);'
+                    f'border-radius:{FLAT_R_CARD}px;' + extra)
     return w
 # --- end flat chrome kit ------------------------------------------------------
 
@@ -2955,7 +3138,7 @@ class CutoutStudio(QDialog):
         self.view = _CutoutView(self)
         self.scroll = QScrollArea(); self.scroll.setWidget(self.view)
         self.scroll.setAlignment(Qt.AlignCenter)
-        self.scroll.setStyleSheet('QScrollArea{background:palette(mid);border:1px solid palette(dark)}')
+        flat_desk(self.scroll)      # the stage the cut-out floats on (L0, no line)
         root.addWidget(self.scroll, 1)
 
         foot = QHBoxLayout(); root.addLayout(foot)
@@ -9104,7 +9287,8 @@ class StartupAssistant(QDialog):
 
         mid = QVBoxLayout(); row.addLayout(mid, 1)
         self.tprev = QLabel(); self.tprev.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
-        self.tprev.setMinimumSize(QSize(300, 280)); self.tprev.setFrameShape(QFrame.StyledPanel)
+        self.tprev.setMinimumSize(QSize(300, 280))
+        flat_card(self.tprev)       # NoFrame and a tone step (spec R2/R3)
         # Ignored, so the preview fits the pane rather than the pane growing to
         # fit the preview: these are 480 and 960px pages in the same dialog.
         self.tprev.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
@@ -9444,7 +9628,8 @@ class DevicePreviewDialog(QDialog):
         obtn = QPushButton(ticon(['internet-web-browser'], ''), 'Open in Browser')
         obtn.setToolTip('Open this preview in your default web browser instead')
         obtn.clicked.connect(self.open_in_browser); bar.addWidget(obtn)
-        barw = QWidget(); barw.setLayout(bar); barw.setStyleSheet('background:palette(window);color:palette(window-text);border-bottom:1px solid palette(mid)')
+        barw = QWidget(); barw.setLayout(bar)
+        barw.setStyleSheet('background:palette(window);color:palette(window-text)')
         root.addWidget(barw)
 
         # Light stage the "device" sits centred on.
@@ -10038,6 +10223,10 @@ class MainWindow(QMainWindow):
     def build_toolbars(self):
         # Standard toolbar
         tb = QToolBar('Standard'); tb.setObjectName('standard'); tb.setIconSize(QSize(20, 20)); self._std_toolbar = tb
+        # The main bar: icon above label, no chrome until hovered (spec R6/R7).
+        # Actions that ask for label-beside-icon below still get it -- a
+        # per-widget style beats the bar's.
+        flat_toolbar(tb, labels=True)
         for k in ('new', 'open', 'save', None, 'undo', 'redo', None, 'cut', 'copy', 'paste', None, 'htmlview', None, 'update'):
             tb.addAction(self.a[k]) if k else tb.addSeparator()
         hw = tb.widgetForAction(self.a['htmlview'])
@@ -10051,6 +10240,7 @@ class MainWindow(QMainWindow):
         # Insert toolbar sits alongside Standard on row 1. Only non-duplicate actions —
         # the object-insert icons already live on the left tool rail.
         ins = QToolBar('Insert'); ins.setObjectName('insert'); ins.setIconSize(QSize(20, 20))
+        flat_toolbar(ins)
         ss = QAction(ticon(['view-list-tree', 'gnumeric-object-matrix', 'view-sort-ascending'], '⊞'), 'Site Structure', self)
         ss.setToolTip('Site Structure — show the Site / Pages panel'); ss.triggered.connect(self.show_site_structure)
         ins.addAction(ss); ins.widgetForAction(ss).setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
@@ -10066,6 +10256,7 @@ class MainWindow(QMainWindow):
         # Companion "just a…" apps: edit images in PAINT, make documents/PDFs in PAGEdesigner.
         from PySide6.QtWidgets import QToolButton as _QTB, QMenu as _QM
         apps = QToolBar('Apps'); apps.setObjectName('apps'); apps.setIconSize(QSize(20, 20))
+        flat_toolbar(apps)
         paint_a = QAction(ticon(['draw-brush', 'krita', 'applications-graphics'], '🖌'), 'Edit in PAINTcanvas', self)
         paint_a.setToolTip('Edit the selected picture in just a… PAINTcanvas — save there and it updates here')
         paint_a.triggered.connect(lambda: self.edit_in_paint())
@@ -10080,9 +10271,11 @@ class MainWindow(QMainWindow):
         # Context toolbar — same row; all top toolbars wrap onto more rows only when
         # the window is too narrow to hold them.
         self.ctx = QToolBar('Context'); self.ctx.setObjectName('context'); self.ctx.setIconSize(QSize(18, 18))
+        flat_toolbar(self.ctx)
         self.addToolBar(Qt.TopToolBarArea, self.ctx)
         # Tools toolbar
         tt = QToolBar('Tools'); tt.setObjectName('tools'); tt.setIconSize(QSize(22, 22)); tt.setOrientation(Qt.Vertical)
+        flat_toolbar(tt)        # icons only: a tall rail, names on the tooltips
         self.tool_group = QActionGroup(self); self.tool_actions = {}
         for t in TOOLS:
             if t[0] is None: tt.addSeparator(); continue
@@ -10101,6 +10294,7 @@ class MainWindow(QMainWindow):
         # Photo-tools toolbar — the Serif suite's PhotoPlus / PhotoLab / Cutout Studio
         # are replaced here by just a… PAINTcanvas, which opens the selected picture.
         photo = QToolBar('Photo tools'); photo.setObjectName('phototools'); photo.setIconSize(QSize(20, 20))
+        flat_toolbar(photo)
         # In-app Cutout Studio — a full background remover that stays inside WEBcreator
         # (the Edit-in-PAINTcanvas hand-off stays available too, right beside it).
         cut_a = QAction(ticon(['edit-cut', 'gimp-tool-scissors', 'image-crop'], '✂'), 'Cutout Studio', self)
@@ -10302,20 +10496,21 @@ class MainWindow(QMainWindow):
         Styled on each QTabBar widget DIRECTLY — never on the main window — because a QMainWindow
         stylesheet collapses dock panels (which is what hid the file-list earlier)."""
         from PySide6.QtWidgets import QTabBar
-        css = ('QTabBar::tab{background:transparent;border:0;padding:5px 7px;margin:0;color:palette(text);}'
-               'QTabBar::tab:selected{background:palette(highlight);color:palette(highlighted-text);border-radius:4px;}'
-               'QTabBar::tab:hover{background:palette(midlight);border-radius:4px;}'
-               # reserve a strip of space inside the first and last tab so our ◀ / ▶ scroll
-               # triangles sit cleanly BEFORE 'Site' and AFTER 'Layers' without covering the text.
-               'QTabBar::tab:first{padding-left:26px;}'
-               'QTabBar::tab:last{padding-right:26px;}'
-               # the ◀ ▶ scroll buttons the tab bar shows when its tabs overflow: make them
-               # flat plain triangles (transparent background, no box), not Qt's boxed default.
-               'QTabBar QToolButton{width:0px;height:0px;border:none;margin:0;padding:0;}'
-               'QTabBar::scroller{width:0px;}')   # hide Qt's < > ; we draw our own triangles
+        # The current tab is a tone step rather than a highlight bar (JAN-205,
+        # spec 2.3) -- `flat_tabs` paints that; these are the rules about where
+        # the tabs sit rather than what colour they are.
+        extra = (
+            # reserve a strip of space inside the first and last tab so our ◀ / ▶ scroll
+            # triangles sit cleanly BEFORE 'Site' and AFTER 'Layers' without covering the text.
+            'QTabBar::tab:first{padding-left:26px;}'
+            'QTabBar::tab:last{padding-right:26px;}'
+            # Hide Qt's own boxed ◀ ▶ scroll buttons: we draw our own triangles,
+            # and those are QAbstractButtons so this rule does not touch them.
+            'QTabBar QToolButton{width:0px;height:0px;border:none;margin:0;padding:0;}'
+            'QTabBar::scroller{width:0px;}')
         docks = self.findChildren(QDockWidget)
         for tb in self.findChildren(QTabBar):
-            tb.setStyleSheet(css)
+            flat_tabs(tb, extra=extra)
             tb.setElideMode(Qt.ElideNone)   # keep the full tab name; scroll to the hidden ones
             tb.setExpanding(False)
             self._label_blank_tabs(tb)
@@ -10548,9 +10743,9 @@ class MainWindow(QMainWindow):
             b = QPushButton(PANGRAM); b.setCursor(Qt.PointingHandCursor); b.setToolTip(f'Apply {fam}')
             f = QFont(fam); f.setPixelSize(20); b.setFont(f)
             b.setStyleSheet('QPushButton{text-align:left;padding:6px 10px 0;border:0;'
-                            'border-bottom:1px solid palette(mid);background:transparent}QPushButton:hover{background:palette(midlight)}')
+                            'background:transparent}QPushButton:hover{background:palette(midlight)}')
             b.clicked.connect(lambda _=False, fam=fam: self.apply_font_family(fam))
-            lab = QLabel(fam); lab.setStyleSheet('color:palette(placeholder-text);font-size:10px;padding:0 10px 6px;border-bottom:1px solid palette(mid)')
+            lab = QLabel(fam); lab.setStyleSheet('color:palette(placeholder-text);font-size:10px;padding:0 10px 6px')
             row = QWidget(); rl = QVBoxLayout(row); rl.setContentsMargins(0, 0, 0, 0); rl.setSpacing(0)
             rl.addWidget(b); rl.addWidget(lab); return row
 
@@ -10624,6 +10819,7 @@ class MainWindow(QMainWindow):
         self._plainify(self.tree); self._enable_hdrag(self.tree)
         sl.addWidget(self.tree, 3)
         ptb = QToolBar(); ptb.setIconSize(QSize(16, 16))
+        flat_toolbar(ptb, 1)   # inside a panel, so the panel's own tone
         for text, icon, slot in (('New page', 'document-new', self.insert_page_dialog), ('Delete page', 'edit-delete', self.delete_page),
                                  ('Move up', 'go-up', lambda: self.move_page(-1)), ('Move down', 'go-down', lambda: self.move_page(1)),
                                  ('Make sub-page', 'format-indent-more', lambda: self.indent_page(+1)),
@@ -10636,6 +10832,7 @@ class MainWindow(QMainWindow):
         self._plainify(self.mlist); self._enable_hdrag(self.mlist)
         sl.addWidget(self.mlist, 1)
         mtb = QToolBar(); mtb.setIconSize(QSize(16, 16))
+        flat_toolbar(mtb, 1)   # inside a panel, so the panel's own tone
         mtb.addAction(self.act('New master page', self.new_master, None, 'document-new'))
         mtb.addAction(self.act('Edit master page', lambda: self.mlist.currentItem() and self.goto_master(self.mlist.currentItem().data(Qt.UserRole)), None, 'document-edit'))
         mtb.addAction(self.act('Master properties', self.master_props, None, 'document-properties'))
@@ -10692,7 +10889,9 @@ class MainWindow(QMainWindow):
         co.addLayout(cgrid)
         hrow = QHBoxLayout(); hrow.addWidget(QLabel('Hex')); self.col_hex = QLineEdit(); self.col_hex.setMaxLength(7); self.col_hex.setFixedWidth(84)
         self.col_hex.editingFinished.connect(self.col_from_hex); hrow.addWidget(self.col_hex)
-        self.col_preview = QFrame(); self.col_preview.setFixedSize(46, 24); self.col_preview.setFrameShape(QFrame.StyledPanel); hrow.addWidget(self.col_preview)
+        self.col_preview = QFrame(); self.col_preview.setFixedSize(46, 24)
+        self.col_preview.setFrameShape(QFrame.NoFrame)   # flat_swatch draws its hairline
+        hrow.addWidget(self.col_preview)
         self.eyedrop_btn = QToolButton(); self.eyedrop_btn.setCheckable(True)
         self.eyedrop_btn.setIcon(ticon(['color-picker', 'gtk-color-picker', 'tool-measure'], '⦿'))
         self.eyedrop_btn.setToolTip('Eyedropper — click the page to pick up a colour')
@@ -10745,6 +10944,7 @@ class MainWindow(QMainWindow):
         self._plainify(self.layers); self._enable_hdrag(self.layers)
         yl.addWidget(self.layers)
         ytb = QToolBar(); ytb.setIconSize(QSize(16, 16))
+        flat_toolbar(ytb, 1)   # inside a panel, so the panel's own tone
         ytb.addAction(self.act('Show / hide', self.toggle_hidden, None, ['view-visible', 'visibility']))
         ytb.addAction(self.a['lock'])
         ytb.addAction(self.a['fwd']); ytb.addAction(self.a['back1'])
@@ -10758,11 +10958,14 @@ class MainWindow(QMainWindow):
         aw = QWidget(); aw.setObjectName('assetpanel'); aw.setMinimumWidth(104); al = QVBoxLayout(aw); al.setContentsMargins(4, 4, 4, 4); al.setSpacing(4)
         # a single thin edge on this panel's right side (same Mid colour as the rulers draw), so the
         # resize edge is visible on the left without putting a line beside the right-hand docks
-        aw.setStyleSheet('#assetpanel{border-right:1px solid palette(mid);}')
+        # ...and that line is gone: the canvas stage beside this panel is the desk
+        # rung now, a tone step below the panel, so the edge reads without one
+        # being drawn (JAN-205, spec R3).
         # Panel header: a proper 'Assets' title inside the panel (not the tiny top-left dock
         # title-bar text) — larger, with a little left/top padding so it reads as a heading.
-        asset_title = QLabel('Assets')
-        asset_title.setStyleSheet('font-size:15px; font-weight:bold; color:palette(text); padding:28px 2px 4px 8px;')
+        asset_title = QLabel('Assets'); asset_title.setObjectName('assettitle')
+        flat_header(asset_title, extra='#assettitle{font-size:15px;font-weight:bold;'
+                                       'color:palette(text);padding:28px 2px 4px 8px;}')
         al.addWidget(asset_title)
         browse = QPushButton(ticon(['folder-open', 'document-open'], ''), 'Browse…'); browse.setToolTip('Add every picture from a folder'); browse.clicked.connect(self.asset_browse_folder)
         add_file = QPushButton(ticon(['document-open'], ''), 'Open…'); add_file.clicked.connect(self.asset_add_file)
@@ -11670,7 +11873,7 @@ class MainWindow(QMainWindow):
         dim = QLabel(''); dim.setStyleSheet('color:palette(placeholder-text)'); form.addRow('Output:', dim)
 
         prev = QLabel(); prev.setFixedSize(220, 260); prev.setAlignment(Qt.AlignCenter)
-        prev.setStyleSheet('border:1px solid palette(mid); background:palette(base)')
+        flat_card(prev)
         pv = QVBoxLayout(); pv.addWidget(QLabel('Preview')); pv.addWidget(prev); pv.addStretch(1); root.addLayout(pv)
 
         def src():
@@ -12299,7 +12502,7 @@ class MainWindow(QMainWindow):
         for s, sp, v in zip(self.col_sliders, self.col_spins, vals): s.setValue(v); sp.setValue(v)
         self._updating_col = False
         self.col_hex.setText(c.name())
-        self.col_preview.setStyleSheet(f'background:{c.name()}; border:1px solid palette(mid);')
+        flat_swatch(self.col_preview, c.name())
 
     def _sliders_colour(self):
         a, b, c = [s.value() for s in self.col_sliders]
@@ -12343,7 +12546,7 @@ class MainWindow(QMainWindow):
 
     def colour_live(self, hexc):
         """Apply a colour from the mixer, coalescing a drag into one undo step."""
-        self.col_hex.setText(hexc); self.col_preview.setStyleSheet(f'background:{hexc}; border:1px solid palette(mid);')
+        self.col_hex.setText(hexc); flat_swatch(self.col_preview, hexc)
         if self._text_colour_target():       # colour the selected words (or the next ones typed)
             ed = self.editor; c = ed.textCursor()
             fmt = QTextCharFormat(); fmt.setForeground(QColor(hexc))

@@ -685,8 +685,18 @@ def flat_restyle(w, build):
     the remembered scheme: a restyle only happens when the colours the sheet was
     built from have actually moved, which also makes the handler free to run on
     every palette event the widget sees rather than only the interesting ones.
+
+    Calling this again on the same widget swaps the sheet and keeps the one
+    filter, so a widget whose sheet depends on something other than the palette
+    -- a storyboard card that is selected or not -- can re-state it as often as
+    it likes without stacking up an event filter per restatement.
     """
-    state = {'colours': None, 'busy': False}
+    state = getattr(w, '_flat_state', None)
+    if state is None:
+        state = w._flat_state = {'colours': None, 'busy': False, 'build': build}
+    else:
+        state['build'] = build
+        state['colours'] = None             # a different sheet, so build it again
 
     def apply():
         pal = _FQApp.palette()
@@ -697,14 +707,32 @@ def flat_restyle(w, build):
         state['busy'] = True
         try:
             state['colours'] = colours
-            w.setStyleSheet(build(w))
+            w.setStyleSheet(state['build'](w))
         finally:
             state['busy'] = False
 
     w._flat_restyle = apply
-    w._flat_restyler = _FlatRestyler(w)     # parented to w so it outlives this call
-    w.installEventFilter(w._flat_restyler)
+    if getattr(w, '_flat_restyler', None) is None:
+        w._flat_restyler = _FlatRestyler(w)  # parented to w so it outlives this call
+        w.installEventFilter(w._flat_restyler)
     apply()
+
+
+def _flat_id(w, fallback):
+    """An id selector for `w`, naming it `fallback` if it has no name yet.
+
+    A sheet that has to style both a surface and the controls on it cannot be a
+    bare declaration list -- Qt takes a sheet with no selector as a declaration
+    block for the widget and then has nowhere to hang `QToolButton:hover`. So
+    these helpers address the widget by id, which is what the apps already do
+    for the panels they name (`#assetpanel`, `#pod`). The widget's own name wins
+    when it has one, so an app-wide sheet keyed on it keeps working.
+    """
+    name = w.objectName()
+    if not name:
+        name = fallback
+        w.setObjectName(name)
+    return name
 
 
 def flat_desk(w, extra=''):
@@ -781,6 +809,161 @@ def flat_list(w, level=1, extra=''):
             + extra)
 
     flat_restyle(w, sheet)
+    return w
+
+
+def flat_toolbar(w, level=0, labels=None, extra=''):
+    """A toolbar with no chrome until it is touched, and its labels under its icons.
+
+    The bottom bar in Jan's screenshot -- Audio, Video, Chat, Participants,
+    React, Share -- is icon above label with *no* button chrome at all at rest:
+    the fill appears on hover and nowhere else (spec R6/R7, section 2.5). The
+    bar itself is the desk rung, which is what the screenshot measures (its
+    toolbar and its stage are the same #050505), so `level` defaults to 0.
+
+    Separators become space rather than a line, for the same reason rows in
+    `flat_list` have none.
+
+    One deliberate difference from `flat_list`: a *checked* tool keeps the
+    scheme's highlight rather than taking a tone step. A selected row is which
+    row you are looking at and tone says that well; a checked tool is the mode
+    the whole app is in, and "which brush am I holding" has to survive being
+    glanced at. Both are palette roles, so both still follow the desktop.
+
+    `labels` of True turns on icon-above-label, False forces icon-only, None
+    leaves whatever the bar was built with -- a vertical tool rail of 20 glyphs
+    is not the screenshot's bottom bar and does not want its labels spelt out.
+    """
+    if labels is not None:
+        w.setToolButtonStyle(_FQt.ToolButtonTextUnderIcon if labels
+                             else _FQt.ToolButtonIconOnly)
+
+    def sheet(bar):
+        body = flat_tone(level - 1)
+        hover = flat_tone(level)
+        return (
+            f'QToolBar{{background:{body};border:none;spacing:2px;padding:3px;}}'
+            f'QToolBar::separator{{background:transparent;width:9px;height:9px;'
+            f'margin:0 2px;}}'
+            f'QToolBar QToolButton{{background:transparent;border:none;'
+            f'border-radius:{FLAT_R_CARD}px;padding:4px 7px;'
+            f'color:palette(window-text);}}'
+            f'QToolBar QToolButton:hover{{background:{hover};}}'
+            f'QToolBar QToolButton:checked,QToolBar QToolButton:pressed{{'
+            f'background:palette(highlight);color:palette(highlighted-text);}}'
+            f'QToolBar QToolButton::menu-indicator{{width:0;}}'
+            + extra)
+
+    flat_restyle(w, sheet)
+    return w
+
+
+def flat_tabs(w, level=1, extra=''):
+    """A tab bar as one unbroken fill -- the "tab bar on the right" Jan pointed at.
+
+    It is the same thing as a list and gets the same treatment: no base line
+    under it, no box round a tab, hover and current are tone lifts off the fill
+    (spec R6 and section 2.3). Qt's own tab chrome -- the frame, the raised
+    shoulder, the base line that outlives `setDrawBase(False)` on some styles --
+    is what makes a docked panel stack look like a filing cabinet.
+    """
+    try:
+        w.setDrawBase(False)
+    except AttributeError:
+        pass
+
+    def sheet(bar):
+        body = flat_tone(level - 1)
+        hover = flat_tone(level)
+        chosen = flat_tone(level + 1)
+        return (
+            f'QTabBar{{background:{body};border:none;}}'
+            f'QTabBar::tab{{background:transparent;border:none;margin:1px;'
+            f'border-radius:{FLAT_R_CARD}px;padding:5px 9px;'
+            f'color:palette(window-text);}}'
+            f'QTabBar::tab:hover{{background:{hover};}}'
+            f'QTabBar::tab:selected{{background:{chosen};color:palette(text);}}'
+            + extra)
+
+    flat_restyle(w, sheet)
+    return w
+
+
+def flat_header(w, level=2, extra=''):
+    """A panel header as a flat strip: title left, bare glyphs right (spec R8).
+
+    One tone step up from the panel it titles and *no rule under it* -- the step
+    is what separates them, which is the whole of section 2.1. The glyph buttons
+    are chromeless until hovered, as on the screenshot's panel header.
+    """
+    name = _flat_id(w, 'flathdr')
+
+    def sheet(hdr):
+        body = flat_tone(level - 1)
+        hover = flat_tone(level)
+        return (
+            f'#{name}{{background:{body};border:none;'
+            f'border-radius:{FLAT_R_FLUSH}px;}}'
+            f'#{name} QLabel{{background:transparent;}}'
+            f'#{name} QToolButton,#{name} QPushButton{{background:transparent;'
+            f'border:none;border-radius:{FLAT_R_CARD}px;padding:2px 6px;'
+            f'color:palette(window-text);}}'
+            f'#{name} QToolButton:hover,#{name} QPushButton:hover{{'
+            f'background:{hover};}}'
+            + extra)
+
+    flat_restyle(w, sheet)
+    return w
+
+
+def flat_card(w, level=3, extra=''):
+    """A surface that sits on another surface: a card, a popup, a preview pane.
+
+    A tone step and a card radius instead of the `1px solid palette(mid)` box
+    the suite drew 45 times (spec R2/R3/R5). `level` 3 is the rung a field or a
+    preview sits on -- what `palette(base)` used to be spelled as -- and 2 is a
+    card on a panel.
+    """
+    try:
+        w.setFrameShape(_FQFrame.NoFrame)
+    except AttributeError:
+        pass                                # not every surface is a QFrame
+    name = _flat_id(w, 'flatcard')
+
+    def sheet(card):
+        return (f'#{name}{{background:{flat_tone(level - 1)};border:none;'
+                f'border-radius:{FLAT_R_CARD}px;}}' + extra)
+
+    flat_restyle(w, sheet)
+    return w
+
+
+def flat_swatch(w, colour=None, ink=False, extra=''):
+    """A swatch: a button or a plate showing the colour it *is*.
+
+    The one thing in this look that keeps a line round it, and the reason the
+    rule is "no outlines in chrome" rather than "no outlines". A swatch is a
+    document colour and not a surface (spec R10), it has to read against white
+    paper and against a white window alike, and tone cannot do that job because
+    the tone is the data. `check-theme.py` makes the same exception for the same
+    reason -- "a swatch is the colour it is" -- and this is where the suite's
+    eleven hand-spelt versions of it now live.
+
+    `colour` of None leaves whatever fill the widget had; empty means "no
+    colour", drawn as the bare hairline. `ink` is for a swatch with a word on it
+    -- Fill, Line -- where the text colour is not a theme colour either: it is
+    black or white depending on how dark the swatch under it is, which is the
+    one place in the suite where a literal #fff is the right answer.
+    """
+    fill = ''
+    col = None
+    if colour is not None:
+        col = _FQColor(colour)
+        fill = f'background:{col.name()};' if col.isValid() else 'background:transparent;'
+    if ink and col is not None and col.isValid():
+        extra = f'color:{"#ffffff" if col.lightness() < 140 else "#000000"};' + extra
+    w.setStyleSheet(f'{fill}border:1px solid palette(mid);'
+                    f'border-radius:{FLAT_R_CARD}px;' + extra)
     return w
 # --- end flat chrome kit ------------------------------------------------------
 
@@ -3908,13 +4091,19 @@ class Timeline(QWidget):
         # was, so the gap has to be legible as a gap.
         gap = c.get('missing')
         col = QColor(MVP_GAP_COLOR if gap else CLIP_COLORS.get(c['kind'], '#555'))
-        grad = QLinearGradient(r.topLeft(), r.bottomLeft())
-        grad.setColorAt(0, col.lighter(120)); grad.setColorAt(1, col.darker(115))
+        # One flat fill in the clip's own kind-colour: this is one of the three
+        # chrome gradients the flat spec names (JAN-205, R1). The top-to-bottom
+        # lighter/darker ramp was a moulded-plastic edge, which is the opposite
+        # of a surface told apart by tone alone. The selected clip keeps its
+        # amber outline: that is a state, not a surface. The 1px edge on an
+        # unselected clip stays too, under R3's own exception -- two audio clips
+        # butted together are the same tone meeting itself, which is the one
+        # thing tone cannot separate.
         sel = self.sel and self.sel[0] == ti and self.sel[1] == c['id']
-        p.setBrush(QBrush(grad))
+        p.setBrush(QBrush(col))
         p.setPen(QPen(QColor('#ffd166') if sel else self.palette().shadow().color(),
                       2 if sel else 1))
-        p.drawRoundedRect(r, 5, 5)
+        p.drawRoundedRect(r, FLAT_R_CARD, FLAT_R_CARD)
         if gap:
             p.save()
             p.setClipRect(r.adjusted(1, 1, -1, -1))
@@ -3923,7 +4112,7 @@ class Timeline(QWidget):
                 p.drawLine(x, r.bottom(), x + r.height(), r.top())
             p.restore()
             p.setPen(QPen(QColor('#c76b5c'), 1, Qt.DashLine)); p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(r, 5, 5)
+            p.drawRoundedRect(r, FLAT_R_CARD, FLAT_R_CARD)
         # audio waveform (the portion of the source this clip plays)
         if c['kind'] == 'audio':
             img = self.main.waves.get(c['src'])
@@ -4183,7 +4372,7 @@ class StoryboardCard(QWidget):
         v = QVBoxLayout(self); v.setContentsMargins(6, 6, 6, 6); v.setSpacing(4)
         self.thumb = QLabel(); self.thumb.setAlignment(Qt.AlignCenter)
         self.thumb.setFixedSize(self.THUMB_W, self.THUMB_H)
-        self.thumb.setStyleSheet('background:black; border-radius:3px;')
+        self.thumb.setStyleSheet('background:black; border-radius:6px;')
         pm = self.main.storyboard_thumb(clip, self.THUMB_W, self.THUMB_H)
         if pm is not None:
             self.thumb.setPixmap(pm)
@@ -4207,10 +4396,17 @@ class StoryboardCard(QWidget):
         self._refresh_border()
 
     def _refresh_border(self):
-        selected = (self.main.timeline.sel == (self.ti, self.cid))
-        self.setStyleSheet('StoryboardCard{background:%s; border:2px solid %s; border-radius:5px;}'
-                           % ('palette(highlight)' if selected else 'palette(base)',
-                              'palette(dark)' if selected else 'palette(mid)'))
+        """Selected or not, as a tone step rather than a 2px box round the card.
+
+        `flat_restyle` rather than a plain setStyleSheet because the tone is
+        computed: it swaps the sheet for the new selection *and* re-states it if
+        the desktop scheme moves while the storyboard is open, and re-calling it
+        does not stack a second restyler.
+        """
+        flat_restyle(self, lambda card: (
+            f'StoryboardCard{{background:'
+            f'{flat_tone(2 if self.main.timeline.sel == (self.ti, self.cid) else 1)};'
+            f'border:none;border-radius:{FLAT_R_CARD}px;}}'))
 
     def mousePressEvent(self, ev):
         self.view.select_card(self.ti, self.cid)
@@ -4855,7 +5051,7 @@ class CgDialog(QDialog):
         self.shape_bg = self._cbtn(self.cg.get('bg') or '#000000')
         form.addRow('', self.transp); form.addRow('Shape background', self.shape_bg)
         outer.addLayout(form)
-        self.prev = QLabel(); self.prev.setFixedSize(240, 135); self.prev.setStyleSheet('border:1px solid palette(mid);')
+        self.prev = QLabel(); self.prev.setFixedSize(240, 135); flat_card(self.prev)
         outer.addWidget(self.prev, 0, Qt.AlignCenter)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
@@ -4930,7 +5126,7 @@ class MaskDialog(QDialog):
         self.feather = self._sb(self.m.get('feather', 0.08), 0, 0.5)
         form.addRow('Feather (soft edge)', self.feather)
         outer.addLayout(form)
-        self.prev = QLabel(); self.prev.setFixedSize(240, 135); self.prev.setStyleSheet('border:1px solid palette(mid);')
+        self.prev = QLabel(); self.prev.setFixedSize(240, 135); flat_card(self.prev)
         outer.addWidget(self.prev, 0, Qt.AlignCenter)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
@@ -5923,12 +6119,13 @@ class StartupAssistant(QDialog):
                 lab.setPixmap(pm.scaledToWidth(820, Qt.SmoothTransformation))
                 lab.setStyleSheet('background:palette(window);')
                 return lab
-        # Fallback: a drawn gradient banner.
+        # Fallback: a drawn banner, one flat brand colour (JAN-205, spec R1 --
+        # this is one of the three chrome gradients the flat look names). The
+        # wordmark's purple stays; the red it used to ramp into was the same red
+        # the app uses for "recording", which a banner has no business wearing.
         head = QFrame(); head.setFixedHeight(84); head.setAutoFillBackground(True)
         pm = QPixmap(820, 84)
-        g = QLinearGradient(0, 0, 820, 0)
-        g.setColorAt(0.0, QColor('#6a3fd6')); g.setColorAt(1.0, QColor('#c0392b'))
-        p = QPainter(pm); p.fillRect(pm.rect(), QBrush(g))
+        p = QPainter(pm); p.fillRect(pm.rect(), QColor('#6a3fd6'))
         p.setPen(QColor('#ffffff'))
         f = QFont(); f.setPointSize(11); f.setItalic(True); p.setFont(f)
         p.drawText(QRectF(24, 18, 760, 24), Qt.AlignLeft | Qt.AlignVCenter, 'just a…')
@@ -6252,10 +6449,11 @@ class Main(QMainWindow):
         self.split = QSplitter(Qt.Vertical)
         self.split.setChildrenCollapsible(False)
         self.split.setHandleWidth(7)
-        self.split.setStyleSheet(
-            'QSplitter::handle{background:palette(window);border-top:1px solid palette(mid);'
-            'border-bottom:1px solid palette(mid);}'
-            'QSplitter::handle:hover{background:palette(highlight);}')
+        # The handle is the desk rung, so the groove between preview and timeline
+        # reads as a gap in the window rather than as two ruled lines (R3).
+        flat_restyle(self.split, lambda s: (
+            f'QSplitter::handle{{background:{flat_tone(-1)};border:none;}}'
+            f'QSplitter::handle:hover{{background:palette(highlight);}}'))
         self.split.addWidget(self.preview_pane)
         self.split.addWidget(wrap)
         self.split.setStretchFactor(0, 3)
@@ -6302,6 +6500,7 @@ class Main(QMainWindow):
                 continue
             tb._adaptive_wired = True
             tb.setUsesScrollButtons(True)   # triangles appear only when even icons overflow
+            flat_tabs(tb)                   # flat tab bar on the right (R6)
             # remember each tab's real name keyed by position-independent id
             tb._full_names = {}
             for i in range(tb.count()):
@@ -6646,6 +6845,7 @@ class Main(QMainWindow):
         self._act(hm, 'Buy Me a Coffee  ☕', self.buy_coffee)
 
         tb = QToolBar('Main'); tb.setMovable(False); self.addToolBar(tb)
+        flat_toolbar(tb, labels=True)   # icon over label, no chrome at rest (R6/R7)
         self.main_toolbar = tb       # kept so build_autohide can add the 📌 pin buttons
         tb.addAction(self._icon(QStyle.SP_FileIcon), 'New', self.new_project)
         tb.addAction(self._icon(QStyle.SP_DirOpenIcon), 'Open', self.open_project)

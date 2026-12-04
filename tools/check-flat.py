@@ -26,14 +26,14 @@ address was (`check-coffee-link.py`, and the 404 that check exists because of).
 A drifted copy is a fault here and names the app.
 
 **The sweep, ratcheted.** The rest of the spec -- the chrome gradients, the
-bevels, the 45 panel outlines, the nine radii -- is landing in the order spec
-section 6 sets out, so a check that demanded all of it today would just be red.
-`REMAINING` is therefore a budget: how many sites each rule still has to go.
-A number that goes **up** is a regression and fails. A number that goes **down**
-also fails, with the line to edit, so the budget cannot quietly rust at a figure
-nobody has re-read. `FLATTENED` and `DESKED` are the same ratchet pointing the
-other way: how many item views have been through `flat_list()` and how many desks
-through the L0 rung, both of which may only grow.
+bevels, the 45 panel outlines, the nine radii -- landed over steps 1-6, so
+`REMAINING` is now a table of zeroes. It stays a two-way ratchet: a number that
+goes **up** is a new site and fails, and a number that goes **down** fails too,
+with the line to edit, so a budget cannot quietly rust at a figure nobody has
+re-read. `APPLIED` is the same ratchet pointing the other way -- how many
+surfaces go through each part of the kit -- and may only grow, because a surface
+that stops going through the kit is a surface that has gone back to drawing its
+own chrome.
 
 **The ladder, measured.** Tone is the only thing separating surfaces here, so
 `REFERENCE_PALETTES` x `LADDER_RUNGS` is checked in CIE L* under `--live` and
@@ -204,8 +204,18 @@ def flat_restyle(w, build):
     the remembered scheme: a restyle only happens when the colours the sheet was
     built from have actually moved, which also makes the handler free to run on
     every palette event the widget sees rather than only the interesting ones.
+
+    Calling this again on the same widget swaps the sheet and keeps the one
+    filter, so a widget whose sheet depends on something other than the palette
+    -- a storyboard card that is selected or not -- can re-state it as often as
+    it likes without stacking up an event filter per restatement.
     """
-    state = {'colours': None, 'busy': False}
+    state = getattr(w, '_flat_state', None)
+    if state is None:
+        state = w._flat_state = {'colours': None, 'busy': False, 'build': build}
+    else:
+        state['build'] = build
+        state['colours'] = None             # a different sheet, so build it again
 
     def apply():
         pal = _FQApp.palette()
@@ -216,14 +226,32 @@ def flat_restyle(w, build):
         state['busy'] = True
         try:
             state['colours'] = colours
-            w.setStyleSheet(build(w))
+            w.setStyleSheet(state['build'](w))
         finally:
             state['busy'] = False
 
     w._flat_restyle = apply
-    w._flat_restyler = _FlatRestyler(w)     # parented to w so it outlives this call
-    w.installEventFilter(w._flat_restyler)
+    if getattr(w, '_flat_restyler', None) is None:
+        w._flat_restyler = _FlatRestyler(w)  # parented to w so it outlives this call
+        w.installEventFilter(w._flat_restyler)
     apply()
+
+
+def _flat_id(w, fallback):
+    """An id selector for `w`, naming it `fallback` if it has no name yet.
+
+    A sheet that has to style both a surface and the controls on it cannot be a
+    bare declaration list -- Qt takes a sheet with no selector as a declaration
+    block for the widget and then has nowhere to hang `QToolButton:hover`. So
+    these helpers address the widget by id, which is what the apps already do
+    for the panels they name (`#assetpanel`, `#pod`). The widget's own name wins
+    when it has one, so an app-wide sheet keyed on it keeps working.
+    """
+    name = w.objectName()
+    if not name:
+        name = fallback
+        w.setObjectName(name)
+    return name
 
 
 def flat_desk(w, extra=''):
@@ -301,6 +329,161 @@ def flat_list(w, level=1, extra=''):
 
     flat_restyle(w, sheet)
     return w
+
+
+def flat_toolbar(w, level=0, labels=None, extra=''):
+    """A toolbar with no chrome until it is touched, and its labels under its icons.
+
+    The bottom bar in Jan's screenshot -- Audio, Video, Chat, Participants,
+    React, Share -- is icon above label with *no* button chrome at all at rest:
+    the fill appears on hover and nowhere else (spec R6/R7, section 2.5). The
+    bar itself is the desk rung, which is what the screenshot measures (its
+    toolbar and its stage are the same #050505), so `level` defaults to 0.
+
+    Separators become space rather than a line, for the same reason rows in
+    `flat_list` have none.
+
+    One deliberate difference from `flat_list`: a *checked* tool keeps the
+    scheme's highlight rather than taking a tone step. A selected row is which
+    row you are looking at and tone says that well; a checked tool is the mode
+    the whole app is in, and "which brush am I holding" has to survive being
+    glanced at. Both are palette roles, so both still follow the desktop.
+
+    `labels` of True turns on icon-above-label, False forces icon-only, None
+    leaves whatever the bar was built with -- a vertical tool rail of 20 glyphs
+    is not the screenshot's bottom bar and does not want its labels spelt out.
+    """
+    if labels is not None:
+        w.setToolButtonStyle(_FQt.ToolButtonTextUnderIcon if labels
+                             else _FQt.ToolButtonIconOnly)
+
+    def sheet(bar):
+        body = flat_tone(level - 1)
+        hover = flat_tone(level)
+        return (
+            f'QToolBar{{background:{body};border:none;spacing:2px;padding:3px;}}'
+            f'QToolBar::separator{{background:transparent;width:9px;height:9px;'
+            f'margin:0 2px;}}'
+            f'QToolBar QToolButton{{background:transparent;border:none;'
+            f'border-radius:{FLAT_R_CARD}px;padding:4px 7px;'
+            f'color:palette(window-text);}}'
+            f'QToolBar QToolButton:hover{{background:{hover};}}'
+            f'QToolBar QToolButton:checked,QToolBar QToolButton:pressed{{'
+            f'background:palette(highlight);color:palette(highlighted-text);}}'
+            f'QToolBar QToolButton::menu-indicator{{width:0;}}'
+            + extra)
+
+    flat_restyle(w, sheet)
+    return w
+
+
+def flat_tabs(w, level=1, extra=''):
+    """A tab bar as one unbroken fill -- the "tab bar on the right" Jan pointed at.
+
+    It is the same thing as a list and gets the same treatment: no base line
+    under it, no box round a tab, hover and current are tone lifts off the fill
+    (spec R6 and section 2.3). Qt's own tab chrome -- the frame, the raised
+    shoulder, the base line that outlives `setDrawBase(False)` on some styles --
+    is what makes a docked panel stack look like a filing cabinet.
+    """
+    try:
+        w.setDrawBase(False)
+    except AttributeError:
+        pass
+
+    def sheet(bar):
+        body = flat_tone(level - 1)
+        hover = flat_tone(level)
+        chosen = flat_tone(level + 1)
+        return (
+            f'QTabBar{{background:{body};border:none;}}'
+            f'QTabBar::tab{{background:transparent;border:none;margin:1px;'
+            f'border-radius:{FLAT_R_CARD}px;padding:5px 9px;'
+            f'color:palette(window-text);}}'
+            f'QTabBar::tab:hover{{background:{hover};}}'
+            f'QTabBar::tab:selected{{background:{chosen};color:palette(text);}}'
+            + extra)
+
+    flat_restyle(w, sheet)
+    return w
+
+
+def flat_header(w, level=2, extra=''):
+    """A panel header as a flat strip: title left, bare glyphs right (spec R8).
+
+    One tone step up from the panel it titles and *no rule under it* -- the step
+    is what separates them, which is the whole of section 2.1. The glyph buttons
+    are chromeless until hovered, as on the screenshot's panel header.
+    """
+    name = _flat_id(w, 'flathdr')
+
+    def sheet(hdr):
+        body = flat_tone(level - 1)
+        hover = flat_tone(level)
+        return (
+            f'#{name}{{background:{body};border:none;'
+            f'border-radius:{FLAT_R_FLUSH}px;}}'
+            f'#{name} QLabel{{background:transparent;}}'
+            f'#{name} QToolButton,#{name} QPushButton{{background:transparent;'
+            f'border:none;border-radius:{FLAT_R_CARD}px;padding:2px 6px;'
+            f'color:palette(window-text);}}'
+            f'#{name} QToolButton:hover,#{name} QPushButton:hover{{'
+            f'background:{hover};}}'
+            + extra)
+
+    flat_restyle(w, sheet)
+    return w
+
+
+def flat_card(w, level=3, extra=''):
+    """A surface that sits on another surface: a card, a popup, a preview pane.
+
+    A tone step and a card radius instead of the `1px solid palette(mid)` box
+    the suite drew 45 times (spec R2/R3/R5). `level` 3 is the rung a field or a
+    preview sits on -- what `palette(base)` used to be spelled as -- and 2 is a
+    card on a panel.
+    """
+    try:
+        w.setFrameShape(_FQFrame.NoFrame)
+    except AttributeError:
+        pass                                # not every surface is a QFrame
+    name = _flat_id(w, 'flatcard')
+
+    def sheet(card):
+        return (f'#{name}{{background:{flat_tone(level - 1)};border:none;'
+                f'border-radius:{FLAT_R_CARD}px;}}' + extra)
+
+    flat_restyle(w, sheet)
+    return w
+
+
+def flat_swatch(w, colour=None, ink=False, extra=''):
+    """A swatch: a button or a plate showing the colour it *is*.
+
+    The one thing in this look that keeps a line round it, and the reason the
+    rule is "no outlines in chrome" rather than "no outlines". A swatch is a
+    document colour and not a surface (spec R10), it has to read against white
+    paper and against a white window alike, and tone cannot do that job because
+    the tone is the data. `check-theme.py` makes the same exception for the same
+    reason -- "a swatch is the colour it is" -- and this is where the suite's
+    eleven hand-spelt versions of it now live.
+
+    `colour` of None leaves whatever fill the widget had; empty means "no
+    colour", drawn as the bare hairline. `ink` is for a swatch with a word on it
+    -- Fill, Line -- where the text colour is not a theme colour either: it is
+    black or white depending on how dark the swatch under it is, which is the
+    one place in the suite where a literal #fff is the right answer.
+    """
+    fill = ''
+    col = None
+    if colour is not None:
+        col = _FQColor(colour)
+        fill = f'background:{col.name()};' if col.isValid() else 'background:transparent;'
+    if ink and col is not None and col.isValid():
+        extra = f'color:{"#ffffff" if col.lightness() < 140 else "#000000"};' + extra
+    w.setStyleSheet(f'{fill}border:1px solid palette(mid);'
+                    f'border-radius:{FLAT_R_CARD}px;' + extra)
+    return w
 '''
 
 # =============================================================================
@@ -316,43 +499,59 @@ def flat_list(w, level=1, extra=''):
 #:   bevel     StyledPanel / Sunken / Raised / Box / HLine / VLine -- spec R2
 #:   radius    a border-radius that is not 0, 6 or 999 -- spec R5
 #:   gradient  a QLinearGradient in one of the three CHROME functions -- spec R1
+#: Steps 3-6 landed on 4 December, so this is a table of zeroes -- which is the
+#: point: every site the spec counted has been through the sweep, and the
+#: handful that keep a line keep it by name in OUTLINE_EXEMPT rather than by
+#: being left in a budget nobody re-reads. It stays a two-way ratchet all the
+#: same, so a new chrome gradient, bevel, stray radius or panel outline fails
+#: here, and a partial sweep in some future app can record a budget again.
 REMAINING = {
-    "collectionofapps": {"outline": 9, "bevel": 0, "radius": 8, "gradient": 0},
-    "digitalartist": {"outline": 7, "bevel": 2, "radius": 3, "gradient": 0},
-    "draw": {"outline": 4, "bevel": 2, "radius": 4, "gradient": 0},
-    "movie": {"outline": 4, "bevel": 0, "radius": 2, "gradient": 2},
-    "pagecreator": {"outline": 12, "bevel": 0, "radius": 2, "gradient": 0},
-    "paint": {"outline": 12, "bevel": 0, "radius": 1, "gradient": 1},
-    "webcreator": {"outline": 8, "bevel": 1, "radius": 2, "gradient": 0},
+    "collectionofapps": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0},
+    "digitalartist": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0},
+    "draw": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0},
+    "movie": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0},
+    "pagecreator": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0},
+    "paint": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0},
+    "webcreator": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0},
 }
 
-#: Calls that route an item view through `flat_list()`. May only grow. Lower than
-#: the number of lists it covers, because PAGEdesigner's and WEBcreator's panels
-#: all go through one `_plainify()`, which is now one call.
-FLATTENED = {
-    "collectionofapps": 2,
-    "digitalartist": 1,
-    "draw": 2,
-    "movie": 1,
-    "pagecreator": 2,
-    "paint": 2,
-    "webcreator": 2,
+#: The kit calls each rule of the look is applied through, and what they are
+#: called. Counted per app and allowed only to grow: a surface that stops going
+#: through the kit is a surface that has gone back to drawing its own chrome,
+#: which is how this decays.
+#:
+#:   list     R4, an item view as one unbroken fill
+#:   tabs     R6 on a tab bar -- the "tab bar on the right" from the screenshot
+#:   toolbar  R6/R7, chromeless until hovered, labels under icons
+#:   header   R8, a panel header as a flat strip with no rule under it
+#:   card     R2/R3/R5, a tone step and a card radius instead of a 1px box
+#:   swatch   R10, the documented exception: a swatch keeps its hairline
+#:   desk     the L0 rung, for the scroll areas Qt draws (`flat_desk`) and the
+#:            widgets that paint themselves (`flat_desk_colour`). A desk that
+#:            goes back to `window().darker(112)` or to `palette(mid)` is a desk
+#:            that has gone back to being invisible on Jan's scheme -- dL* 0.31
+#:            and the wrong way round respectively, both measured on JAN-208.
+RATCHET = {
+    "list": ("flat_list",),
+    "tabs": ("flat_tabs",),
+    "toolbar": ("flat_toolbar",),
+    "header": ("flat_header",),
+    "card": ("flat_card",),
+    "swatch": ("flat_swatch",),
+    "desk": ("flat_desk", "flat_desk_colour"),
 }
 
-#: Desks routed through the kit's L0 rung -- `flat_desk()` for the scroll areas
-#: Qt draws, `flat_desk_colour()` for the widgets that paint themselves. May only
-#: grow, the same ratchet as FLATTENED and for the same reason: a desk that goes
-#: back to `window().darker(112)` or to `palette(mid)` is a desk that has gone
-#: back to being invisible on Jan's scheme (dL* 0.31 and the wrong way round
-#: respectively -- JAN-208 measured both).
-DESKED = {
-    "collectionofapps": 0,
-    "digitalartist": 1,
-    "draw": 2,
-    "movie": 1,
-    "pagecreator": 3,
-    "paint": 4,
-    "webcreator": 3,
+#: How many of each the app has. `list` is lower than the number of lists it
+#: covers, because PAGEdesigner's and WEBcreator's panels all go through one
+#: `_plainify()`, which is one call.
+APPLIED = {
+    "collectionofapps": {"list": 2, "tabs": 0, "toolbar": 0, "header": 2, "card": 0, "swatch": 0, "desk": 0},
+    "digitalartist": {"list": 1, "tabs": 0, "toolbar": 0, "header": 1, "card": 0, "swatch": 3, "desk": 1},
+    "draw": {"list": 2, "tabs": 1, "toolbar": 3, "header": 0, "card": 1, "swatch": 4, "desk": 3},
+    "movie": {"list": 1, "tabs": 1, "toolbar": 1, "header": 0, "card": 2, "swatch": 0, "desk": 1},
+    "pagecreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 5},
+    "paint": {"list": 2, "tabs": 1, "toolbar": 3, "header": 0, "card": 7, "swatch": 4, "desk": 4},
+    "webcreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 4},
 }
 
 #: The three chrome gradients, by the function they are in. Every other
@@ -410,11 +609,15 @@ LADDER_MIN_DL = 2.0
 #: reference palettes; the margins are in `--ladder`.
 LADDER_RUNGS = (-1, 0, 1, 2)
 
-#: A swatch needs an edge to read against paper, so these two keep a hairline.
-#: Named here rather than silently skipped, the way check-theme.py names paper.
-BEVEL_EXEMPT = (
-    ("pagecreator", "col_preview"),
-    ("webcreator", "col_preview"),
+#: The hairlines that stay, each because tone cannot do its job, and named here
+#: rather than silently skipped the way check-theme.py names paper. A swatch
+#: goes through `flat_swatch`, which is inside the kit block and so is not the
+#: app's line to answer for; these are the three that cannot.
+OUTLINE_EXEMPT = (
+    ("collectionofapps", "#popuproot",
+     "a frameless window: this line is its only edge against the desktop"),
+    ("pagecreator", "background:#ffffff;border:1px solid palette(dark)",
+     "paper: a page thumbnail, which has an edge because paper does"),
 )
 
 OUTLINE = re.compile(r"1px solid palette\((?:mid|dark|shadow)\)"
@@ -427,9 +630,11 @@ RADIUS = re.compile(r"border-radius:\s*(\d+)px")
 RADIUS_OK = {0, 6, 999}
 
 #: R4, and not negotiable at any step: a list that stripes itself is not one
-#: unbroken fill, and a row with a box round it is not a row in this look.
+#: unbroken fill, and a row -- or a tab, which is the same thing stood on its
+#: side -- with a box round it is not a row in this look.
 ZEBRA = re.compile(r"setAlternatingRowColors\(\s*True\s*\)|alternate-background-color")
-ROW_BOX = re.compile(r"::item:(?:selected|hover|checked)\s*\{[^}]*border\s*:\s*(?!none)")
+SEL_BOX = re.compile(r"::(?:item|tab):(?:selected|hover|checked)\s*\{[^}]*"
+                     r"border\s*:\s*(?!none)")
 
 
 def source(app: str) -> str:
@@ -509,6 +714,36 @@ for w in (QListWidget(), QTreeWidget(), QTableWidget(2, 2)):
     mod.flat_list(w)
     assert 'QAbstractItemView' in w.styleSheet(), 'flat_list left no sheet'
     assert 'border:none' in w.styleSheet(), 'flat_list left a border'
+
+# R6/R7/R8 and the cards: each helper paints what it says it paints, and none of
+# them leaves a border anywhere -- which is the one thing every rule here agrees
+# on. The swatch is the documented exception and is checked for the opposite.
+from PySide6.QtWidgets import QLabel, QTabBar, QToolBar, QToolButton
+from PySide6.QtCore import Qt as _Qt
+bar = QToolBar()
+mod.flat_toolbar(bar, labels=True)
+assert bar.toolButtonStyle() == _Qt.ToolButtonTextUnderIcon, 'R7: labels not under icons'
+assert 'QToolBar::separator{background:transparent' in bar.styleSheet(), 'R6: separator'
+mod.flat_toolbar(bar, labels=False)
+assert bar.toolButtonStyle() == _Qt.ToolButtonIconOnly, 'labels=False did not stick'
+tabs = mod.flat_tabs(QTabBar())
+assert '::tab:selected' in tabs.styleSheet(), 'flat_tabs left no selected rule'
+hdr = mod.flat_header(QLabel('Layers'))
+assert hdr.objectName() and ('#' + hdr.objectName()) in hdr.styleSheet(), 'header id'
+card = mod.flat_card(QLabel())
+assert f'border-radius:{mod.FLAT_R_CARD}px' in card.styleSheet(), 'card radius'
+for w in (bar, tabs, hdr, card):
+    assert 'solid' not in w.styleSheet(), f'{type(w).__name__} kept an outline'
+sw = mod.flat_swatch(QToolButton(), '#4b6723')
+assert 'background:#4b6723' in sw.styleSheet() and '1px solid palette(mid)' in sw.styleSheet(), (
+    'a swatch is the colour it is, with the one hairline the look keeps')
+# ...and re-stating a sheet neither stacks event filters nor stops following the
+# desktop, which is what lets a card restate itself on every selection change.
+card2 = QLabel()
+mod.flat_card(card2, 3)
+mod.flat_card(card2, 2)
+assert len([c for c in card2.children() if isinstance(c, type(card2._flat_restyler))]) == 1, (
+    'flat_restyle stacked a second restyler')
 
 # The desk, on the scheme Jan actually has: the L0 rung, which is mocha's own
 # `background`, and never the clamped near-nothing `darker()` used to give.
@@ -634,16 +869,47 @@ def gradient_sites(app: str, tree: ast.AST) -> int:
     return found
 
 
+def app_sheets(app: str):
+    """The app's own stylesheets -- the kit's are the kit's business.
+
+    `flat_swatch` spells the one hairline the look keeps, and `flat_list` and
+    friends spell the three radii; counting the kit's copy of those in each app
+    would be counting this file's own rules seven times over and calling them
+    the app's.
+    """
+    text = source(app)
+    lines = text.splitlines()
+    lo = next((i for i, ln in enumerate(lines, 1) if ln.startswith(BEGIN)), 0)
+    hi = next((i for i, ln in enumerate(lines, 1) if ln.startswith(END)), 0)
+    return [(line, s) for line, s in stylesheets(app)
+            if s and not (lo <= line <= hi)]
+
+
+def exempt(app: str, rule: str) -> str | None:
+    """Why this rule is allowed its line, or None if it is not."""
+    return next((why for a, tok, why in OUTLINE_EXEMPT if a == app and tok in rule),
+                None)
+
+
+def outlines(app: str, sheet: str) -> int:
+    """Outlines in one sheet, counted rule by rule.
+
+    Per rule and not per sheet, because the launcher is one sheet of thirty
+    rules: excusing `#popuproot` its window edge has to excuse that rule and not
+    every border in the same string.
+    """
+    return sum(len(OUTLINE.findall(rule)) for rule in re.split(r"(?<=\})", sheet)
+               if not exempt(app, rule))
+
+
 def counts(app: str) -> dict:
     text = source(app)
     tree = ast.parse(text)
-    sheets = [s for _, s in stylesheets(app) if s]
-    outline = sum(len(OUTLINE.findall(s)) for s in sheets)
+    sheets = [s for _, s in app_sheets(app)]
+    outline = sum(outlines(app, s) for s in sheets)
     radii = sum(1 for s in sheets for m in RADIUS.finditer(s)
                 if int(m.group(1)) not in RADIUS_OK)
-    bevels = len([m for m in BEVEL.finditer(text)
-                  if not any(tok in text[max(0, m.start() - 400):m.end() + 200]
-                             for a, tok in BEVEL_EXEMPT if a == app)])
+    bevels = len(BEVEL.findall(text))
     return {
         "outline": outline,
         "bevel": bevels,
@@ -652,24 +918,21 @@ def counts(app: str) -> dict:
     }
 
 
-def flattened(app: str) -> int:
-    """Calls to `flat_list`, counted as calls -- a mention of it in a comment is
-    not a flattened list, and the kit's own `def flat_list` is not one either."""
-    return sum(1 for n in ast.walk(ast.parse(source(app)))
-               if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "flat_list")
+def applied(app: str) -> dict:
+    """How many surfaces go through each part of the kit.
 
-
-def desked(app: str) -> int:
-    """Calls to either desk helper. The kit's own two calls to `flat_desk_colour`
-    -- the one inside `flat_desk` -- would double-count, so only calls outside the
-    kit block are counted."""
+    Counted as calls, so a mention in a comment is not a flattened list and the
+    kit's own `def flat_list` is not one either. The kit's internal calls -- the
+    `flat_desk_colour` inside `flat_desk` -- would double-count, so the block is
+    taken out before parsing.
+    """
     text = source(app)
     block = kit_block(text)
     if block:
         text = text.replace(block, "")
-    return sum(1 for n in ast.walk(ast.parse(text))
-               if isinstance(n, ast.Call)
-               and getattr(n.func, "id", None) in ("flat_desk", "flat_desk_colour"))
+    names = [getattr(n.func, "id", None) for n in ast.walk(ast.parse(text))
+             if isinstance(n, ast.Call)]
+    return {rule: sum(names.count(fn) for fn in fns) for rule, fns in RATCHET.items()}
 
 
 def main() -> int:
@@ -697,13 +960,11 @@ def main() -> int:
             print(f'    "{app}": {{' + ", ".join(f'"{k}": {c[k]}' for k in
                   ("outline", "bevel", "radius", "gradient")) + "},")
         print("}")
-        print("FLATTENED = {")
+        print("APPLIED = {")
         for app in APPS:
-            print(f'    "{app}": {flattened(app)},')
-        print("}")
-        print("DESKED = {")
-        for app in APPS:
-            print(f'    "{app}": {desked(app)},')
+            a = applied(app)
+            print(f'    "{app}": {{' + ", ".join(f'"{k}": {a[k]}' for k in RATCHET)
+                  + "},")
         print("}")
         return 0
 
@@ -725,8 +986,8 @@ def main() -> int:
         for m in ZEBRA.finditer(text):
             faults.append(f"{app}: {m.group(0)} -- R4, a list is one unbroken fill "
                           f"(flat_list(), no striping)")
-        for line, sheet in stylesheets(app):
-            for m in ROW_BOX.finditer(sheet or ""):
+        for line, sheet in app_sheets(app):
+            for m in SEL_BOX.finditer(sheet):
                 faults.append(f"{app}.py:{line}: {' '.join(m.group(0).split())} -- R4, "
                               f"hover and selection are tone lifts, not outlines")
 
@@ -738,20 +999,15 @@ def main() -> int:
             elif have[rule] < want[rule]:
                 faults.append(f'{app}: {rule} is down to {have[rule]}; set '
                               f'REMAINING["{app}"]["{rule}"] = {have[rule]}')
-        done = flattened(app)
-        if done < FLATTENED[app]:
-            faults.append(f"{app}: {done} flat_list() call(s), was {FLATTENED[app]} "
-                          f"-- a list went back to drawing something")
-        elif done > FLATTENED[app]:
-            faults.append(f'{app}: {done} flat_list() calls now; set '
-                          f'FLATTENED["{app}"] = {done}')
-        desks = desked(app)
-        if desks < DESKED[app]:
-            faults.append(f"{app}: {desks} desk(s) on the L0 rung, was {DESKED[app]} "
-                          f"-- a desk went back to darker() or to palette(mid)")
-        elif desks > DESKED[app]:
-            faults.append(f'{app}: {desks} desk call(s) now; set '
-                          f'DESKED["{app}"] = {desks}')
+        done, was = applied(app), APPLIED[app]
+        for rule in RATCHET:
+            if done[rule] < was[rule]:
+                faults.append(f"{app}: {done[rule]} flat_{rule}-style call(s), was "
+                              f"{was[rule]} -- a surface went back to drawing its own "
+                              f"chrome")
+            elif done[rule] > was[rule]:
+                faults.append(f'{app}: {done[rule]} {rule} call(s) now; set '
+                              f'APPLIED["{app}"]["{rule}"] = {done[rule]}')
 
     if args.live:
         try:
@@ -774,9 +1030,10 @@ def main() -> int:
         return 1
 
     left = sum(v for app in APPS for v in REMAINING[app].values())
+    through = sum(v for app in APPS for v in APPLIED[app].values())
     print(f"flat: OK -- {len(APPS)} apps carry the same kit, "
-          f"{sum(FLATTENED.values())} flat_list() call sites, "
-          f"{left} site(s) still to flatten (spec section 6, steps 3-6)")
+          f"{through} surfaces through it, "
+          f"{left} site(s) still to flatten")
     return 0
 
 

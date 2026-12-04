@@ -632,9 +632,20 @@ def theme_menu(parent=None, title='&Appearance'):
 
 
 def sheets(path):
-    """Every string handed to setStyleSheet in one file, with its line."""
+    """Every string handed to setStyleSheet in one file, with its line.
+
+    Three shapes, because an app has three ways of setting one. The plain
+    `w.setStyleSheet(...)` call; a sheet assigned to a constant first, resolved
+    here so a sheet split over forty lines is still seen as one string; and --
+    since JAN-205 -- a sheet handed to the flat kit, either as the `build`
+    function of `flat_restyle(w, build)` or as the `extra=` rules appended to
+    one of the `flat_*` helpers. Those last two never reach `setStyleSheet` at
+    the call site, so without them a sheet could move three lines and stop being
+    watched, which would quietly undo what this check is for.
+    """
     with open(path, encoding='utf-8') as fh:
-        tree = ast.parse(fh.read(), filename=path)
+        src = fh.read()
+    tree = ast.parse(src, filename=path)
     consts = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) \
@@ -642,18 +653,48 @@ def sheets(path):
             for t in node.targets:
                 if isinstance(t, ast.Name):
                     consts[t.id] = (node.value.value, node.lineno)
+    #: Module-level SHOUTING names only, for the splicing below: a sheet kept in
+    #: a constant is called THEME_QSS, and matching on any name at any depth
+    #: means a local `w = '#f3eee8'` in some paper-drawing function gets spliced
+    #: into every sheet whose builder happens to take a `w`.
+    named = {t.id: (n.value.value, n.lineno) for n in tree.body
+             if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
+             and isinstance(n.value.value, str)
+             for t in n.targets if isinstance(t, ast.Name) and t.id.isupper()}
+
+    def sheet_at(node, line):
+        """(line, text) for one sheet argument.
+
+        Resolved through a constant where it is one; read back out of the source
+        where it is not, with any sheet constant it mentions spliced on -- a
+        `lambda w: THEME_QSS + f'...'` is one sheet in two pieces and both
+        pieces have to be looked at.
+        """
+        if isinstance(node, ast.Name) and node.id in consts:
+            text, at = consts[node.id]
+            return (at, text)
+        text = ast.get_source_segment(src, node) or ast.dump(node)
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Name) and sub.id in named:
+                text += '\n' + named[sub.id][0]
+        return (line, text)
+
     out = []
     for node in ast.walk(tree):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr == 'setStyleSheet' and node.args):
+        if not isinstance(node, ast.Call):
             continue
-        arg = node.args[0]
-        if isinstance(arg, ast.Name) and arg.id in consts:
-            text, line = consts[arg.id]
-            out.append((line, text))
-        else:
-            out.append((node.lineno, ast.get_source_segment(open(path, encoding='utf-8').read(), arg)
-                        or ast.dump(arg)))
+        if isinstance(node.func, ast.Attribute) and node.func.attr == 'setStyleSheet' \
+                and node.args:
+            out.append(sheet_at(node.args[0], node.lineno))
+            continue
+        name = getattr(node.func, 'id', None)
+        if not (name or '').startswith('flat_'):
+            continue
+        if name == 'flat_restyle' and len(node.args) > 1:
+            out.append(sheet_at(node.args[1], node.lineno))
+        for kw in node.keywords:
+            if kw.arg == 'extra':
+                out.append(sheet_at(kw.value, node.lineno))
     return out
 
 
