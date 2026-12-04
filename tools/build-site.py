@@ -331,7 +331,7 @@ APPS_META = [
          shot="shot-paint.png",
          blurb="A layer-based image editor — paint and draw, retouch photos, and apply "
                "adjustments and filters — in the spirit of PhotoPlus.",
-         feats=["Layers with blend modes (24 of them), opacity, masks, groups and adjustment layers",
+         feats=["Layers with blend modes (23 of them), opacity, masks, groups and adjustment layers",
                 "Editable text layers + Character tab; Histogram, Info (with colour samplers), Brush Tip tabs",
                 "Adjust: shadow/highlight, selective colour, vibrance, transfer colour, HSL shift, "
                 "curves, levels, threshold, posterize + PhotoFix studio",
