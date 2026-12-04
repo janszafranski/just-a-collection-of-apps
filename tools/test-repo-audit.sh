@@ -112,10 +112,12 @@ git -C "$NOISY/no-remote" commit -q --allow-empty -m only
 seed_remote bravo
 git clone -q -b main "$WORK/remotes/bravo.git" "$NOISY/local-origin"
 
-# 3. origin, but the branch does not say where it belongs.
+# 3. origin, but the branch does not say where it belongs, and its commit is
+#    nowhere else.
 seed_remote charlie
 clone_as charlie "$NOISY/no-upstream"
 git -C "$NOISY/no-upstream" checkout -q -b sideways
+git -C "$NOISY/no-upstream" commit -q --allow-empty -m 'only here'
 
 # 4. Unpushed is unfinished.
 seed_remote delta
@@ -151,6 +153,13 @@ seed_remote hotel
 clone_as hotel "$NOISY/same-a"
 clone_as hotel "$NOISY/same-b"
 
+# 9. A branch cut a moment ago has no upstream and nothing to lose. Agents make
+#    these constantly, so it must be a note: if it failed the sweep the sweep
+#    would fail every time and stop being read.
+seed_remote india
+clone_as india "$NOISY/fresh-branch"
+git -C "$NOISY/fresh-branch" checkout -q -b jan-999-just-started
+
 run_audit "$NOISY"
 
 expect_breach() {                                 # expect_breach <dir> <regex>
@@ -179,12 +188,13 @@ expect_note() {                                   # expect_note <dir> <regex>
     fi
 }
 
-expect_breach no-remote    'no origin remote'
-expect_breach local-origin 'origin is a local path'
-expect_breach no-upstream  'branch sideways has no upstream'
-expect_breach ahead        '1 commit on main not pushed'
-expect_note   stale        'oldest uncommitted change is 3d'
-expect_note   stranded-ref 'refs/snapshots/wip'
+expect_breach no-remote     'no origin remote'
+expect_breach local-origin  'origin is a local path'
+expect_breach no-upstream   'branch sideways has no upstream and 1 commit only here'
+expect_breach ahead         '1 commit on main not pushed'
+expect_note   stale         'oldest uncommitted change is 3d'
+expect_note   stranded-ref  'refs/snapshots/wip'
+expect_note   fresh-branch  'no upstream, though origin has every commit on it'
 
 if printf '%s\n' "$OUT" | grep -q 'janszafranski/golf: 2 checkouts at 2 different commits'; then
     ok "two real checkouts at different commits are one line, not two"
