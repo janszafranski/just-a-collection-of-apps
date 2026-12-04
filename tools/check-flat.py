@@ -111,6 +111,28 @@ FLAT_R_FLUSH = 0
 FLAT_R_CARD = 6
 FLAT_R_PILL = 999
 
+#: How wide a scroll bar is, measured off the screenshot's own (`flat_scroll`).
+FLAT_SCROLL_W = 8
+
+
+def flat_pill(px):
+    """`FLAT_R_PILL` as Qt will actually draw it on a box `px` across.
+
+    The token is 999 because that is the CSS idiom -- a browser clamps an
+    over-large radius to half the box and gives you a pill. **Qt does not
+    clamp: it drops the rounding entirely.** Measured on a 24px button, a
+    radius of 12 rounds and 13 is already a square corner, so every `999px`
+    pill in the suite is currently drawing as a rectangle. The token keeps its
+    meaning -- "as round as this box goes" -- and this is where that meaning is
+    turned into a number Qt honours.
+
+    Chrome spelt in a stylesheet string cannot call this, so the eleven pills
+    the suite still spells as a literal 999px are a separate sweep; `flat_*`
+    helpers that know their own geometry use it.
+    """
+    return min(FLAT_R_PILL, max(0, int(px) // 2))
+
+
 #: One tone-step, as a fraction of the way from a surface to its text colour. 6%
 #: is what the screenshot measured between its panel body and its panel header.
 FLAT_TONE_STEP = 0.06
@@ -209,6 +231,11 @@ def flat_restyle(w, build):
     filter, so a widget whose sheet depends on something other than the palette
     -- a storyboard card that is selected or not -- can re-state it as often as
     it likes without stacking up an event filter per restatement.
+
+    A `build` that returns None sets nothing on `w`: the widget is then only the
+    anchor the scheme change is heard on, and the sheet it built has gone
+    somewhere else. `flat_scroll` is the one caller that wants that, because its
+    sheet belongs to the application and not to any one window.
     """
     state = getattr(w, '_flat_state', None)
     if state is None:
@@ -226,7 +253,9 @@ def flat_restyle(w, build):
         state['busy'] = True
         try:
             state['colours'] = colours
-            w.setStyleSheet(state['build'](w))
+            sheet = state['build'](w)
+            if sheet is not None:
+                w.setStyleSheet(sheet)
         finally:
             state['busy'] = False
 
@@ -484,6 +513,67 @@ def flat_swatch(w, colour=None, ink=False, extra=''):
     w.setStyleSheet(f'{fill}border:1px solid palette(mid);'
                     f'border-radius:{FLAT_R_CARD}px;' + extra)
     return w
+
+
+def flat_scroll(w, level=1, extra=''):
+    """Scroll bars as a line and not a box -- every one in the app, at once.
+
+    Jan, 4 December, on the finished sweep: *"I dont like the scroll bars...
+    these should not be boxes (very old) but a flat line."* He is right and it
+    is this look's own omission: everything else went through the kit, and the
+    scroll bars did not, so six of the seven apps were still being handed
+    Fusion's -- a grooved track with a line round it and a stepper button at
+    each end, which is a box with arrows on and is indeed very old.
+
+    Measured off the same screenshot as the rest of the look, on the popup's own
+    list (x 2012..2019, y 120..351):
+
+        width   8px, and the handle fills it
+        handle  #4f5265 on a body of #282a36 -- 0.19 to 0.25 of the way to the
+                text colour, so three tone steps, and four for the lift
+        caps    rounded at half the width: a pill, not a rectangle
+        track   #292c3c against that same #282a36. dL* 0.70, under this look's
+                own 2.0 visibility floor -- so the track is not drawn at all,
+                and what is left is a line
+        ends    no stepper buttons, and no border anywhere
+
+    `w` is only the anchor. The sheet goes on the *application*, so it reaches
+    every scroll bar in every window, dialog, popup and combo drop-down rather
+    than one subtree -- and that is the point rather than a convenience. Nobody
+    adds a scroll bar on purpose: it arrives with whatever scroll area a feature
+    needed, three years after the look was agreed, and a rule that has to be
+    remembered at each one is a rule that will be missed. This is the only
+    application-wide sheet in the suite, which is also why it styles exactly one
+    widget class and nothing else: anything broader would be reaching into
+    windows it has never seen.
+
+    The main window is the anchor by convention -- it is alive for as long as
+    the sheet is, and it is a shown widget, which is what `flat_restyle` needs
+    to hear the scheme change on.
+    """
+    def sheet(anchor):
+        line = flat_tone(level + 2)
+        lift = flat_tone(level + 3)
+        _FQApp.instance().setStyleSheet(
+            f'QScrollBar:vertical{{background:transparent;border:none;'
+            f'width:{FLAT_SCROLL_W}px;margin:0;}}'
+            f'QScrollBar:horizontal{{background:transparent;border:none;'
+            f'height:{FLAT_SCROLL_W}px;margin:0;}}'
+            f'QScrollBar::handle{{background:{line};border:none;'
+            f'border-radius:{flat_pill(FLAT_SCROLL_W)}px;}}'
+            f'QScrollBar::handle:vertical{{min-height:24px;}}'
+            f'QScrollBar::handle:horizontal{{min-width:24px;}}'
+            f'QScrollBar::handle:hover,QScrollBar::handle:pressed{{'
+            f'background:{lift};}}'
+            f'QScrollBar::add-line,QScrollBar::sub-line{{width:0;height:0;'
+            f'border:none;background:transparent;}}'
+            f'QScrollBar::add-page,QScrollBar::sub-page{{background:transparent;}}'
+            f'QAbstractScrollArea::corner{{background:transparent;border:none;}}'
+            + extra)
+        return None                         # the sheet is the application's
+
+    flat_restyle(w, sheet)
+    return w
 '''
 
 # =============================================================================
@@ -499,6 +589,12 @@ def flat_swatch(w, colour=None, ink=False, extra=''):
 #:   bevel     StyledPanel / Sunken / Raised / Box / HLine / VLine -- spec R2
 #:   radius    a border-radius that is not 0, 6 or 999 -- spec R5
 #:   gradient  a QLinearGradient in one of the three CHROME functions -- spec R1
+#:   scrollbar a QScrollBar rule spelt out in an app's own sheet. The suite had
+#:             one, and the other six apps were left with Fusion's box and
+#:             steppers, which is what Jan objected to on 4 December. A scroll
+#:             bar is `flat_scroll`'s now -- one application-wide sheet -- so a
+#:             bar styled by hand is either a second answer to the same question
+#:             or a bar escaping the look.
 #: Steps 3-6 landed on 4 December, so this is a table of zeroes -- which is the
 #: point: every site the spec counted has been through the sweep, and the
 #: handful that keep a line keep it by name in OUTLINE_EXEMPT rather than by
@@ -506,13 +602,13 @@ def flat_swatch(w, colour=None, ink=False, extra=''):
 #: same, so a new chrome gradient, bevel, stray radius or panel outline fails
 #: here, and a partial sweep in some future app can record a budget again.
 REMAINING = {
-    "collectionofapps": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0},
-    "digitalartist": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0},
-    "draw": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0},
-    "movie": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0},
-    "pagecreator": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0},
-    "paint": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0},
-    "webcreator": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0},
+    "collectionofapps": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0},
+    "digitalartist": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0},
+    "draw": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0},
+    "movie": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0},
+    "pagecreator": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0},
+    "paint": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0},
+    "webcreator": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0},
 }
 
 #: The kit calls each rule of the look is applied through, and what they are
@@ -539,19 +635,20 @@ RATCHET = {
     "card": ("flat_card",),
     "swatch": ("flat_swatch",),
     "desk": ("flat_desk", "flat_desk_colour"),
+    "scroll": ("flat_scroll",),
 }
 
 #: How many of each the app has. `list` is lower than the number of lists it
 #: covers, because PAGEdesigner's and WEBcreator's panels all go through one
 #: `_plainify()`, which is one call.
 APPLIED = {
-    "collectionofapps": {"list": 2, "tabs": 0, "toolbar": 0, "header": 2, "card": 0, "swatch": 0, "desk": 0},
-    "digitalartist": {"list": 1, "tabs": 0, "toolbar": 0, "header": 1, "card": 0, "swatch": 3, "desk": 1},
-    "draw": {"list": 2, "tabs": 1, "toolbar": 3, "header": 0, "card": 1, "swatch": 4, "desk": 3},
-    "movie": {"list": 1, "tabs": 1, "toolbar": 1, "header": 0, "card": 2, "swatch": 0, "desk": 1},
-    "pagecreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 5},
-    "paint": {"list": 2, "tabs": 1, "toolbar": 3, "header": 0, "card": 7, "swatch": 4, "desk": 4},
-    "webcreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 4},
+    "collectionofapps": {"list": 2, "tabs": 0, "toolbar": 0, "header": 2, "card": 0, "swatch": 0, "desk": 0, "scroll": 1},
+    "digitalartist": {"list": 1, "tabs": 0, "toolbar": 0, "header": 1, "card": 0, "swatch": 3, "desk": 1, "scroll": 1},
+    "draw": {"list": 2, "tabs": 1, "toolbar": 3, "header": 0, "card": 1, "swatch": 4, "desk": 3, "scroll": 1},
+    "movie": {"list": 1, "tabs": 1, "toolbar": 1, "header": 0, "card": 2, "swatch": 0, "desk": 1, "scroll": 1},
+    "pagecreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 5, "scroll": 1},
+    "paint": {"list": 2, "tabs": 1, "toolbar": 3, "header": 0, "card": 7, "swatch": 4, "desk": 4, "scroll": 1},
+    "webcreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 4, "scroll": 1},
 }
 
 #: The three chrome gradients, by the function they are in. Every other
@@ -626,6 +723,10 @@ BEVEL = re.compile(r"QFrame\.(?:StyledPanel|Sunken|Raised|Box|Panel|HLine|VLine)
                    r"|Shape\.(?:StyledPanel|Box|HLine|VLine)")
 RADIUS = re.compile(r"border-radius:\s*(\d+)px")
 
+#: A QScrollBar rule spelt out by an app. One sheet styles the suite's scroll
+#: bars and it is the kit's (`flat_scroll`); anything else is a second answer.
+SCROLLBAR = re.compile(r"QScrollBar")
+
 #: FLAT_R_FLUSH / FLAT_R_CARD / FLAT_R_PILL, as the kit defines them.
 RADIUS_OK = {0, 6, 999}
 
@@ -683,7 +784,8 @@ def live(app: str) -> list[str]:
     probe = r'''
 import importlib.util, json, os, sys
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-from PySide6.QtWidgets import QApplication, QListWidget, QTreeWidget, QTableWidget
+from PySide6.QtWidgets import (QApplication, QListWidget, QMainWindow, QTreeWidget,
+                               QTableWidget)
 from PySide6.QtGui import QPalette, QColor
 app = QApplication(['check-flat'])
 spec = importlib.util.spec_from_file_location('appmod', sys.argv[1])
@@ -787,6 +889,32 @@ for window, text, up in (('#15161c', '#e4e5ec', True), ('#e9eaf4', '#1a1b21', Fa
     assert mod.flat_step(base, 0).name() == base.name(), 'step 0 moved'
     assert mod.flat_tone(1) == one.name(), 'flat_tone disagrees with flat_step'
 assert (mod.FLAT_R_FLUSH, mod.FLAT_R_CARD, mod.FLAT_R_PILL) == (0, 6, 999), 'radius tokens'
+
+# The scroll bars: a line, not a box. Qt only honours a border-radius up to half
+# the box and drops it silently above that, so `FLAT_R_PILL` on its own would
+# hand the handle square corners -- which is the thing being complained about.
+# Checked as a number here and as pixels in the before/after on JAN-205.
+assert mod.flat_pill(mod.FLAT_SCROLL_W) == mod.FLAT_SCROLL_W // 2, 'pill radius'
+assert mod.flat_pill(2000) == mod.FLAT_R_PILL, 'flat_pill has to stop at the token'
+use('#0d0d0d', '#e5e1e7')
+win = QMainWindow(); win.show(); app.processEvents()
+mod.flat_scroll(win)
+bars = app.styleSheet()
+assert win.styleSheet() == '', 'flat_scroll put its sheet on the window, not the app'
+for want in (f'width:{mod.FLAT_SCROLL_W}px', f'height:{mod.FLAT_SCROLL_W}px',
+             f'border-radius:{mod.FLAT_SCROLL_W // 2}px',
+             'QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0;'):
+    assert want in bars, f'flat_scroll: no {want} -- {bars}'
+assert 'solid' not in bars and 'border:none' in bars, 'flat_scroll drew a box'
+assert bars.count('background:transparent') >= 4, 'flat_scroll drew a track'
+# and the handle is a step clear of the surface it runs down, on every palette
+for name, window, text in palettes:
+    use(window, text)
+    mod.flat_scroll(win)
+    handle = QColor(mod.flat_tone(3)); body = QColor(window)
+    d = abs(lstar(handle) - lstar(body))
+    assert d >= min_dl, (f'{name}: the scroll bar handle is {handle.name()} on '
+                         f'{body.name()}, dL*={d:.2f} -- under {min_dl}, invisible')
 '''
     table = json.dumps([[list(p) for p in REFERENCE_PALETTES],
                         list(LADDER_RUNGS), LADDER_MIN_DL])
@@ -915,6 +1043,7 @@ def counts(app: str) -> dict:
         "bevel": bevels,
         "radius": radii,
         "gradient": gradient_sites(app, tree),
+        "scrollbar": sum(len(SCROLLBAR.findall(s)) for s in sheets),
     }
 
 
@@ -958,7 +1087,7 @@ def main() -> int:
         for app in APPS:
             c = counts(app)
             print(f'    "{app}": {{' + ", ".join(f'"{k}": {c[k]}' for k in
-                  ("outline", "bevel", "radius", "gradient")) + "},")
+                  ("outline", "bevel", "radius", "gradient", "scrollbar")) + "},")
         print("}")
         print("APPLIED = {")
         for app in APPS:
@@ -992,7 +1121,7 @@ def main() -> int:
                               f"hover and selection are tone lifts, not outlines")
 
         have, want = counts(app), REMAINING[app]
-        for rule in ("outline", "bevel", "radius", "gradient"):
+        for rule in ("outline", "bevel", "radius", "gradient", "scrollbar"):
             if have[rule] > want[rule]:
                 faults.append(f"{app}: {have[rule]} {rule} site(s), budget is "
                               f"{want[rule]} -- a new one went in")
