@@ -75,6 +75,12 @@ SHOTS = [
      ["beach.mp4", "titles.png", "theme.mp3", "interview.mov", "logo.svg"]),
     ("collectionofapps", "CREATORsuite -- Your files", "files_list",
      ["poster.jacp", "flyer.jadp", "sketch.japc", "trailer.jamp", "site.jawp"]),
+    # Enough rows that the view has to scroll: a scroll bar that is not on
+    # screen says nothing about what a scroll bar looks like (Jan, 4 December).
+    ("paint", "PAINTcanvas -- Layers scrolling", "layer_list",
+     [f"Layer {i}" for i in range(1, 41)]),
+    ("collectionofapps", "CREATORsuite -- Your files scrolling", "files_list",
+     [f"project-{i:02d}.jacp" for i in range(1, 41)]),
 ]
 
 #: Qt names the main window differently in each app and always has.
@@ -119,6 +125,12 @@ if cls is None:
 win = cls()
 win.resize(1280, 860)
 win.show()
+# The one piece of chrome an app's main() sets rather than its window: the
+# scroll bars, which go on the application (`flat_scroll`). Mirrored here so a
+# shot is of the app as it runs and not of the app minus its last line. Guarded
+# because a revision older than this does not have it, and that is the `before`.
+if hasattr(mod, "flat_scroll"):
+    mod.flat_scroll(win)
 app.processEvents()
 
 owner = win if hasattr(win, attr) else None
