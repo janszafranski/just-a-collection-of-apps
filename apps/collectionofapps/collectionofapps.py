@@ -598,9 +598,18 @@ def flat_pill(px):
     meaning -- "as round as this box goes" -- and this is where that meaning is
     turned into a number Qt honours.
 
-    Chrome spelt in a stylesheet string cannot call this, so the eleven pills
-    the suite still spells as a literal 999px are a separate sweep; `flat_*`
-    helpers that know their own geometry use it.
+    So a pill in the suite's chrome is this call and never the token spelt out.
+    The four literal `999px` in app sheets went through here on JAN-216 -- the
+    launcher's two window buttons off their fixed 20px, its row badge off the
+    height the badge actually comes out, DIGITALartist's slider groove and
+    handle off the geometry stated beside them -- and a sheet that cannot call a
+    function became an f-string, which is what those sheets did.
+    `check-flat.py` fails a bare 999 in an app sheet now, so the next one cannot
+    go in unnoticed.
+
+    The generated site CSS in WEBcreator and PAGEdesigner keeps its 999px and is
+    right to: that is read by a browser, which does clamp. Flatten the window,
+    never the work (spec R10).
     """
     return min(FLAT_R_PILL, max(0, int(px) // 2))
 
@@ -1634,10 +1643,23 @@ class AppRow(QFrame):
         Both can be showing at once — a not-installed native row has "Build it
         from source" in that corner — and 12px from the top is where the house
         puts things, so the badge takes the next line down rather than a
-        different corner."""
+        different corner.
+
+        The pill is set here too, for the same reason the placing is: a badge is
+        as tall as its own text plus its padding, and this is the one moment
+        that number exists. Qt drops a border-radius over half the box instead
+        of clamping it the way CSS does, so the `999px` the window's sheet used
+        to say drew a rectangle (JAN-216); `flat_pill` of the measured height is
+        the pill the token was asking for. Only restated when it moves, because
+        setting a stylesheet re-polishes the widget."""
         if not self.badge.isVisible():
             return
         self.badge.adjustSize()
+        pill = flat_pill(self.badge.height())
+        if pill != getattr(self, '_badge_pill', None):
+            self._badge_pill = pill
+            self.badge.setStyleSheet(f'border-radius:{pill}px;')
+            self.badge.adjustSize()
         btn = next((b for b in (self.update_btn, self.install_btn) if b.isVisible()), None)
         y = 12 + (btn.height() + 6 if btn is not None else 0)
         self.badge.move(self.width() - self.badge.width() - 12, y)
@@ -1874,6 +1896,11 @@ class Launcher(QMainWindow):
         self.setWindowTitle(APP)
         self.nam = QNetworkAccessManager(self)
         self.BANNER_W = 224
+        #: How big the two frameless-window buttons are. One number, because the
+        #: sheet's pill radius is half of it: Qt drops a border-radius larger
+        #: than half the box rather than clamping it the way CSS does, so a
+        #: radius that has drifted away from the size is a square (JAN-216).
+        self.WINBTN = 20
         self.selected_key = None
 
         # A centred, frameless popup dialog rather than an ordinary window.
@@ -1969,7 +1996,7 @@ class Launcher(QMainWindow):
         self.close_btn.setText('✕'); self.close_btn.setCursor(Qt.PointingHandCursor)
         self.close_btn.setToolTip('Close (Esc)'); self.close_btn.clicked.connect(self.close)
         for b in (self.help_btn, self.close_btn):
-            b.setFixedSize(20, 20)
+            b.setFixedSize(self.WINBTN, self.WINBTN)
 
         # Every colour here is a palette() reference, so the popup is whatever
         # colour the desktop is. It used to be a fixed dark slate — #1c1f24
@@ -2006,7 +2033,7 @@ class Launcher(QMainWindow):
             QMainWindow { background: transparent; }
             #popuproot { background: palette(window); border: 1px solid palette(mid); }
             #winbtn, #closebtn { background: palette(button); color: palette(button-text);
-                border: none; border-radius: 999px; font-size: 13px; font-weight: 700; }
+                border: none; font-size: 13px; font-weight: 700; }
             #winbtn:hover { background: palette(midlight); }
             #closebtn:hover { background: rgba(192,57,43,.95); color: #ffffff; }
             #winbtn::menu-indicator, #closebtn::menu-indicator { image: none; width: 0; }
@@ -2026,7 +2053,7 @@ class Launcher(QMainWindow):
             /* A label, not a button, and it sits on the banner artwork rather
                than on the window: dark and quiet so it reads as a note on the
                picture rather than something else to click. */
-            #rowbadge { padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+            #rowbadge { padding: 3px 8px; font-size: 11px; font-weight: 600;
                 background: rgba(18,21,26,.72); color: #f0f2f4; border: none; }
             #panetitle { color: palette(window-text); font-size: 18px; font-weight: 700; }
             #panesub { color: palette(placeholder-text); font-size: 12px; }
@@ -2052,6 +2079,21 @@ class Launcher(QMainWindow):
             #bmcqr { background: #ffffff; border: none;
                 border-radius: 6px; padding: 5px; }
             #bmccap { color: palette(placeholder-text); font-size: 11px; }
+        ''' + f'''
+            /* The window buttons' pill, and why it is spelt in an f-string:
+               `FLAT_R_PILL` is 999 because that is the CSS idiom, where a
+               browser clamps an over-large radius to half the box. Qt does not
+               clamp -- it drops the rounding and draws a square corner,
+               measured at 13px on a 24px button -- so the `999px` that used to
+               be up there was a rectangle with a round name (JAN-216).
+               `flat_pill` is the token turned into the number Qt honours, off
+               the size the buttons are actually fixed at.
+
+               The row badge is this window's other pill and is not here: it is
+               as tall as its own text, so its radius is set in `_place_badge`
+               off the height the badge came out, which is the only place that
+               knows it. */
+            #winbtn, #closebtn {{ border-radius: {flat_pill(self.WINBTN)}px; }}
         ''')
         # The two tone steps that used to be lines: the file pane is a card on
         # the app column, and the side bar is one more step again.
@@ -2251,8 +2293,8 @@ class Launcher(QMainWindow):
         if not hasattr(self, 'close_btn'):
             return
         m = 8
-        self.close_btn.move(self.width() - 20 - m, m)
-        self.help_btn.move(self.width() - 20 - m - 20 - 6, m)
+        self.close_btn.move(self.width() - self.WINBTN - m, m)
+        self.help_btn.move(self.width() - self.WINBTN * 2 - m - 6, m)
         self.close_btn.raise_(); self.help_btn.raise_()
 
     def resizeEvent(self, e):
