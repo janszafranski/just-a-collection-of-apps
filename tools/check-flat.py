@@ -952,6 +952,12 @@ REMAINING = {
 #:            `flat_tone(-1)` is the light-end collapse of JAN-217 written out by
 #:            hand. There is one function for this and it takes the paper into
 #:            account; there is no shorter way to say it that is correct.
+#:            MOVIEeditor's `letterbox_desk` counts here too (JAN-219). It is
+#:            that app's own wrapper round `flat_desk(paper=LETTERBOX)` -- the
+#:            suite's one document that is black rather than white -- and its
+#:            four previews are four calls to it, so counting only the single
+#:            `flat_desk` inside it would let three of them be deleted without
+#:            the ratchet moving.
 #:   menubar  the one surface a third-party Qt style takes off the suite
 #:            (`flat_menubar`, JAN-218). Six apps have a menu bar and all six
 #:            have to go through it; the launcher has none, so its 0 is the
@@ -963,19 +969,22 @@ RATCHET = {
     "header": ("flat_header",),
     "card": ("flat_card",),
     "swatch": ("flat_swatch",),
-    "desk": ("flat_desk", "flat_desk_colour"),
+    "desk": ("flat_desk", "flat_desk_colour", "letterbox_desk"),
     "scroll": ("flat_scroll",),
     "menubar": ("flat_menubar",),
 }
 
 #: How many of each the app has. `list` is lower than the number of lists it
 #: covers, because PAGEdesigner's and WEBcreator's panels all go through one
-#: `_plainify()`, which is one call.
+#: `_plainify()`, which is one call. MOVIEeditor's `desk` of 6 is higher than
+#: its five desk surfaces, because `letterbox_desk` is counted at its four call
+#: sites *and* at the `flat_desk` inside it; a ratchet only has to be stable and
+#: one-way, and the alternative lets three of the four go unnoticed.
 APPLIED = {
     "collectionofapps": {"list": 2, "tabs": 0, "toolbar": 0, "header": 2, "card": 0, "swatch": 0, "desk": 0, "scroll": 1, "menubar": 0},
     "digitalartist": {"list": 1, "tabs": 0, "toolbar": 0, "header": 1, "card": 0, "swatch": 3, "desk": 1, "scroll": 1, "menubar": 1},
     "draw": {"list": 2, "tabs": 1, "toolbar": 3, "header": 0, "card": 1, "swatch": 4, "desk": 3, "scroll": 1, "menubar": 1},
-    "movie": {"list": 1, "tabs": 1, "toolbar": 1, "header": 0, "card": 2, "swatch": 0, "desk": 1, "scroll": 1, "menubar": 1},
+    "movie": {"list": 1, "tabs": 1, "toolbar": 1, "header": 0, "card": 2, "swatch": 0, "desk": 6, "scroll": 1, "menubar": 1},
     "pagecreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 5, "scroll": 1, "menubar": 1},
     "paint": {"list": 2, "tabs": 1, "toolbar": 3, "header": 0, "card": 7, "swatch": 4, "desk": 4, "scroll": 1, "menubar": 1},
     "webcreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 4, "scroll": 1, "menubar": 1},
