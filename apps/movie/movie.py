@@ -592,6 +592,28 @@ FLAT_R_FLUSH = 0
 FLAT_R_CARD = 6
 FLAT_R_PILL = 999
 
+#: How wide a scroll bar is, measured off the screenshot's own (`flat_scroll`).
+FLAT_SCROLL_W = 8
+
+
+def flat_pill(px):
+    """`FLAT_R_PILL` as Qt will actually draw it on a box `px` across.
+
+    The token is 999 because that is the CSS idiom -- a browser clamps an
+    over-large radius to half the box and gives you a pill. **Qt does not
+    clamp: it drops the rounding entirely.** Measured on a 24px button, a
+    radius of 12 rounds and 13 is already a square corner, so every `999px`
+    pill in the suite is currently drawing as a rectangle. The token keeps its
+    meaning -- "as round as this box goes" -- and this is where that meaning is
+    turned into a number Qt honours.
+
+    Chrome spelt in a stylesheet string cannot call this, so the eleven pills
+    the suite still spells as a literal 999px are a separate sweep; `flat_*`
+    helpers that know their own geometry use it.
+    """
+    return min(FLAT_R_PILL, max(0, int(px) // 2))
+
+
 #: One tone-step, as a fraction of the way from a surface to its text colour. 6%
 #: is what the screenshot measured between its panel body and its panel header.
 FLAT_TONE_STEP = 0.06
@@ -690,6 +712,11 @@ def flat_restyle(w, build):
     filter, so a widget whose sheet depends on something other than the palette
     -- a storyboard card that is selected or not -- can re-state it as often as
     it likes without stacking up an event filter per restatement.
+
+    A `build` that returns None sets nothing on `w`: the widget is then only the
+    anchor the scheme change is heard on, and the sheet it built has gone
+    somewhere else. `flat_scroll` is the one caller that wants that, because its
+    sheet belongs to the application and not to any one window.
     """
     state = getattr(w, '_flat_state', None)
     if state is None:
@@ -707,7 +734,9 @@ def flat_restyle(w, build):
         state['busy'] = True
         try:
             state['colours'] = colours
-            w.setStyleSheet(state['build'](w))
+            sheet = state['build'](w)
+            if sheet is not None:
+                w.setStyleSheet(sheet)
         finally:
             state['busy'] = False
 
@@ -964,6 +993,67 @@ def flat_swatch(w, colour=None, ink=False, extra=''):
         extra = f'color:{"#ffffff" if col.lightness() < 140 else "#000000"};' + extra
     w.setStyleSheet(f'{fill}border:1px solid palette(mid);'
                     f'border-radius:{FLAT_R_CARD}px;' + extra)
+    return w
+
+
+def flat_scroll(w, level=1, extra=''):
+    """Scroll bars as a line and not a box -- every one in the app, at once.
+
+    Jan, 4 December, on the finished sweep: *"I dont like the scroll bars...
+    these should not be boxes (very old) but a flat line."* He is right and it
+    is this look's own omission: everything else went through the kit, and the
+    scroll bars did not, so six of the seven apps were still being handed
+    Fusion's -- a grooved track with a line round it and a stepper button at
+    each end, which is a box with arrows on and is indeed very old.
+
+    Measured off the same screenshot as the rest of the look, on the popup's own
+    list (x 2012..2019, y 120..351):
+
+        width   8px, and the handle fills it
+        handle  #4f5265 on a body of #282a36 -- 0.19 to 0.25 of the way to the
+                text colour, so three tone steps, and four for the lift
+        caps    rounded at half the width: a pill, not a rectangle
+        track   #292c3c against that same #282a36. dL* 0.70, under this look's
+                own 2.0 visibility floor -- so the track is not drawn at all,
+                and what is left is a line
+        ends    no stepper buttons, and no border anywhere
+
+    `w` is only the anchor. The sheet goes on the *application*, so it reaches
+    every scroll bar in every window, dialog, popup and combo drop-down rather
+    than one subtree -- and that is the point rather than a convenience. Nobody
+    adds a scroll bar on purpose: it arrives with whatever scroll area a feature
+    needed, three years after the look was agreed, and a rule that has to be
+    remembered at each one is a rule that will be missed. This is the only
+    application-wide sheet in the suite, which is also why it styles exactly one
+    widget class and nothing else: anything broader would be reaching into
+    windows it has never seen.
+
+    The main window is the anchor by convention -- it is alive for as long as
+    the sheet is, and it is a shown widget, which is what `flat_restyle` needs
+    to hear the scheme change on.
+    """
+    def sheet(anchor):
+        line = flat_tone(level + 2)
+        lift = flat_tone(level + 3)
+        _FQApp.instance().setStyleSheet(
+            f'QScrollBar:vertical{{background:transparent;border:none;'
+            f'width:{FLAT_SCROLL_W}px;margin:0;}}'
+            f'QScrollBar:horizontal{{background:transparent;border:none;'
+            f'height:{FLAT_SCROLL_W}px;margin:0;}}'
+            f'QScrollBar::handle{{background:{line};border:none;'
+            f'border-radius:{flat_pill(FLAT_SCROLL_W)}px;}}'
+            f'QScrollBar::handle:vertical{{min-height:24px;}}'
+            f'QScrollBar::handle:horizontal{{min-width:24px;}}'
+            f'QScrollBar::handle:hover,QScrollBar::handle:pressed{{'
+            f'background:{lift};}}'
+            f'QScrollBar::add-line,QScrollBar::sub-line{{width:0;height:0;'
+            f'border:none;background:transparent;}}'
+            f'QScrollBar::add-page,QScrollBar::sub-page{{background:transparent;}}'
+            f'QAbstractScrollArea::corner{{background:transparent;border:none;}}'
+            + extra)
+        return None                         # the sheet is the application's
+
+    flat_restyle(w, sheet)
     return w
 # --- end flat chrome kit ------------------------------------------------------
 
@@ -8285,6 +8375,10 @@ def main():
     # app resolves to Fusion grey under Hyprland, whatever the session is wearing.
     theme_follow_desktop(app)
     w = Main(); w.show()
+    # Every scroll bar in the app, as a line instead of Fusion's grooved box
+    # with a stepper at each end (Jan, 4 Dec). Hung on the window, but set on
+    # the application, so the dialogs and popups get it too.
+    flat_scroll(w)
     args = [a for a in sys.argv[1:] if not a.startswith('-')]
     if args and os.path.isfile(args[0]):
         p = args[0]
