@@ -635,15 +635,16 @@ def flat_step(base, n=1, toward=None):
     read off the live palette, so this follows a theme *change* the way a
     palette() reference in a stylesheet does.
 
-    A negative `n` steps away from the text colour instead -- the desk a document
-    floats on. That is the rung that needs headroom *under* the window, and it is
-    why Window is `surfaceContainer` rather than `background` (JAN-208). Off
-    mocha's `background` of pure #000000 there was none: it clamped, handed the
-    base back, and desk and panel became one field at dL* 0.00. Off
-    `surfaceContainer` #0d0d0d it lands on #000000 -- which *is* mocha's
-    `background`, so the desk is literally the desktop's own backdrop, the
-    relationship the screenshot Jan pointed at has. All four rungs are enforced;
-    the workings are `check-flat.py --ladder`.
+    A negative `n` steps away from the text colour instead. That direction has no
+    headroom of its own near either end of the range, which is the whole of
+    JAN-208 and JAN-217: off mocha's `background` of pure #000000 a -1 step
+    clamped and handed the base back (desk and panel one field at dL* 0.00), and
+    off a near-white window a -1 step has 13/255 to move in and lands on the
+    paper (dL* 0.00 again, at the other end). So a bare -1 step is **not** the
+    desk any more -- `flat_desk_colour` picks the direction off the document and
+    the distance off `FLAT_DESK_MIN_DL`, and this function is just the ruler it
+    measures with. The ladder's own rungs are 0, 1 and 2; the workings for all of
+    it are `check-flat.py --ladder`.
     """
     col = _FQColor(base)
     if not n:
@@ -671,8 +672,81 @@ def flat_tone(n=1, base=None, toward=None):
     return flat_step(base, n, toward).name()
 
 
-def flat_desk_colour(w=None):
-    """The L0 rung as a QColor: the desk a document floats on.
+def flat_lstar(col):
+    """CIE L* of a colour: 0 for black, 100 for white.
+
+    Every separation in this look is stated in L* rather than in sRGB, because
+    sRGB is not linear in lightness and the ends of the range are where that
+    stops being a detail: 13/255 off black is dL* 3.6 and the same 13/255 off
+    white is dL* 0.5. A desk that is "one step darker" is therefore a desk you
+    can see at one end of the range and a desk you cannot at the other, which is
+    JAN-208 and JAN-217 in one sentence.
+
+    `check-flat.py` keeps its own copy of this formula rather than importing
+    this one, so the guard is not measuring with the ruler it is checking.
+    """
+    def lin(v):
+        v /= 255.0
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    c = _FQColor(col)
+    y = 0.2126 * lin(c.red()) + 0.7152 * lin(c.green()) + 0.0722 * lin(c.blue())
+    return 116 * (y ** (1 / 3)) - 16 if y > 0.008856 else 903.3 * y
+
+
+def flat_dl(a, b):
+    """How far apart two colours are in CIE L*. See `flat_lstar`."""
+    return abs(flat_lstar(a) - flat_lstar(b))
+
+
+#: The document surface the desk is derived against. A page is white because
+#: paper is -- `check-theme.py` names the same literal from the other side, as
+#: the one colour in the suite that is deliberately not a palette role.
+#:
+#: It is named here because the desk cannot be worked out without it: the desk's
+#: whole job is to be told apart from the page it holds, and on PAINTcanvas and
+#: GRAPHICartist the desk is the *only* thing that tells them apart -- neither
+#: draws a line round the page. A surface whose document is not white says so
+#: with `flat_desk(paper=...)`; MOVIEeditor's letterbox is the black case.
+FLAT_PAPER = '#ffffff'
+
+#: Minimum CIE L* between two chrome surfaces that meet along an edge. 2.0 is
+#: about where a step across a large flat field stops being visible; it is
+#: `check-flat.py`'s LADDER_MIN_DL, repeated here because the desk now has to
+#: satisfy it while it is being worked out rather than only be measured against
+#: it afterwards.
+FLAT_TONE_MIN_DL = 2.0
+
+#: Minimum CIE L* between the desk and the paper on it -- the page edge.
+#:
+#: Four times FLAT_TONE_MIN_DL, and argued rather than picked (JAN-217). 2.0 is
+#: the right floor for two chrome surfaces sharing one edge, which can be hunted
+#: for if it matters. The page edge is not that: it is the boundary of the work,
+#: on the largest flat field in the window, read at a glance and usually at the
+#: far edge of the viewport, and it is the only separation the document gets.
+#:
+#: The number comes off the desk this replaced. `window().darker(104..112)`, the
+#: pre-flat spelling, measured dL* 7.2 to 16.0 against white paper across the
+#: five light reference palettes -- 8.71 and 14.73 on Fusion grey, which is what
+#: the suite actually shipped on for years with nobody complaining about the page
+#: edge. 8.0 is the bottom of that band. The dark side is not the constraint: it
+#: gets 97.9 to 100.0, because a black desk under a white page is as far apart as
+#: two surfaces get.
+#:
+#: And it is cheap. One tone-step clears it on every reference palette (8.55 at
+#: worst, on the light fixture with `surfaceContainer` deleted), so the floor
+#: only ever bites where the window is within a step of the paper -- which is
+#: precisely the case that was broken.
+FLAT_DESK_MIN_DL = 8.0
+
+#: How many tone-steps the desk may take to clear FLAT_DESK_MIN_DL. One is
+#: enough on every reference palette; a pure-white window takes two. Four is the
+#: whole ladder and one more, and a scheme that cannot clear the floor inside
+#: four steps is a scheme whose text is nearly the colour of its paper.
+FLAT_DESK_MAX_STEPS = 4
+
+
+def flat_desk_colour(w=None, paper=None):
+    """The desk a document floats on, as a QColor.
 
     One function instead of the `window().darker(104..130)` the suite used to
     spell this with, which was wrong twice over once the palette became real
@@ -683,18 +757,68 @@ def flat_desk_colour(w=None):
     text colour, the same side as the header, so the desk read as an elevated
     surface rather than the thing everything else sits on.
 
-    `flat_step(-1)` is neither: it is the ladder's own rung, so it goes away from
-    the text in both polarities, and on mocha it lands on #000000 -- the scheme's
-    own `background`, which is exactly what the desk should be.
+    `flat_step(-1)` -- "away from the text" -- fixed the dark end and broke the
+    light one in the same way, which is JAN-217. On Jan's Light override the
+    window is #f2f2f2, so there are 13/255 below it, the step clamps to #ffffff,
+    and the desk *is* the page: dL* 0.00, no edge at all. A genuinely light
+    scheme is quieter and no safer -- the light fixture landed at dL* 2.16 and
+    the same fixture with `surfaceContainer` deleted at 0.49.
+
+    So the document is the constraint, not the window:
+
+      * **Direction.** Away from the paper. On a dark scheme the paper and the
+        text are both above the window, so away from the paper is away from the
+        text and this is byte-for-byte what JAN-208 settled -- mocha still gets
+        #000000, the scheme's own `background`. On a light scheme the paper is
+        above the window and the text below it, so away from the paper is
+        *toward* the text: a light scheme gets a desk darker than its panel, the
+        way a dark scheme gets one blacker. One rule, both polarities, and the
+        rule is about the page rather than about the palette's polarity.
+      * **Distance.** As many tone-steps as it takes to clear `FLAT_DESK_MIN_DL`
+        off the paper, and never fewer than one -- the desk is still a rung off
+        the window it sits in, `FLAT_TONE_MIN_DL` at least. The smallest number
+        that satisfies both is what it takes, which is why nothing on the dark
+        side moves: one step there already clears the floor by 90-odd.
+      * **No room either way.** If away from the paper leaves no visible step off
+        the window at all -- a window of pure #000000, which a scheme carrying
+        only `background` still resolves to -- the other direction is taken
+        instead. A desk slightly lighter than a pure-black panel is not the
+        relationship the screenshot has, but it is an edge, and the alternative
+        is the one field JAN-208 was about.
+
+    On a light scheme the one step this lands on is also the L2 header/card tone.
+    That is allowed and not an accident of rounding: the desk is derived from the
+    document and is not a rung of the panel ladder, and the two never meet --
+    every `flat_card` and `flat_header` in the suite sits on a panel, and every
+    `flat_desk` surface holds a page, a canvas, a cut-out or a preview. The gaps
+    are printed per palette by `--ladder` so the day one of them does meet, the
+    number is already on the page.
 
     `w` is the widget being painted, so the tone comes off the palette that
     widget actually resolves rather than the application's. A dialog given its
     own palette gets its own desk, which is the same reason `flat_step` reads
-    `toward` off a palette instead of taking a constant.
+    `toward` off a palette instead of taking a constant. `paper` overrides
+    `FLAT_PAPER` for a document that is not a white page.
     """
     pal = w.palette() if w is not None else _FQApp.palette()
-    return flat_step(pal.color(_FQPalette.Window), -1,
-                     pal.color(_FQPalette.WindowText))
+    window = pal.color(_FQPalette.Window)
+    text = pal.color(_FQPalette.WindowText)
+    page = _FQColor(paper if paper is not None else FLAT_PAPER)
+    # Which way is away from the page? A step toward the text goes the wrong way
+    # exactly when the text and the page are the same side of the window.
+    same_side = ((flat_lstar(text) - flat_lstar(window))
+                 * (flat_lstar(page) - flat_lstar(window))) > 0
+    away = -1 if same_side else 1
+    for sign in (away, -away):
+        for n in range(1, FLAT_DESK_MAX_STEPS + 1):
+            desk = flat_step(window, sign * n, text)
+            if (flat_dl(desk, window) >= FLAT_TONE_MIN_DL
+                    and flat_dl(desk, page) >= FLAT_DESK_MIN_DL):
+                return desk
+    # Neither way clears both floors, so there is no desk to be had off this
+    # palette. Hand back the one step away from the paper -- the best of a bad
+    # scheme -- and let `check-flat.py --ladder` name the palette.
+    return flat_step(window, away, text)
 
 
 class _FlatRestyler(_FQObject):
@@ -773,7 +897,7 @@ def _flat_id(w, fallback):
     return name
 
 
-def flat_desk(w, extra=''):
+def flat_desk(w, extra='', paper=None):
     """Paint `w` as the desk, and keep it painted across scheme changes.
 
     The stage a page or a canvas floats on. It used to be `palette(mid)`, which
@@ -787,10 +911,11 @@ def flat_desk(w, extra=''):
     A stylesheet rather than a paintEvent because these are scroll areas, whose
     viewport is Qt's to draw; `flat_desk_colour` is the same tone for the widgets
     that do paint themselves. `extra` is appended as further rules, as in
-    `flat_list`.
+    `flat_list`. `paper` is the colour of the document this desk is holding, for
+    the one that is not a white page.
     """
     def sheet(v):
-        desk = flat_desk_colour(v).name()
+        desk = flat_desk_colour(v, paper).name()
         if isinstance(v, _FQScrollArea):
             return (f'QAbstractScrollArea{{background:{desk};border:none;'
                     f'border-radius:{FLAT_R_FLUSH}px;}}' + extra)
@@ -4109,6 +4234,17 @@ class Timeline(QWidget):
         # session's colours — which is also what the rail at `_Rail.paintEvent`
         # has always done.
         pal = self.palette()
+        # The desk here is the empty timeline -- below the last track and beyond
+        # the end of the project -- and what it has to be told apart from is the
+        # track rows (`base`), not a white page. It takes the default paper all
+        # the same, because the pair is two palette surfaces and its floor is the
+        # ordinary dL* 2.0 and not the page edge's 8.0: asking for 8.0 off `base`
+        # cannot be had under the rows on a dark scheme (black is only 6.32 below
+        # them) and comes out *above* them instead, which turns the empty
+        # timeline into the most prominent thing in it. Measured on JAN-217:
+        # Light goes 6.95 -> 2.11 off the rows and dark stays at 6.32, and in
+        # both arms the desk now sits behind the rows rather than in front of
+        # them, which is the relationship this surface is for.
         desk = flat_desk_colour(self)
         rule = pal.mid().color()
         quiet = pal.placeholderText().color()

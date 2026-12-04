@@ -771,6 +771,33 @@ def hexof(d, role):
     v = d[role]
     return v if v.startswith('#') else '#' + v
 
+def desk_of(pal):
+    """The desk this palette resolves, without installing it application-wide.
+
+    `flat_desk_colour` reads a widget's own palette when it is given one, which
+    is what lets a dialog have its own desk -- and here it is what lets a probe
+    ask "what desk would this palette get?" without disturbing the one the rest
+    of the file is measuring.
+    """
+    from PySide6.QtWidgets import QWidget
+    w = QWidget(); w.setPalette(pal)
+    return mod.flat_desk_colour(w)
+
+def assert_desk(pal, what):
+    """The desk off `pal` is clear of the window it sits in and of the page it
+    holds. JAN-217: the second half is the one nothing used to check, and it is
+    the one that was broken -- on exactly these resolved palettes."""
+    win = pal.color(QPalette.Window)
+    desk = desk_of(pal)
+    assert mod.flat_dl(desk, win) >= mod.FLAT_TONE_MIN_DL, (
+        f'{what}: the desk is {desk.name()} on a Window of {win.name()}, dL* '
+        f'{mod.flat_dl(desk, win):.2f} -- under {mod.FLAT_TONE_MIN_DL}, so the '
+        f'stage and the panel beside it are one field')
+    assert mod.flat_dl(desk, mod.FLAT_PAPER) >= mod.FLAT_DESK_MIN_DL, (
+        f'{what}: the desk is {desk.name()} and the paper on it {mod.FLAT_PAPER}, '
+        f'dL* {mod.flat_dl(desk, mod.FLAT_PAPER):.2f} -- under '
+        f'{mod.FLAT_DESK_MIN_DL}, so the page has no edge')
+
 # 1. A dark scheme on disk yields a dark palette, with its own colours in it.
 pal, polarity, src = mod.theme_resolve('auto')
 assert polarity == 'dark', f'dark scheme.json resolved {polarity} ({src})'
@@ -784,16 +811,18 @@ for role, want in (('Window', hexof(dark, 'surfaceContainer')),
     assert got == want, f'{role} is {got}, scheme.json says {want}'
 
 # 1a. JAN-208, stated as the property rather than as a role name: whatever Window
-#     resolves to, the desk rung must have somewhere to go underneath it. This is
+#     resolves to, the desk must be able to separate itself from it. This is
 #     exactly what `background -> Window` failed -- mocha's `background` is pure
 #     #000000, so flat_step(-1) clamped and handed the base straight back. It is
 #     asserted here, against the real scheme on disk, as well as in check-flat.py,
 #     because this is the half that can be broken by editing THEME_ROLES.
-win = pal.color(QPalette.Window)
-desk = mod.flat_step(win, -1)
-assert desk.name() != win.name(), (
-    f'the desk rung clamped: Window is {win.name()} and there is no headroom '
-    f'below it, so the stage and the panel on it are one field')
+#
+#     Via `flat_desk_colour` rather than `flat_step(win, -1)`, and that is
+#     JAN-217: a bare -1 step is no longer what any desk is painted with, so
+#     asserting on it would have let a THEME_ROLES edit break the real desk while
+#     this line went on passing. The paper floor is checked here too -- the
+#     mapping is only correct if the surface it feeds can hold a page edge.
+assert_desk(pal, "Jan's own scheme")
 
 # 2. A light scheme yields a light one. Same code, no name anywhere in it.
 install(light_fx)
@@ -802,6 +831,7 @@ assert polarity == 'light', f'light scheme.json resolved {polarity} ({src})'
 assert pal.color(QPalette.Window).name() == hexof(light, 'surfaceContainer')
 assert pal.color(QPalette.Window).lightnessF() > 0.5, 'light window is not light'
 assert pal.color(QPalette.WindowText).lightnessF() < 0.5, 'light text is not dark'
+assert_desk(pal, 'the light fixture')
 
 # 2a. And the fallback chain holds when a scheme simply has not got
 #     `surfaceContainer`. It must step along to the next container role rather
@@ -816,6 +846,7 @@ win = pal.color(QPalette.Window).name()
 assert win == hexof(light, 'surfaceContainerLow'), \
     f'with no surfaceContainer, Window fell to {win} instead of surfaceContainerLow'
 assert win != hexof(light, 'background'), 'the fallback chain landed on `background`'
+assert_desk(pal, 'the light fixture with no surfaceContainer')
 
 # 3. The override overrides, both ways, and keeps its contrast pairs apart.
 for fixture, mode in ((light_fx, 'dark'), (dark_fx, 'light')):
@@ -828,6 +859,10 @@ for fixture, mode in ((light_fx, 'dark'), (dark_fx, 'light')):
     assert abs(hi.lightnessF() - hit.lightnessF()) > 0.2, 'override flattened the highlight'
     txt = pal.color(QPalette.WindowText)
     assert abs(win.lightnessF() - txt.lightnessF()) > 0.4, 'override flattened the text'
+    # and the override's palette can still hold a page edge. This is the arm
+    # JAN-217 was reported on: mirroring mocha puts Window 13/255 off white, and
+    # the desk used to clamp onto the paper and leave the page with no edge.
+    assert_desk(pal, f'the {mode} override on {os.path.basename(fixture)}')
 
 # 4. 'auto' with no scheme file anywhere does not crash and does not invent one.
 os.remove(live)
