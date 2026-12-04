@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  What MOVIEeditor opens, so that double-clicking one of these in a file
+  manager lands here.
+
+  Two types, not one. `.movp` is this app's own project. `.mvp` is a Serif
+  MoviePlus project, which this app can now READ (JAN-194) — Jan has 30 of
+  them, and before this they were files his desktop had no name for and no
+  application to offer. The glob is on the extension and the magic on the
+  contents: a .mvp is a ZIP whose first member is `document.xml`, which is
+  what tells it apart from the other ZIP-shaped Serif formats.
+-->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-movieeditor-project">
+    <comment>MOVIEeditor project</comment>
+    <generic-icon name="video-x-generic"/>
+    <glob pattern="*.movp"/>
+  </mime-type>
+  <mime-type type="application/vnd.serif.movieplus">
+    <comment>Serif MoviePlus project</comment>
+    <generic-icon name="video-x-generic"/>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.mvp"/>
+  </mime-type>
+</mime-info>
