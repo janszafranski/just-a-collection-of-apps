@@ -76,7 +76,12 @@ ALLOWED = (
     ('QFrame{background:#fff', 'paper: the page in the preview'),
     ("background:#ffffff;border:1px solid palette(dark)", 'paper: a page thumbnail'),
     ('background:black', 'letterbox: the video frame'),
-    ('background:#111', 'letterbox: a video thumbnail'),
+    # `background:#111` was here too, for two surfaces that had each invented a
+    # near-black of their own. JAN-219 measured them: the Trim dialog's was dL*
+    # 1.43 off its own dialog on Jan's scheme, under the look's 2.0 floor, and
+    # the storyboard's was an empty slot pretending to be a film. One is now the
+    # same black as every other letterbox and the other paints nothing at all,
+    # so there is one spelling of the film left and the exception goes with it.
     # signals — states, which have to stay recognisable in any theme
     ('#c0392b', 'signal: update available / a warning'),
     ('#d9483b', 'signal: update available, hovered'),
