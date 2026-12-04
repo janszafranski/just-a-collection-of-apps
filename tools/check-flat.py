@@ -47,6 +47,17 @@ against the window (`LADDER_MIN_DL`). That pair used to be the one pair nothing
 looked at, which is how JAN-217 happened: the rungs on the light fixture all
 measured clear of each other while the desk and the page were the same colour.
 
+**The menu bar, under the style that takes it.** The one surface the suite does
+not get the last word on. `darkly` -- Jan's style, via `QT_QPA_PLATFORMTHEME=kde`
+-- puts a per-widget palette on the bar `QMainWindow` builds, and a per-widget
+palette beats the application's, so his menu bar was a fixed `#1d2027` in both
+schemes (JAN-218). Nothing static could see it: the suite never set a menu bar
+colour, so there was no source to read, and under Fusion the same bar follows the
+palette perfectly. `--live` therefore checks it twice -- once against a hostile
+palette installed by hand, which needs no style's cooperation, and once with
+`darkly` really loaded (`live_menubar`), which says out loud when the style it
+was looking for is not on the machine.
+
 **What is deliberately not checked.** Documents. The gradient tool, object
 fills, reflections, feathering, the colour picker's ramps, title cards, video
 effects, the audio meter, paper, the letterbox, swatches: 30 of the suite's 39
@@ -348,17 +359,27 @@ def flat_desk_colour(w=None, paper=None):
 
 
 class _FlatRestyler(_FQObject):
-    """Re-runs a widget's recorded restyle when the desktop scheme changes."""
+    """Re-runs a widget's recorded restyle when the desktop scheme changes.
+
+    The restyle belongs to `target`, which is not always the object the filter is
+    watching: a widget can be structurally deaf to the scheme change that
+    concerns it, and then the event has to be heard somewhere else on its behalf
+    (`flat_restyle`'s `anchor`, and JAN-218 for the one widget that needs it).
+    """
+
+    def __init__(self, target):
+        super().__init__(target)             # parented to it, so it lives as long
+        self._target = target
 
     def eventFilter(self, obj, ev):
         if ev.type() in (_FQEvent.PaletteChange, _FQEvent.ApplicationPaletteChange):
-            fn = getattr(obj, '_flat_restyle', None)
+            fn = getattr(self._target, '_flat_restyle', None)
             if fn is not None:
                 fn()
         return False
 
 
-def flat_restyle(w, build):
+def flat_restyle(w, build, anchor=None):
     """Set `build(w)` as w's stylesheet now, and again after every scheme change.
 
     Setting a stylesheet re-resolves the widget's palette, so Qt answers it with a
@@ -375,7 +396,16 @@ def flat_restyle(w, build):
     A `build` that returns None sets nothing on `w`: the widget is then only the
     anchor the scheme change is heard on, and the sheet it built has gone
     somewhere else. `flat_scroll` is the one caller that wants that, because its
-    sheet belongs to the application and not to any one window.
+    sheet belongs to the application and not to any one window; `flat_menubar`
+    wants it because the order the two things it sets go on in matters.
+
+    `anchor` is a second widget to listen on, for a `w` that cannot hear the
+    change itself. Measured on JAN-218: Qt delivers ApplicationPaletteChange to
+    *top-level* widgets only, and the PaletteChange that reaches the rest is sent
+    because their resolved palette moved -- so a widget carrying an explicitly
+    set palette, which by definition does not move, is told nothing at all. One
+    filter object installed on two hosts rather than two filters, so the
+    "restating a sheet does not stack a restyler" guarantee above still holds.
     """
     state = getattr(w, '_flat_state', None)
     if state is None:
@@ -403,6 +433,8 @@ def flat_restyle(w, build):
     if getattr(w, '_flat_restyler', None) is None:
         w._flat_restyler = _FlatRestyler(w)  # parented to w so it outlives this call
         w.installEventFilter(w._flat_restyler)
+        if anchor is not None and anchor is not w:
+            anchor.installEventFilter(w._flat_restyler)
     apply()
 
 
@@ -544,6 +576,143 @@ def flat_toolbar(w, level=0, labels=None, extra=''):
             + extra)
 
     flat_restyle(w, sheet)
+    return w
+
+
+#: The roles a menu bar and its drop-downs are actually drawn with: the fill, the
+#: titles on it, and the accent behind an open menu. Base, Button, Text and
+#: ButtonText are deliberately not here -- Qt's stylesheet machinery writes those
+#: from a sheet's own `background` and `color`, so they legitimately differ from
+#: the application's and comparing them would make `_FlatBarPalette` below think
+#: the bar was adrift every time it looked.
+_FLAT_BAR_ROLES = (_FQPalette.Window, _FQPalette.WindowText,
+                   _FQPalette.Highlight, _FQPalette.HighlightedText)
+
+
+class _FlatBarPalette(_FQObject):
+    """Keeps a menu bar's palette the application's, however often it is taken.
+
+    A menu bar's palette is not something you set, it is something you have to
+    keep, and there are two things taking it (JAN-218):
+
+      * the **style**, which polishes its own palette onto the bar whenever Qt
+        asks it to -- that is the fault itself, and `darkly` does it with a whole
+        palette (fill, ink and accent) rather than one role;
+      * Qt's **stylesheet machinery**, which saves the bar's palette before it
+        applies a sheet and puts the saved copy back before applying the next
+        one. The copy it saved is the style's, and the restore lands *after* the
+        setPalette in `flat_menubar` rather than before it.
+
+    The second one is why this exists. Ordering alone nearly works -- the sheet
+    states the fill and the ink, and Qt writes a sheet's own colours back into
+    the palette, so Window and WindowText come out right whatever happens. The
+    accent does not: Highlight reverts to `darkly`'s `#b0d281` on whichever
+    restyle the restore happens to land on, and *which* restyle that is varies
+    run to run. Measured without this class, `--live` on the seven apps failed on
+    four, then three, then four again, a different set each time. A race is not
+    something to order around; it is something to notice and undo.
+
+    So: re-state the palette on every palette event the bar sees, and do nothing
+    when the four roles that matter already agree. The `busy` flag makes it
+    bounded rather than merely convergent -- the PaletteChange this handler's own
+    setPalette provokes is ignored, so even a style that never agrees costs one
+    setPalette per event and not a recursion.
+    """
+
+    def __init__(self, bar):
+        super().__init__(bar)               # parented to it, so it lives as long
+        self._busy = False
+
+    def eventFilter(self, obj, ev):
+        if (ev.type() in (_FQEvent.PaletteChange, _FQEvent.ApplicationPaletteChange)
+                and not self._busy):
+            self._busy = True
+            try:
+                want = _FQApp.palette()
+                if any(obj.palette().color(grp, role) != want.color(grp, role)
+                       for grp in (_FQPalette.Active, _FQPalette.Inactive,
+                                   _FQPalette.Disabled)
+                       for role in _FLAT_BAR_ROLES):
+                    obj.setPalette(want)
+            finally:
+                self._busy = False
+        return False
+
+
+def flat_menubar(w, level=1, extra=''):
+    """The window's menu bar, on the ladder and following the scheme (JAN-218).
+
+    The one piece of chrome in the suite a third-party Qt style will take off
+    you. Jan's style is `darkly` (via `QT_QPA_PLATFORMTHEME=kde`), and it
+    polishes a **palette of its own** onto the bar `QMainWindow` builds -- a
+    whole palette, not one role -- which beats the application's. Measured on his
+    installed build, in both schemes alike: `#1d2027` fill, `#c2c6d6` text,
+    `#b0d281` highlight. So in Light it was a near-black bar across the top of a
+    near-white window (dL* 83.3), and in either scheme the accent behind an open
+    menu was a green that is nowhere in his lavender scheme. Under Fusion the
+    same bar follows the application palette correctly, which is why no offscreen
+    render the suite ever shot caught it; `QMenuBar(parent)` is fine either way.
+
+    Two things to put back, and the order is load-bearing, which is the whole
+    reason this is a kit function and not a line in a sheet:
+
+      * **The sheet paints it.** Handing the bar the application palette back
+        fixes the *number* and not the pixel: `darkly` does not read the palette
+        for this bar's background, and went on painting `#1d2027` with the
+        palette corrected under it (measured both ways on JAN-218). So the fill
+        is stated, off the ladder, and the ink with it -- Qt writes a sheet's own
+        `background` and `color` back into the widget's palette, which is the
+        other half of why those two roles then read correctly.
+      * **The palette carries the rest.** The highlight behind an open menu,
+        disabled text, and the palette the drop-downs inherit once the bar has
+        one of its own. A sheet cannot say those without spelling out a colour
+        per role. This is the half DIGITALartist's hand-written
+        `QMenuBar{{background:palette(window)}}` did not have: that rule did fix
+        its fill -- `palette(...)` in a sheet resolves against the application
+        palette wherever the sheet is set, measured on all three placements -- and
+        left its menus on `darkly`'s green.
+      * **Sheet first, then palette, and then keep it.** Qt's stylesheet
+        machinery saves the bar's palette before it applies a sheet and puts the
+        saved copy back before applying the next one -- and the copy it saved is
+        the style's. Order matters (palette first and the restore undoes it
+        outright) and is not sufficient (the restore is a race the accent loses
+        intermittently), so `build` does both itself in that order and
+        `_FlatBarPalette` puts the palette back whenever it drifts. `build`
+        returning None is the sheet-goes-somewhere-else case `flat_restyle`
+        documents.
+
+    `level` 1 is the window's own rung, and that is deliberate rather than the
+    short way out. A header is one step up from the panel it titles
+    (`flat_header`), and a step would read well here too -- except that on every
+    light palette in `check-flat.py`'s table the L1 tone is *byte-for-byte* the
+    desk, because a light scheme's desk steps toward the text to get away from
+    white paper (JAN-217). DIGITALartist's canvas is the central widget directly
+    under this bar, so a header rung would merge the two. The window rung cannot:
+    `flat_desk_colour` keeps the desk `FLAT_TONE_MIN_DL` clear of the window by
+    construction, on every palette. A menu bar is part of the window's own field
+    rather than a lid on it, and the surface it has to be told apart from is the
+    work below it.
+    """
+    def build(bar):
+        pal = _FQApp.palette()
+        body = flat_tone(level - 1)
+        hover = flat_tone(level)
+        ink = pal.color(_FQPalette.WindowText).name()
+        bar.setStyleSheet(
+            f'QMenuBar{{background:{body};color:{ink};border:none;'
+            f'border-radius:{FLAT_R_FLUSH}px;}}'
+            f'QMenuBar::item{{background:transparent;color:{ink};border:none;'
+            f'border-radius:{FLAT_R_CARD}px;padding:4px 9px;}}'
+            f'QMenuBar::item:selected,QMenuBar::item:pressed{{'
+            f'background:{hover};}}'
+            + extra)
+        bar.setPalette(pal)
+        return None                         # already set, and in that order
+
+    flat_restyle(w, build, w.window())
+    if getattr(w, '_flat_bar_palette', None) is None:
+        w._flat_bar_palette = _FlatBarPalette(w)
+        w.installEventFilter(w._flat_bar_palette)
     return w
 
 
@@ -739,6 +908,14 @@ def flat_scroll(w, level=1, extra=''):
 #:             bar is `flat_scroll`'s now -- one application-wide sheet -- so a
 #:             bar styled by hand is either a second answer to the same question
 #:             or a bar escaping the look.
+#:   menubar   a QMenuBar rule spelt out in an app's own sheet, for the same
+#:             reason and with a sharper edge to it (JAN-218): DIGITALartist had
+#:             `QMenuBar{background:palette(window)}` written out by hand, which
+#:             fixed its fill and nothing else -- the accent behind every open
+#:             menu stayed `darkly`'s green, in both schemes, because the style
+#:             puts a whole palette on that bar and a fill cannot put one back.
+#:             So a hand-written rule here is not just a second answer, it is a
+#:             second answer that looks finished. `flat_menubar` is the only one.
 #: Steps 3-6 landed on 4 December, so this is a table of zeroes -- which is the
 #: point: every site the spec counted has been through the sweep, and the
 #: handful that keep a line keep it by name in OUTLINE_EXEMPT rather than by
@@ -746,13 +923,13 @@ def flat_scroll(w, level=1, extra=''):
 #: same, so a new chrome gradient, bevel, stray radius or panel outline fails
 #: here, and a partial sweep in some future app can record a budget again.
 REMAINING = {
-    "collectionofapps": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0},
-    "digitalartist": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0},
-    "draw": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0},
-    "movie": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0},
-    "pagecreator": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0},
-    "paint": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0},
-    "webcreator": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0},
+    "collectionofapps": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0, "menubar": 0},
+    "digitalartist": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0, "menubar": 0},
+    "draw": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0, "menubar": 0},
+    "movie": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0, "menubar": 0},
+    "pagecreator": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0, "menubar": 0},
+    "paint": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0, "menubar": 0},
+    "webcreator": {"outline": 0, "bevel": 0, "radius": 0, "gradient": 0, "scrollbar": 0, "menubar": 0},
 }
 
 #: The kit calls each rule of the look is applied through, and what they are
@@ -775,6 +952,10 @@ REMAINING = {
 #:            `flat_tone(-1)` is the light-end collapse of JAN-217 written out by
 #:            hand. There is one function for this and it takes the paper into
 #:            account; there is no shorter way to say it that is correct.
+#:   menubar  the one surface a third-party Qt style takes off the suite
+#:            (`flat_menubar`, JAN-218). Six apps have a menu bar and all six
+#:            have to go through it; the launcher has none, so its 0 is the
+#:            honest figure and not an omission.
 RATCHET = {
     "list": ("flat_list",),
     "tabs": ("flat_tabs",),
@@ -784,19 +965,20 @@ RATCHET = {
     "swatch": ("flat_swatch",),
     "desk": ("flat_desk", "flat_desk_colour"),
     "scroll": ("flat_scroll",),
+    "menubar": ("flat_menubar",),
 }
 
 #: How many of each the app has. `list` is lower than the number of lists it
 #: covers, because PAGEdesigner's and WEBcreator's panels all go through one
 #: `_plainify()`, which is one call.
 APPLIED = {
-    "collectionofapps": {"list": 2, "tabs": 0, "toolbar": 0, "header": 2, "card": 0, "swatch": 0, "desk": 0, "scroll": 1},
-    "digitalartist": {"list": 1, "tabs": 0, "toolbar": 0, "header": 1, "card": 0, "swatch": 3, "desk": 1, "scroll": 1},
-    "draw": {"list": 2, "tabs": 1, "toolbar": 3, "header": 0, "card": 1, "swatch": 4, "desk": 3, "scroll": 1},
-    "movie": {"list": 1, "tabs": 1, "toolbar": 1, "header": 0, "card": 2, "swatch": 0, "desk": 1, "scroll": 1},
-    "pagecreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 5, "scroll": 1},
-    "paint": {"list": 2, "tabs": 1, "toolbar": 3, "header": 0, "card": 7, "swatch": 4, "desk": 4, "scroll": 1},
-    "webcreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 4, "scroll": 1},
+    "collectionofapps": {"list": 2, "tabs": 0, "toolbar": 0, "header": 2, "card": 0, "swatch": 0, "desk": 0, "scroll": 1, "menubar": 0},
+    "digitalartist": {"list": 1, "tabs": 0, "toolbar": 0, "header": 1, "card": 0, "swatch": 3, "desk": 1, "scroll": 1, "menubar": 1},
+    "draw": {"list": 2, "tabs": 1, "toolbar": 3, "header": 0, "card": 1, "swatch": 4, "desk": 3, "scroll": 1, "menubar": 1},
+    "movie": {"list": 1, "tabs": 1, "toolbar": 1, "header": 0, "card": 2, "swatch": 0, "desk": 1, "scroll": 1, "menubar": 1},
+    "pagecreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 5, "scroll": 1, "menubar": 1},
+    "paint": {"list": 2, "tabs": 1, "toolbar": 3, "header": 0, "card": 7, "swatch": 4, "desk": 4, "scroll": 1, "menubar": 1},
+    "webcreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 4, "scroll": 1, "menubar": 1},
 }
 
 #: The three chrome gradients, by the function they are in. Every other
@@ -906,6 +1088,14 @@ RADIUS = re.compile(r"border-radius:\s*(\d+)px")
 #: A QScrollBar rule spelt out by an app. One sheet styles the suite's scroll
 #: bars and it is the kit's (`flat_scroll`); anything else is a second answer.
 SCROLLBAR = re.compile(r"QScrollBar")
+
+#: A QMenuBar rule spelt out by an app. `flat_menubar` is the only one, because a
+#: menu bar needs its palette handed back and *kept* as well as its fill stated,
+#: and a rule in a sheet cannot say that (JAN-218). The one the suite had --
+#: DIGITALartist's `QMenuBar{background:palette(window)}` -- is why this is a
+#: ratchet and not a note: it fixed the fill, so the app looked done, and left
+#: the accent behind every open menu on `darkly`'s green.
+MENUBAR = re.compile(r"QMenuBar")
 
 #: FLAT_R_FLUSH and FLAT_R_CARD, as the kit defines them. FLAT_R_PILL is *not*
 #: here, and that is JAN-216: 999 is the CSS idiom, where a browser clamps an
@@ -1189,6 +1379,101 @@ for name, window, text in palettes:
     d = abs(lstar(handle) - lstar(body))
     assert d >= min_dl, (f'{name}: the scroll bar handle is {handle.name()} on '
                          f'{body.name()}, dL*={d:.2f} -- under {min_dl}, invisible')
+
+# JAN-218: the menu bar, which is the one piece of chrome a third-party Qt style
+# takes off the suite. `darkly` hands the bar QMainWindow builds a per-widget
+# palette of its own -- a fixed #1d2027 in *both* schemes -- and a per-widget
+# palette beats the application's, so in Light that was a near-black bar across
+# the top of a near-white window.
+#
+# The hostile palette is installed here by hand rather than waited for. The real
+# style is exercised too (`live_menubar`, under QT_QPA_PLATFORMTHEME=kde), but
+# that run can only bite on a machine that has the style -- under Fusion it
+# passes vacuously and the regression walks back in. This half needs no style's
+# cooperation: a per-widget palette is Qt, not KDE, so the mechanism is checked
+# wherever the guard runs. The two halves are both here for that reason.
+# Read off the bar in Jan's own session, role by role, rather than invented: a
+# style does not install one wrong colour, it installs a whole palette, and a
+# fixture that only moves Window would be satisfied by a fix that only writes
+# Window back. The green highlight is the tell -- his accent is lavender.
+HOSTILE = {'Window': '#1d2027', 'WindowText': '#c2c6d6', 'Base': '#0e1118',
+           'Text': '#e1e2ec', 'Button': '#272a31', 'ButtonText': '#e1e2ec',
+           'Highlight': '#b0d281', 'HighlightedText': '#213600'}
+use('#f2f2f2', '#1c181e')
+mwin = QMainWindow(); mwin.resize(420, 120)
+mbar = mwin.menuBar(); mmenu = mbar.addMenu('&File'); mmenu.addAction('Open')
+hostile = QPalette()
+for grp in (QPalette.Active, QPalette.Inactive, QPalette.Disabled):
+    for role, col in HOSTILE.items():
+        hostile.setColor(grp, getattr(QPalette, role), QColor(col))
+mbar.setPalette(hostile)
+mwin.show(); app.processEvents()
+
+
+def bar_paint():
+    """The far right of the bar, where no menu title reaches."""
+    app.processEvents()
+    r = mbar.geometry()
+    return mwin.grab().toImage().pixelColor(r.x() + r.width() - 3,
+                                            r.y() + r.height() // 2).name()
+
+
+assert mbar.palette().color(QPalette.Window).name() == HOSTILE['Window'], (
+    'the fixture is not hostile: a per-widget palette no longer beats the '
+    'application one, so this check has stopped checking anything')
+assert bar_paint() == HOSTILE['Window'], (
+    f'the hostile bar paints {bar_paint()} and not the {HOSTILE["Window"]} it '
+    f'was given -- the fixture does not reach the pixels')
+mod.flat_menubar(mbar)
+# Both halves of the fix, and the second one is why the palette alone is not it:
+# `darkly` does not read the palette for this bar's background at all, and went
+# on painting #1d2027 with a corrected palette under it (measured on JAN-218).
+# So the fill is stated *and* the palette is handed back -- and then it all has to
+# survive a live scheme change, which is the trap the frozen stylesheets were.
+for window, text in (('#f2f2f2', '#1c181e'), ('#0d0d0d', '#e5e1e7'),
+                     ('#f2f2f2', '#1c181e')):
+    use(window, text)
+    app.processEvents()                 # ApplicationPaletteChange is posted, not sent
+    got = mbar.palette().color(QPalette.Window).name()
+    assert got == window, (
+        f'the menu bar palette is {got} on a window of {window} -- a scheme the '
+        f'bar did not follow (dL*={abs(lstar(QColor(got)) - lstar(QColor(window))):.2f})')
+    assert bar_paint() == window, (
+        f'the menu bar paints {bar_paint()} on a window of {window}')
+    # The roles that decide what a menu bar and its drop-downs look like: the
+    # fill, the titles on it, and the accent behind an open menu. Base, Text,
+    # Button and ButtonText are deliberately not here -- Qt's stylesheet
+    # machinery writes those from the sheet's own `background` and `color`, which
+    # is it doing its job rather than the bar keeping something stale, and in the
+    # dark arm it leaves the bar a *better* Text than the application has.
+    for role in ('WindowText', 'Highlight', 'HighlightedText'):
+        r = getattr(QPalette, role)
+        assert mbar.palette().color(r).name() == app.palette().color(r).name(), (
+            f'the menu bar kept a stale {role}: {mbar.palette().color(r).name()} '
+            f'against the application\'s {app.palette().color(r).name()}')
+    # ...and the drop-downs, which inherit the bar's palette the moment it has
+    # one of its own. Before JAN-218 they were the one part of the menu that was
+    # right, because a bar palette the *style* installs is not inherited and an
+    # explicitly set one is -- so handing the bar a palette back could have
+    # broken them, and this is the assertion that says it did not.
+    for role in ('Window', 'WindowText', 'Base', 'Text', 'Highlight',
+                 'HighlightedText'):
+        r = getattr(QPalette, role)
+        assert mmenu.palette().color(r).name() == app.palette().color(r).name(), (
+            f'the drop-down inherited a stale {role} off the bar: '
+            f'{mmenu.palette().color(r).name()} against the application\'s '
+            f'{app.palette().color(r).name()}')
+assert 'solid' not in mbar.styleSheet(), 'flat_menubar drew a line under the bar'
+assert 'palette(' not in mbar.styleSheet(), (
+    'flat_menubar left a palette() reference in the bar\'s own sheet, which '
+    'resolves against the palette the style put on the bar -- the fault itself')
+# The bar is structurally deaf: ApplicationPaletteChange only reaches top-level
+# widgets, and the PaletteChange the rest get is sent because their resolved
+# palette moved -- which an explicitly set one does not. So the restyle is heard
+# on the window as well, and that is one filter object on two hosts.
+mod.flat_menubar(mbar)
+assert len([c for c in mbar.children() if isinstance(c, type(mbar._flat_restyler))]) == 1, (
+    'flat_menubar stacked a second restyler')
 '''
     r = subprocess.run([sys.executable, "-c", probe,
                         str(ROOT / "apps" / app / f"{app}.py"), TABLE],
@@ -1197,6 +1482,85 @@ for name, window, text in palettes:
         return []
     last = [ln for ln in r.stderr.strip().splitlines() if ln.strip()]
     return [f"{app}: the kit does not work when run -- {last[-1] if last else 'no output'}"]
+
+
+def live_menubar(app: str) -> tuple[list[str], str]:
+    """The menu bar, under the style that actually takes it off us (JAN-218).
+
+    `live()` reproduces the hostile per-widget palette by hand, which is the half
+    that works everywhere. This is the other half: `QT_QPA_PLATFORMTHEME=kde`, so
+    Jan's `darkly` is loaded and does to the bar whatever it does to the bar --
+    including whatever it starts doing in a future version, which no fixture of
+    ours can anticipate. Reproducing the fault at all needs this: under Fusion the
+    bar follows the application palette correctly, which is why every offscreen
+    render the suite has ever shot came out clean while his own window did not.
+
+    Returns (faults, note). The note says which style the run got and whether that
+    style was hostile, because a guard that cannot say "I had nothing to push
+    against here" is a guard that reports a vacuous pass as a pass -- and on a
+    build machine with no KDE that is exactly what this run is. It is a note and
+    not a fault for the same reason: the look is not broken on a machine that does
+    not have the style, and `live()` has already checked the mechanism.
+    """
+    import os
+    import subprocess
+    probe = r'''
+import importlib.util, os, sys
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+from PySide6.QtWidgets import QApplication, QMainWindow
+from PySide6.QtGui import QColor, QPalette
+app = QApplication(['check-flat'])
+spec = importlib.util.spec_from_file_location('appmod', sys.argv[1])
+mod = importlib.util.module_from_spec(spec); sys.modules['appmod'] = mod
+spec.loader.exec_module(mod)
+
+#: The two arms of Jan's Appearance control, as the theme kit resolves them -- the
+#: pair the fault was measured on, Light first because Light is where it shouted.
+ARMS = (('light', '#f2f2f2', '#1c181e'), ('dark', '#0d0d0d', '#e5e1e7'))
+
+
+def use(window, text):
+    p = QPalette()
+    for grp in (QPalette.Active, QPalette.Inactive, QPalette.Disabled):
+        p.setColor(grp, QPalette.Window, QColor(window))
+        p.setColor(grp, QPalette.WindowText, QColor(text))
+    app.setPalette(p)
+
+
+use(*ARMS[0][1:])
+win = QMainWindow(); win.resize(420, 120)
+bar = win.menuBar(); bar.addMenu('&File').addAction('Open')
+win.show(); app.processEvents()
+# Was the style hostile at all? If the bar it was handed already follows the
+# application palette, there is nothing here to beat and the run is vacuous.
+hostile = bar.palette().color(QPalette.Window).name() != app.palette().color(QPalette.Window).name()
+mod.flat_menubar(bar)
+for arm, window, text in ARMS + ARMS[:1]:       # and back, so a change is a change
+    use(window, text)
+    app.processEvents()
+    got = bar.palette().color(QPalette.Window).name()
+    assert got == window, (
+        f'{arm}: the menu bar palette is {got} on a window of {window}')
+    r = bar.geometry()
+    px = win.grab().toImage().pixelColor(r.x() + r.width() - 3,
+                                         r.y() + r.height() // 2).name()
+    assert px == window, (
+        f'{arm}: the menu bar paints {px} on a window of {window}')
+    ink = bar.palette().color(QPalette.WindowText).name()
+    assert ink == text, (
+        f'{arm}: the menu bar text is {ink} and the scheme says {text}')
+print(f'{app.style().objectName()} {"hostile" if hostile else "tame"}')
+'''
+    env = dict(os.environ, QT_QPA_PLATFORMTHEME="kde", QT_QPA_PLATFORM="offscreen")
+    r = subprocess.run([sys.executable, "-c", probe,
+                        str(ROOT / "apps" / app / f"{app}.py")],
+                       capture_output=True, text=True, timeout=300, env=env)
+    if r.returncode != 0:
+        last = [ln for ln in r.stderr.strip().splitlines() if ln.strip()]
+        return ([f"{app}: the menu bar does not follow the scheme under "
+                 f"QT_QPA_PLATFORMTHEME=kde -- {last[-1] if last else 'no output'}"], "")
+    style, _, verdict = r.stdout.strip().partition(" ")
+    return [], f"{app}: {style}, {verdict}"
 
 
 def ladder() -> int:
@@ -1360,6 +1724,7 @@ def counts(app: str) -> dict:
         "radius": len(stray_radii(app)),
         "gradient": gradient_sites(app, tree),
         "scrollbar": sum(len(SCROLLBAR.findall(s)) for s in sheets),
+        "menubar": sum(len(MENUBAR.findall(s)) for s in sheets),
     }
 
 
@@ -1403,7 +1768,8 @@ def main() -> int:
         for app in APPS:
             c = counts(app)
             print(f'    "{app}": {{' + ", ".join(f'"{k}": {c[k]}' for k in
-                  ("outline", "bevel", "radius", "gradient", "scrollbar")) + "},")
+                  ("outline", "bevel", "radius", "gradient", "scrollbar",
+                   "menubar")) + "},")
         print("}")
         print("APPLIED = {")
         for app in APPS:
@@ -1437,7 +1803,8 @@ def main() -> int:
                               f"hover and selection are tone lifts, not outlines")
 
         have, want = counts(app), REMAINING[app]
-        for rule in ("outline", "bevel", "radius", "gradient", "scrollbar"):
+        for rule in ("outline", "bevel", "radius", "gradient", "scrollbar",
+                     "menubar"):
             if have[rule] > want[rule]:
                 faults.append(f"{app}: {have[rule]} {rule} site(s), budget is "
                               f"{want[rule]} -- a new one went in")
@@ -1462,8 +1829,22 @@ def main() -> int:
         except ImportError:
             print("note: PySide6 is not installed here, so --live was skipped")
         else:
+            notes = []
             for app in APPS:
                 faults += live(app)
+                bad, note = live_menubar(app)
+                faults += bad
+                if note:
+                    notes.append(note)
+            # Say out loud whether the real style had anything to push against.
+            # A `tame` row is not a failure and is not a pass either: it is this
+            # machine having no `darkly`, and the hostile-palette fixture inside
+            # `live()` is what is holding the line there (JAN-218).
+            tame = [n for n in notes if n.endswith("tame")]
+            if tame:
+                print(f"note: QT_QPA_PLATFORMTHEME=kde left the menu bar alone on "
+                      f"{len(tame)} of {len(notes)} app(s) here, so that run proves "
+                      f"nothing on this machine -- {tame[0].split(': ', 1)[1]}")
 
     if faults:
         print(f"{len(faults)} fault(s):", file=sys.stderr)
