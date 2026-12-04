@@ -611,9 +611,18 @@ def flat_pill(px):
     meaning -- "as round as this box goes" -- and this is where that meaning is
     turned into a number Qt honours.
 
-    Chrome spelt in a stylesheet string cannot call this, so the eleven pills
-    the suite still spells as a literal 999px are a separate sweep; `flat_*`
-    helpers that know their own geometry use it.
+    So a pill in the suite's chrome is this call and never the token spelt out.
+    The four literal `999px` in app sheets went through here on JAN-216 -- the
+    launcher's two window buttons off their fixed 20px, its row badge off the
+    height the badge actually comes out, DIGITALartist's slider groove and
+    handle off the geometry stated beside them -- and a sheet that cannot call a
+    function became an f-string, which is what those sheets did.
+    `check-flat.py` fails a bare 999 in an app sheet now, so the next one cannot
+    go in unnoticed.
+
+    The generated site CSS in WEBcreator and PAGEdesigner keeps its 999px and is
+    right to: that is read by a browser, which does clamp. Flatten the window,
+    never the work (spec R10).
     """
     return min(FLAT_R_PILL, max(0, int(px) // 2))
 

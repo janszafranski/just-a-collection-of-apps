@@ -126,9 +126,18 @@ def flat_pill(px):
     meaning -- "as round as this box goes" -- and this is where that meaning is
     turned into a number Qt honours.
 
-    Chrome spelt in a stylesheet string cannot call this, so the eleven pills
-    the suite still spells as a literal 999px are a separate sweep; `flat_*`
-    helpers that know their own geometry use it.
+    So a pill in the suite's chrome is this call and never the token spelt out.
+    The four literal `999px` in app sheets went through here on JAN-216 -- the
+    launcher's two window buttons off their fixed 20px, its row badge off the
+    height the badge actually comes out, DIGITALartist's slider groove and
+    handle off the geometry stated beside them -- and a sheet that cannot call a
+    function became an f-string, which is what those sheets did.
+    `check-flat.py` fails a bare 999 in an app sheet now, so the next one cannot
+    go in unnoticed.
+
+    The generated site CSS in WEBcreator and PAGEdesigner keeps its 999px and is
+    right to: that is read by a browser, which does clamp. Flatten the window,
+    never the work (spec R10).
     """
     return min(FLAT_R_PILL, max(0, int(px) // 2))
 
@@ -587,7 +596,10 @@ def flat_scroll(w, level=1, extra=''):
 #:             imitate a shadow -- spec R3. 45 of these were palette(mid); this
 #:             counts the other two roles and the fake shadows as well.
 #:   bevel     StyledPanel / Sunken / Raised / Box / HLine / VLine -- spec R2
-#:   radius    a border-radius that is not 0, 6 or 999 -- spec R5
+#:   radius    a border-radius that is not 0 or 6 -- spec R5. A pill is the
+#:             third token and is never a literal: `flat_pill(px)` works it out
+#:             from the box, because Qt drops an over-large radius rather than
+#:             clamping it the way CSS does (JAN-216)
 #:   gradient  a QLinearGradient in one of the three CHROME functions -- spec R1
 #:   scrollbar a QScrollBar rule spelt out in an app's own sheet. The suite had
 #:             one, and the other six apps were left with Fusion's box and
@@ -727,8 +739,19 @@ RADIUS = re.compile(r"border-radius:\s*(\d+)px")
 #: bars and it is the kit's (`flat_scroll`); anything else is a second answer.
 SCROLLBAR = re.compile(r"QScrollBar")
 
-#: FLAT_R_FLUSH / FLAT_R_CARD / FLAT_R_PILL, as the kit defines them.
-RADIUS_OK = {0, 6, 999}
+#: FLAT_R_FLUSH and FLAT_R_CARD, as the kit defines them. FLAT_R_PILL is *not*
+#: here, and that is JAN-216: 999 is the CSS idiom, where a browser clamps an
+#: over-large radius to half the box and hands you a pill -- Qt drops the
+#: rounding instead and draws a square corner. So a pill in app chrome is
+#: `flat_pill(px)`, which is resolved at runtime and leaves no literal in the
+#: sheet for `RADIUS` to find; a literal that is neither of these two tokens is
+#: a radius nobody has measured against a box, and 999 is the one that looks
+#: most like it has been.
+RADIUS_OK = {0, 6}
+
+#: The kit's pill token, repeated so a sheet that spells it out can be told what
+#: it has actually asked Qt for.
+FLAT_R_PILL = 999
 
 #: R4, and not negotiable at any step: a list that stripes itself is not one
 #: unbroken fill, and a row -- or a tab, which is the same thing stood on its
@@ -896,6 +919,32 @@ assert (mod.FLAT_R_FLUSH, mod.FLAT_R_CARD, mod.FLAT_R_PILL) == (0, 6, 999), 'rad
 # Checked as a number here and as pixels in the before/after on JAN-205.
 assert mod.flat_pill(mod.FLAT_SCROLL_W) == mod.FLAT_SCROLL_W // 2, 'pill radius'
 assert mod.flat_pill(2000) == mod.FLAT_R_PILL, 'flat_pill has to stop at the token'
+
+# And the premise behind flat_pill, measured in pixels rather than asserted:
+# half the box rounds, the token on its own does not. This is the corner the
+# whole of JAN-216 is about -- a white button on a black host, so the top-left
+# pixel is the host showing through a rounded corner, or the button if Qt has
+# dropped the rounding. If a future Qt starts clamping the way a browser does,
+# this is where that turns up, and flat_pill becomes unnecessary rather than
+# wrong.
+from PySide6.QtWidgets import QPushButton
+host = QWidget(); host.resize(40, 40); host.setStyleSheet('background:#000000;')
+probe_btn = QPushButton(host); probe_btn.setGeometry(8, 8, 24, 24)
+
+
+def corner(radius):
+    probe_btn.setStyleSheet(f'background:#ffffff;border:none;'
+                            f'border-radius:{radius}px;')
+    app.processEvents()
+    return host.grab().toImage().pixelColor(8, 8).name()
+
+
+assert corner(mod.flat_pill(24)) == '#000000', (
+    f'a pill at half a 24px box left its corner at {corner(mod.flat_pill(24))}, '
+    f'not the host colour -- Qt did not round it')
+assert corner(mod.FLAT_R_PILL) == '#ffffff', (
+    f'Qt clamped border-radius:{mod.FLAT_R_PILL}px after all, so the corner came '
+    f'out {corner(mod.FLAT_R_PILL)} -- flat_pill is now unnecessary, not wrong')
 use('#0d0d0d', '#e5e1e7')
 win = QMainWindow(); win.show(); app.processEvents()
 mod.flat_scroll(win)
@@ -1030,18 +1079,47 @@ def outlines(app: str, sheet: str) -> int:
                if not exempt(app, rule))
 
 
+def stray_radii(app: str) -> list[str]:
+    """Radii in the app's own sheets that are not a radius Qt will honour.
+
+    The three tokens are still three, but only two of them can be a literal in
+    a sheet. `FLAT_R_PILL` cannot: Qt honours a border-radius up to half the box
+    and silently drops anything over it, so `border-radius: 999px` on a 24px
+    button is a square corner and not a pill (measured, JAN-216 -- 12px rounds,
+    13px does not). A pill goes through `flat_pill(px)` instead, which is
+    arithmetic and so has to be interpolated, which in turn means it leaves no
+    digits here for `RADIUS` to match. That is the whole mechanism: a literal
+    pill radius in an app sheet is by construction one nobody has measured.
+
+    WEBcreator's and PAGEdesigner's generated site CSS keeps its 999px and is
+    correct, because a browser does clamp -- and it never reaches this function,
+    since `app_sheets()` only offers what is handed to `setStyleSheet` or to the
+    kit. The web output is a document (spec R10).
+    """
+    out = []
+    for line, sheet in app_sheets(app):
+        for m in RADIUS.finditer(sheet):
+            px = int(m.group(1))
+            if px in RADIUS_OK:
+                continue
+            why = ("Qt does not clamp an over-large radius, it drops it -- this "
+                   "draws a square" if px == FLAT_R_PILL else
+                   "not one of the kit's radii")
+            out.append(f"{app}.py:{line}: border-radius:{px}px -- R5, {why}; "
+                       f"flush is 0, a card is 6, a pill is flat_pill(px)")
+    return out
+
+
 def counts(app: str) -> dict:
     text = source(app)
     tree = ast.parse(text)
     sheets = [s for _, s in app_sheets(app)]
     outline = sum(outlines(app, s) for s in sheets)
-    radii = sum(1 for s in sheets for m in RADIUS.finditer(s)
-                if int(m.group(1)) not in RADIUS_OK)
     bevels = len(BEVEL.findall(text))
     return {
         "outline": outline,
         "bevel": bevels,
-        "radius": radii,
+        "radius": len(stray_radii(app)),
         "gradient": gradient_sites(app, tree),
         "scrollbar": sum(len(SCROLLBAR.findall(s)) for s in sheets),
     }
@@ -1125,6 +1203,8 @@ def main() -> int:
             if have[rule] > want[rule]:
                 faults.append(f"{app}: {have[rule]} {rule} site(s), budget is "
                               f"{want[rule]} -- a new one went in")
+                if rule == "radius":
+                    faults += stray_radii(app)   # which ones, and why they fail
             elif have[rule] < want[rule]:
                 faults.append(f'{app}: {rule} is down to {have[rule]}; set '
                               f'REMAINING["{app}"]["{rule}"] = {have[rule]}')
