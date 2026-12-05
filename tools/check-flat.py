@@ -1018,11 +1018,16 @@ RATCHET = {
 }
 
 #: How many of each the app has. `list` is lower than the number of lists it
-#: covers, because PAGEdesigner's and WEBcreator's panels all go through one
-#: `_plainify()`, which is one call. MOVIEeditor's `desk` of 6 is higher than
-#: its five desk surfaces, because `letterbox_desk` is counted at its four call
-#: sites *and* at the `flat_desk` inside it; a ratchet only has to be stable and
-#: one-way, and the alternative lets three of the four go unnoticed.
+#: covers, because PAGEdesigner's and WEBcreator's tree/master/layer panels go
+#: through one `_plainify()`, which is one call -- which is also why a list left
+#: out of that call stays invisible to this number until someone measures the
+#: real window, and two of WEBcreator's were until JAN-365 (a dock list reached
+#: Jan at 17px, the bare font height, while its neighbours were at 38px). Those
+#: two call `flat_list` directly, so the ratchet holds them. MOVIEeditor's `desk`
+#: of 6 is higher than its five desk surfaces, because `letterbox_desk` is
+#: counted at its four call sites *and* at the `flat_desk` inside it; a ratchet
+#: only has to be stable and one-way, and the alternative lets three of the four
+#: go unnoticed.
 APPLIED = {
     "collectionofapps": {"list": 2, "tabs": 0, "toolbar": 0, "header": 2, "card": 0, "swatch": 0, "desk": 0, "scroll": 1, "menubar": 0},
     "digitalartist": {"list": 1, "tabs": 0, "toolbar": 0, "header": 1, "card": 0, "swatch": 3, "desk": 1, "scroll": 1, "menubar": 1},
@@ -1030,7 +1035,7 @@ APPLIED = {
     "movie": {"list": 1, "tabs": 1, "toolbar": 1, "header": 0, "card": 2, "swatch": 0, "desk": 6, "scroll": 1, "menubar": 1},
     "pagecreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 5, "scroll": 1, "menubar": 1},
     "paint": {"list": 2, "tabs": 1, "toolbar": 3, "header": 0, "card": 7, "swatch": 4, "desk": 4, "scroll": 1, "menubar": 1},
-    "webcreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 4, "scroll": 1, "menubar": 1},
+    "webcreator": {"list": 4, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 4, "scroll": 1, "menubar": 1},
 }
 
 #: The three chrome gradients, by the function they are in. Every other
