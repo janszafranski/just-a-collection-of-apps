@@ -1,7 +1,9 @@
 # shellcheck shell=bash
 # install-common.sh — the parts every apps/*/install.sh here shares: the
 # destinations, resolved from the desktop SESSION rather than from the shell
-# the installer happens to be running in, plus --where and --check.
+# the installer happens to be running in, plus --where and --check, plus the
+# guard that stops one branch's install taking another branch's off the
+# machine.
 #
 # Why this file exists
 # --------------------
@@ -29,6 +31,7 @@
 # look"; this file is the house shape built on top of it:
 #
 #   jaca_init <dir> <id> <label> "$@"   parse the flags, resolve destinations,
+#                                       refuse a tree `main` has moved past,
 #                                       and serve --where / --check / --help
 #   jaca_install_desktop_entry          write the menu entry, keeping any hide
 #                                       stamp the live one carries
@@ -36,13 +39,21 @@
 #                                       build: skip anything with a side
 #                                       effect outside the throwaway tree
 #
+# Which commit is installed, and whether it is one that carries `main`, is
+# tools/install-source-guard.sh — sourced here, so all seven applications are
+# guarded and stamped without a line in any of their installers. The guard runs
+# from jaca_init; the stamp is written from an EXIT trap, for the reason set out
+# beside it.
+#
 # Nothing in here is specific to one app.
 
-# The resolver lives beside this file, both in a repository checkout and in an
-# app directory copied out on its own.
+# Both of these live beside this file, in a repository checkout and in an app
+# directory copied out on its own alike.
 _JACA_TOOLS="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=xdg-session-paths.sh
 . "$_JACA_TOOLS/xdg-session-paths.sh"
+# shellcheck source=install-source-guard.sh
+. "$_JACA_TOOLS/install-source-guard.sh"
 
 # Set by --check in the reference build it starts, and by nothing else. A
 # reference build writes into a throwaway tree, so it must not download a
@@ -61,11 +72,18 @@ $JACA_LABEL — installs into the directories your desktop session reads.
   install.sh --where    print the destinations, and where each one came from
   install.sh --check    report whether the install matches this checkout AND
                         whether it is where your session will find it
+  install.sh --force    install even when main holds commits this tree does
+                        not — a deliberate one-off, recorded as one
   install.sh --help     this text
 
 Nothing here needs root. The destinations are resolved from the SESSION's
 environment, never from this shell's — see tools/xdg-session-paths.sh for why
 that distinction is load-bearing.
+
+An install replaces the whole application, not just the change the branch you
+are on made to it, so installing from a tree that main has moved past takes
+other people's landed work off this machine. That is refused rather than
+warned about; tools/install-source-guard.sh is the guard and the reasoning.
 HELP
 }
 
@@ -84,6 +102,10 @@ jaca_init() { # jaca_init <installer dir> <id> <label> [args...]
         case "$arg" in
             --check) JACA_CHECK=1 ;;
             --where) JACA_WHERE=1 ;;
+            # One escape, shared with the `cmake --install` path in
+            # pagedesigner, which has no flags to pass: the flag sets the
+            # environment variable the guard actually reads.
+            --force) INSTALL_SOURCE_GUARD_FORCE=1 ;;
             -h|--help) jaca_help; exit 0 ;;
             *) printf 'unknown option: %s (try --help)\n' "$arg" >&2; exit 2 ;;
         esac
@@ -104,11 +126,44 @@ jaca_init() { # jaca_init <installer dir> <id> <label> [args...]
         jaca_check
     fi
 
+    # Past here we are installing. Two things happen in that case and in no
+    # other: the tree is checked against `main`, and the commit it carries is
+    # recorded beside the payload when the install finishes.
+    #
+    # Not in a reference build. One runs this same installer into a throwaway
+    # tree from this same checkout, so the guard would reach the same verdict
+    # twice — and a refusal would surface as "could not build a reference
+    # install" rather than as the sentence the guard wrote. --check answers the
+    # ancestry question itself, through jaca_check below.
     if [ -z "$JACA_REFERENCE" ]; then
+        install_source_guard "$JACA_SELF"
+
+        # An EXIT trap rather than a line at the bottom of seven installers.
+        # Not for brevity: the eighth application added tomorrow is stamped the
+        # day it is added rather than when someone remembers this file, which
+        # is the same bargain --check's reference build strikes. It is handed
+        # $? so that an install that died halfway leaves no stamp claiming a
+        # commit whose files are not all there, and it prints nothing, because
+        # the last word of a successful install should still be "open it from
+        # your menu".
+        #
+        # Nothing here sets another EXIT trap — jaca_check's is set further
+        # down a path that exits inside it, so the two never meet. An app
+        # installer that needs one of its own has to call
+        # jaca_trap_record_source from it.
+        trap 'jaca_trap_record_source $?' EXIT
+
         printf '%s — installing for your session:\n' "$JACA_LABEL"
         xdg_session_paths_report
         echo
     fi
+}
+
+#: Write the installed commit beside the payload. Called from the EXIT trap
+#: above with the script's exit status, so a failed install stamps nothing.
+jaca_trap_record_source() { # jaca_trap_record_source <exit status>
+    [ "$1" = 0 ] || return 0
+    install_source_record "$JACA_SELF" "$APPDIR" || true
 }
 
 # ---- assets/ ---------------------------------------------------------------
@@ -209,6 +264,10 @@ jaca_where() {
     echo
     printf '  %-14s %s\n' 'command' "$BIN/$JACA_ID"
     printf '  %-14s %s\n' 'payload' "$APPDIR"
+    # Which commit the payload actually came from, read back out of it — the
+    # one question about an install that the checkout you are standing in
+    # cannot answer (JAN-368).
+    install_source_report "$APPDIR"
     printf '  %-14s %s\n' 'menu'    "$APPS/$JACA_ID.desktop"
     printf '  %-14s %s\n' 'icons'   "$DATA/icons/hicolor/<size>/apps/$JACA_ID.png"
     if [ "${JACA_MIME:-0}" = 1 ]; then
@@ -373,7 +432,7 @@ EOF
     fi
 }
 
-# --check. Three questions, and the third is the one that was never asked.
+# --check. Four questions, and the last two are the ones that were never asked.
 #
 #   1. Does what is installed match this checkout? Answered by building a
 #      pristine reference install into a throwaway tree and comparing it file
@@ -386,9 +445,15 @@ EOF
 #      the negative control below asserts it disagrees with the rules it
 #      replaced under a simulated agent sandbox. Without that, --check on an
 #      agent-installed tree is a green tick for an install in /tmp.
+#   4. WHICH COMMIT is installed? (1) says whether the files differ from this
+#      checkout; it cannot say which of nine live worktrees they came from, and
+#      that is the question Jan was left with when four of the seven
+#      applications quietly went back to another branch (JAN-368). Read out of
+#      the stamp beside the payload rather than inferred.
 jaca_check() {
     local stale=() work file relative live interpreter orphan default_data line
     local lib="$_JACA_TOOLS/xdg-session-paths.sh"
+    local note
 
     work="$(mktemp -d "${TMPDIR:-/tmp}/jaca-check.XXXXXX")"
     trap 'rm -rf "$work"' EXIT
@@ -485,18 +550,32 @@ jaca_check() {
         fi
     done < <(jaca_negative_control "$lib")
 
+    # --- which commit ---------------------------------------------------------
+    # A divergence here is the JAN-368 symptom by itself: this payload came
+    # from a branch that is not the one in front of you, so a change one of
+    # them made is not on the machine. The note is the other case — an install
+    # made before any of this existed — and is printed rather than counted,
+    # because a --check that cries wolf gets ignored along with its real
+    # findings.
+    install_source_check "$JACA_SELF" "$APPDIR" stale
+    note="$(install_source_check_note "$APPDIR")"
+
     if [ "${#stale[@]}" -eq 0 ]; then
         printf '%s matches this checkout and is where your session looks:\n' "$JACA_LABEL"
         xdg_session_paths_report
         printf '  %-14s %s\n' 'payload' "$APPDIR"
         printf '  %-14s %s\n' 'command' "$BIN/$JACA_ID"
+        install_source_report "$APPDIR"
+        [ -n "$note" ] && printf '  %-14s %s\n' 'note' "$note"
         exit 0
     fi
 
     printf '%s: %s problem(s)\n' "$JACA_LABEL" "${#stale[@]}" >&2
     printf '  - %s\n' "${stale[@]}" >&2
+    [ -n "$note" ] && printf '  (%s)\n' "$note" >&2
     echo >&2
     xdg_session_paths_report >&2
+    install_source_report "$APPDIR" >&2
     echo >&2
     printf 'Fix it with:  bash %s/install.sh\n' "$JACA_SELF" >&2
     exit 1
