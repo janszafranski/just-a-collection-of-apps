@@ -325,6 +325,23 @@ APPS_META = [
                    "left, and the Pages, Layers and Transform panels to the right of the canvas."),
                   ("shot-page-start.png", "Start from a paper size — A-sizes, business cards, booklets "
                    "or posters — or set your own, then open a blank page ready to lay out.")],
+         # `replaces=True`, unlike the drawing app's: this rebuild has taken
+         # the plain menu name over from the Python build and hidden its entry
+         # (`./install.sh --replace`, JAN-210). The build lines are its own —
+         # one CMake tree at the repository root and no node step — and its
+         # Qt6Pdf dependency is why qt6-webengine is in the dependency line
+         # where GRAPHICartist has nodejs.
+         native=dict(repo="https://github.com/janszafranski/pagedesigner",
+                     dir="pagedesigner",
+                     label="just a… PAGEdesigner",
+                     ancestor="PagePlus X8",
+                     binary="build/pagedesigner",
+                     build=["cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo",
+                            "cmake --build build"],
+                     install="./install.sh --replace",
+                     replaces=True,
+                     deps="sudo pacman -S --needed cmake ninja qt6-base qt6-svg "
+                          "qt6-webengine jxrlib"),
          deps="sudo pacman -S --needed pyside6 python-beautifulsoup4"),
     dict(key="paint", slug="paintcanvas.html", title="PAINTcanvas",
          banner="banner-paint.png", tag="Photo & image editor", ext=".png / .jpg",
@@ -374,7 +391,14 @@ APPS_META = [
                   ("shot-draw-stencils.png", "The Stencils panel open on a set of frame shapes, with "
                    "the Transparency and Arrange studio tabs — drop a shape and shape it on the page.")],
          native=dict(repo="https://github.com/janszafranski/graphicartist",
+                     dir="graphicartist",
                      label="just a… GRAPHICartist (Qt preview)",
+                     ancestor="DrawPlus X8",
+                     binary="app/build/graphicartist",
+                     build=["node tools/build-ui-spec.mjs && node tools/build-tokens.mjs",
+                            "cmake -S app -B app/build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo",
+                            "cmake --build app/build"],
+                     replaces=False,
                      deps="sudo pacman -S --needed cmake ninja nodejs qt6-base qt6-svg"),
          deps="sudo pacman -S --needed pyside6"),
     dict(key="movie", slug="movieeditor.html", title="MOVIEeditor",
@@ -421,33 +445,81 @@ def _native_block(meta):
     carries no parity figure — the number lives in the other repository's own
     FEATURE-PARITY.md and would go stale here silently, with nothing on this
     side able to notice.
+
+    Every app-specific fact comes out of the `native` dict, because two apps
+    have a rebuild now and they do not build the same way: GRAPHICartist has a
+    node step and an `-S app -B app/build` tree, PAGEdesigner has neither.
+    This function used to read its dict for the repo, label and deps and then
+    hardcode everything else, which made it look reusable while being one
+    app's story — a second caller would have published a clone-and-build
+    recipe that does not build it. Required keys:
+
+      ``repo``      the GitHub URL, without the .git
+      ``dir``       the directory `git clone` leaves behind
+      ``label``     the menu entry the installer writes, verbatim
+      ``deps``      the one-line dependency command for Arch
+      ``build``     the build commands, in order, as a list of lines
+      ``binary``    what install.sh installs, relative to the checkout
+      ``install``   the installer command that actually produces ``label``.
+                    Not always a bare ``./install.sh``: PAGEdesigner's plain
+                    run installs as "… (rebuild)", and only ``--replace``
+                    gives it the name this page quotes, so printing the bare
+                    command would be a recipe for a different menu entry than
+                    the sentence underneath promises.
+      ``ancestor``  the Serif application it is faithful to
+      ``replaces``  True if it takes the plain menu name over from the Python
+                    build, False if it installs alongside it. This decides the
+                    heading and four sentences that are flatly untrue under
+                    the other answer, so it is not cosmetic.
+
+    The ``replaces=False`` branch is written to reproduce the page this
+    function used to emit character for character, so that adding the second
+    app provably changed only the second app's page. There is a check for that
+    in tools/check-native-blocks.py.
     """
     n = meta.get("native")
     if not n:
         return ""
     e = html.escape
-    return f"""
-<h2>The native rebuild <span class="mute small" style="font-weight:400">&middot; early preview</span></h2>
-<p class="small mute">{e(meta['title'])} is being rebuilt from scratch as a native
-C++/Qt application &mdash; the same app, compiled, with DrawPlus X8&rsquo;s own menus and
-panels rather than an approximation of them. It installs alongside the Python build above
+    build = "\n".join(e(line) for line in n["build"])
+    if n.get("replaces"):
+        status = "&middot; now the one in your menu"
+        # Past tense: it is finished, and it is what his menu opens.
+        tense = "has been rebuilt"
+        standing = (f"""It is what your applications menu
+opens now. The Python build on this page is still installed and still runs &mdash; the
+rebuild hides its menu entry, it does not remove the app.</p>
+<p class="small mute"><b>Changing your mind is one command.</b>
+<code>./install.sh --restore</code> hands the plain menu name back to the Python build.
+""")
+        menu_effect = (f"It then takes the menu name <b>{e(n['label'])}</b> over from the\n"
+                       "Python build and hides that build's entry")
+    else:
+        status = "&middot; early preview"
+        tense = "is being rebuilt"
+        standing = ("""It installs alongside the Python build above
 and is listed separately in the launcher, so trying it costs you nothing.</p>
 <p class="small mute"><b>It is an early preview.</b> The Python build on this page is the
-complete one and the one to use for real work. The rebuild&rsquo;s own
+complete one and the one to use for real work. """)
+        menu_effect = (f"It then puts the app in your\n"
+                       f"menu as <b>{e(n['label'])}</b> and leaves the Python build exactly "
+                       "where it is")
+    return f"""
+<h2>The native rebuild <span class="mute small" style="font-weight:400">{status}</span></h2>
+<p class="small mute">{e(meta['title'])} {tense} from scratch as a native
+C++/Qt application &mdash; the same app, compiled, with {e(n['ancestor'])}&rsquo;s own menus and
+panels rather than an approximation of them. {standing}The rebuild&rsquo;s own
 <a href="{n['repo']}/blob/main/docs/FEATURE-PARITY.md">feature-parity checklist</a> is the
 honest, current answer on what it does and does not do yet &mdash; it is kept there, beside
 the code, rather than copied here where it would quietly go out of date.</p>
 <pre><code>{e(n['deps'])}
 git clone {n['repo']}.git
-cd graphicartist
-node tools/build-ui-spec.mjs &amp;&amp; node tools/build-tokens.mjs
-cmake -S app -B app/build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
-cmake --build app/build
-./install.sh</code></pre>
+cd {e(n['dir'])}
+{build}
+{e(n.get('install', './install.sh'))}</code></pre>
 <p class="small mute">Compiled, not interpreted, so unlike the apps above this one has to be
 built before it can be installed &mdash; <code>install.sh</code> installs
-<code>app/build/graphicartist</code>, it does not compile it. It then puts the app in your
-menu as <b>{e(n['label'])}</b> and leaves the Python build exactly where it is;
+<code>{e(n['binary'])}</code>, it does not compile it. {menu_effect};
 <code>./install.sh --uninstall</code> reverses it and
 <code>./install.sh --check</code> says whether what is installed matches the checkout.
 Source: <a href="{n['repo']}">{e(n['repo'].replace('https://', ''))}</a>.</p>"""
