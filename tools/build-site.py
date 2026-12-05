@@ -471,8 +471,11 @@ def _native_block(meta):
       ``ancestor``  the Serif application it is faithful to
       ``replaces``  True if it takes the plain menu name over from the Python
                     build, False if it installs alongside it. This decides the
-                    heading and four sentences that are flatly untrue under
-                    the other answer, so it is not cosmetic.
+                    heading and five sentences that are flatly untrue under
+                    the other answer, so it is not cosmetic -- including which
+                    command undoes the install, because under ``True`` there
+                    are two of them and ``--uninstall`` is not the one that
+                    gives the other build its menu entry back.
       ``linux_only``
                     True while no Windows artifact of the rebuild exists, which
                     adds the paragraph saying so. Both rebuilds are Linux Qt
@@ -506,6 +509,19 @@ rebuild hides its menu entry, it does not remove the app.</p>
 """)
         menu_effect = (f"It then takes the menu name <b>{e(n['label'])}</b> over from the\n"
                        "Python build and hides that build's entry")
+        # `--uninstall` removes this build's own files and nothing else: it
+        # never touches the Python build's .desktop (pagedesigner/install.sh
+        # :192-220 -- the only place that line is stripped again is
+        # `--restore`, :137). So naming it as the undo of a sentence whose
+        # second half is "and hides that build's entry" sends the reader to a
+        # menu with no PAGEdesigner in it at all, the Python app still
+        # installed and still runnable and simply invisible. The undo of
+        # hiding is `--restore`; the undo of installing is `--uninstall`, and
+        # on this branch they are two different commands.
+        reversal = ("<code>./install.sh --restore</code> puts that entry back,\n"
+                    "<code>./install.sh --uninstall</code> removes this build (it leaves the\n"
+                    "Python build&rsquo;s entry hidden, so run <code>--restore</code> too if you\n"
+                    "want it in your menu) and")
     else:
         status = "&middot; early preview"
         tense = "is being rebuilt"
@@ -516,6 +532,10 @@ complete one and the one to use for real work. """)
         menu_effect = (f"It then puts the app in your\n"
                        f"menu as <b>{e(n['label'])}</b> and leaves the Python build exactly "
                        "where it is")
+        # True here, and the wording this function emitted before there was a
+        # second app: nothing but this build's own entry was added, so removing
+        # it is the whole reversal.
+        reversal = "<code>./install.sh --uninstall</code> reverses it and"
     # Leading newline inside the string, not around the placeholder, so that a
     # rebuild with a Windows build one day emits the page with no blank line
     # where this paragraph used to be.
@@ -541,7 +561,7 @@ cd {e(n['dir'])}
 <p class="small mute">Compiled, not interpreted, so unlike the apps above this one has to be
 built before it can be installed &mdash; <code>install.sh</code> installs
 <code>{e(n['binary'])}</code>, it does not compile it. {menu_effect};
-<code>./install.sh --uninstall</code> reverses it and
+{reversal}
 <code>./install.sh --check</code> says whether what is installed matches the checkout.
 Source: <a href="{n['repo']}">{e(n['repo'].replace('https://', ''))}</a>.</p>"""
 
