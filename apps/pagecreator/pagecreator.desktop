@@ -6,4 +6,4 @@ Exec=pagecreator %f
 Icon=pagecreator
 Terminal=false
 Categories=Graphics;2DGraphics;Publishing;
-MimeType=application/x-pagecreator-site;
+MimeType=application/x-pagecreator-site;application/x-serif-pageplus;
