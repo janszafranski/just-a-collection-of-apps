@@ -69,11 +69,43 @@ just-a-collection-of-apps/apps/pagecreator/install.sh</code></pre>
 <p class="small mute">Only PySide6 is strictly required &mdash; use your distribution's package,
 not pip, so the app follows your desktop theme. The installer checks the rest and tells you
 what, if anything, is missing. There is an <code>uninstall.sh</code> beside it.</p>
+<h2>The native rebuild <span class="mute small" style="font-weight:400">&middot; now the one in your menu</span></h2>
+<p class="small mute">PAGEdesigner has been rebuilt from scratch as a native
+C++/Qt application &mdash; the same app, compiled, with PagePlus X8&rsquo;s own menus and
+panels rather than an approximation of them. It is what your applications menu
+opens now. The Python build on this page is still installed and still runs &mdash; the
+rebuild hides its menu entry, it does not remove the app.</p>
+<p class="small mute"><b>Changing your mind is one command.</b>
+<code>./install.sh --restore</code> hands the plain menu name back to the Python build.
+The rebuild&rsquo;s own
+<a href="https://github.com/janszafranski/pagedesigner/blob/main/docs/FEATURE-PARITY.md">feature-parity checklist</a> is the
+honest, current answer on what it does and does not do yet &mdash; it is kept there, beside
+the code, rather than copied here where it would quietly go out of date.</p>
+<p class="small mute"><b>Linux only.</b> The rebuild is a compiled Linux program; there is
+no Windows build of it. On Windows the <a href="welcome.html">Install button on the
+all-the-apps page</a> downloads the Python build described above, and that is the one to
+use there &mdash; nothing on this page changes what Windows gets.</p>
+<pre><code>sudo pacman -S --needed cmake ninja qt6-base qt6-svg qt6-webengine jxrlib
+git clone https://github.com/janszafranski/pagedesigner.git
+cd pagedesigner
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build
+./install.sh --replace</code></pre>
+<p class="small mute">Compiled, not interpreted, so unlike the apps above this one has to be
+built before it can be installed &mdash; <code>install.sh</code> installs
+<code>build/pagedesigner</code>, it does not compile it. It then takes the menu name <b>just a… PAGEdesigner</b> over from the
+Python build and hides that build's entry;
+<code>./install.sh --restore</code> puts that entry back,
+<code>./install.sh --uninstall</code> removes this build (it leaves the
+Python build&rsquo;s entry hidden, so run <code>--restore</code> too if you
+want it in your menu) and
+<code>./install.sh --check</code> says whether what is installed matches the checkout.
+Source: <a href="https://github.com/janszafranski/pagedesigner">github.com/janszafranski/pagedesigner</a>.</p>
 <p class="small mute"><a href="index.html">&lsaquo; Back to all the apps</a></p>
 
 <footer>Built from the source in
 <a href="https://github.com/janszafranski/just-a-collection-of-apps">janszafranski/just-a-collection-of-apps</a>
-on 2026-12-03. Every template picture on this site is rendered
+on 2026-12-05. Every template picture on this site is rendered
 by the app itself.</footer>
 </div>
 </html>

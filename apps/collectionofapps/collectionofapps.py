@@ -1456,22 +1456,42 @@ IS_WINDOWS = (os.name == 'nt')
 WIN_APPS_DIR = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'),
                             'just-a-collection-of-apps')
 
-# ---- the GRAPHICartist slot ------------------------------------------------
-# There are two builds of GRAPHICartist and only one product, so the column
-# shows ONE row for it, in the place the drawing app has always sat — fourth,
-# between PAINTcanvas and DIGITALartist. Two rows wearing the same artwork,
-# which is what used to be here, is one app's banner shown twice.
+# ---- the rebuilt-app slots -------------------------------------------------
+# Two apps here have been rebuilt from scratch as native Qt/C++ programs in
+# their own repositories — GRAPHICartist and PAGEdesigner. Each is two builds
+# of ONE product, so each gets ONE row, in the place that app has always sat.
+# Two rows wearing the same artwork, which is what used to be here for the
+# drawing app, is one app's banner shown twice.
 #
-# Which build fills the slot is decided by what is actually on the machine:
-#
-#   * Windows gets the Python build. The native rebuild is a Linux Qt binary;
-#     there is no Windows .exe of it to offer, so on Windows the Python one is
-#     not the "old" GRAPHICartist, it is the only one.
-#   * Linux gets the native build once its installer has put it in
-#     ~/.local/bin, and the Python build until then. The fallback matters: the
-#     native row cannot install itself (its source is another repository), so
-#     filling the slot with it unconditionally would hand a machine without it
-#     a row that does nothing.
+# Which build fills a slot is decided by what is actually on the machine, not
+# by which one we would rather he used.
+
+
+def native_slot(py, qt):
+    """Pick the build of a rebuilt app that fills its single row.
+
+      * Windows gets the Python build. The rebuilds are Linux Qt binaries;
+        there is no Windows .exe of either to offer, so on Windows the Python
+        one is not the "old" build, it is the only one.
+      * Linux gets the rebuild once its own installer has put it in
+        ~/.local/bin, and the Python build until then. The fallback matters:
+        a native row cannot install itself (its source is another
+        repository), so filling the slot with it unconditionally would hand a
+        machine without it a row that does nothing.
+
+    The probe is the *rebuild's* own command name, which is not always the
+    name of the slot it fills: the Qt PAGEdesigner installs as `pagedesigner`
+    while the Python one is `pagecreator`. Testing the slot's key instead
+    would ask about the Python launcher and show the rebuild's row on a
+    machine that has no rebuild.
+    """
+    if IS_WINDOWS:
+        return py
+    installed = os.path.join(os.path.expanduser('~/.local/bin'), qt['key'])
+    return qt if os.path.isfile(installed) else py
+
+
+# ---- the GRAPHICartist slot: fourth, between PAINTcanvas and DIGITALartist --
 
 #: The Python build: a .py under ~/.local/share/draw, and the .exe on Windows.
 DRAW_PY = dict(
@@ -1505,10 +1525,39 @@ DRAW_QT = dict(
          'DrawPlus. Pre-release: nothing about your last run is restored, and '
          'panels cannot be floated or saved as a layout.')
 
-GRAPHIC_SLOT = DRAW_PY if (
-    IS_WINDOWS or not os.path.isfile(
-        os.path.join(os.path.expanduser('~/.local/bin'), DRAW_QT['key']))
-) else DRAW_QT
+GRAPHIC_SLOT = native_slot(DRAW_PY, DRAW_QT)
+
+# ---- the PAGEdesigner slot: second, where the publishing app has always sat -
+
+#: The Python build: a .py under ~/.local/share/pagecreator, .exe on Windows.
+#: Still installed and still runnable — the rebuild hid its menu entry, it did
+#: not remove the app — so this stays the row on any machine without the
+#: rebuild, and on Windows, where the rebuild has no .exe at all.
+PAGE_PY = dict(
+    key='pagecreator', dir='apps/pagecreator', name='just a... PAGEdesigner',
+    winexe='just.a.PAGEdesigner.exe',
+    desc='Design print documents page by page, then export them as PDF.')
+
+#: The native rebuild. Everything said about DRAW_QT above applies: a compiled
+#: binary in its own repository, so the row neither offers Install nor checks
+#: for updates, and its label is read from the desktop entry its installer
+#: wrote rather than guessed — that installer offers the plain name or
+#: "(rebuild)" (`--replace` / `--restore`), and the row should say whichever
+#: one Jan picked.
+#:
+#: `key` is 'pagedesigner', not 'pagecreator': that is the binary its
+#: install.sh writes to ~/.local/bin, the name of its desktop entry and the
+#: directory it keeps its VERSION in. `bannerdir` points back at
+#: apps/pagecreator because the artwork is one piece per product, not per
+#: build — the same reason the Qt GRAPHICartist wears the Python one's banner.
+PAGE_QT = dict(
+    key='pagedesigner', native=True, bannerdir='apps/pagecreator',
+    name='just a... PAGEdesigner',
+    desc='The native rebuild — the same publishing app in C++, faster and closer '
+         'to PagePlus. Opens your .pagc publications and Serif PagePlus files, '
+         'and exports a vector PDF.')
+
+PAGE_SLOT = native_slot(PAGE_PY, PAGE_QT)
 
 # The app family. Each app is a directory under ~/.local/share/<key>/ holding
 # <key>.py, with a launcher at ~/.local/bin/<key>. `dir` is the app's folder in
@@ -1517,9 +1566,7 @@ APPS = [
     dict(key='webcreator',  dir='apps/webcreator',  name='just a... WEBcreator',
          winexe='just.a.WEBcreator.exe',
          desc='Design a website by laying pages out, then publish it as plain HTML.'),
-    dict(key='pagecreator', dir='apps/pagecreator', name='just a... PAGEdesigner',
-         winexe='just.a.PAGEdesigner.exe',
-         desc='Design print documents page by page, then export them as PDF.'),
+    PAGE_SLOT,
     dict(key='paint', dir='apps/paint', name='just a... PAINTcanvas',
          winexe='just.a.PAINTcanvas.exe',
          desc='Edit and paint images — brush, shapes, fill and text — then save a PNG or JPG.'),
@@ -1540,7 +1587,7 @@ JUST_DIRS = [JUST_DOCS, JUST_PICS]
 RECENTS_FILE = os.path.join(HOME, '.local/share/justapps/recents.json')
 
 # which file extensions belong to which app, and the reverse
-APP_EXTS = {'webcreator': ['.webc'], 'pagecreator': ['.pagc'],
+APP_EXTS = {'webcreator': ['.webc'],
             'draw': ['.svg'], 'paint': ['.png', '.jpg', '.jpeg'],
             'digitalartist': ['.ardigital'], 'movie': ['.movp', '.mp4'],
             # Empty, not absent. The Qt build takes no file on its command
@@ -1548,13 +1595,31 @@ APP_EXTS = {'webcreator': ['.webc'], 'pagecreator': ['.pagc'],
             # things that do nothing when clicked. An empty list filters to
             # nothing; leaving the key out would filter to everything.
             'graphicartist': []}
+
+# .pagc is the one extension with two owners, and the reason it cannot just be
+# written into the literal above. Both PAGEdesigner builds read and write it —
+# .pagc is the rebuild's own format too, and its entry is `Exec=pagedesigner
+# %f`, so it genuinely opens one — and EXT_APP below is a dict comprehension,
+# so listing .pagc under both keys would let the order of the lines decide
+# which app the file pane names and which the filter uses, silently and with
+# no error. It goes to whichever build is actually in the slot; the other gets
+# the same "empty, not absent" treatment as the Qt drawing app above, so that
+# filtering to it shows nothing rather than everything.
+APP_EXTS[PAGE_SLOT['key']] = ['.pagc']
+APP_EXTS[(PAGE_PY if PAGE_SLOT is PAGE_QT else PAGE_QT)['key']] = []
+
 EXT_APP = {e: k for k, exts in APP_EXTS.items() for e in exts}
-# Seeded from both GRAPHICartist builds, not just the one with a row: the file
-# pane names the app a file opens in, and an .svg still opens in the Python
-# build whichever build is showing in the column above it.
-APP_LABELS = {a['key']: a['name'] for a in APPS + [DRAW_PY, DRAW_QT]}
+# Seeded from both builds of each rebuilt app, not just the one with a row:
+# the file pane names the app a file opens in, and an .svg still opens in the
+# Python drawing build whichever build is showing in the column above it.
+APP_LABELS = {a['key']: a['name']
+              for a in APPS + [DRAW_PY, DRAW_QT, PAGE_PY, PAGE_QT]}
 # badge glyph + colour for non-image files (image files show a real thumbnail)
+# Both PAGEdesigner keys carry the same glyph and colour: the badge belongs to
+# the product, and a .pagc should not change colour on his screen because the
+# rebuild took the slot over.
 APP_BADGE = {'webcreator': ('W', '#1f6f63'), 'pagecreator': ('P', '#9e2f2f'),
+             'pagedesigner': ('P', '#9e2f2f'),
              'draw': ('D', '#3a6ea5'),
              'paint': ('A', '#b5651d'), 'digitalartist': ('✦', '#8e5bb0'),
              'movie': ('M', '#e67e22')}
@@ -1682,8 +1747,15 @@ def find_importable():
     Reads WEB/PAGE recent-file settings plus a shallow scan of the usual folders.
     Only GRAPHICartist-made SVGs (with the embedded tag) count; foreign SVGs are skipped."""
     found = {}
+    # The PAGEdesigner rebuild writes its settings under the *same* QSettings
+    # organisation and application as the Python build — 'justapagecreator' /
+    # 'PAGEdesigner' (its main.cpp sets both, and docs/CARRY-OVER.md §4 fixes
+    # them as unchanged) — so one read covers both builds. The key it maps to
+    # has to be the slot's, matching EXT_APP below: the same .pagc found by
+    # the directory walk is keyed that way, and keying the two routes
+    # differently would label one file two ways in the same list.
     for org, appn, key in (('justawebcreator', 'WEBcreator', 'webcreator'),
-                           ('justapagecreator', 'PAGEdesigner', 'pagecreator')):
+                           ('justapagecreator', 'PAGEdesigner', PAGE_SLOT['key'])):
         try:
             r = QSettings(org, appn).value('recent', [], type=list) or []
             for p in r:
