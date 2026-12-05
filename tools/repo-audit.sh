@@ -73,6 +73,9 @@
 #                              path is not a second checkout — that was
 #                              JAN-221's fix — so every path is resolved to its
 #                              real location before anything is compared.
+#   this is an old copy of me  the script running the sweep is an earlier
+#                              committed version of itself, so every line below
+#                              it is that version's answer (JAN-265).
 #
 # No network: everything is measured against the origin refs this machine last
 # fetched, so a stale fetch can only make the report more alarming, never less.
@@ -342,10 +345,64 @@ for path in ${MISSING_EXTRAS[@]+"${MISSING_EXTRAS[@]}"}; do
     LIST_NOTES+=("$path is listed in $EXTRA_PATHS_FILE but is not on this disk — point the line at the tree or delete it")
 done
 
+# --- am I the copy origin has? -------------------------------------------
+# JAN-265's fix was pushed to main and the sweep went on reporting the bug it
+# fixed, because the checkout the script lives in was parked on a feature
+# branch: tools/repo-audit.sh in that working tree was still the blob from
+# 04dcaf8^, the version from before the fix. Nothing in the output said so, so
+# a fix that was not being run read as a fix that had not worked, and two runs
+# went into telling those apart. It says which it is now, first, because it
+# changes how every line under it should be read.
+#
+# Only when the running copy *is* an earlier committed version of itself,
+# which is provable by blob. A copy somebody is editing matches no commit and
+# stays quiet: nagging whoever is working on the detector is how a detector
+# stops being read, which is the same argument as everywhere else here.
+#
+# It is a note and not a breach. A stale script is not code sitting on one
+# disk, and the exit status answers only that question.
+SELF_NOTES=()
+self_check() {
+    local self dir root rel ref running landed commit older when
+    self=$(realpath -q -- "${BASH_SOURCE[0]}") || return 0
+    dir=$(dirname -- "$self")
+    # Not in a work tree — a tarball, an export, an install — so there is
+    # nothing to compare against and a guess would just be noise.
+    root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 0
+    [ -n "$root" ] || return 0
+    rel=$(git -C "$root" ls-files --full-name --error-unmatch -- "$self" 2>/dev/null) || return 0
+    [ -n "$rel" ] || return 0
+    # Everything below runs from the top level, because a pathspec is read
+    # relative to the current directory while `<ref>:<path>` is not. Asked
+    # from tools/, the `log -- "$rel"` below looks for tools/tools/repo-audit.sh,
+    # matches no commit and reports nothing — a check that silently passes.
+    for ref in origin/HEAD origin/main origin/master; do
+        landed=$(git -C "$root" rev-parse -q --verify "$ref:$rel") || continue
+        # --path so any clean filter on the path is applied to both sides.
+        running=$(git -C "$root" hash-object --path "$rel" "$self" 2>/dev/null) || return 0
+        [ "$running" = "$landed" ] && return 0
+        while IFS= read -r commit; do
+            older=$(git -C "$root" rev-parse -q --verify "$commit:$rel") || continue
+            [ "$older" = "$running" ] || continue
+            when=$(git -C "$root" log -1 --format=%cs "$commit")
+            SELF_NOTES+=("$self is the copy from $(git -C "$root" rev-parse --short "$commit") ($when), not the one $ref has — this checkout is on $(git -C "$root" rev-parse --abbrev-ref HEAD). Every line below is that older copy's answer; read the script from $ref before trusting them (JAN-265)")
+            return 0
+        done < <(git -C "$root" log --format=%H "$ref" -- "$rel")
+        return 0
+    done
+}
+self_check
+
 # --- report --------------------------------------------------------------
 
 n_breach=0
 n_note=0
+
+# First, not with the other notes: it says whether the rest can be believed.
+for line in ${SELF_NOTES[@]+"${SELF_NOTES[@]}"}; do
+    printf 'note    %s\n' "$line"
+done
+
 for repo in "${ORDER[@]}"; do
     if [ -n "${BREACHES[$repo]:-}" ]; then
         n_breach=$((n_breach + 1))
@@ -363,7 +420,7 @@ for line in "${GROUP_NOTES[@]}" "${LIST_NOTES[@]}"; do
     printf 'note    %s\n' "$line"
 done
 
-n_note=$((n_note + ${#GROUP_NOTES[@]} + ${#LIST_NOTES[@]}))
+n_note=$((n_note + ${#GROUP_NOTES[@]} + ${#LIST_NOTES[@]} + ${#SELF_NOTES[@]}))
 
 if [ "$n_breach" -gt 0 ]; then
     printf '\n%d of %d repos break the one-repo-with-a-remote rule' "$n_breach" "${#ORDER[@]}"
