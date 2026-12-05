@@ -2115,7 +2115,15 @@ class FilePane(QWidget):
         self.win = win
         self.filter_app = None
         self.setObjectName('filepane')
-        v = QVBoxLayout(self); v.setContentsMargins(12, 12, 12, 12); v.setSpacing(6)
+        # The right margin is the odd one out at 25 rather than 12 on purpose.
+        # On the list's left there is the app column's reserved scrollbar gutter
+        # (13px) and then this pane's own 12px, so 25px of empty tone; on its
+        # right there was only the 12px, and the side bar beyond it is painted
+        # the same tone as the list itself, so the list read as running straight
+        # into the OK button while having a clear border on the other side
+        # (Jan, 5 Dec). 25 is measured off the picture, not chosen: see
+        # jan349-measure.py, which scans a row of the grab either side.
+        v = QVBoxLayout(self); v.setContentsMargins(12, 12, 25, 12); v.setSpacing(6)
 
         self.title = QLabel('Your files'); self.title.setObjectName('panetitle'); v.addWidget(self.title)
         head = QHBoxLayout()
@@ -2437,7 +2445,11 @@ class Launcher(QMainWindow):
         for row in self.rows:
             row.set_banner_width(self.BANNER_W)
         screen = QApplication.primaryScreen().availableGeometry()
-        w = min(760, int(screen.width() * 0.98))
+        # 880 rather than 760: the app column and the side bar are both a fixed
+        # width and the file pane is the only item in `body` with a stretch
+        # factor, so every pixel added here lands in the file list, which Jan
+        # asked for wider (5 Dec). The screen clamp stays for small displays.
+        w = min(880, int(screen.width() * 0.98))
         # The popup is as tall as its banners: the app column is not to scroll
         # while there is screen to show it on (Jan, 3 Dec). So the only cap on
         # the height is the screen — _fit_height asks the column what it needs
