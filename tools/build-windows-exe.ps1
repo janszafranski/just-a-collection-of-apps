@@ -36,9 +36,15 @@ $Sep = ';'
 # modules  = extra .py files to --add-data alongside the entry point
 # data     = extra data files (banner/manual/etc) copied into the bundle root
 $Matrix = @(
+  # assets/serif-reader, for the third app that needs it: a pre-X3 PhotoPlus
+  # .Spp is an OLE2 compound file and `serif.photoplus` is what turns one into
+  # layers. Same argument as PAGEdesigner's below — a Windows .exe has no
+  # serif-linux checkout and never will, so without this a .spp opens here as a
+  # blank page, which is the bug JAN-271 was raised for.
   @{ id = 'paint';       product = 'just a... PAINTcanvas';  main = 'paint.py';
      modules = @();
-     data = @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'quickstart.html') },
+     data = @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'quickstart.html');
+     assets = @(@{ from = 'serif-reader'; to = 'serif-reader' }) },
   # Renamed from 'just a... DRAWmaster' for v1.0.4. The product name is what
   # names the .exe, and the .exe name is what the website's Windows button and
   # the launcher's winexe fetch by, so the three move together with a release.
