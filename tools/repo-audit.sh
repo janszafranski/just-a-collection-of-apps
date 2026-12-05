@@ -5,6 +5,13 @@
 #   tools/repo-audit.sh -v       # also list the repos that are fine
 #   tools/repo-audit.sh ~/src    # audit specific roots instead of the defaults
 #
+# A root sweep only finds what is under a root, and two of the trees JAN-232 is
+# open about are under none of them: webcreator lives in ~/.local/share and
+# TrademarkRewrite straight in ~. They are listed in repo-audit-extra-paths
+# next to this script and visited on a default run on top of the roots; a
+# listed path that is not on this disk is reported, so the list cannot rot
+# unnoticed (JAN-265).
+#
 # The rule it checks is the one JAN-155 wrote down: every app gets its own repo
 # with a remote, from the first commit. The rule was never the problem. Nothing
 # checked it, so the only detector was somebody happening to read directories,
@@ -22,6 +29,18 @@
 #   no upstream, N only here   nothing says where the branch belongs and its
 #                              commits are nowhere else
 #   N commits not pushed       unpushed is unfinished
+#
+# Every one of those asks the same question — is this commit anywhere but this
+# disk — and asks it of origin's refs rather than of the branch's own upstream.
+# A branch's upstream ref stops moving the moment the work lands on main, so
+# "ahead of @{upstream}" is not the same as "stranded": jan-259-picture-filter
+# read as seven unpushed commits when origin/main had all seven (JAN-265).
+# Being ahead of a stale upstream is a note.
+#
+# A bundle on this machine does not count as somewhere else, and neither does a
+# patch or a tarball: ~/src/link2ctl-jan31-persist-settings.bundle holds the one
+# commit that only the link2ctl workspace clone has, and the breach stands
+# anyway. One disk is one disk, which is the whole rule (JAN-265).
 #
 # A branch with no upstream whose commits origin already has is a note and not
 # a breach. JAN-229 asked for every missing upstream to fail the run, but a
@@ -43,6 +62,9 @@
 #                              serif-linux had 2,106 insertions hiding in a
 #                              refs/snapshots/* ref (JAN-223). refs/stash is
 #                              left out: a stash is local by design.
+#   ahead of a stale upstream  the branch is ahead of the ref it tracks, but
+#                              origin has every commit on it — the shape of a
+#                              branch whose work was merged to main (JAN-265).
 #   detached HEAD              only when the commit is already on origin;
 #                              otherwise it counts as unpushed work above.
 #   checkouts differ           the same remote checked out twice at different
@@ -72,7 +94,9 @@ for arg in "$@"; do
     esac
 done
 
+DEFAULT_ROOTS=0
 if [ "${#ROOTS[@]}" -eq 0 ]; then
+    DEFAULT_ROOTS=1
     ROOTS=("$REAL_HOME/src" "$REAL_HOME/Documents/Development")
     # Agent workspaces and managed project checkouts. JAN-222 was hiding in a
     # workspace, and PAGEdesigner (JAN-199) still lives in a project checkout,
@@ -81,6 +105,38 @@ if [ "${#ROOTS[@]}" -eq 0 ]; then
              "$REAL_HOME"/.paperclip/instances/*/projects/*/*/; do
         [ -d "$d" ] && ROOTS+=("${d%/}")
     done
+fi
+
+# Repos that are under none of those roots. webcreator (36 commits, no remote)
+# and TrademarkRewrite (17, no remote) are both JAN-232's, and the sweep
+# reported 6 of 32 while the machine had 8 of 34 (JAN-265). Globbing $HOME to
+# find them would walk every cache on the disk once a sweep, so the known
+# exceptions are checked in next to this script and visited by name. A listed
+# path that is not there any more is reported rather than skipped, because a
+# list that can go stale in silence is the blind spot again.
+#
+# REPO_AUDIT_EXTRA_PATHS names a different list; setting it also brings the list
+# into play alongside explicit roots, which is how test-repo-audit.sh drives
+# this without touching the real one.
+EXTRA_PATHS_FILE=${REPO_AUDIT_EXTRA_PATHS-$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")/repo-audit-extra-paths}
+MISSING_EXTRAS=()
+if [ "$DEFAULT_ROOTS" -eq 1 ] || [ -n "${REPO_AUDIT_EXTRA_PATHS+set}" ]; then
+    if [ ! -r "$EXTRA_PATHS_FILE" ]; then
+        printf 'repo-audit: cannot read the extra path list %s\n' "$EXTRA_PATHS_FILE" >&2
+        exit 2
+    fi
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=${line#"${line%%[![:space:]]*}"}       # leading whitespace
+        line=${line%"${line##*[![:space:]]}"}       # trailing whitespace
+        # Only whole-line comments: a '#' mid-line is part of the path.
+        case $line in ''|'#'*) continue ;; esac
+        [ "${line:0:1}" = '~' ] && line=$REAL_HOME${line:1}
+        if [ -d "$line" ]; then
+            ROOTS+=("$line")
+        else
+            MISSING_EXTRAS+=("$line")
+        fi
+    done <"$EXTRA_PATHS_FILE"
 fi
 
 MAX_DEPTH=3
@@ -212,7 +268,7 @@ for repo in "${REPOS[@]}"; do
             else
                 notes+=("detached HEAD at ${head_short:-?}, but origin has that commit")
             fi
-        elif ! git_q "$repo" rev-parse --abbrev-ref '@{upstream}' >/dev/null; then
+        elif ! upstream=$(git_q "$repo" rev-parse --abbrev-ref '@{upstream}'); then
             # A branch cut from main ten seconds ago has no upstream and
             # nothing at risk. Shouting about it every sweep is how a detector
             # turns into noise and stops being read, so the breach is reserved
@@ -224,8 +280,22 @@ for repo in "${REPOS[@]}"; do
             fi
         else
             ahead=$(git_q "$repo" rev-list --count '@{upstream}..HEAD')
-            [ "${ahead:-0}" -gt 0 ] &&
-                breaches+=("$(plural "$ahead" commit) on $branch not pushed")
+            if [ "${ahead:-0}" -gt 0 ]; then
+                # Count against every ref origin has, not against the one ref
+                # this branch tracks. An upstream ref goes stale the moment the
+                # work is merged, and then a merged branch reads as stranded
+                # work: that was all seven commits on jan-259-picture-filter,
+                # every one of them on origin/main (JAN-265).
+                #
+                # Origin's refs and not `--remotes`: a second remote that is a
+                # path on this disk is not somewhere else, and letting its refs
+                # clear a commit would trade this false alarm for a miss.
+                if [ "$unpushed" -gt 0 ]; then
+                    breaches+=("$(plural "$unpushed" commit) on $branch not pushed")
+                else
+                    notes+=("branch $branch is $(plural "$ahead" commit) ahead of $upstream, which has not moved since origin got them all")
+                fi
+            fi
         fi
 
         # Refs that neither `git push --all` nor `git clone` would carry.
@@ -252,6 +322,9 @@ done
 # read as one fact about the flyout, not as seven findings.
 
 while IFS= read -r key; do
+    # No repo had a remote to group by: an empty associative array still sends
+    # one blank line through the pipe below.
+    [ -n "$key" ] || continue
     read -r -a members <<<"${GROUP_MEMBERS[$key]}"
     [ "${#members[@]}" -lt 2 ] && continue
     distinct=$(for i in "${members[@]}"; do printf '%s\n' "${HEAD_OF[${ORDER[$i]}]}"; done | sort -u | wc -l)
@@ -260,6 +333,14 @@ while IFS= read -r key; do
     for i in "${members[@]}"; do listed+=("${ORDER[$i]}@${HEAD_OF[${ORDER[$i]}]}"); done
     GROUP_NOTES+=("$key: ${#members[@]} checkouts at $distinct different commits — ${listed[*]}")
 done < <(printf '%s\n' "${!GROUP_MEMBERS[@]}" | sort)
+
+# A listed path that is not on this disk: either the tree moved, in which case
+# the entry is pointing at nothing and the tree is unwatched again, or it was
+# rescued and deleted. Both want the line edited, so say so.
+LIST_NOTES=()
+for path in ${MISSING_EXTRAS[@]+"${MISSING_EXTRAS[@]}"}; do
+    LIST_NOTES+=("$path is listed in $EXTRA_PATHS_FILE but is not on this disk — point the line at the tree or delete it")
+done
 
 # --- report --------------------------------------------------------------
 
@@ -278,11 +359,11 @@ for repo in "${ORDER[@]}"; do
     fi
 done
 
-for line in "${GROUP_NOTES[@]}"; do
+for line in "${GROUP_NOTES[@]}" "${LIST_NOTES[@]}"; do
     printf 'note    %s\n' "$line"
 done
 
-n_note=$((n_note + ${#GROUP_NOTES[@]}))
+n_note=$((n_note + ${#GROUP_NOTES[@]} + ${#LIST_NOTES[@]}))
 
 if [ "$n_breach" -gt 0 ]; then
     printf '\n%d of %d repos break the one-repo-with-a-remote rule' "$n_breach" "${#ORDER[@]}"
