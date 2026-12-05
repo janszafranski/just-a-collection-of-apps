@@ -488,21 +488,46 @@ def theme_repolish():
             w.setStyleSheet(sheet)
 
 
-def theme_mode():
-    """'auto' / 'light' / 'dark': the mode in force before any menu choice.
+def theme_env_mode():
+    """The mode JUSTA_THEME pins for this launch, or None if it pins nothing.
 
-    JUSTA_THEME wins for one launch; otherwise whatever was last chosen from the
-    menu; otherwise auto, because following the desktop is the default.
+    A launcher sets it so that every window it opens comes up in one scheme, and
+    while it is set the shared file does not get to overturn it: an override
+    another application could overturn is not an override.
     """
     env = (_TOs.environ.get('JUSTA_THEME') or '').strip().lower()
-    if env in THEME_MODES:
-        return env
+    return env if env in THEME_MODES else None
+
+
+def theme_saved_mode():
+    """The mode the suite's file says, or None if it says nothing recognisable.
+
+    Deliberately not theme_mode(), which answers "what mode is in force" and so
+    has to fall back to 'auto'. None here means "no opinion", and no opinion is
+    not a reason for a running window to change scheme -- the same rule the Qt
+    build applies in SuiteTheme::Follower::check, so a file caught half-written
+    cannot drag an open window to auto.
+    """
     try:
         with open(THEME_SETTINGS, encoding='utf-8') as fh:
             saved = _TJson.load(fh).get('mode')
     except (OSError, ValueError, AttributeError):
-        saved = None
-    return saved if saved in THEME_MODES else 'auto'
+        return None
+    return saved if saved in THEME_MODES else None
+
+
+def theme_mode():
+    """'auto' / 'light' / 'dark': the mode in force before any menu choice.
+
+    JUSTA_THEME wins for one launch; otherwise whatever was last chosen from the
+    menu -- in this application or any other in the suite, including the Qt-built
+    GRAPHICartist; otherwise auto, because following the desktop is the default.
+    """
+    env = theme_env_mode()
+    if env is not None:
+        return env
+    saved = theme_saved_mode()
+    return saved if saved is not None else 'auto'
 
 
 def theme_save_mode(mode):
@@ -564,12 +589,15 @@ def theme_describe():
 class _ThemeFollower(_TObject):
     """Keeps QApplication's palette equal to the desktop's, for as long as it runs.
 
-    Two signals matter and they arrive differently. The portal's is a signal, so
-    it is simply connected. The scheme file is a file, and matugen rewrites it
-    by writing a temp file and renaming it over the top -- which breaks a watch
-    on the path, since the inode being watched is gone after the first change.
-    Hence the directory watch as well, and the re-watch on every wake: without
-    them this follows exactly one scheme change and then goes deaf.
+    Three signals matter and they arrive differently. The portal's is a signal,
+    so it is simply connected. The other two are files: the desktop's scheme,
+    and the suite's shared mode file that every application here writes when the
+    Appearance menu is used. Both are rewritten by writing a temp file and
+    renaming it over the top -- matugen does it to the scheme, QSaveFile does it
+    to the mode file from GRAPHICartist -- which breaks a watch on the path,
+    since the inode being watched is gone after the first change. Hence the
+    directory watches as well, and the re-watch on every wake: without them this
+    follows exactly one change and then goes deaf.
     """
 
     def __init__(self, app):
@@ -606,8 +634,15 @@ class _ThemeFollower(_TObject):
         self.apply()
 
     def _rewatch(self):
-        path = theme_scheme_path()
-        want = {p for p in (path, _TOs.path.dirname(path)) if _TOs.path.exists(p)}
+        # Two files, because a scheme can arrive from two directions: the
+        # desktop rewrites its own, and any other application in the suite --
+        # including the Qt-built GRAPHICartist -- rewrites the shared mode file.
+        # The directory watch is load-bearing on both: matugen renames, and
+        # GRAPHICartist writes through QSaveFile, which is also a rename.
+        want = set()
+        for path in (theme_scheme_path(), THEME_SETTINGS):
+            want |= {p for p in (path, _TOs.path.dirname(path))
+                     if _TOs.path.exists(p)}
         have = set(self._watcher.files()) | set(self._watcher.directories())
         for gone in have - want:
             self._watcher.removePath(gone)
@@ -620,6 +655,15 @@ class _ThemeFollower(_TObject):
     def apply(self):
         """Re-read everything and set the palette, if it has actually moved."""
         self._rewatch()
+        # The mode file is shared, so another application may have rewritten it
+        # since the last wake and self._mode would be stale -- which is what
+        # made a scheme picked in GRAPHICartist arrive here only at the next
+        # launch (JAN-310). Nothing to say leaves the mode where it is, and a
+        # pinned JUSTA_THEME is not up for discussion.
+        if theme_env_mode() is None:
+            saved = theme_saved_mode()
+            if saved is not None:
+                self._mode = saved
         pal, polarity, _ = theme_resolve(self._mode)
         try:
             self._app.styleHints().setColorScheme(
@@ -676,14 +720,20 @@ def theme_menu(parent=None, title='&Appearance'):
         act = menu.addAction(THEME_LABELS[mode])
         act.setCheckable(True)
         group.addAction(act)
-        act.setChecked(follower is not None and follower.mode() == mode)
         act.triggered.connect(lambda _checked=False, m=mode: (
             follower.set_mode(m) if follower is not None else None))
     # Say what following the desktop has actually resolved to, so "it is still
-    # grey" can be read off the menu instead of out of a debugger.
-    menu.actions()[0].setToolTip(theme_describe())
-    menu.aboutToShow.connect(
-        lambda: menu.actions()[0].setToolTip(theme_describe()))
+    # grey" can be read off the menu instead of out of a debugger. Re-ticked on
+    # the way open as well, not only built: since JAN-310 the mode can be
+    # changed by another application in the suite while this menu sits there, so
+    # the tick it was built with is not necessarily the mode in force.
+    def refresh():
+        for act, mode in zip(menu.actions(), THEME_MODES):
+            act.setChecked(follower is not None and follower.mode() == mode)
+        menu.actions()[0].setToolTip(theme_describe())
+
+    refresh()
+    menu.aboutToShow.connect(refresh)
     menu.setToolTipsVisible(True)
     return menu
 # --- end desktop theme kit ----------------------------------------------------
@@ -718,7 +768,39 @@ FLAT_R_CARD = 6
 FLAT_R_PILL = 999
 
 #: How wide a scroll bar is, measured off the screenshot's own (`flat_scroll`).
+#: This is the room reserved for it, and never what is painted at rest.
 FLAT_SCROLL_W = 8
+
+#: How much of that width is left either side of the handle while nothing is
+#: pointing at the bar, so what shows is a hairline rather than a bar. Taken off
+#: the *bar's* padding and not the handle's margin: Qt will not carry a
+#: widget-level `:hover` through to a sub-control (`QScrollBar:hover::handle` is
+#: not a selector it honours), and `QScrollBar::handle:hover` only fires with the
+#: pointer inside the handle itself -- a 4px target that nothing hits on purpose.
+#: Padding on the bar rule shrinks the groove the handle is laid out in, and the
+#: bar's own hover, which fires anywhere over its full width, drops it again.
+FLAT_SCROLL_INSET = 2
+
+#: The handle at rest, then: a line. The bar's extent never changes, so growing
+#: the handle on hover reflows nothing.
+FLAT_SCROLL_REST = FLAT_SCROLL_W - 2 * FLAT_SCROLL_INSET
+
+#: How much air a single line of text gets above and below it in the chrome -- a
+#: list row, a column header, a tab. Jan, on JAN-252 at 16:50 on 5 December, on a
+#: 3440x1440 screen: *"the text (especially on the right tab) look a bit cramped
+#: at my resolution... add a bit of liner spacing."*
+#:
+#: One token for all three, because they had drifted to 6px, 4px and 5px for no
+#: reason anybody wrote down, and a row and a tab are the same thing stood on its
+#: side (R4) -- so they should breathe the same. Bump this and every stacked line
+#: in all seven apps moves together; nudging one panel is what it exists to stop.
+#:
+#: It has to be padding, and `line-height` is the trap: Qt's stylesheet parser
+#: accepts the property and then silently ignores it, so that spelling would read
+#: as done in the diff and change nothing on screen. Measured, JAN-353 -- at 9pt
+#: Sans a row went 34px -> 38px and a tab 29px -> 35px on this bump, which is the
+#: evidence that padding is the lever and `line-height` is not.
+FLAT_ROW_PAD_V = 8
 
 
 def flat_pill(px):
@@ -1107,14 +1189,15 @@ def flat_list(w, level=1, extra=''):
             f'QAbstractScrollArea{{background:{body};border:none;}}'
             f'QAbstractItemView{{background:{body};border:none;outline:none;'
             f'border-radius:{FLAT_R_FLUSH}px;}}'
-            f'QAbstractItemView::item{{padding:6px 8px;min-height:22px;}}'
+            f'QAbstractItemView::item{{padding:{FLAT_ROW_PAD_V}px 8px;'
+            f'min-height:22px;}}'
             f'QAbstractItemView::item:hover{{background:{hover};}}'
             f'QAbstractItemView::item:selected{{background:{chosen};'
             f'color:palette(text);}}'
             f'QAbstractItemView::item:selected:active{{background:{chosen};'
             f'color:palette(text);}}'
             f'QHeaderView::section{{background:{body};color:palette(text);'
-            f'border:none;padding:4px 6px;}}'
+            f'border:none;padding:{FLAT_ROW_PAD_V}px 6px;}}'
             + extra)
 
     flat_restyle(w, sheet)
@@ -1325,7 +1408,7 @@ def flat_tabs(w, level=1, extra=''):
         return (
             f'QTabBar{{background:{body};border:none;}}'
             f'QTabBar::tab{{background:transparent;border:none;margin:1px;'
-            f'border-radius:{FLAT_R_CARD}px;padding:5px 9px;'
+            f'border-radius:{FLAT_R_CARD}px;padding:{FLAT_ROW_PAD_V}px 9px;'
             f'color:palette(window-text);}}'
             f'QTabBar::tab:hover{{background:{hover};}}'
             f'QTabBar::tab:selected{{background:{chosen};color:palette(text);}}'
@@ -1426,10 +1509,16 @@ def flat_scroll(w, level=1, extra=''):
     Measured off the same screenshot as the rest of the look, on the popup's own
     list (x 2012..2019, y 120..351):
 
-        width   8px, and the handle fills it
-        handle  #4f5265 on a body of #282a36 -- 0.19 to 0.25 of the way to the
+        width   8px of room, reserved whatever is drawn in it
+        handle  4px of that at rest and the full 8 while the pointer is over the
+                bar -- Jan, 5 December, on all three code bases at once: *"The
+                scroll bars throughout the new apps seems too wide. Make them
+                narrower (possibly practically just lines that grow when hovered
+                over)."* The 8px handle the screenshot was measured at is the
+                hovered one now, and the resting one is the line he asked for
+        colour  #4f5265 on a body of #282a36 -- 0.19 to 0.25 of the way to the
                 text colour, so three tone steps, and four for the lift
-        caps    rounded at half the width: a pill, not a rectangle
+        caps    rounded at half the resting width: a pill, not a rectangle
         track   #292c3c against that same #282a36. dL* 0.70, under this look's
                 own 2.0 visibility floor -- so the track is not drawn at all,
                 and what is left is a line
@@ -1454,11 +1543,15 @@ def flat_scroll(w, level=1, extra=''):
         lift = flat_tone(level + 3)
         _FQApp.instance().setStyleSheet(
             f'QScrollBar:vertical{{background:transparent;border:none;'
-            f'width:{FLAT_SCROLL_W}px;margin:0;}}'
+            f'width:{FLAT_SCROLL_W}px;margin:0;'
+            f'padding:0 {FLAT_SCROLL_INSET}px;}}'
             f'QScrollBar:horizontal{{background:transparent;border:none;'
-            f'height:{FLAT_SCROLL_W}px;margin:0;}}'
+            f'height:{FLAT_SCROLL_W}px;margin:0;'
+            f'padding:{FLAT_SCROLL_INSET}px 0;}}'
+            f'QScrollBar:vertical:hover,QScrollBar:horizontal:hover{{'
+            f'padding:0;}}'
             f'QScrollBar::handle{{background:{line};border:none;'
-            f'border-radius:{flat_pill(FLAT_SCROLL_W)}px;}}'
+            f'border-radius:{flat_pill(FLAT_SCROLL_REST)}px;}}'
             f'QScrollBar::handle:vertical{{min-height:24px;}}'
             f'QScrollBar::handle:horizontal{{min-width:24px;}}'
             f'QScrollBar::handle:hover,QScrollBar::handle:pressed{{'
@@ -6733,6 +6826,204 @@ class Canvas(QWidget):
         self.layers = [Layer(base, 'Background')]; self.active = 0; self.sel = None; self.edit_mask = False
         self._fit(); self.win.refresh_layers()
 
+    def load_layers(self, layers):
+        """load(), for a file that arrives as a layer STACK rather than as one image.
+
+        `layers` are bottom-first — layers[0] is the Background — which is this app's own
+        order, so a PhotoPlus document's layers land the way round PhotoPlus had them. The
+        topmost becomes active, because that is the one a person just opening an image
+        expects to be painting on."""
+        self.snapshot_full()
+        self.layers = list(layers); self.active = len(self.layers) - 1
+        self.sel = None; self.edit_mask = False
+        self._fit(); self.win.refresh_layers()
+
+
+# ======================================================= Serif PhotoPlus (.Spp) import
+# A pre-X3 PhotoPlus image is not an image file. It is a Microsoft compound file (OLE2)
+# holding a sequence of deflated chunks holding an MFC object graph, and QImage returns
+# null for one. That is how handing PAINTcanvas a .spp used to produce an empty window
+# with no message and no start screen at all (JAN-271).
+#
+# The pixels are read by `serif.photoplus` out of the Serif-for-Linux reader — the same
+# module `just a... PHOTOeditor` uses to convert a .Spp to OpenRaster for Krita. It hands
+# back a layer list with real pixels in it, so a PhotoPlus document opens here as a layer
+# stack rather than as a flattened snapshot of one.
+#
+# What that reader proves and what it assumes, in its own words (serif/photoplus.py), so
+# that the limits arrive with the pixels instead of being discovered later:
+#
+#   * canvas and layer sizes are checked by arithmetic — the bitmap record declares its
+#     own payload length and width x height x depth/8 has to equal it, so a wrong layout
+#     is a refusal rather than 6 MB of plausible noise;
+#   * the row order is fixed by correlating the render against Serif's own thumbnail of
+#     the document (+0.96 on Jan's passports.Spp, +0.25 upside down);
+#   * the channel order is taken to be BGRA, because a Windows 32-bpp DIB is and no file
+#     in Jan's archive can tell BGRA from RGBA apart (his one .Spp is greyscale);
+#   * the blend-mode field has not been found, so every layer arrives Normal.
+#
+# The reader's own warnings are carried through to the status bar rather than dropped.
+
+#: Where the reader is looked for, best first. Same list and same order as PAGEdesigner's
+#: WPP_READER_DIRS, so "the reader this app uses" and "the reader Jan is working on" are
+#: one thing on his machine.
+SPP_READER_DIRS = ('~/src/serif-linux', '~/Documents/Development/serif-linux',
+                   '~/serif-linux', '~/.local/opt/serif-linux')
+
+#: The copy that travels with the app, deliberately last: a fresh install has no checkout
+#: and a Windows .exe cannot have one, but on Jan's machine the checkout is the live
+#: reader and this is a snapshot of it, so the checkout keeps winning.
+#: assets/serif-reader is vendored by tools/sync-serif-reader.py and the installer puts it
+#: beside paint.py.
+SPP_READER_BUNDLED = (os.path.join(HERE, 'serif-reader'),
+                      os.path.join(os.path.dirname(os.path.dirname(HERE)),
+                                   'assets', 'serif-reader'))
+
+#: The extensions PhotoPlus saved an image under. A null QImage for one of these is a
+#: Serif document worth handing to the reader; a null QImage for anything else is just
+#: not an image. `.spz` is PhotoPlus's compressed variant and no file in Jan's archive is
+#: one, so what becomes of it is whatever the reader makes of its container — which is at
+#: least a sentence about PhotoPlus rather than "couldn't open that image".
+SPP_SUFFIXES = ('.spp', '.spz')
+
+
+def spp_reader_root():
+    """The Serif-for-Linux reader that can read a .Spp, or None.
+
+    The `photoeditor` launcher is tried first where it exists: on Jan's machine it is a
+    symlink into the checkout, which makes it the one probe that keeps working when the
+    checkout moves."""
+    tried = []
+    launcher = shutil.which('photoeditor')
+    if launcher:
+        tried.append(os.path.dirname(os.path.dirname(os.path.realpath(launcher))))
+    tried += [os.path.expanduser(p) for p in SPP_READER_DIRS]
+    tried += list(SPP_READER_BUNDLED)
+    for root in tried:
+        if root and os.path.isfile(os.path.join(root, 'serif', 'photoplus.py')):
+            return os.path.realpath(root)
+    return None
+
+
+#: Raw pixel layouts the reader hands back, and the QImage format whose in-memory bytes
+#: are already in that order on a little-endian machine. Format_ARGB32 is 0xAARRGGBB as a
+#: 32-bit word, which is B,G,R,A in memory — exactly the reader's BGRA — so a 32-bpp layer
+#: needs no channel shuffling at all. Anything not here is reported, not guessed at.
+SPP_PIXEL_FORMATS = {32: ('Format_ARGB32', 4), 24: ('Format_BGR888', 3),
+                     8: ('Format_Grayscale8', 1)}
+
+
+def spp_layer_image(layer, canvas_w, canvas_h):
+    """One reader layer as a canvas-sized ARGB32 QImage, or None if it has no pixels.
+
+    The layer is drawn at the canvas origin and the rest left transparent. No per-layer
+    offset has been found in the format, so (0, 0) is an assumption rather than a reading
+    — the same one the reader's own composite() makes. Every layer in Jan's archive is
+    full-canvas, so nothing there can catch it being wrong; `spp_document` says so out
+    loud when a layer turns out to be smaller than the canvas."""
+    fmt = SPP_PIXEL_FORMATS.get(layer.bits_per_pixel)
+    if not layer.pixels or fmt is None or not (layer.width and layer.height):
+        return None
+    name, stride = fmt
+    need = layer.width * layer.height * stride
+    # Short data is a damaged layer, not a reason to refuse the document: pad the missing
+    # tail transparent and let the reader's own gap note say how much was missing.
+    raw = bytes(layer.pixels[:need]).ljust(need, b'\x00')
+    src = QImage(raw, layer.width, layer.height, layer.width * stride,
+                 getattr(QImage, name)).convertToFormat(QImage.Format_ARGB32)
+    if (layer.width, layer.height) == (canvas_w, canvas_h):
+        return src.copy()
+    out = QImage(canvas_w, canvas_h, QImage.Format_ARGB32); out.fill(Qt.transparent)
+    p = QPainter(out); p.drawImage(0, 0, src); p.end()
+    return out
+
+
+class SppError(Exception):
+    """A .spp this app cannot open. The message is written to be shown to Jan."""
+
+
+def spp_document(path):
+    """A Serif PhotoPlus image as (layers, notes), ready for Canvas.load_layers().
+
+    `layers` are bottom-first PAINTcanvas Layers at canvas size; `notes` are the findings
+    the reader made about what it could not read, in one line each, for the status bar.
+
+    Raises SppError when the file cannot be opened at all. Every branch of that says which
+    of the several different "no" it is, because "couldn't open that image" in front of a
+    PhotoPlus document is the blank-canvas bug with a dialog on it."""
+    name = os.path.basename(path)
+    root = spp_reader_root()
+    if root is None:
+        raise SppError(
+            f"{name} is a Serif PhotoPlus image, and PAINTcanvas reads one through the "
+            "Serif-for-Linux reader — which isn't on this machine.\n\n"
+            "It normally ships beside the app in serif-reader/. Re-run the installer, or "
+            "put a serif-linux checkout in one of:\n    "
+            + "\n    ".join(SPP_READER_DIRS))
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    try:
+        from serif import photoplus
+        from serif.identify import identify
+    except ImportError as exc:
+        raise SppError(f"{name} is a Serif PhotoPlus image, but the reader in {root} "
+                       f"will not load: {exc}") from exc
+
+    ident = identify(path)
+    if ident.era == 'serifxml':
+        version = (f" — {ident.version_description}"
+                   if ident.app and ident.product_version else "")
+        raise SppError(
+            f"{name} is a PhotoPlus X3-or-later image{version}, which Serif saved in its "
+            "newer SerifXML container.\n\n"
+            "Nothing here reads that container for PhotoPlus yet — only the pre-X3 .Spp. "
+            "Export it from PhotoPlus as a PNG, TIFF or PSD and PAINTcanvas will open "
+            "that.")
+    if ident.era != 'ole2':
+        raise SppError(f"PAINTcanvas could not make sense of {name}: "
+                       + (' '.join(ident.notes)
+                          or 'its container is not one this app recognises.'))
+    if ident.ole2_reader != 'serif.photoplus':
+        # Two different noes, and running them together produced a sentence that
+        # contradicted itself ("holds no Contents stream" about a file nothing could look
+        # inside). An empty `parts` is what tells them apart.
+        if not ident.parts:
+            raise SppError(
+                f"{name} starts like a pre-X3 Serif document, but its container will not "
+                "open, so there is nothing to read a picture out of — the file looks "
+                f"damaged or truncated. {' '.join(ident.notes)}".strip())
+        raise SppError(
+            f"{name} is a pre-X3 Serif compound file, but it holds no Contents stream, "
+            "which is where PhotoPlus keeps the image. It holds: "
+            + ", ".join(sorted(ident.parts)[:8]))
+
+    try:
+        doc = photoplus.read(path)
+    except photoplus.PhotoPlusError as exc:
+        raise SppError(f"PAINTcanvas could not read {name}: {exc}") from exc
+
+    notes = list(doc.warnings) + list(doc.container_warnings)
+    if not doc.layers_with_pixels:
+        detail = "; ".join(notes) or "it holds no layer with pixels in it"
+        raise SppError(f"PAINTcanvas opened {name} but found no picture in it: {detail}")
+
+    layers = []
+    for found in doc.layers:
+        img = spp_layer_image(found, doc.width, doc.height)
+        if img is None:
+            # Kept, not dropped: an empty slot in the right place is the truth about the
+            # document, and silently renumbering the stack is not.
+            img = QImage(doc.width, doc.height, QImage.Format_ARGB32)
+            img.fill(Qt.transparent)
+            notes.append(f"layer {found.name!r} arrived empty: "
+                         f"{found.gap or 'no pixel data'}")
+        elif (found.width, found.height) != (doc.width, doc.height):
+            notes.append(f"layer {found.name!r} is {found.width}x{found.height} on a "
+                         f"{doc.width}x{doc.height} canvas and was placed at the top-left "
+                         "corner; PhotoPlus's own layer offset has not been found")
+        layers.append(Layer(img, found.name, opacity=found.opacity, blend='normal'))
+    return layers, notes
+
 
 class AdjustDialog(QDialog):
     """Live-preview dialog for a parametric adjustment or filter. `sliders` is a list of
@@ -11995,20 +12286,64 @@ class Main(QMainWindow):
         self.status.showMessage(done, 4000)
 
     def open(self):
-        path, _ = QFileDialog.getOpenFileName(self, 'Open image', _just_dir('pics'),
-                                              'Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp);;All files (*)')
+        path, _ = QFileDialog.getOpenFileName(
+            self, 'Open image', _just_dir('pics'),
+            'Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp);;'
+            'Serif PhotoPlus image (*.spp *.Spp);;All files (*)')
         if not path: return
         self.open_path(path)
 
-    def open_path(self, path):
+    def open_path(self, path, quiet=False):
         """Core (testable) open: load `path` as a new document. Returns True on success.
-        Reused by File ▸ Open… and File ▸ Open from Library…."""
+        Reused by File ▸ Open…, File ▸ Open from Library… and the command line.
+
+        On failure the reason is left on `self.open_error` and, unless `quiet`, shown.
+        Both halves matter. Something has to be said — a file that cannot be read used to
+        produce an empty canvas and no message at all when it arrived as an argument
+        (JAN-271) — and `quiet` is for the caller that is not ready to put a modal dialog
+        on screen yet, i.e. main() before the window is up."""
+        self.open_error = None
         if not path: return False
         img = QImage(path)
         if img.isNull():
-            QMessageBox.warning(self, APP, "Couldn't open that image."); return False
-        self.canvas.load(img); self.path = path; self.update_title(); _justapps_recent('paint', path)
+            layers, self.open_error = self._open_serif(path)
+            if layers is None:
+                if not quiet:
+                    QMessageBox.warning(self, APP, self.open_error)
+                return False
+            self.canvas.load_layers(layers)
+        else:
+            self.canvas.load(img)
+        self.path = path; self.update_title(); _justapps_recent('paint', path)
         return True
+
+    def _open_serif(self, path):
+        """The not-an-image half of open_path: (layers, None) or (None, why not).
+
+        A null QImage is two different situations and used to be one message. A .spp is a
+        Serif PhotoPlus document — an OLE2 compound file with the picture deflated inside
+        it — and PAINTcanvas reads those (see spp_document). Anything else really is not
+        an image, and says so with the file's name in it."""
+        if os.path.splitext(path)[1].lower() not in SPP_SUFFIXES:
+            return None, (f"PAINTcanvas couldn't open {os.path.basename(path)} — it isn't "
+                          "a picture in a format this app reads.")
+        try:
+            layers, notes = spp_document(path)
+        except SppError as exc:
+            return None, str(exc)
+        except Exception as exc:                     # a reader fault, not a bad file
+            return None, (f"PAINTcanvas hit a fault reading {os.path.basename(path)}: "
+                          f"{type(exc).__name__}: {exc}")
+        # The reader's findings reach Jan rather than the void: one line in the status bar,
+        # the rest on its tooltip, because a PhotoPlus document that read with a caveat is
+        # still a document he wants open. Cleared when there are none, so the caveat from
+        # the last document he opened cannot sit under a clean one.
+        self.status.setToolTip("\n".join(notes))
+        if notes:
+            self.status.showMessage(notes[0], 12000)
+        else:
+            self.status.clearMessage()
+        return layers, None
 
     def open_from_library(self):
         """File ▸ Open from Library… — pick a photo from the local stock library (or Browse)
@@ -12252,10 +12587,25 @@ def main():
     theme_follow_desktop(app)
     w = Main()
     args = [a for a in sys.argv[1:] if not a.startswith('-')]
-    if args and os.path.isfile(args[0]):
-        img = QImage(args[0])
-        if not img.isNull(): w.canvas.load(img); w.path = args[0]; w.update_title(); _justapps_recent('paint', args[0])
-    elif w.settings.value('showStartup', True, type=bool) and '--no-startup' not in sys.argv:
+    # A file named on the command line goes through Main.open_path — the same path File ▸
+    # Open… takes — so a file handed over by the file manager and a file chosen in the
+    # dialog cannot behave differently again. They did: this used to try QImage itself and,
+    # when it came back null, load nothing AND skip the `elif`, so a .spp opened as a blank
+    # page with no error and no start screen (JAN-271).
+    #
+    # `quiet=True` holds the message back until the window is on screen: a modal warning
+    # raised before show() is a dialog with nothing behind it.
+    opened = bool(args) and os.path.isfile(args[0]) and w.open_path(args[0], quiet=True)
+    if args and not opened:
+        missing = (None if os.path.isfile(args[0])
+                   else f"There is no file at {args[0]}.")
+        failure = missing or w.open_error
+        QTimer.singleShot(0, lambda: QMessageBox.warning(w, APP, failure))
+    # The Startup Assistant whenever no document opened — including after a failure, which
+    # is the whole point. An empty canvas is what you get either way; the difference is
+    # whether the app said anything about it.
+    if not opened and w.settings.value('showStartup', True, type=bool) \
+            and '--no-startup' not in sys.argv:
         QTimer.singleShot(0, w.startup)
     w.show()
     # Every scroll bar in the app, as a line instead of Fusion's grooved box

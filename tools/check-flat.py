@@ -130,7 +130,39 @@ FLAT_R_CARD = 6
 FLAT_R_PILL = 999
 
 #: How wide a scroll bar is, measured off the screenshot's own (`flat_scroll`).
+#: This is the room reserved for it, and never what is painted at rest.
 FLAT_SCROLL_W = 8
+
+#: How much of that width is left either side of the handle while nothing is
+#: pointing at the bar, so what shows is a hairline rather than a bar. Taken off
+#: the *bar's* padding and not the handle's margin: Qt will not carry a
+#: widget-level `:hover` through to a sub-control (`QScrollBar:hover::handle` is
+#: not a selector it honours), and `QScrollBar::handle:hover` only fires with the
+#: pointer inside the handle itself -- a 4px target that nothing hits on purpose.
+#: Padding on the bar rule shrinks the groove the handle is laid out in, and the
+#: bar's own hover, which fires anywhere over its full width, drops it again.
+FLAT_SCROLL_INSET = 2
+
+#: The handle at rest, then: a line. The bar's extent never changes, so growing
+#: the handle on hover reflows nothing.
+FLAT_SCROLL_REST = FLAT_SCROLL_W - 2 * FLAT_SCROLL_INSET
+
+#: How much air a single line of text gets above and below it in the chrome -- a
+#: list row, a column header, a tab. Jan, on JAN-252 at 16:50 on 5 December, on a
+#: 3440x1440 screen: *"the text (especially on the right tab) look a bit cramped
+#: at my resolution... add a bit of liner spacing."*
+#:
+#: One token for all three, because they had drifted to 6px, 4px and 5px for no
+#: reason anybody wrote down, and a row and a tab are the same thing stood on its
+#: side (R4) -- so they should breathe the same. Bump this and every stacked line
+#: in all seven apps moves together; nudging one panel is what it exists to stop.
+#:
+#: It has to be padding, and `line-height` is the trap: Qt's stylesheet parser
+#: accepts the property and then silently ignores it, so that spelling would read
+#: as done in the diff and change nothing on screen. Measured, JAN-353 -- at 9pt
+#: Sans a row went 34px -> 38px and a tab 29px -> 35px on this bump, which is the
+#: evidence that padding is the lever and `line-height` is not.
+FLAT_ROW_PAD_V = 8
 
 
 def flat_pill(px):
@@ -519,14 +551,15 @@ def flat_list(w, level=1, extra=''):
             f'QAbstractScrollArea{{background:{body};border:none;}}'
             f'QAbstractItemView{{background:{body};border:none;outline:none;'
             f'border-radius:{FLAT_R_FLUSH}px;}}'
-            f'QAbstractItemView::item{{padding:6px 8px;min-height:22px;}}'
+            f'QAbstractItemView::item{{padding:{FLAT_ROW_PAD_V}px 8px;'
+            f'min-height:22px;}}'
             f'QAbstractItemView::item:hover{{background:{hover};}}'
             f'QAbstractItemView::item:selected{{background:{chosen};'
             f'color:palette(text);}}'
             f'QAbstractItemView::item:selected:active{{background:{chosen};'
             f'color:palette(text);}}'
             f'QHeaderView::section{{background:{body};color:palette(text);'
-            f'border:none;padding:4px 6px;}}'
+            f'border:none;padding:{FLAT_ROW_PAD_V}px 6px;}}'
             + extra)
 
     flat_restyle(w, sheet)
@@ -737,7 +770,7 @@ def flat_tabs(w, level=1, extra=''):
         return (
             f'QTabBar{{background:{body};border:none;}}'
             f'QTabBar::tab{{background:transparent;border:none;margin:1px;'
-            f'border-radius:{FLAT_R_CARD}px;padding:5px 9px;'
+            f'border-radius:{FLAT_R_CARD}px;padding:{FLAT_ROW_PAD_V}px 9px;'
             f'color:palette(window-text);}}'
             f'QTabBar::tab:hover{{background:{hover};}}'
             f'QTabBar::tab:selected{{background:{chosen};color:palette(text);}}'
@@ -838,10 +871,16 @@ def flat_scroll(w, level=1, extra=''):
     Measured off the same screenshot as the rest of the look, on the popup's own
     list (x 2012..2019, y 120..351):
 
-        width   8px, and the handle fills it
-        handle  #4f5265 on a body of #282a36 -- 0.19 to 0.25 of the way to the
+        width   8px of room, reserved whatever is drawn in it
+        handle  4px of that at rest and the full 8 while the pointer is over the
+                bar -- Jan, 5 December, on all three code bases at once: *"The
+                scroll bars throughout the new apps seems too wide. Make them
+                narrower (possibly practically just lines that grow when hovered
+                over)."* The 8px handle the screenshot was measured at is the
+                hovered one now, and the resting one is the line he asked for
+        colour  #4f5265 on a body of #282a36 -- 0.19 to 0.25 of the way to the
                 text colour, so three tone steps, and four for the lift
-        caps    rounded at half the width: a pill, not a rectangle
+        caps    rounded at half the resting width: a pill, not a rectangle
         track   #292c3c against that same #282a36. dL* 0.70, under this look's
                 own 2.0 visibility floor -- so the track is not drawn at all,
                 and what is left is a line
@@ -866,11 +905,15 @@ def flat_scroll(w, level=1, extra=''):
         lift = flat_tone(level + 3)
         _FQApp.instance().setStyleSheet(
             f'QScrollBar:vertical{{background:transparent;border:none;'
-            f'width:{FLAT_SCROLL_W}px;margin:0;}}'
+            f'width:{FLAT_SCROLL_W}px;margin:0;'
+            f'padding:0 {FLAT_SCROLL_INSET}px;}}'
             f'QScrollBar:horizontal{{background:transparent;border:none;'
-            f'height:{FLAT_SCROLL_W}px;margin:0;}}'
+            f'height:{FLAT_SCROLL_W}px;margin:0;'
+            f'padding:{FLAT_SCROLL_INSET}px 0;}}'
+            f'QScrollBar:vertical:hover,QScrollBar:horizontal:hover{{'
+            f'padding:0;}}'
             f'QScrollBar::handle{{background:{line};border:none;'
-            f'border-radius:{flat_pill(FLAT_SCROLL_W)}px;}}'
+            f'border-radius:{flat_pill(FLAT_SCROLL_REST)}px;}}'
             f'QScrollBar::handle:vertical{{min-height:24px;}}'
             f'QScrollBar::handle:horizontal{{min-width:24px;}}'
             f'QScrollBar::handle:hover,QScrollBar::handle:pressed{{'
@@ -975,11 +1018,16 @@ RATCHET = {
 }
 
 #: How many of each the app has. `list` is lower than the number of lists it
-#: covers, because PAGEdesigner's and WEBcreator's panels all go through one
-#: `_plainify()`, which is one call. MOVIEeditor's `desk` of 6 is higher than
-#: its five desk surfaces, because `letterbox_desk` is counted at its four call
-#: sites *and* at the `flat_desk` inside it; a ratchet only has to be stable and
-#: one-way, and the alternative lets three of the four go unnoticed.
+#: covers, because PAGEdesigner's and WEBcreator's tree/master/layer panels go
+#: through one `_plainify()`, which is one call -- which is also why a list left
+#: out of that call stays invisible to this number until someone measures the
+#: real window, and two of WEBcreator's were until JAN-365 (a dock list reached
+#: Jan at 17px, the bare font height, while its neighbours were at 38px). Those
+#: two call `flat_list` directly, so the ratchet holds them. MOVIEeditor's `desk`
+#: of 6 is higher than its five desk surfaces, because `letterbox_desk` is
+#: counted at its four call sites *and* at the `flat_desk` inside it; a ratchet
+#: only has to be stable and one-way, and the alternative lets three of the four
+#: go unnoticed.
 APPLIED = {
     "collectionofapps": {"list": 2, "tabs": 0, "toolbar": 0, "header": 2, "card": 0, "swatch": 0, "desk": 0, "scroll": 1, "menubar": 0},
     "digitalartist": {"list": 1, "tabs": 0, "toolbar": 0, "header": 1, "card": 0, "swatch": 3, "desk": 1, "scroll": 1, "menubar": 1},
@@ -987,7 +1035,7 @@ APPLIED = {
     "movie": {"list": 1, "tabs": 1, "toolbar": 1, "header": 0, "card": 2, "swatch": 0, "desk": 6, "scroll": 1, "menubar": 1},
     "pagecreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 5, "scroll": 1, "menubar": 1},
     "paint": {"list": 2, "tabs": 1, "toolbar": 3, "header": 0, "card": 7, "swatch": 4, "desk": 4, "scroll": 1, "menubar": 1},
-    "webcreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 4, "scroll": 1, "menubar": 1},
+    "webcreator": {"list": 4, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 4, "scroll": 1, "menubar": 1},
 }
 
 #: The three chrome gradients, by the function they are in. Every other
@@ -1375,11 +1423,16 @@ mod.flat_scroll(win)
 bars = app.styleSheet()
 assert win.styleSheet() == '', 'flat_scroll put its sheet on the window, not the app'
 for want in (f'width:{mod.FLAT_SCROLL_W}px', f'height:{mod.FLAT_SCROLL_W}px',
-             f'border-radius:{mod.FLAT_SCROLL_W // 2}px',
+             f'border-radius:{mod.FLAT_SCROLL_REST // 2}px',
+             f'padding:0 {mod.FLAT_SCROLL_INSET}px', f'padding:{mod.FLAT_SCROLL_INSET}px 0',
+             'QScrollBar:vertical:hover,QScrollBar:horizontal:hover{padding:0;}',
              'QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0;'):
     assert want in bars, f'flat_scroll: no {want} -- {bars}'
 assert 'solid' not in bars and 'border:none' in bars, 'flat_scroll drew a box'
 assert bars.count('background:transparent') >= 4, 'flat_scroll drew a track'
+assert mod.FLAT_SCROLL_REST == 4, (
+    f'the resting handle is {mod.FLAT_SCROLL_REST}px, and JAN-351 asked for a 4px '
+    f'line in all three code bases')
 # and the handle is a step clear of the surface it runs down, on every palette
 for name, window, text in palettes:
     use(window, text)
@@ -1388,6 +1441,66 @@ for name, window, text in palettes:
     d = abs(lstar(handle) - lstar(body))
     assert d >= min_dl, (f'{name}: the scroll bar handle is {handle.name()} on '
                          f'{body.name()}, dL*={d:.2f} -- under {min_dl}, invisible')
+
+# JAN-351, and in pixels, because "too wide" was a measurement and not a taste:
+# a 4px line at rest, the full 8px bar while the pointer is anywhere over it, the
+# bar's extent the same in both -- so nothing reflows under the pointer -- and
+# the strip either side of the resting line showing whatever is behind the bar
+# rather than a track. Measured on a garish host, so a painted track cannot hide
+# in a near-match with the scheme.
+#
+# The hover is sent rather than pointed: `WA_UnderMouse` plus a QHoverEvent is
+# what a real pointer over the bar leaves behind, and it is the only form of it
+# available to a headless run.
+from PySide6.QtWidgets import QFrame, QScrollArea
+from PySide6.QtCore import QEvent, QPoint, QPointF
+from PySide6.QtGui import QHoverEvent
+
+HOST = '#00ff00'
+for name, window, text in (('dark', '#0d0d0d', '#e5e1e7'), ('light', '#e9eaf4', '#1a1b21')):
+    use(window, text)
+    host = QWidget(); host.setStyleSheet(f'background:{HOST};'); host.resize(220, 160)
+    area = QScrollArea(host); area.setGeometry(10, 10, 200, 140)
+    area.setFrameShape(QFrame.NoFrame)
+    inner = QLabel('x\n' * 200); area.setWidget(inner)
+    host.show(); app.processEvents()
+    mod.flat_scroll(win)                        # the sheet is the application's
+    app.processEvents()
+    vbar = area.verticalScrollBar()
+    assert vbar.isVisible(), f'{name}: no vertical scroll bar to measure'
+
+    def widest_handle_run():
+        img = host.grab().toImage()
+        at = vbar.mapTo(host, QPoint(0, 0))
+        assert vbar.width() == mod.FLAT_SCROLL_W, (
+            f'{name}: the bar is {vbar.width()}px of room, not {mod.FLAT_SCROLL_W} '
+            f'-- a hover that changes this reflows the view under the pointer')
+        widest, gutter_clean = 0, True
+        for y in range(at.y(), at.y() + vbar.height()):
+            row = [img.pixelColor(x, y).name()
+                   for x in range(at.x(), at.x() + vbar.width())]
+            widest = max(widest, sum(1 for c in row if c != HOST))
+            if any(c != HOST for c in row[:mod.FLAT_SCROLL_INSET] + row[-mod.FLAT_SCROLL_INSET:]):
+                gutter_clean = False
+        return widest, gutter_clean
+
+    rest, clean = widest_handle_run()
+    assert rest == mod.FLAT_SCROLL_REST, (
+        f'{name}: the resting handle measures {rest}px, not {mod.FLAT_SCROLL_REST}')
+    assert clean, (f'{name}: something is painted in the {mod.FLAT_SCROLL_INSET}px '
+                   f'either side of the resting line -- the track is back')
+
+    vbar.setAttribute(_Qt.WA_UnderMouse, True)
+    at = QPointF(vbar.width() / 2, vbar.height() - 4)   # over the bar, not the handle
+    app.sendEvent(vbar, QHoverEvent(QEvent.HoverEnter, at, QPointF(-1, -1)))
+    app.sendEvent(vbar, QHoverEvent(QEvent.HoverMove, at, QPointF(at.x(), at.y() - 1)))
+    app.processEvents()
+    hovered, _ = widest_handle_run()
+    assert hovered == mod.FLAT_SCROLL_W, (
+        f'{name}: the handle came out {hovered}px under the pointer, not the full '
+        f'{mod.FLAT_SCROLL_W} -- the bar\'s :hover rule is not reaching the groove')
+    vbar.setAttribute(_Qt.WA_UnderMouse, False)
+    host.hide(); host.deleteLater(); app.processEvents()
 
 # JAN-218: the menu bar, which is the one piece of chrome a third-party Qt style
 # takes off the suite. `darkly` hands the bar QMainWindow builds a per-widget

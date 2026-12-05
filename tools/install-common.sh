@@ -232,6 +232,18 @@ jaca_where() {
 # to apps/draw's entry rather than deleting another repository's file — so
 # `--restore-draw` can undo exactly what it did. Jan chose that hide on JAN-252.
 #
+# The Qt build of PAGEdesigner does the same thing to apps/pagecreator's entry,
+# with `pagedesigner/install.sh --replace` / `--restore` and a stamp reading
+#
+#     NoDisplay=true
+#     X-PAGEdesigner-Hidden-By=pagedesigner
+#
+# Jan chose that hide too, on JAN-252 (`pagedesigner_menu` = replace), and it
+# is why the second pattern below matches `X-<anything>-Hidden-By=` rather than
+# GRAPHICartist's spelling: the pattern was already general enough to cover a
+# second app for free, and that was checked against the real stamp rather than
+# assumed (JAN-210). A third rebuild needs no change here either.
+#
 # Two things here have to agree about those two lines, which is why the patterns
 # are written once: --check must not call a hidden entry a stale install, and
 # install must not drop the stamp while rewriting the entry. It used to. Every
