@@ -768,7 +768,7 @@ def _not_carried_section(pairs, other):
             f'</span></h3>\n'
             f'<p class="small mute">Every one of them, because a list of what is missing is '
             f'the half of this comparison that is easy to leave out. Each is either '
-            f'deliberate, with the reason, or says that the reason is not settled yet.</p>\n'
+            f'deliberate, with the reason, or says where it has got to instead.</p>\n'
             f'<ul>{items}</ul>')
 
 

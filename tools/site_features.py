@@ -740,11 +740,16 @@ NATIVE_FEATURES = {
              "credential field anywhere in it and nothing to keep secret on disk."),
             ("Edit in PAINTcanvas, sending the selected picture out to another editor and "
              "picking the saved result back up on the page",
-             "<b>not settled.</b> The rebuild has Edit in Cutout&hellip; and Edit in Photo "
-             "Filters&hellip; of its own, which is why nothing asked for this, but an editor of "
-             "your choosing is not the same thing as a built-in one. Its own audit has it open "
-             "as a decision, and it is listed here rather than left out until that decision is "
-             "written down."),
+             "<b>built, on a branch.</b> The rebuild has Edit in Cutout&hellip; and Edit in "
+             "Photo Filters&hellip; of its own, but an editor of your choosing is not the same "
+             "thing as a built-in one, so the round trip was written: Edit &rsaquo; Edit in "
+             "PAINTcanvas&hellip; and a picture-bar button, with the editor named by the same "
+             "<code>imagePainterCmd</code> setting this build uses. It is not in the installed "
+             "build yet &mdash; the position Create with AI and My Templates were in before "
+             "they landed. Two differences when it does: a picture that comes back is one named "
+             "undo entry, which here it is not; and an embedded picture comes back embedded, "
+             "where this build always exports a copy, so the round trip cannot leave a "
+             "self-contained publication linking into <code>/tmp</code>."),
             ("The guides opening in a window of the application&rsquo;s own",
              "the User Guide and the Quick Start Guide open in whichever PDF reader you already "
              "use, which also keeps a ~150&nbsp;MB browser engine out of a page-layout "
