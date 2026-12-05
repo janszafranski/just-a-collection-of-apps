@@ -24,6 +24,12 @@
 # TrademarkRewrite are seen at all, so both the mechanism and the two entries
 # are tested.
 #
+# And the audit's own version, because the first fix for JAN-265 landed on main
+# and the sweep went on reporting the bug it fixed: the checkout it was run
+# from was parked on a feature branch, so the script on disk there was still
+# the one from before the fix. A detector that cannot say "you are running
+# last week's me" gets the fix itself disbelieved.
+#
 # The "remotes" here are bare repos on disk, with each clone's origin URL
 # rewritten to an https one afterwards: the already-fetched refs/remotes/origin
 # refs are what the audit actually measures against, so the rewrite gives a
@@ -329,6 +335,66 @@ for entry in '~/.local/share/webcreator' '~/TrademarkRewrite'; do
             "not in $CHECKED_IN_LIST"
     fi
 done
+
+# --------------------------------------------- the audit's own version
+# ~/src/just-a-collection-of-apps sat on branch jan271-photoplus-reader while
+# the fix was on main, so tools/repo-audit.sh there was the blob from 04dcaf8^
+# and the sweep answered as the pre-fix script. Three cases: the copy origin
+# has keeps quiet, an older committed copy says which one it is, and a copy
+# being edited keeps quiet too.
+
+SELFDIR="$WORK/selfcheck"
+seed_remote mike
+git clone -q -b main "$WORK/remotes/mike.git" "$SELFDIR"
+mkdir -p "$SELFDIR/tools"
+# v1, then v2: both on main, so the clone's origin/main has v2 and v1 is
+# reachable behind it, which is the shape a landed fix leaves.
+sed '1a # the version from before the fix' "$AUDIT" >"$SELFDIR/tools/repo-audit.sh"
+chmod +x "$SELFDIR/tools/repo-audit.sh"
+git -C "$SELFDIR" add tools/repo-audit.sh
+git -C "$SELFDIR" commit -q -m 'audit, before the fix'
+SELF_V1=$(git -C "$SELFDIR" rev-parse --short HEAD)
+cp "$AUDIT" "$SELFDIR/tools/repo-audit.sh"
+chmod +x "$SELFDIR/tools/repo-audit.sh"
+git -C "$SELFDIR" commit -q -am 'audit, with the fix'
+git -C "$SELFDIR" push -q origin main
+git -C "$SELFDIR" remote set-url origin "https://github.com/janszafranski/mike.git"
+
+run_audit_from() {                            # run_audit_from <script> <root>
+    OUT=$("$1" "$2" 2>&1)
+    STATUS=$?
+}
+
+run_audit_from "$SELFDIR/tools/repo-audit.sh" "$QUIET"
+if [ -z "$OUT" ] && [ "$STATUS" -eq 0 ]; then
+    ok "the copy origin has says nothing about itself"
+else
+    bad "the copy origin has says nothing about itself" "status $STATUS, output: $OUT"
+fi
+
+git -C "$SELFDIR" checkout -q -b parked "$SELF_V1"
+run_audit_from "$SELFDIR/tools/repo-audit.sh" "$QUIET"
+if printf '%s\n' "$OUT" | grep -q "is the copy from $SELF_V1 .*not the one origin/"; then
+    ok "a sweep running an older committed copy of the audit says so (JAN-265)"
+else
+    bad "a sweep running an older committed copy of the audit says so (JAN-265)" "$OUT"
+fi
+if [ "$STATUS" -eq 0 ]; then
+    ok "an old copy of the audit is a note, not a breach"
+else
+    bad "an old copy of the audit is a note, not a breach" "exit was $STATUS"
+fi
+
+# Whoever is editing the detector already knows. Matching no commit is the
+# test for that, and it is why this is by blob rather than by branch.
+git -C "$SELFDIR" checkout -q main
+printf '# being edited right this minute\n' >>"$SELFDIR/tools/repo-audit.sh"
+run_audit_from "$SELFDIR/tools/repo-audit.sh" "$QUIET"
+if [ -z "$OUT" ] && [ "$STATUS" -eq 0 ]; then
+    ok "a copy being edited is not reported as an old one"
+else
+    bad "a copy being edited is not reported as an old one" "status $STATUS, output: $OUT"
+fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
