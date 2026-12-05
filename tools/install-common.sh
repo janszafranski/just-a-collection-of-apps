@@ -30,6 +30,8 @@
 #
 #   jaca_init <dir> <id> <label> "$@"   parse the flags, resolve destinations,
 #                                       and serve --where / --check / --help
+#   jaca_install_desktop_entry          write the menu entry, keeping any hide
+#                                       stamp the live one carries
 #   $JACA_REFERENCE                     non-empty inside a --check reference
 #                                       build: skip anything with a side
 #                                       effect outside the throwaway tree
@@ -218,12 +220,51 @@ jaca_where() {
     printf '  %-14s %s\n' 'settings' "under $XDGS_CONFIG_HOME (the app writes it, not this script)"
 }
 
+# ---- the menu entry, and the hide stamp another repository may have put on it --
+#
+# The Qt build of GRAPHICartist ships its own menu entry under the same name as
+# apps/draw's, and resolves the collision with
+# `graphicartist/install.sh --replace-draw`, which appends
+#
+#     NoDisplay=true
+#     X-GraphicArtist-Hidden-By=graphicartist
+#
+# to apps/draw's entry rather than deleting another repository's file — so
+# `--restore-draw` can undo exactly what it did. Jan chose that hide on JAN-252.
+#
+# Two things here have to agree about those two lines, which is why the patterns
+# are written once: --check must not call a hidden entry a stale install, and
+# install must not drop the stamp while rewriting the entry. It used to. Every
+# installer here rewrote its entry unconditionally, so a routine reinstall
+# reverted the decision and put two identically named entries back in the menu
+# (JAN-254).
+_JACA_HIDDEN_PATTERNS=(-e '^NoDisplay=true$' -e '^X-[A-Za-z-]*-Hidden-By=')
+
+#: Echo the hide stamp on a desktop entry, in file order, or nothing.
+jaca_hidden_lines() { # jaca_hidden_lines <entry>
+    [ -f "$1" ] || return 0
+    grep "${_JACA_HIDDEN_PATTERNS[@]}" "$1" || true
+}
+
+#: Install this app's menu entry, carrying across any hide stamp.
+#:
+#: The shipped .desktop says `Exec=<id>`, which only works if the command
+#: directory is on PATH — and a desktop launcher often has a shorter PATH than
+#: your shell — so the absolute path is written in here.
+jaca_install_desktop_entry() {
+    local src="$JACA_SELF/$JACA_ID.desktop" dest="$APPS/$JACA_ID.desktop" hidden
+    hidden="$(jaca_hidden_lines "$dest")"
+    install -d "$APPS"
+    sed "s|^Exec=$JACA_ID|Exec=$BIN/$JACA_ID|" "$src" > "$dest"
+    if [ -n "$hidden" ]; then
+        printf '%s\n' "$hidden" >> "$dest"
+    fi
+    chmod 644 "$dest"
+}
+
 # cmp, except that a desktop entry another installer has HIDDEN still counts as
-# the entry this checkout writes. The Qt build of GRAPHICartist ships its own
-# entry under the same name and resolves the collision with
-# `graphicartist/install.sh --replace-draw`, which appends NoDisplay=true to
-# apps/draw's entry rather than deleting another repository's file. Calling
-# that a stale install would be a false alarm, and one nothing here can fix.
+# the entry this checkout writes. Calling that a stale install would be a false
+# alarm, and one nothing here can fix.
 jaca_same() { # jaca_same <reference file> <live file>
     if cmp -s "$1" "$2"; then
         return 0
@@ -233,7 +274,7 @@ jaca_same() { # jaca_same <reference file> <live file>
         *) return 1 ;;
     esac
     local stripped
-    stripped="$(grep -v -e '^NoDisplay=true$' -e '^X-[A-Za-z-]*-Hidden-By=' "$2" || true)"
+    stripped="$(grep -v "${_JACA_HIDDEN_PATTERNS[@]}" "$2" || true)"
     [ "$stripped" = "$(cat "$1")" ]
 }
 
