@@ -26,14 +26,37 @@ this estate and they do different jobs:
 
 | | What it is for | Reads | Writes |
 | --- | --- | --- | --- |
-| **just a... PAINTcanvas** (this app) | **Editing a picture today.** The PhotoPlus-shaped editor you work in. | PNG, JPEG, BMP, GIF, WebP | PNG, JPEG (+ WebP/GIF/BMP on export) — **flattened** |
+| **just a... PAINTcanvas** (this app) | **Editing a picture today.** The PhotoPlus-shaped editor you work in. | PNG, JPEG, BMP, GIF, WebP, and a pre-X3 PhotoPlus `.Spp` **as its layers** | PNG, JPEG (+ WebP/GIF/BMP on export) — **flattened** |
 | **just a PHOTOeditor** (`serif-linux`) | **Getting old work back.** Reads Jan's pre-X3 PhotoPlus `.Spp` files and hands them to Krita as layered OpenRaster. A reader and converter, not an editor. | `.Spp` (pre-X3) | `.ora` |
 | **PaintShop Pro for Linux** | **The big photo editor.** Krita rebadged, for the heavy jobs, and it opens `.pspimage` with its layers intact. | `.pspimage`, the usual | its own, layered |
 
 So: PAINTcanvas is where you *do the work*; PHOTOeditor is how you *recover*
-work you did twenty years ago; PaintShop Pro is what you reach for when the job
-is bigger than PAINTcanvas. PAINTcanvas does not read `.Spp` or `.pspimage` and
-is not meant to — the other two already do, properly.
+work you did twenty years ago and carry on in Krita; PaintShop Pro is what you
+reach for when the job is bigger than PAINTcanvas. PAINTcanvas does not read
+`.pspimage` and is not meant to — PaintShop Pro already does, properly.
+
+### Opening a PhotoPlus `.Spp`
+
+A pre-X3 PhotoPlus image opens here as a **layer stack** — the layers Serif
+saved, with their names and their opacities, not a flattened snapshot (JAN-271).
+It is read by the same `serif.photoplus` module PHOTOeditor uses, which travels
+with the app in `serif-reader/`; a `serif-linux` checkout is used in preference
+where there is one.
+
+Both applications stay installed and a `.spp` keeps opening in whichever one
+you had it opening in — installing PAINTcanvas does not take the file type over.
+To switch:
+
+```bash
+xdg-mime default paint.desktop application/x-serif-photoplus   # or photoeditor.desktop
+```
+
+Two honest limits, because they came with the pixels. **PhotoPlus's blend-mode
+field has not been found**, so every layer arrives Normal — a document that used
+Multiply will look wrong until it is set by hand. And **X3-and-later PhotoPlus
+images are not read**: those are the newer SerifXML container and nothing here
+opens one yet. PAINTcanvas says which of the two it is hit rather than opening
+an empty page.
 
 ## What it does
 
