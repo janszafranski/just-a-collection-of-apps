@@ -104,6 +104,12 @@ install -Dm644 "$SELF/banner.png" "$DATA/paint/banner.png"
 for d in manual.pdf quickstart.pdf manual.html quickstart.html; do
   [[ -f "$SELF/$d" ]] && install -Dm644 "$SELF/$d" "$DATA/paint/$d"
 done
+# The reader that opens a Serif PhotoPlus .Spp. A pre-X3 PhotoPlus image is an OLE2
+# compound file, not something QImage can read, so without this the app cannot open one —
+# which is how a .spp used to arrive as a blank canvas (JAN-271). Same arrangement as
+# PAGEdesigner and WEBcreator: a serif-linux checkout wins where there is one, this copy
+# is what a fresh install and the Windows .exe have (see SPP_READER_BUNDLED in paint.py).
+jaca_install_asset_tree serif-reader
 # Jan's own licensed typefaces, installed into the session's font directory so
 # every program sees them (assets/README.md). Shared by the whole suite, so any
 # one app's installer puts them in place and the rest find them already there.
@@ -125,10 +131,49 @@ cat > "$BIN/paint" <<LAUNCH
 exec "$PYRUN" "$APPDIR/paint.py" "\$@"
 LAUNCH
 chmod 755 "$BIN/paint"
-log "Installing the menu entry"
+# ---------------------------------------------------------------------------
+# THE .spp FILE TYPE. The rule for which name a Serif type gets is written out
+# in apps/pagecreator/install.sh (JAN-263): the mime database already names
+# .spp, so use the name it already has rather than coining a second one and
+# leaving which wins to glob weight. The type is DECLARED by serif-linux, not
+# here, for the same reason it is for .ppp and .wpp — two packages declaring
+# one type is two places for the globs to drift apart. The warning below says
+# so rather than failing silently when nothing declares it.
+#
+# WHICH APPLICATION OPENS ONE is a separate question, and this installer does
+# NOT answer it. `just a... PHOTOeditor` has opened Jan's .Spp files since
+# JAN-101 — it converts one to OpenRaster and hands it to Krita, where his
+# edits then live — and merely claiming a type can take it: adding
+# `application/x-serif-webplus` to WEBcreator moved Jan's 12 WebPlus sites off
+# `just a WEBwriter` without anyone choosing that, which is the whole reason
+# jaca_mime_default exists. So whatever opens a .spp today keeps opening one,
+# and PAINTcanvas arrives under "Open With". One command switches it over:
+#
+#   xdg-mime default paint.desktop application/x-serif-photoplus
+#
+# and this will not undo it: on the next run that is what the query returns
+# and it is written straight back.
+SPP_TYPE=application/x-serif-photoplus
+SPP_WAS=""
+[[ -n "$JACA_REFERENCE" ]] || SPP_WAS="$(jaca_mime_default "$SPP_TYPE")"
+
+log "Installing the menu entry and the .spp file type"
 jaca_install_desktop_entry
 if [[ -z "$JACA_REFERENCE" ]]; then
   command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true
+
+  if [[ -n "$SPP_WAS" ]]; then
+    jaca_xdg_mime_default "$SPP_WAS" "$SPP_TYPE"
+    if [[ "$SPP_WAS" != paint.desktop ]]; then
+      log "A .spp still opens in ${SPP_WAS%.desktop}; PAINTcanvas is under \"Open With\""
+    fi
+  fi
+
+  if [[ -f "$MIME/globs2" ]] && ! grep -q ":$SPP_TYPE:" "$MIME/globs2"; then
+    warn "Nothing on this machine registers $SPP_TYPE, so .spp has no type to"
+    warn "  associate. Install serif-linux (it declares it) or a .spp will not offer"
+    warn "  PAINTcanvas. File ▸ Open still works."
+  fi
 fi
 if [[ -z "$JACA_REFERENCE" ]]; then
   log 'Done. Open "just a... PAINT" from your app menu, or run: paint'

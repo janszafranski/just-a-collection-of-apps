@@ -22,11 +22,12 @@ different reader from the vendored one, and says which modules differ; it exits
 0 and says so when there is no checkout to compare against, because that is the
 normal case on CI and on any machine that is not Jan's.
 
-The module list is NOT hard-coded. It is the import closure of `pageplus`,
-`webplus` and `serifxml` -- the three the apps import by name -- walked through
-the package's own imports, so a reader that grows a new internal dependency
-gets it vendored on the next sync instead of failing at run time with an
-ImportError the way `appnames` did when this was first assembled by hand.
+The module list is NOT hard-coded. It is the import closure of ROOTS -- the
+modules the apps import by name -- walked through the package's own imports, so
+a reader that grows a new internal dependency gets it vendored on the next sync
+instead of failing at run time with an ImportError the way `appnames` did when
+this was first assembled by hand. EXCLUDE is the one hand-maintained part of
+that, and says why for each entry.
 """
 from __future__ import annotations
 
@@ -46,8 +47,27 @@ DEST = os.path.join(REPO, 'assets', 'serif-reader', 'serif')
 #: gap: themeassets finds the file a document only names, metafile turns a
 #: .smf into SVG. `movieplus` reads the timeline out of a MoviePlus .mvp so
 #: MOVIEeditor can open Jan's thirty projects (JAN-194); it imports nothing of
-#: the other five, so vendoring it costs one file.
-ROOTS = ('pageplus', 'webplus', 'serifxml', 'themeassets', 'metafile', 'movieplus')
+#: the other five, so vendoring it costs one file. `photoplus` reads a pre-X3
+#: PhotoPlus .Spp so PAINTcanvas can open one instead of showing a blank page
+#: (JAN-271); it brings `ole2` and `oleps` with it, which `identify` wants
+#: anyway now that it looks inside the OLE2 tier.
+ROOTS = ('pageplus', 'webplus', 'serifxml', 'themeassets', 'metafile', 'movieplus',
+         'photoplus')
+
+#: Modules the closure reaches but that are deliberately NOT vendored, and the
+#: reason each one is not. This is the only hand-maintained part of the module
+#: list and it is a short list on purpose -- every entry is a promise that no
+#: shipped code path imports it, and `--check` will not catch a broken promise.
+#:
+#: `previewcheck` is how the readers are *measured*, not how they are used:
+#: `photoplus.check()` scores the reader's own composite against Serif's
+#: thumbnail, and that is a development question asked by `bin/photoeditor
+#: --inspect` and by the serif-linux test suite. It is imported inside that one
+#: function and nowhere else, and vendoring it would drag `canvas`,
+#: `htmlexport`, `svgexport` and `jpegxr` in behind it -- 250 KB of HTML and
+#: SVG export into the .exe so that a correlation nothing in the app computes
+#: could be computed. PAINTcanvas calls `read()`, never `check()`.
+EXCLUDE = ('previewcheck',)
 
 #: Where serif-linux usually is. Same list the apps search, so "the reader this
 #: was vendored from" and "the reader the app would use" are the same thing.
@@ -68,8 +88,11 @@ def closure(pkg):
 
     Follows relative imports (`from . import x`, `from .x import y`) and the
     absolute form the package also uses internally (`from serif import x`).
+
+    Anything in EXCLUDE is not walked and not returned, so a module reached
+    only through one stops at it rather than pulling its subtree along.
     """
-    need, seen, missing = set(ROOTS), set(), set()
+    need, seen, missing = set(ROOTS) - set(EXCLUDE), set(), set()
     while need - seen:
         name = sorted(need - seen)[0]
         seen.add(name)
@@ -93,6 +116,7 @@ def closure(pkg):
                 for a in node.names:
                     if a.name.startswith('serif.'):
                         need.add(a.name.split('.')[1])
+        need -= set(EXCLUDE)
     # __init__.py always travels: without it `serif` is not a package.
     return sorted(seen - missing) + ['__init__'], sorted(missing)
 
