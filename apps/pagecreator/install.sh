@@ -159,12 +159,7 @@ LAUNCH
 chmod 755 "$BIN/pagecreator"
 
 log "Installing the menu entry and the .pagc file type"
-# The shipped .desktop says Exec=pagecreator, which only works if ~/.local/bin is
-# on PATH — and a desktop launcher often has a shorter PATH than your shell.
-# Write the absolute path in, the way the other profiles here do.
-install -d "$APPS"
-sed "s|^Exec=pagecreator|Exec=$BIN/pagecreator|" "$SELF/pagecreator.desktop" > "$APPS/pagecreator.desktop"
-chmod 644 "$APPS/pagecreator.desktop"
+jaca_install_desktop_entry
 install -Dm644 "$SELF/pagecreator-mime.xml" "$MIME/packages/pagecreator.xml"
 # A reference build registers nothing with the desktop: these write caches
 # into the tree they are given, and xdg-mime would change your real default
