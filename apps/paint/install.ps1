@@ -179,6 +179,18 @@ if ($Assets -and (Test-Path (Join-Path $Assets 'fonts'))) {
   }
 }
 
+# ----- the reader that opens a .Spp (assets\serif-reader) --------------------
+# A pre-X3 PhotoPlus image is an OLE2 compound file, not something Qt can load,
+# and `serif.photoplus` is what turns one into layers. On Linux that can come
+# from a serif-linux checkout; on Windows there is no checkout, so without this
+# a .spp opens as a blank page — the bug JAN-271 was raised for.
+if ($Assets -and (Test-Path (Join-Path $Assets 'serif-reader'))) {
+  Log 'Installing the PhotoPlus reader'
+  $rdst = Join-Path $AppDir 'serif-reader'
+  New-Item -ItemType Directory -Force -Path $rdst | Out-Null
+  Copy-Item -Recurse -Force (Join-Path $Assets 'serif-reader\*') $rdst
+}
+
 # ----- launchers: a silent .vbs (runs pythonw, no console) + a .cmd ----------
 Log 'Installing the launcher'
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
