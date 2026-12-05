@@ -158,16 +158,55 @@ exec "$PYRUN" "$APPDIR/pagecreator.py" "\$@"
 LAUNCH
 chmod 755 "$BIN/pagecreator"
 
-log "Installing the menu entry and the .pagc file type"
+log "Installing the menu entry and the .pagc and .ppp file types"
 jaca_install_desktop_entry
 install -Dm644 "$SELF/pagecreator-mime.xml" "$MIME/packages/pagecreator.xml"
+
+# ---------------------------------------------------------------------------
+# WHICH NAME A SERIF FILE TYPE GETS, so the next app in this collection does
+# not have to guess (JAN-263). Two cases, one rule:
+#
+#   The machine's mime database already names the extension
+#     -> use that name. .ppp, .wpp, .spp and .dpp are all `application/
+#        x-serif-*`, registered by the serif-linux installer, and `pagecreator
+#        .desktop` claims `application/x-serif-pageplus` because that is the
+#        type a .ppp actually resolves to in Dolphin. Coining a second type
+#        for the same extension would leave which one wins to glob weight.
+#
+#   Nothing names it
+#     -> coin `application/vnd.serif.<format>`. That is why MOVIEeditor's
+#        .mvp is `application/vnd.serif.movieplus` and not `x-serif-movieplus`:
+#        no installer had claimed .mvp, so MOVIEeditor named it, and the
+#        vendor tree is where a new type belongs. It stays as it is — renaming
+#        it now would orphan Jan's 30 .mvp files and the default already set
+#        for them.
+#
+# The type is DECLARED by serif-linux, not here, which is deliberate: two
+# packages declaring one type is two places for the globs and the
+# sub-class-of to drift apart. The issue that found this said to leave all
+# four first-generation entries installed, so the declaration is there. If it
+# ever is not, the warning below says so rather than failing silently.
+# ---------------------------------------------------------------------------
+PPP_TYPE=application/x-serif-pageplus
+
 # A reference build registers nothing with the desktop: these write caches
 # into the tree they are given, and xdg-mime would change your real default
 # application to answer a question about which files are installed.
 if [[ -z "$JACA_REFERENCE" ]]; then
   command -v update-mime-database    >/dev/null && update-mime-database "$MIME" 2>/dev/null || true
   command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true
-  command -v xdg-mime >/dev/null && xdg-mime default pagecreator.desktop application/x-pagecreator-site 2>/dev/null || true
+  # Set the .ppp preference rather than leave it to desktop-file ordering:
+  # `just a PAGEpublisher` claims it too, and with two handlers and nothing
+  # stated, which one a double-click lands in is whatever the cache happened
+  # to write first. PAGEdesigner is the one being brought up to PagePlus
+  # parity, so it takes the default; PAGEpublisher stays installed and stays
+  # one click away under "Open With".
+  jaca_xdg_mime_default pagecreator.desktop application/x-pagecreator-site "$PPP_TYPE"
+  if [[ -f "$MIME/globs2" ]] && ! grep -q ":$PPP_TYPE:" "$MIME/globs2"; then
+    warn "Nothing on this machine registers $PPP_TYPE, so .ppp has no type to"
+    warn "  associate. Install serif-linux (it declares it) or double-clicking a"
+    warn "  .ppp will not reach PAGEdesigner. File ▸ Open still works."
+  fi
 fi
 
 if [[ -z "$JACA_REFERENCE" ]]; then

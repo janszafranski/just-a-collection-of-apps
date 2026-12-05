@@ -140,8 +140,8 @@ install -Dm644 "$SELF/movie-mime.xml" "$MIME/packages/movie.xml"
 if [[ -z "$JACA_REFERENCE" ]]; then
   command -v update-mime-database    >/dev/null && update-mime-database "$MIME" 2>/dev/null || true
   command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true
-  command -v xdg-mime >/dev/null && xdg-mime default movie.desktop application/x-movieeditor-project 2>/dev/null || true
-  command -v xdg-mime >/dev/null && xdg-mime default movie.desktop application/vnd.serif.movieplus 2>/dev/null || true
+  jaca_xdg_mime_default movie.desktop \
+      application/x-movieeditor-project application/vnd.serif.movieplus
 fi
 if [[ -z "$JACA_REFERENCE" ]]; then
   log 'Done. Open "just a... MOVIEeditor" from your app menu, or run: movie'
