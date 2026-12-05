@@ -17588,9 +17588,12 @@ def main():
     # with a stepper at each end (Jan, 4 Dec). Hung on the window, but set on
     # the application, so the dialogs and popups get it too.
     flat_scroll(w)
-    _args = [a for a in sys.argv[1:] if not a.startswith('-')]
-    if _args and os.path.isfile(_args[0]):
-        QTimer.singleShot(0, lambda: w.load_path(_args[0]))
+    # A file named on the command line is opened by after_show() and nowhere
+    # else (JAN-263). It used to be loaded a second time from here, straight
+    # through load_path, which reads a native .webc; handed the .wpp the new
+    # file association now sends, that second read failed on the WebPlus bytes
+    # and put "it isn't a WEBcreator site file" over the import still running
+    # behind it.
     sys.exit(app.exec())
 
 

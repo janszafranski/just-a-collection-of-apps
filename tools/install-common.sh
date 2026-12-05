@@ -246,6 +246,50 @@ jaca_hidden_lines() { # jaca_hidden_lines <entry>
     grep "${_JACA_HIDDEN_PATTERNS[@]}" "$1" || true
 }
 
+#: `xdg-mime default`, under the SESSION's XDG roots rather than this shell's.
+#:
+#: Every destination in here is resolved through xdg-session-paths.sh, and
+#: `xdg-mime` was the one thing that was not: it reads XDG_CONFIG_HOME out of
+#: the environment it is handed, so run from a shell whose roots are not the
+#: session's — an agent sandbox, a systemd unit, a terminal with a stale
+#: export — it writes the preference into a mimeapps.list the desktop never
+#: reads. That is JAN-78's fault in a different file, and worse for being
+#: silent: the install reports success and the double-click still opens the
+#: other application. Found while adding the .ppp association in JAN-263,
+#: which went into a /tmp mimeapps.list on its first run and looked fine.
+#:
+#: XDG_DATA_HOME as well as XDG_CONFIG_HOME, because xdg-mime looks the entry
+#: up under the data roots before it will record a preference for it.
+jaca_xdg_mime_default() { # jaca_xdg_mime_default <entry> <type>...
+    command -v xdg-mime >/dev/null || return 0
+    local entry="$1" type
+    shift
+    for type in "$@"; do
+        HOME="$XDGS_HOME" \
+        XDG_CONFIG_HOME="$XDGS_CONFIG_HOME" \
+        XDG_DATA_HOME="$XDGS_DATA_HOME" \
+            xdg-mime default "$entry" "$type" 2>/dev/null || true
+    done
+}
+
+#: Echo the entry that opens <type> today, under the same roots. Nothing when
+#: no handler is registered or xdg-mime is not installed.
+#:
+#: Ask this BEFORE an entry starts claiming a type it did not claim before.
+#: With no preference recorded the desktop takes the first handler in cache
+#: order, so merely claiming a type can take it: adding
+#: `application/x-serif-webplus` to WEBcreator moved Jan's 12 existing WebPlus
+#: sites off `just a WEBwriter` without anyone choosing that (JAN-263). Paired
+#: with jaca_xdg_mime_default afterwards, this records what was already there
+#: instead of making the choice.
+jaca_mime_default() { # jaca_mime_default <type>
+    command -v xdg-mime >/dev/null || return 0
+    HOME="$XDGS_HOME" \
+    XDG_CONFIG_HOME="$XDGS_CONFIG_HOME" \
+    XDG_DATA_HOME="$XDGS_DATA_HOME" \
+        xdg-mime query default "$1" 2>/dev/null || true
+}
+
 #: Install this app's menu entry, carrying across any hide stamp.
 #:
 #: The shipped .desktop says `Exec=<id>`, which only works if the command

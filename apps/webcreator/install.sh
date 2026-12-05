@@ -144,16 +144,57 @@ exec "$PYRUN" "$APPDIR/webcreator.py" "\$@"
 LAUNCH
 chmod 755 "$BIN/webcreator"
 
-log "Installing the menu entry and the .webc file type"
+# `webcreator.desktop` claims `application/x-serif-webplus` as well as its own
+# type, so a .wpp offers WEBcreator under "Open With" (JAN-263). The naming
+# rule behind that choice is written out once, in apps/pagecreator/install.sh.
+#
+# The type is declared by serif-linux, not here — see the same comment there.
+WPP_TYPE=application/x-serif-webplus
+
+# What opens a .wpp right now, asked BEFORE the entry starts claiming the
+# type. This is the one place this installer differs from PAGEdesigner and
+# .ppp, and the difference is deliberate: Jan has 12 existing WebPlus sites,
+# 717 pages, and `just a WEBwriter` is what opens them today; WEBcreator
+# imports a .wpp into a new .webc document instead, which is a different job
+# on the same file. Which of the two a double-click should reach is his call.
+#
+# Claiming the type is not a neutral act, though — with no preference recorded
+# the desktop takes the first handler in cache order, and `webcreator.desktop`
+# sorts ahead of `webwriter.desktop`. So the answer is recorded here and
+# written back below, which also satisfies what JAN-263 asked for: a type with
+# two handlers gets a stated preference instead of an accident of ordering.
+#
+#   xdg-mime default webcreator.desktop application/x-serif-webplus
+#
+# is the one command that switches it over, and this will not undo it: on the
+# next run that is what the query returns and it is written straight back.
+WPP_WAS=""
+[[ -n "$JACA_REFERENCE" ]] || WPP_WAS="$(jaca_mime_default "$WPP_TYPE")"
+
+log "Installing the menu entry and the .webc and .wpp file types"
 jaca_install_desktop_entry
 install -Dm644 "$SELF/webcreator-mime.xml" "$MIME/packages/webcreator.xml"
+
 # A reference build registers nothing with the desktop: these write caches
 # into the tree they are given, and xdg-mime would change your real default
 # application to answer a question about which files are installed.
 if [[ -z "$JACA_REFERENCE" ]]; then
   command -v update-mime-database    >/dev/null && update-mime-database "$MIME" 2>/dev/null || true
   command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true
-  command -v xdg-mime >/dev/null && xdg-mime default webcreator.desktop application/x-webcreator-site 2>/dev/null || true
+  jaca_xdg_mime_default webcreator.desktop application/x-webcreator-site
+
+  if [[ -n "$WPP_WAS" ]]; then
+    jaca_xdg_mime_default "$WPP_WAS" "$WPP_TYPE"
+    if [[ "$WPP_WAS" != webcreator.desktop ]]; then
+      log "A .wpp still opens in ${WPP_WAS%.desktop}; WEBcreator is under \"Open With\""
+    fi
+  fi
+
+  if [[ -f "$MIME/globs2" ]] && ! grep -q ":$WPP_TYPE:" "$MIME/globs2"; then
+    warn "Nothing on this machine registers $WPP_TYPE, so .wpp has no type to"
+    warn "  associate. Install serif-linux (it declares it) or a .wpp will not offer"
+    warn "  WEBcreator. File ▸ Open ▸ WebPlus Site still works."
+  fi
 fi
 
 # Opening Serif WebPlus .wpp sites is the one thing that needs something else on
