@@ -377,22 +377,30 @@ class Identification:
     #: document's own ``SaveHistory`` records it. Empty for the OLE2 tier,
     #: which keeps no such list.
     save_history: list[str] = field(default_factory=list)
-    #: Names of the entries inside the container, when it is a ZIP.
+    #: Names of the entries inside the container, for a ZIP or an OLE2 file.
     parts: list[str] = field(default_factory=list)
     #: Which root part carried the SerifXML marker.
     marker_part: str | None = None
+    #: Which module reads this pre-X3 container's streams, where one does.
+    #: ``None`` for the SerifXML tier, and for an OLE2 part layout nothing
+    #: here has a reader for yet -- pre-X3 PagePlus, as of JAN-105.
+    ole2_reader: str | None = None
     has_docsize: bool = False
     size_bytes: int = 0
     notes: list[str] = field(default_factory=list)
 
     @property
     def readable_today(self) -> bool:
-        """True when the container can be opened with the standard library.
+        """True when some reader in this project opens this file's pages.
 
-        A SerifXML file is openable now. An OLE2-era file needs the
-        pre-X3 binary work, which is a different and much larger job.
+        It used to mean "SerifXML", because for a year that was the only tier
+        anything read. Two readers of the OLE2 tier exist now --
+        ``serif.photoplus`` since JAN-101 and ``serif.drawplusole2`` since
+        JAN-105 -- so the question is which part layout is inside, not which
+        container. Pre-X3 PagePlus is still a no, and
+        :attr:`ole2_reader` is what says which.
         """
-        return self.era == ERA_SERIFXML
+        return self.era == ERA_SERIFXML or self.ole2_reader is not None
 
     @property
     def engine(self) -> str | None:
@@ -551,6 +559,77 @@ def _sniff_serifxml(path: Path, ident: Identification) -> None:
         ident.notes.append("Starts with a ZIP signature but will not open as a ZIP (truncated?).")
 
 
+def _sniff_ole2(path: Path, ident: Identification) -> None:
+    """Look inside an MS-CFB container: which app, and can we read the page?
+
+    The OLE2 tier used to be reported as one undifferentiated
+    reverse-engineering job, which was true when it was written and has not
+    been since JAN-101. It is three different answers now, and a file that
+    opens should not be told it does not.
+
+    The producing application is in the standard OLE property set rather than
+    anywhere Serif-specific, so this costs one stream read and is the only
+    place in this tier either the product or its version is written down --
+    ``Serif DrawPlus 4.0``, ``Serif PagePlus 7.0``.
+    """
+    from . import oleps
+    from .ole2 import OLE2Error, OLE2File
+
+    try:
+        with OLE2File.open(path) as container:
+            ident.parts = container.listdir()
+            if _OLE2_SUMMARY in container.listdir(streams_only=True):
+                found = oleps.read(container.read(_OLE2_SUMMARY))
+                # "Serif DrawPlus 4.0" -- product then version, Windows style.
+                words = (found.app or "").split()
+                if len(words) >= 2 and words[0] == "Serif":
+                    ident.app_from_contents = words[1]
+                    if len(words) > 2:
+                        ident.product_version = words[2]
+    except (OLE2Error, OSError) as exc:
+        # Still the pre-X3 tier -- the eight bytes said so and they are not
+        # ambiguous. What it is not is a container we can look inside, and
+        # saying which of the two is wrong is the whole value of this note.
+        ident.notes.append(
+            "Pre-X3 OLE2 container by its signature, but it will not open as "
+            f"one, so it is the reverse-engineering tier and unreadable even "
+            f"there: {exc}"
+        )
+        return
+
+    ident.ole2_reader = next(
+        (name for marker, name in _OLE2_READERS if any(
+            part == marker or part.startswith(marker + "/") for part in ident.parts
+        )),
+        None,
+    )
+    if ident.ole2_reader:
+        ident.notes.append(
+            f"Pre-X3 OLE2 container, and {ident.ole2_reader} reads it. The "
+            "container is standard and the streams inside are undocumented, so "
+            "this is reverse-engineering checked against Serif's own thumbnail "
+            "of the document rather than against a specification."
+        )
+    else:
+        ident.notes.append(
+            "Pre-X3 OLE2 container, and no reader here knows this part layout, "
+            "so it is still the reverse-engineering tier. It holds: "
+            + ", ".join(sorted(ident.parts)[:8])
+        )
+
+
+_OLE2_SUMMARY = "\x05SummaryInformation"
+
+#: A stream or storage that says which reader opens this container, best
+#: first. ``Spreads`` is DrawPlus 4/5 naming its page; ``Contents`` is the
+#: one-opaque-blob convention PhotoPlus and pre-X3 PagePlus share, and
+#: ``serif.photoplus`` is the only reader of it today.
+_OLE2_READERS: tuple[tuple[str, str], ...] = (
+    ("Spreads", "serif.drawplusole2"),
+    ("Contents", "serif.photoplus"),
+)
+
+
 def identify(path: str | Path) -> Identification:
     """Identify one file. Never raises for an unreadable or foreign file."""
     path = Path(path)
@@ -598,10 +677,7 @@ def identify(path: str | Path) -> Identification:
         _sniff_serifxml(path, ident)
     elif magic == OLE2_MAGIC:
         ident.era = ERA_OLE2
-        ident.notes.append(
-            "Pre-X3 OLE2 container. The container is standard; the streams inside "
-            "are undocumented, so this tier is the reverse-engineering job."
-        )
+        _sniff_ole2(path, ident)
     elif magic.startswith(PPX_MAGIC):
         ident.notes.append(
             "Serif design pack (`!#PPX`), not a publication: a small "
