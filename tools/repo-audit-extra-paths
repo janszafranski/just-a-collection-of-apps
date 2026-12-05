@@ -1,0 +1,16 @@
+# Repos that repo-audit.sh must visit even though no scan root contains them.
+# One path per line, '~' for this machine's real home, whole-line '#' comments.
+#
+# The roots are ~/src, ~/Documents/Development and the Paperclip workspace and
+# project checkouts. Code that lands anywhere else is invisible to the sweep,
+# which is how the audit reported 6 of 32 repos while the machine had 8 of 34
+# (JAN-265). Sweeping all of $HOME instead would walk every cache on the disk,
+# so the exceptions are named here.
+#
+# Add a line when a repo turns up outside the roots. Delete the line when the
+# tree is gone — a path listed here that is not on the disk is reported as a
+# note, so a stale entry asks to be fixed rather than going quiet.
+
+# JAN-232: both of these have commits and no remote at all.
+~/.local/share/webcreator
+~/TrademarkRewrite
