@@ -25,7 +25,7 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from site_features import FEATURES  # noqa: E402  structured per-app feature catalogues
+from site_features import FEATURES, NATIVE_FEATURES  # noqa: E402  per-app feature catalogues
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "apps" / "webcreator" / "webcreator.py"
@@ -727,8 +727,61 @@ def feature_link(m, *, cls="small"):
             f'<span class="mute">&mdash; every tool, panel and effect, grouped by category.</span></p>')
 
 
+def _feature_sections(cats, *, level=2):
+    """One heading-and-list per category, with the category's own count beside it.
+
+    ``level`` is 2 on a page with one build on it and 3 where a build's own
+    heading has taken the `<h2>`. The stylesheet gives `h3` no top margin
+    because its other use is inside a card, so one is set here; at level 2 the
+    style attribute is empty and the markup is character for character what
+    this function emitted before it took a level at all, which is what keeps
+    the four one-build feature pages untouched by the two-build one.
+    """
+    e = html.escape
+    style = ' style="margin:2em 0 .4em"' if level == 3 else ""
+    out = []
+    for cat, items in cats.items():
+        # feature strings may carry HTML entities (&amp; &deg; …) on purpose — emit raw
+        lis = "".join(f"<li>{it}</li>" for it in items)
+        out.append(
+            f'<h{level}{style}>{e(cat)} <span class="mute small" style="font-weight:400">'
+            f'&middot; {len(items)}</span></h{level}>\n<ul>{lis}</ul>')
+    return "".join(out)
+
+
+def _not_carried_section(pairs, other):
+    """What the other build does and this one does not, with the reason for each.
+
+    The counterpart of a feature list, and the reason a two-build page is worth
+    the machinery: both lists are long, so the difference between them is the
+    part nobody would find by reading each in turn. Sourced from the rebuild's
+    own gap audit, whose rule is that nothing may be lost silently — so an
+    entry with no reason settled yet says so here rather than being left out
+    until it has one.
+
+    `what` and `why` carry deliberate HTML (`<code>`, `<b>`, a link) for the
+    same reason the feature strings do, and are emitted raw.
+    """
+    items = "".join(f"<li><b>{what}</b> &mdash; {why}</li>" for what, why in pairs)
+    return (f'<h3 style="margin:2em 0 .4em">What the {other} does and this one does not '
+            f'<span class="mute small" style="font-weight:400">&middot; {len(pairs)}'
+            f'</span></h3>\n'
+            f'<p class="small mute">Every one of them, because a list of what is missing is '
+            f'the half of this comparison that is easy to leave out. Each is either '
+            f'deliberate, with the reason, or says that the reason is not settled yet.</p>\n'
+            f'<ul>{items}</ul>')
+
+
 def build_feature_pages():
-    """One comprehensive 'Full feature list' page per app, from site_features.FEATURES."""
+    """One comprehensive 'Full feature list' page per app, from site_features.
+
+    An app whose C++/Qt rebuild has taken its plain menu name over gets **both**
+    builds on the page, one after the other, because the page this one is linked
+    from installs both and either can be the one in the menu —
+    `site_features.NATIVE_FEATURES` carries that reasoning at length. Every
+    other app gets the single list it always got, emitted byte for byte as
+    before.
+    """
     by_key = {m["key"]: m for m in APPS_META + [HUB_META]}
     for key, cats in FEATURES.items():
         m = by_key.get(key)
@@ -738,26 +791,45 @@ def build_feature_pages():
         total = sum(len(v) for v in cats.values())
         based = (f' &mdash; in the spirit of Serif&rsquo;s <b>{e(m["based"])}</b>'
                  if m.get("based") else "")
-        sections = []
-        for cat, items in cats.items():
-            # feature strings may carry HTML entities (&amp; &deg; …) on purpose — emit raw
-            lis = "".join(f"<li>{it}</li>" for it in items)
-            sections.append(
-                f'<h2>{e(cat)} <span class="mute small" style="font-weight:400">'
-                f'&middot; {len(items)}</span></h2>\n<ul>{lis}</ul>')
+        native = NATIVE_FEATURES.get(key)
+        if native:
+            ntotal = sum(len(v) for v in native["cats"].values())
+            counts = (f'The native rebuild: {ntotal} features in {len(native["cats"])} groups. '
+                      f'The Python build: {total} in {len(cats)}.')
+            lede = (f'<p class="lede">Everything {e(m["title"])} can do{based}. There are two '
+                    f'builds of it and this page lists both, grouped by category.\n'
+                    f'<span class="mute">{counts}</span></p>')
+            sections = f"""<p class="small"><a href="#rebuild">The native rebuild</a>
+&middot; <a href="#python">The Python build</a></p>
+<h2 id="rebuild">The native rebuild <span class="mute small"
+style="font-weight:400">&middot; the one in your menu</span></h2>
+<p class="small mute">{native['note']}</p>
+{_feature_sections(native['cats'], level=3)}
+{_not_carried_section(native['not_carried'], "Python build")}
+<h2 id="python">The Python build <span class="mute small"
+style="font-weight:400">&middot; still installed</span></h2>
+<p class="small mute">{native['python_note']}</p>
+{_feature_sections(cats, level=3)}"""
+            desc = (f"The complete feature list for just a… {m['title']}, both builds: "
+                    f"{ntotal} in the native C++/Qt rebuild and {total} in the Python build, "
+                    f"grouped by category.")
+        else:
+            lede = (f'<p class="lede">Everything {e(m["title"])} can do{based}, grouped by '
+                    f'category.\n<span class="mute">{total} features in {len(cats)} groups.'
+                    f'</span></p>')
+            sections = _feature_sections(cats)
+            desc = (f"The complete feature list for just a… {m['title']}: {total} tools, panels, "
+                    f"effects and export options, grouped by category.")
         body = f"""<nav class="crumbs mute"><a href="index.html">{e(SITE)}</a> &rsaquo;
 <a href="{m['slug']}">just a&hellip; {e(m['title'])}</a> &rsaquo; Full feature list</nav>
 <h2 style="margin-top:0">just a&hellip; {e(m['title'])} &mdash; full feature list</h2>
-<p class="lede">Everything {e(m['title'])} can do{based}, grouped by category.
-<span class="mute">{total} features in {len(cats)} groups.</span></p>
+{lede}
 <p class="small"><a href="{m['slug']}">&lsaquo; Back to the {e(m['title'])} page</a></p>
-{''.join(sections)}
+{sections}
 <p class="small mute" style="margin-top:2em"><a href="{m['slug']}">&lsaquo; Back to the
 {e(m['title'])} page</a> &middot; <a href="index.html">all the apps</a></p>"""
         slug = feature_slug(m)
         name = f"just a... {m['title']} — full feature list"
-        desc = (f"The complete feature list for just a… {m['title']}: {total} tools, panels, "
-                f"effects and export options, grouped by category.")
         (DOCS / slug).write_text(
             page(name, body, slug=slug, og_image=_og_for(m), desc=desc),
             encoding="utf-8")
