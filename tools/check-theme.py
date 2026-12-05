@@ -435,21 +435,46 @@ def theme_repolish():
             w.setStyleSheet(sheet)
 
 
-def theme_mode():
-    """'auto' / 'light' / 'dark': the mode in force before any menu choice.
+def theme_env_mode():
+    """The mode JUSTA_THEME pins for this launch, or None if it pins nothing.
 
-    JUSTA_THEME wins for one launch; otherwise whatever was last chosen from the
-    menu; otherwise auto, because following the desktop is the default.
+    A launcher sets it so that every window it opens comes up in one scheme, and
+    while it is set the shared file does not get to overturn it: an override
+    another application could overturn is not an override.
     """
     env = (_TOs.environ.get('JUSTA_THEME') or '').strip().lower()
-    if env in THEME_MODES:
-        return env
+    return env if env in THEME_MODES else None
+
+
+def theme_saved_mode():
+    """The mode the suite's file says, or None if it says nothing recognisable.
+
+    Deliberately not theme_mode(), which answers "what mode is in force" and so
+    has to fall back to 'auto'. None here means "no opinion", and no opinion is
+    not a reason for a running window to change scheme -- the same rule the Qt
+    build applies in SuiteTheme::Follower::check, so a file caught half-written
+    cannot drag an open window to auto.
+    """
     try:
         with open(THEME_SETTINGS, encoding='utf-8') as fh:
             saved = _TJson.load(fh).get('mode')
     except (OSError, ValueError, AttributeError):
-        saved = None
-    return saved if saved in THEME_MODES else 'auto'
+        return None
+    return saved if saved in THEME_MODES else None
+
+
+def theme_mode():
+    """'auto' / 'light' / 'dark': the mode in force before any menu choice.
+
+    JUSTA_THEME wins for one launch; otherwise whatever was last chosen from the
+    menu -- in this application or any other in the suite, including the Qt-built
+    GRAPHICartist; otherwise auto, because following the desktop is the default.
+    """
+    env = theme_env_mode()
+    if env is not None:
+        return env
+    saved = theme_saved_mode()
+    return saved if saved is not None else 'auto'
 
 
 def theme_save_mode(mode):
@@ -511,12 +536,15 @@ def theme_describe():
 class _ThemeFollower(_TObject):
     """Keeps QApplication's palette equal to the desktop's, for as long as it runs.
 
-    Two signals matter and they arrive differently. The portal's is a signal, so
-    it is simply connected. The scheme file is a file, and matugen rewrites it
-    by writing a temp file and renaming it over the top -- which breaks a watch
-    on the path, since the inode being watched is gone after the first change.
-    Hence the directory watch as well, and the re-watch on every wake: without
-    them this follows exactly one scheme change and then goes deaf.
+    Three signals matter and they arrive differently. The portal's is a signal,
+    so it is simply connected. The other two are files: the desktop's scheme,
+    and the suite's shared mode file that every application here writes when the
+    Appearance menu is used. Both are rewritten by writing a temp file and
+    renaming it over the top -- matugen does it to the scheme, QSaveFile does it
+    to the mode file from GRAPHICartist -- which breaks a watch on the path,
+    since the inode being watched is gone after the first change. Hence the
+    directory watches as well, and the re-watch on every wake: without them this
+    follows exactly one change and then goes deaf.
     """
 
     def __init__(self, app):
@@ -553,8 +581,15 @@ class _ThemeFollower(_TObject):
         self.apply()
 
     def _rewatch(self):
-        path = theme_scheme_path()
-        want = {p for p in (path, _TOs.path.dirname(path)) if _TOs.path.exists(p)}
+        # Two files, because a scheme can arrive from two directions: the
+        # desktop rewrites its own, and any other application in the suite --
+        # including the Qt-built GRAPHICartist -- rewrites the shared mode file.
+        # The directory watch is load-bearing on both: matugen renames, and
+        # GRAPHICartist writes through QSaveFile, which is also a rename.
+        want = set()
+        for path in (theme_scheme_path(), THEME_SETTINGS):
+            want |= {p for p in (path, _TOs.path.dirname(path))
+                     if _TOs.path.exists(p)}
         have = set(self._watcher.files()) | set(self._watcher.directories())
         for gone in have - want:
             self._watcher.removePath(gone)
@@ -567,6 +602,15 @@ class _ThemeFollower(_TObject):
     def apply(self):
         """Re-read everything and set the palette, if it has actually moved."""
         self._rewatch()
+        # The mode file is shared, so another application may have rewritten it
+        # since the last wake and self._mode would be stale -- which is what
+        # made a scheme picked in GRAPHICartist arrive here only at the next
+        # launch (JAN-310). Nothing to say leaves the mode where it is, and a
+        # pinned JUSTA_THEME is not up for discussion.
+        if theme_env_mode() is None:
+            saved = theme_saved_mode()
+            if saved is not None:
+                self._mode = saved
         pal, polarity, _ = theme_resolve(self._mode)
         try:
             self._app.styleHints().setColorScheme(
@@ -623,14 +667,20 @@ def theme_menu(parent=None, title='&Appearance'):
         act = menu.addAction(THEME_LABELS[mode])
         act.setCheckable(True)
         group.addAction(act)
-        act.setChecked(follower is not None and follower.mode() == mode)
         act.triggered.connect(lambda _checked=False, m=mode: (
             follower.set_mode(m) if follower is not None else None))
     # Say what following the desktop has actually resolved to, so "it is still
-    # grey" can be read off the menu instead of out of a debugger.
-    menu.actions()[0].setToolTip(theme_describe())
-    menu.aboutToShow.connect(
-        lambda: menu.actions()[0].setToolTip(theme_describe()))
+    # grey" can be read off the menu instead of out of a debugger. Re-ticked on
+    # the way open as well, not only built: since JAN-310 the mode can be
+    # changed by another application in the suite while this menu sits there, so
+    # the tick it was built with is not necessarily the mode in force.
+    def refresh():
+        for act, mode in zip(menu.actions(), THEME_MODES):
+            act.setChecked(follower is not None and follower.mode() == mode)
+        menu.actions()[0].setToolTip(theme_describe())
+
+    refresh()
+    menu.aboutToShow.connect(refresh)
     menu.setToolTipsVisible(True)
     return menu
 '''
@@ -769,6 +819,19 @@ app = QApplication(['check-theme'])
 spec = importlib.util.spec_from_file_location('appmod', app_py)
 mod = importlib.util.module_from_spec(spec); sys.modules['appmod'] = mod
 spec.loader.exec_module(mod)
+
+# The suite's shared mode file, redirected -- the one path above that still went
+# to the real home, because it is expanduser'd at import rather than read from
+# the environment at each call the way the scheme file is. Rebinding the module
+# global is enough: theme_mode, theme_saved_mode, theme_save_mode and
+# _ThemeFollower._rewatch all go through it. Two things turn on this. Case 8
+# writes it, so it has to be a file this probe owns; and case 6 *already* wrote
+# it by triggering the Dark menu item, so until now running the check reset
+# whatever mode Jan had actually chosen. Its own directory, not `work`, so that
+# the scheme file's directory watch cannot stand in for the one case 8 is about.
+share = os.path.join(work, 'share', 'justapps')
+os.makedirs(share)
+mod.THEME_SETTINGS = os.path.join(share, 'theme.json')
 
 dark = json.load(open(dark_fx))['colours']
 light = json.load(open(light_fx))['colours']
@@ -933,7 +996,123 @@ acts[2].trigger()
 assert follower.mode() == 'dark', f'picking Dark left the mode at {follower.mode()}'
 follower.set_mode('auto')
 
-# 7. And the app's real window carries it. theme_menu() working in isolation is
+# 7. The other direction, which nothing above covers. Case 5 is a scheme picked
+#    in *this* process; this is a scheme picked in another application -- the
+#    Qt-built GRAPHICartist, or any of the other six -- which reaches this one
+#    only through the shared mode file. JAN-310: that file used to be read once,
+#    at construction, so a scheme chosen next door arrived at the next launch
+#    and not before it.
+#
+#    Written by rename throughout, because that is how GRAPHICartist writes it
+#    (QSaveFile), which is the case a path-only watch gets wrong.
+#
+#    Before case 8 and not after it, because this is the only case past case 5
+#    that pumps the event loop, and the window case 8 builds queues a
+#    singleShot(0, after_show) in its constructor. after_show opens the file
+#    named on the command line -- which here is the app's own source, since the
+#    probe's argv is where the paths come from -- and puts a modal "it isn't a
+#    site file" box over it that nothing is ever going to click.
+def share_mode(mode):
+    tmp = mod.THEME_SETTINGS + '.new'
+    with open(tmp, 'w') as fh:
+        json.dump({'mode': mode}, fh)
+    os.replace(tmp, mod.THEME_SETTINGS)
+
+def quiet(seconds):
+    """Pump long enough for the 120ms settle to fire, and for what it does next."""
+    end = time.time() + seconds
+    while time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+
+def settle_until(cond, what):
+    end = time.time() + 5
+    while time.time() < end:
+        app.processEvents()
+        if cond():
+            return
+        time.sleep(0.02)
+    raise AssertionError(what)
+
+install(dark_fx)
+follower.set_mode('auto')
+follower.apply()
+assert follower.mode() == 'auto', f'case 7 starts at {follower.mode()}, not auto'
+
+# 7a. While JUSTA_THEME pins the run -- this probe sets it -- the shared file
+#     does not get to overturn it. The file says light and the scheme on disk is
+#     dark, so a leak would be visible in the window as well as in the mode.
+share_mode('light')
+quiet(0.6)
+assert follower.mode() == 'auto', \
+    f'the shared file overturned a pinned JUSTA_THEME: mode is {follower.mode()}'
+got = app.palette().color(QPalette.Window).name()
+assert got == hexof(dark, 'surfaceContainer'), \
+    f'a pinned run followed the shared file into {got}'
+
+# 7b. Unpinned, the same write lands, and within a frame rather than at the next
+#     launch. Asserted on polarity, not on a fixture colour: `light` over a dark
+#     scheme is that scheme mirrored, which is nothing in either fixture.
+del os.environ['JUSTA_THEME']
+share_mode('light')
+settle_until(lambda: follower.mode() == 'light',
+             'a `light` written into the shared mode file never reached the running '
+             f'follower: mode stayed {follower.mode()}')
+bg = app.palette().color(QPalette.Window)
+assert mod.theme_polarity(bg) == 'light', \
+    f'the follower took the shared mode but stayed {mod.theme_polarity(bg)} ({bg.name()})'
+
+# and again, which is the half a path-only watch fails: the first rename
+# replaced the inode it had just started watching.
+share_mode('dark')
+settle_until(lambda: follower.mode() == 'dark',
+             'a second write to the shared mode file went unseen -- the path watch '
+             'went deaf after the first rename')
+bg = app.palette().color(QPalette.Window)
+assert mod.theme_polarity(bg) == 'dark', f'second shared write left the window {bg.name()}'
+
+# and the Appearance menu from case 6 agrees the next time it is opened. The
+# tick used to be set once, at build time, which was honest while the mode could
+# only be changed from this process -- now it can be changed from the next
+# window along, and a menu still reading Follow desktop over a window that is
+# not following anything is a worse lie than the one JAN-310 fixed.
+#
+# Cleared first rather than trusting whatever case 6 left ticked: with three
+# modes and the menu last touched by hand, a stale tick lands on the mode in
+# force often enough that this assertion passed against a build-time-only tick
+# when it sat two writes further down.
+for act in menu.actions():
+    act.setChecked(False)
+menu.aboutToShow.emit()
+ticks = [a.isChecked() for a in menu.actions()]
+assert ticks == [m == follower.mode() for m in mod.THEME_MODES], \
+    f'the Appearance menu reads {ticks} with the mode at {follower.mode()}'
+
+# 7c. And a file saying nothing recognisable leaves the mode where it is, which
+#     is the Qt side's "null is not a scheme". A write caught mid-flight is the
+#     realistic case, and dragging an open window to auto on the strength of one
+#     is worse than ignoring it.
+share_mode('light')
+settle_until(lambda: follower.mode() == 'light', 'the mode did not return to light')
+tmp = mod.THEME_SETTINGS + '.new'
+with open(tmp, 'w') as fh:
+    fh.write('{"mode": "dar')
+os.replace(tmp, mod.THEME_SETTINGS)
+quiet(0.6)
+assert follower.mode() == 'light', \
+    f'a half-written theme.json moved the mode to {follower.mode()}'
+bg = app.palette().color(QPalette.Window)
+assert mod.theme_polarity(bg) == 'light', \
+    f'a half-written theme.json repainted the window {bg.name()}'
+
+# and back to how case 8 expects to find things: pinned and following the
+# desktop, which is how the probe started. Leaving `light` behind would make
+# case 8's "defaults to Follow desktop" assertion a test of case 7's leftovers.
+os.environ['JUSTA_THEME'] = 'auto'
+follower.set_mode('auto')
+assert follower.mode() == 'auto', f'case 7 ended at {follower.mode()}, not auto'
+
+# 8. And the app's real window carries it. theme_menu() working in isolation is
 #    not the same as it being reachable: the menu has to be built into whatever
 #    this app calls its main window, which for the launcher is a '?' popup and
 #    for the other six is a menu bar.

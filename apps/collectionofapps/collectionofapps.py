@@ -354,21 +354,46 @@ def theme_repolish():
             w.setStyleSheet(sheet)
 
 
-def theme_mode():
-    """'auto' / 'light' / 'dark': the mode in force before any menu choice.
+def theme_env_mode():
+    """The mode JUSTA_THEME pins for this launch, or None if it pins nothing.
 
-    JUSTA_THEME wins for one launch; otherwise whatever was last chosen from the
-    menu; otherwise auto, because following the desktop is the default.
+    A launcher sets it so that every window it opens comes up in one scheme, and
+    while it is set the shared file does not get to overturn it: an override
+    another application could overturn is not an override.
     """
     env = (_TOs.environ.get('JUSTA_THEME') or '').strip().lower()
-    if env in THEME_MODES:
-        return env
+    return env if env in THEME_MODES else None
+
+
+def theme_saved_mode():
+    """The mode the suite's file says, or None if it says nothing recognisable.
+
+    Deliberately not theme_mode(), which answers "what mode is in force" and so
+    has to fall back to 'auto'. None here means "no opinion", and no opinion is
+    not a reason for a running window to change scheme -- the same rule the Qt
+    build applies in SuiteTheme::Follower::check, so a file caught half-written
+    cannot drag an open window to auto.
+    """
     try:
         with open(THEME_SETTINGS, encoding='utf-8') as fh:
             saved = _TJson.load(fh).get('mode')
     except (OSError, ValueError, AttributeError):
-        saved = None
-    return saved if saved in THEME_MODES else 'auto'
+        return None
+    return saved if saved in THEME_MODES else None
+
+
+def theme_mode():
+    """'auto' / 'light' / 'dark': the mode in force before any menu choice.
+
+    JUSTA_THEME wins for one launch; otherwise whatever was last chosen from the
+    menu -- in this application or any other in the suite, including the Qt-built
+    GRAPHICartist; otherwise auto, because following the desktop is the default.
+    """
+    env = theme_env_mode()
+    if env is not None:
+        return env
+    saved = theme_saved_mode()
+    return saved if saved is not None else 'auto'
 
 
 def theme_save_mode(mode):
@@ -430,12 +455,15 @@ def theme_describe():
 class _ThemeFollower(_TObject):
     """Keeps QApplication's palette equal to the desktop's, for as long as it runs.
 
-    Two signals matter and they arrive differently. The portal's is a signal, so
-    it is simply connected. The scheme file is a file, and matugen rewrites it
-    by writing a temp file and renaming it over the top -- which breaks a watch
-    on the path, since the inode being watched is gone after the first change.
-    Hence the directory watch as well, and the re-watch on every wake: without
-    them this follows exactly one scheme change and then goes deaf.
+    Three signals matter and they arrive differently. The portal's is a signal,
+    so it is simply connected. The other two are files: the desktop's scheme,
+    and the suite's shared mode file that every application here writes when the
+    Appearance menu is used. Both are rewritten by writing a temp file and
+    renaming it over the top -- matugen does it to the scheme, QSaveFile does it
+    to the mode file from GRAPHICartist -- which breaks a watch on the path,
+    since the inode being watched is gone after the first change. Hence the
+    directory watches as well, and the re-watch on every wake: without them this
+    follows exactly one change and then goes deaf.
     """
 
     def __init__(self, app):
@@ -472,8 +500,15 @@ class _ThemeFollower(_TObject):
         self.apply()
 
     def _rewatch(self):
-        path = theme_scheme_path()
-        want = {p for p in (path, _TOs.path.dirname(path)) if _TOs.path.exists(p)}
+        # Two files, because a scheme can arrive from two directions: the
+        # desktop rewrites its own, and any other application in the suite --
+        # including the Qt-built GRAPHICartist -- rewrites the shared mode file.
+        # The directory watch is load-bearing on both: matugen renames, and
+        # GRAPHICartist writes through QSaveFile, which is also a rename.
+        want = set()
+        for path in (theme_scheme_path(), THEME_SETTINGS):
+            want |= {p for p in (path, _TOs.path.dirname(path))
+                     if _TOs.path.exists(p)}
         have = set(self._watcher.files()) | set(self._watcher.directories())
         for gone in have - want:
             self._watcher.removePath(gone)
@@ -486,6 +521,15 @@ class _ThemeFollower(_TObject):
     def apply(self):
         """Re-read everything and set the palette, if it has actually moved."""
         self._rewatch()
+        # The mode file is shared, so another application may have rewritten it
+        # since the last wake and self._mode would be stale -- which is what
+        # made a scheme picked in GRAPHICartist arrive here only at the next
+        # launch (JAN-310). Nothing to say leaves the mode where it is, and a
+        # pinned JUSTA_THEME is not up for discussion.
+        if theme_env_mode() is None:
+            saved = theme_saved_mode()
+            if saved is not None:
+                self._mode = saved
         pal, polarity, _ = theme_resolve(self._mode)
         try:
             self._app.styleHints().setColorScheme(
@@ -542,14 +586,20 @@ def theme_menu(parent=None, title='&Appearance'):
         act = menu.addAction(THEME_LABELS[mode])
         act.setCheckable(True)
         group.addAction(act)
-        act.setChecked(follower is not None and follower.mode() == mode)
         act.triggered.connect(lambda _checked=False, m=mode: (
             follower.set_mode(m) if follower is not None else None))
     # Say what following the desktop has actually resolved to, so "it is still
-    # grey" can be read off the menu instead of out of a debugger.
-    menu.actions()[0].setToolTip(theme_describe())
-    menu.aboutToShow.connect(
-        lambda: menu.actions()[0].setToolTip(theme_describe()))
+    # grey" can be read off the menu instead of out of a debugger. Re-ticked on
+    # the way open as well, not only built: since JAN-310 the mode can be
+    # changed by another application in the suite while this menu sits there, so
+    # the tick it was built with is not necessarily the mode in force.
+    def refresh():
+        for act, mode in zip(menu.actions(), THEME_MODES):
+            act.setChecked(follower is not None and follower.mode() == mode)
+        menu.actions()[0].setToolTip(theme_describe())
+
+    refresh()
+    menu.aboutToShow.connect(refresh)
     menu.setToolTipsVisible(True)
     return menu
 # --- end desktop theme kit ----------------------------------------------------
