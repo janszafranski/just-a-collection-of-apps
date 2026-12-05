@@ -490,21 +490,46 @@ def theme_repolish():
             w.setStyleSheet(sheet)
 
 
-def theme_mode():
-    """'auto' / 'light' / 'dark': the mode in force before any menu choice.
+def theme_env_mode():
+    """The mode JUSTA_THEME pins for this launch, or None if it pins nothing.
 
-    JUSTA_THEME wins for one launch; otherwise whatever was last chosen from the
-    menu; otherwise auto, because following the desktop is the default.
+    A launcher sets it so that every window it opens comes up in one scheme, and
+    while it is set the shared file does not get to overturn it: an override
+    another application could overturn is not an override.
     """
     env = (_TOs.environ.get('JUSTA_THEME') or '').strip().lower()
-    if env in THEME_MODES:
-        return env
+    return env if env in THEME_MODES else None
+
+
+def theme_saved_mode():
+    """The mode the suite's file says, or None if it says nothing recognisable.
+
+    Deliberately not theme_mode(), which answers "what mode is in force" and so
+    has to fall back to 'auto'. None here means "no opinion", and no opinion is
+    not a reason for a running window to change scheme -- the same rule the Qt
+    build applies in SuiteTheme::Follower::check, so a file caught half-written
+    cannot drag an open window to auto.
+    """
     try:
         with open(THEME_SETTINGS, encoding='utf-8') as fh:
             saved = _TJson.load(fh).get('mode')
     except (OSError, ValueError, AttributeError):
-        saved = None
-    return saved if saved in THEME_MODES else 'auto'
+        return None
+    return saved if saved in THEME_MODES else None
+
+
+def theme_mode():
+    """'auto' / 'light' / 'dark': the mode in force before any menu choice.
+
+    JUSTA_THEME wins for one launch; otherwise whatever was last chosen from the
+    menu -- in this application or any other in the suite, including the Qt-built
+    GRAPHICartist; otherwise auto, because following the desktop is the default.
+    """
+    env = theme_env_mode()
+    if env is not None:
+        return env
+    saved = theme_saved_mode()
+    return saved if saved is not None else 'auto'
 
 
 def theme_save_mode(mode):
@@ -566,12 +591,15 @@ def theme_describe():
 class _ThemeFollower(_TObject):
     """Keeps QApplication's palette equal to the desktop's, for as long as it runs.
 
-    Two signals matter and they arrive differently. The portal's is a signal, so
-    it is simply connected. The scheme file is a file, and matugen rewrites it
-    by writing a temp file and renaming it over the top -- which breaks a watch
-    on the path, since the inode being watched is gone after the first change.
-    Hence the directory watch as well, and the re-watch on every wake: without
-    them this follows exactly one scheme change and then goes deaf.
+    Three signals matter and they arrive differently. The portal's is a signal,
+    so it is simply connected. The other two are files: the desktop's scheme,
+    and the suite's shared mode file that every application here writes when the
+    Appearance menu is used. Both are rewritten by writing a temp file and
+    renaming it over the top -- matugen does it to the scheme, QSaveFile does it
+    to the mode file from GRAPHICartist -- which breaks a watch on the path,
+    since the inode being watched is gone after the first change. Hence the
+    directory watches as well, and the re-watch on every wake: without them this
+    follows exactly one change and then goes deaf.
     """
 
     def __init__(self, app):
@@ -608,8 +636,15 @@ class _ThemeFollower(_TObject):
         self.apply()
 
     def _rewatch(self):
-        path = theme_scheme_path()
-        want = {p for p in (path, _TOs.path.dirname(path)) if _TOs.path.exists(p)}
+        # Two files, because a scheme can arrive from two directions: the
+        # desktop rewrites its own, and any other application in the suite --
+        # including the Qt-built GRAPHICartist -- rewrites the shared mode file.
+        # The directory watch is load-bearing on both: matugen renames, and
+        # GRAPHICartist writes through QSaveFile, which is also a rename.
+        want = set()
+        for path in (theme_scheme_path(), THEME_SETTINGS):
+            want |= {p for p in (path, _TOs.path.dirname(path))
+                     if _TOs.path.exists(p)}
         have = set(self._watcher.files()) | set(self._watcher.directories())
         for gone in have - want:
             self._watcher.removePath(gone)
@@ -622,6 +657,15 @@ class _ThemeFollower(_TObject):
     def apply(self):
         """Re-read everything and set the palette, if it has actually moved."""
         self._rewatch()
+        # The mode file is shared, so another application may have rewritten it
+        # since the last wake and self._mode would be stale -- which is what
+        # made a scheme picked in GRAPHICartist arrive here only at the next
+        # launch (JAN-310). Nothing to say leaves the mode where it is, and a
+        # pinned JUSTA_THEME is not up for discussion.
+        if theme_env_mode() is None:
+            saved = theme_saved_mode()
+            if saved is not None:
+                self._mode = saved
         pal, polarity, _ = theme_resolve(self._mode)
         try:
             self._app.styleHints().setColorScheme(
@@ -678,14 +722,20 @@ def theme_menu(parent=None, title='&Appearance'):
         act = menu.addAction(THEME_LABELS[mode])
         act.setCheckable(True)
         group.addAction(act)
-        act.setChecked(follower is not None and follower.mode() == mode)
         act.triggered.connect(lambda _checked=False, m=mode: (
             follower.set_mode(m) if follower is not None else None))
     # Say what following the desktop has actually resolved to, so "it is still
-    # grey" can be read off the menu instead of out of a debugger.
-    menu.actions()[0].setToolTip(theme_describe())
-    menu.aboutToShow.connect(
-        lambda: menu.actions()[0].setToolTip(theme_describe()))
+    # grey" can be read off the menu instead of out of a debugger. Re-ticked on
+    # the way open as well, not only built: since JAN-310 the mode can be
+    # changed by another application in the suite while this menu sits there, so
+    # the tick it was built with is not necessarily the mode in force.
+    def refresh():
+        for act, mode in zip(menu.actions(), THEME_MODES):
+            act.setChecked(follower is not None and follower.mode() == mode)
+        menu.actions()[0].setToolTip(theme_describe())
+
+    refresh()
+    menu.aboutToShow.connect(refresh)
     menu.setToolTipsVisible(True)
     return menu
 # --- end desktop theme kit ----------------------------------------------------
@@ -720,7 +770,39 @@ FLAT_R_CARD = 6
 FLAT_R_PILL = 999
 
 #: How wide a scroll bar is, measured off the screenshot's own (`flat_scroll`).
+#: This is the room reserved for it, and never what is painted at rest.
 FLAT_SCROLL_W = 8
+
+#: How much of that width is left either side of the handle while nothing is
+#: pointing at the bar, so what shows is a hairline rather than a bar. Taken off
+#: the *bar's* padding and not the handle's margin: Qt will not carry a
+#: widget-level `:hover` through to a sub-control (`QScrollBar:hover::handle` is
+#: not a selector it honours), and `QScrollBar::handle:hover` only fires with the
+#: pointer inside the handle itself -- a 4px target that nothing hits on purpose.
+#: Padding on the bar rule shrinks the groove the handle is laid out in, and the
+#: bar's own hover, which fires anywhere over its full width, drops it again.
+FLAT_SCROLL_INSET = 2
+
+#: The handle at rest, then: a line. The bar's extent never changes, so growing
+#: the handle on hover reflows nothing.
+FLAT_SCROLL_REST = FLAT_SCROLL_W - 2 * FLAT_SCROLL_INSET
+
+#: How much air a single line of text gets above and below it in the chrome -- a
+#: list row, a column header, a tab. Jan, on JAN-252 at 16:50 on 5 December, on a
+#: 3440x1440 screen: *"the text (especially on the right tab) look a bit cramped
+#: at my resolution... add a bit of liner spacing."*
+#:
+#: One token for all three, because they had drifted to 6px, 4px and 5px for no
+#: reason anybody wrote down, and a row and a tab are the same thing stood on its
+#: side (R4) -- so they should breathe the same. Bump this and every stacked line
+#: in all seven apps moves together; nudging one panel is what it exists to stop.
+#:
+#: It has to be padding, and `line-height` is the trap: Qt's stylesheet parser
+#: accepts the property and then silently ignores it, so that spelling would read
+#: as done in the diff and change nothing on screen. Measured, JAN-353 -- at 9pt
+#: Sans a row went 34px -> 38px and a tab 29px -> 35px on this bump, which is the
+#: evidence that padding is the lever and `line-height` is not.
+FLAT_ROW_PAD_V = 8
 
 
 def flat_pill(px):
@@ -1109,14 +1191,15 @@ def flat_list(w, level=1, extra=''):
             f'QAbstractScrollArea{{background:{body};border:none;}}'
             f'QAbstractItemView{{background:{body};border:none;outline:none;'
             f'border-radius:{FLAT_R_FLUSH}px;}}'
-            f'QAbstractItemView::item{{padding:6px 8px;min-height:22px;}}'
+            f'QAbstractItemView::item{{padding:{FLAT_ROW_PAD_V}px 8px;'
+            f'min-height:22px;}}'
             f'QAbstractItemView::item:hover{{background:{hover};}}'
             f'QAbstractItemView::item:selected{{background:{chosen};'
             f'color:palette(text);}}'
             f'QAbstractItemView::item:selected:active{{background:{chosen};'
             f'color:palette(text);}}'
             f'QHeaderView::section{{background:{body};color:palette(text);'
-            f'border:none;padding:4px 6px;}}'
+            f'border:none;padding:{FLAT_ROW_PAD_V}px 6px;}}'
             + extra)
 
     flat_restyle(w, sheet)
@@ -1327,7 +1410,7 @@ def flat_tabs(w, level=1, extra=''):
         return (
             f'QTabBar{{background:{body};border:none;}}'
             f'QTabBar::tab{{background:transparent;border:none;margin:1px;'
-            f'border-radius:{FLAT_R_CARD}px;padding:5px 9px;'
+            f'border-radius:{FLAT_R_CARD}px;padding:{FLAT_ROW_PAD_V}px 9px;'
             f'color:palette(window-text);}}'
             f'QTabBar::tab:hover{{background:{hover};}}'
             f'QTabBar::tab:selected{{background:{chosen};color:palette(text);}}'
@@ -1428,10 +1511,16 @@ def flat_scroll(w, level=1, extra=''):
     Measured off the same screenshot as the rest of the look, on the popup's own
     list (x 2012..2019, y 120..351):
 
-        width   8px, and the handle fills it
-        handle  #4f5265 on a body of #282a36 -- 0.19 to 0.25 of the way to the
+        width   8px of room, reserved whatever is drawn in it
+        handle  4px of that at rest and the full 8 while the pointer is over the
+                bar -- Jan, 5 December, on all three code bases at once: *"The
+                scroll bars throughout the new apps seems too wide. Make them
+                narrower (possibly practically just lines that grow when hovered
+                over)."* The 8px handle the screenshot was measured at is the
+                hovered one now, and the resting one is the line he asked for
+        colour  #4f5265 on a body of #282a36 -- 0.19 to 0.25 of the way to the
                 text colour, so three tone steps, and four for the lift
-        caps    rounded at half the width: a pill, not a rectangle
+        caps    rounded at half the resting width: a pill, not a rectangle
         track   #292c3c against that same #282a36. dL* 0.70, under this look's
                 own 2.0 visibility floor -- so the track is not drawn at all,
                 and what is left is a line
@@ -1456,11 +1545,15 @@ def flat_scroll(w, level=1, extra=''):
         lift = flat_tone(level + 3)
         _FQApp.instance().setStyleSheet(
             f'QScrollBar:vertical{{background:transparent;border:none;'
-            f'width:{FLAT_SCROLL_W}px;margin:0;}}'
+            f'width:{FLAT_SCROLL_W}px;margin:0;'
+            f'padding:0 {FLAT_SCROLL_INSET}px;}}'
             f'QScrollBar:horizontal{{background:transparent;border:none;'
-            f'height:{FLAT_SCROLL_W}px;margin:0;}}'
+            f'height:{FLAT_SCROLL_W}px;margin:0;'
+            f'padding:{FLAT_SCROLL_INSET}px 0;}}'
+            f'QScrollBar:vertical:hover,QScrollBar:horizontal:hover{{'
+            f'padding:0;}}'
             f'QScrollBar::handle{{background:{line};border:none;'
-            f'border-radius:{flat_pill(FLAT_SCROLL_W)}px;}}'
+            f'border-radius:{flat_pill(FLAT_SCROLL_REST)}px;}}'
             f'QScrollBar::handle:vertical{{min-height:24px;}}'
             f'QScrollBar::handle:horizontal{{min-width:24px;}}'
             f'QScrollBar::handle:hover,QScrollBar::handle:pressed{{'
@@ -7084,10 +7177,13 @@ class Main(QMainWindow):
             try: tb.removeEventFilter(self)
             except Exception: pass
         self._studio_tabbars = []
-        docks = set(getattr(self, '_studio_docks', []))
+        # A bar is recognised by the panel names on it, so put the names back before
+        # looking: a collapsed bar carries no text and would otherwise go unrecognised,
+        # lose its event filter, and never adapt again (JAN-363).
+        self._show_studio_text()
+        names = set(self._studio_names().values())
         for tb in self.findChildren(QTabBar):
             titles = {tb.tabText(i) for i in range(tb.count())}
-            names = {d.windowTitle() for d in docks}
             if titles & names:               # a tab bar that hosts our studio docks
                 tb.setUsesScrollButtons(True)   # native scroll arrows only when icons overflow
                 flat_tabs(tb)                   # the tab bar on the right, flat (R6)
@@ -7095,32 +7191,91 @@ class Main(QMainWindow):
                 self._studio_tabbars.append(tb)
                 self._relabel_tabbar(tb)
 
+    # Coming back to text needs this many pixels of room over merely fitting, so a bar
+    # parked on the threshold cannot flip on every resize it causes itself.
+    STUDIO_TAB_HYSTERESIS = 24
+    _relabelling = False
+
+    def _studio_names(self):
+        """Each tabified studio dock's real panel name, kept apart from its windowTitle.
+
+        The windowTitle is what Qt copies into the tab, so it is what we blank to collapse
+        a tab to its icon; the name has to live somewhere that survives that."""
+        names = self.__dict__.setdefault('_studio_name_by_dock', {})
+        for d in getattr(self, '_studio_docks', []):
+            title = d.windowTitle()
+            if title:
+                names[d] = title
+        return {d: names.get(d, '') for d in getattr(self, '_studio_docks', [])}
+
+    def _show_studio_text(self, tb=None):
+        """Put the studio panels back into their text state: names on, icons off.
+
+        Both the width measurement and recognising a bar by its labels have to happen
+        in this state, and a collapsed bar is in neither."""
+        for d, name in self._studio_names().items():
+            d.setWindowIcon(QIcon())
+            if d.windowTitle() != name:
+                d.setWindowTitle(name)
+        for i in range(tb.count() if tb is not None else 0):
+            tb.setTabIcon(i, QIcon())
+
     def _relabel_tabbar(self, tb):
         """Show full text labels if they all fit the tab-bar width; otherwise collapse every
-        tab to its icon (name kept in the tooltip). Stores each tab's full name in UserRole."""
+        tab to its icon, with the panel name kept in the tooltip.
+
+        Three things make the decision hold still (JAN-363), because relabelling resizes
+        the bar and that resize comes straight back here:
+
+        * the mode is set on the *docks*, not on the tab bar. Qt re-copies each dock's
+          windowTitle and windowIcon into its tab on every dock layout pass, so a bar
+          labelled directly is in a race with Qt — it lands on text or icons depending on
+          who wrote last, and the icons get wiped. These docks have an empty title-bar
+          widget, so nothing else reads either property;
+        * the width the labels need is Qt's own `tabSizeHint` with the text in place, not
+          a guess at the per-tab chrome, so the test agrees with the layout it predicts;
+        * coming back to text asks for room to spare, so a bar sitting on the threshold
+          cannot oscillate."""
         n = tb.count()
-        if n == 0: return
-        # Capture the full panel name for each tab once (it may already be icon-only).
-        names = []
-        for i in range(n):
-            full = tb.tabData(i)
-            if not isinstance(full, str) or not full:
-                full = tb.tabText(i) or (self._studio_docks[i].windowTitle() if i < len(self._studio_docks) else '')
-                tb.setTabData(i, full)
-            names.append(full)
-        fm = QFontMetrics(tb.font())
-        # Width the full text labels would need (text + Qt's per-tab chrome/padding).
-        pad = 34
-        text_w = sum(fm.horizontalAdvance(nm) + pad for nm in names)
-        fits = text_w <= max(1, tb.width())
-        for i in range(n):
-            tb.setTabToolTip(i, names[i])
-            if fits:
-                tb.setTabText(i, names[i]); tb.setTabIcon(i, QIcon())
-            else:
-                tb.setTabText(i, '')
-                tb.setTabIcon(i, self._studio_tab_icon(names[i]))
-        tb.setIconSize(QSize(18, 18))
+        if n == 0 or self._relabelling: return
+        self._relabelling = True
+        try:
+            by_dock = self._studio_names()
+            # Measure with the text in place, which also puts the bar back in a state
+            # where tab i can be matched to its panel by name.
+            self._show_studio_text(tb)
+            fallback = list(by_dock.values())
+            names = [tb.tabText(i) or (fallback[i] if i < len(fallback) else '')
+                     for i in range(n)]
+            text_w = sum(tb.tabSizeHint(i).width() for i in range(n))
+            avail = max(1, tb.width())
+            fits = (text_w <= avail if getattr(tb, '_studio_tabs_text', False)
+                    else text_w + self.STUDIO_TAB_HYSTERESIS <= avail)
+            tb._studio_tabs_text = fits
+            icons = {} if fits else {nm: self._studio_tab_icon(nm)
+                                     for nm in by_dock.values()}
+            for d, name in by_dock.items():
+                d.setWindowIcon(icons.get(name, QIcon()))
+                if not fits:
+                    d.setWindowTitle('')
+            for i in range(n):
+                tb.setTabToolTip(i, names[i])
+                tb.setTabIcon(i, icons.get(names[i], QIcon()))
+            tb.setIconSize(QSize(18, 18))
+        finally:
+            self._relabelling = False
+
+    def _schedule_relabel(self, tb):
+        """Relabel `tb` once the current burst of resizes is over, not once per event."""
+        pending = self.__dict__.setdefault('_relabel_pending', set())
+        if tb in pending: return
+        pending.add(tb)
+
+        def run():
+            pending.discard(tb)
+            if tb in getattr(self, '_studio_tabbars', []):
+                self._relabel_tabbar(tb)
+        QTimer.singleShot(0, run)
 
     def eventFilter(self, obj, ev):
         """Adapt studio tab labels when their tab bar is resized. If the bar that resized is
@@ -7128,7 +7283,7 @@ class Main(QMainWindow):
         re-tabified."""
         if isinstance(obj, QTabBar) and ev.type() == QEvent.Resize:
             if obj in getattr(self, '_studio_tabbars', []):
-                self._relabel_tabbar(obj)
+                self._schedule_relabel(obj)
             else:
                 QTimer.singleShot(0, self._install_adaptive_tabs)
         return super().eventFilter(obj, ev)

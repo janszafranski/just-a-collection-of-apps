@@ -8,6 +8,12 @@ item is meant to correspond to a feature that actually exists in the app. HTML
 entities (&amp; etc.) are allowed in the strings; build-site.py emits them raw.
 
 Keep this honest: if a feature is removed from an app, remove it here too.
+
+`FEATURES` is the **Python** build of each app — the build every app page's
+install block installs. Where a C++/Qt rebuild has taken an app's plain menu
+name over from that build, the rebuild's own catalogue is `NATIVE_FEATURES` at
+the foot of this file and the feature page lists both; the comment there says
+why both and not one.
 """
 
 FEATURES = {
@@ -448,4 +454,316 @@ FEATURES = {
         ],
     },
 
+}
+
+
+# ---------------------------------------------------------------------------
+# The native rebuilds — a second catalogue for the same app key.
+#
+# An app key appears here once a C++/Qt rebuild of it has taken the plain menu
+# name over from the Python build, which is `native=dict(replaces=True)` in
+# build-site.py's APPS_META. The feature page then lists *both* builds.
+#
+# Both, and not just the rebuild, because both are installed and either one can
+# be the one in the menu: `install.sh --replace` hands the name to the rebuild
+# and `install.sh --restore` hands it straight back, and the page this list is
+# linked from still carries the Python build's own install block. A page that
+# listed only the rebuild would be describing a different application from the
+# one the page above it installs, on every machine that ran `--restore` — the
+# same fault as the one this entry was written to fix, in a new place.
+#
+# The *launcher* does answer it per machine, by reading which .desktop file is
+# hidden (`native_slot`, PAGE_PY / PAGE_QT in collectionofapps.py). The site
+# cannot: it is one set of HTML files served to everybody. So it says both and
+# labels which is which.
+#
+# A key with no entry here renders exactly the page it rendered before, which
+# is how adding PAGEdesigner's rebuild leaves the other four feature pages
+# byte-identical. GRAPHICartist's rebuild is deliberately absent: it installs
+# *alongside* the Python build as an early preview (`replaces=False`), so its
+# page has one build in the menu and nothing to disambiguate.
+#
+# Keep this honest the way FEATURES is kept honest, with one addition that
+# matters more here: every line below is a line ticked in the rebuild's own
+# docs/FEATURE-PARITY.md, where a tick means a test drives the behaviour in the
+# running window. Do not promote a line from that document's section M (what is
+# owed) or from its spec, docs/UI-SPEC.md — a specification is what the rebuild
+# is built against, not evidence that it is built.
+#
+#   note          the sentences under the rebuild's heading
+#   cats          category -> list of features, same shape as FEATURES
+#   not_carried   (what, why) pairs: what the Python build above does and this
+#                 one does not, with the reason. Sourced from the rebuild's
+#                 docs/PYTHON-GAP-AUDIT.md, which exists to make sure nothing is
+#                 lost silently at the swap. An item with no reason settled yet
+#                 says so rather than being left out.
+#   python_note   the sentences under the Python build's heading
+# ---------------------------------------------------------------------------
+NATIVE_FEATURES = {
+    "pagecreator": dict(
+        note="This is the one in your applications menu. It is a native C++/Qt "
+             "application written against Serif PagePlus X9&rsquo;s own menu tree, and it "
+             "opens the <code>.pagc</code> publications the Python build saved &mdash; the "
+             "same extension, from the same dialog, nothing to convert.",
+        python_note="Still installed and still runs. The rebuild hides this build&rsquo;s "
+                    "menu entry; it does not remove the app, <code>pagecreator</code> still "
+                    "starts from a terminal, and <code>./install.sh --restore</code> hands "
+                    "the plain menu name back. Nothing has been removed from it &mdash; this "
+                    "is the list it has always had.",
+        cats={
+            "Pages & layout": [
+                "Multi-page publications in the same <code>.pagc</code> format &mdash; reads "
+                "versions 1 to 4 and writes 4, so every publication saved in the Python build "
+                "opens here",
+                "Publication Setup: paper size, orientation, margins, bleed, facing pages and spreads",
+                "Auto-imposition setups &mdash; business cards and labels, booklets and "
+                "greetings cards, banners and posters &mdash; honoured at print time",
+                "Multiple named master pages, more than one per page, assigned to one page or "
+                "to many at once; swap out or add an additional master across several pages in "
+                "one operation",
+                "Master-page objects editable only on the master; Move Repeated Objects to Master Page",
+                "Page Manager: add, remove, duplicate and rearrange pages; drag to reorder in "
+                "the Pages panel; Page Properties names a page",
+                "Layers per page: create, reorder, lock, hide, move objects between layers",
+                "Page numbering: fields, page count, sections, restart numbering, formats; "
+                "headers and footers",
+                "Table of contents and index, generated and updated in place",
+                "Layout Guides: ruler guides, sticky guides, dynamic guides, dot grid, row and "
+                "column guides &mdash; and a Guide tool that treats guides as objects, so "
+                "several can be moved, copied to another page, distributed or deleted at once",
+                "Snap to grid, guides, margins and other objects, with a snapping tolerance",
+                "Booklet / imposed preview of the page order; facing pages; go-to-page",
+                "Multi-page view &mdash; 1&nbsp;&times;&nbsp;2, 2&nbsp;&times;&nbsp;2, "
+                "2&nbsp;&times;&nbsp;3, 3&nbsp;&times;&nbsp;3 and a custom grid",
+                "Measurement units and publication scale per publication (px, cm, mm, in, pt)",
+                "Baseline grid, and lock-to-baseline",
+                "BookPlus: separate publications as chapters, with shared styles and palettes, "
+                "numbering across the book and a book-wide contents list and index",
+            ],
+            "Text & frames": [
+                "Frame text, artistic text that scales as artwork, and text on a path",
+                "Multi-column frames with gutter and column balancing",
+                "The story kept as a model separate from the frames showing it: link and unlink "
+                "frames, reflow on edit, overflow indicator",
+                "AutoFlow &mdash; fill a chain of frames in one operation",
+                "Auto-flowing frames that create and remove frames and pages as the text grows "
+                "or shrinks, word-processor style",
+                "AutoFit: shrink on overflow, scale to fit",
+                "Paragraph and character text styles with based-on chains and update-from-selection",
+                "Character control: font, size, weight, colour, case, tracking, GPOS kerning, "
+                "baseline shift, scale &mdash; and OpenType features",
+                "Paragraph control: alignment, indents, space before and after, line spacing, "
+                "keeps, widow and orphan control, hyphenation",
+                "X9&rsquo;s spacing options: suppress spacing between paragraphs of the same "
+                "style, and combine space-after with space-before between adjacent paragraphs",
+                "Bullets and Numbering: nine levels, Arabic, I/i and A/a formats, start-at, "
+                "prefix and suffix",
+                "Text wrap around objects, with the crop outline and the wrap outline kept "
+                "separate and the wrap outline editable",
+                "Anchored objects: pictures, shapes, tables, artistic text and nested frames "
+                "anchored into the text",
+                "Format Painter, copying object formatting and text formatting",
+                "Convert frame text to a table by detected delimiter",
+                "Insert cross-references, user details, variables, special characters, date and time",
+                "Spell check and hyphenation through Hunspell dictionaries, cross-language; "
+                "spell as you type; auto-correct",
+                "Find and Replace across the publication, with Find Next",
+                "Font substitution when a publication names a font that is not installed",
+                "Fill with placeholder text (F5)",
+            ],
+            "Objects & tools": [
+                "Nineteen slots on the tool rail, eight of them flyouts, and a context toolbar "
+                "of its own for every tool and selection state",
+                "Pointer, Rotate (with a custom centre of rotation), Pan, Zoom and the Guide tool",
+                "Pencil (freehand with curve fitting), Pen (B&eacute;zier) and Straight Line",
+                "Smart Shapes &mdash; 24 parametric shapes with slider handles, the same set in "
+                "the same order as the Python build&rsquo;s QuickShapes",
+                "Node and curve editing: sharp, smooth and symmetric nodes; add, delete, join, "
+                "break, close",
+                "Convert to curves, combine curves, join outlines, crop to shape",
+                "Mesh Warp envelopes: perspective, slant and bulge",
+                "Move, resize with and without proportion lock, rotate, shear, flip",
+                "Align and distribute, to each other and to the page",
+                "Order: front, forward, backward, back; group and ungroup, with enter-group editing",
+                "Lock Object and Unlock All; duplicate and replicate (step and repeat)",
+                "Undo and redo across every operation, with a named undo history",
+                "Hyperlink tool, and a panel listing every hyperlink in the publication &mdash; "
+                "a page, a web address, an email or a file, with a Browse&hellip; that stores "
+                "the path",
+                "Connectors for organisation charts and family trees, with the links kept as "
+                "the shapes move",
+                "Live values reported on the object as you resize, rotate, modify a shape or "
+                "insert a table row or column",
+            ],
+            "Pictures": [
+                "Picture frames in fourteen shapes: drop a picture in and pan, zoom or scale it "
+                "inside the frame; or place a picture directly",
+                "AutoFlow pictures into a sequence of frames",
+                "Import PNG, JPEG, TIFF, BMP, GIF, WebP, SVG, PDF, Photoshop, JPEG XR and "
+                "camera RAW",
+                "Embed or link a placed picture; relink, update, and the embedded / linked report",
+                "Place a GRAPHICartist <code>.jai</code> drawing as a linked vector picture, "
+                "updating without re-importing",
+                "Square crop, irregular crop and crop to shape, dragged on the canvas, with the "
+                "crop outline kept separate from the wrap outline",
+                "Cutout: brush to keep or discard, uniform-background removal, feather and matte",
+                "Photo Filters: non-destructive brightness, contrast, levels, curves, white "
+                "balance and red-eye, plus creative effects, brush-based masking to filter part "
+                "of a picture, and savable favourite combinations",
+                "Retouching: straighten, crop, red-eye, spot repair",
+                "A picture from a description, through the one provider that needs no account",
+                "QR codes: text, URL, email, telephone, SMS, VCard and VEvent",
+                "Export any object or selection as a picture",
+            ],
+            "Colour, fills & effects": [
+                "Colour Selector with RGB, CMYK, HSL, greyscale and registration models, "
+                "per-channel values, hex entry and a &plusmn;100&nbsp;% tint",
+                "Pick from Screen, in the Colour Selector and on the Colour panel &mdash; "
+                "through the session&rsquo;s desktop portal on Wayland, where one program cannot "
+                "read another&rsquo;s pixels",
+                "Spot colours, and a publication palette that collects every colour used",
+                "Replace Colour across the publication",
+                "Colour Schemes: preset schemes applied in one click, customised, or made new",
+                "Gradient fills &mdash; linear, radial, conical, ellipse, square and plasma "
+                "&mdash; with on-canvas handles and a gradient editor",
+                "Bitmap fills, including from your own pictures",
+                "Transparency: solid, gradient and bitmap, with the same on-canvas handles",
+                "Line properties: width, dash, cap, join and line endings &mdash; arrowheads, "
+                "diamonds, quills",
+                "2D filter effects: shadow, glow, bevel, emboss, blur, reflection, outline, "
+                "feather &mdash; non-destructive, the object still editable underneath",
+                "3D filter effects: lighting and surface, several coloured light sources, "
+                "pattern and function surface contours, 3D transparency and reflection maps",
+                "Instant 3D: bevel and lathe profiles on shapes and artistic text, with "
+                "directional lighting",
+                "Object Styles panel: presets, customised, and your own saved",
+                "Photo-based borders on text frames, tables and pictures; savable custom borders",
+                "Colour management: ICC profiles for display and for output",
+            ],
+            "Tables, charts & merge": [
+                "Tables: preset formats and savable custom AutoFormats, insert and delete rows "
+                "and columns, merge and split cells, cell borders and fills",
+                "Table context toolbar: sort data, format cells, and spreadsheet functions and "
+                "calculations in the cells",
+                "Charts from table data, with axis and legend control, updating live from the "
+                "table, and the Chart Data and Charts panels behind them",
+                "Calendars: month-to-view, table-based, year update, public holidays",
+                "Event Manager: events stored as iCalendar files, colour-coded event types "
+                "switchable per publication, import any <code>.ics</code>, export events",
+                "Mail and Photo Merge from CSV, HTML tables, database files and ODBC; merge to "
+                "print or to separate publications; labels and letters",
+                "QR code fields in a mail merge",
+            ],
+            "Studios & panels": [
+                "Twenty-one Studio panels in a tabbed dock that collapses, detaches and "
+                "re-docks, remembered per workspace layout",
+                "Pages, Layers, Transform, Align, Colour, Swatches, Styles, Text Styles, Fonts, "
+                "Character, Paragraph, Preflight, Schemes, Line, Transparency, Chart Data, "
+                "Charts and Images &mdash; every one of the Python build&rsquo;s twelve, and six more",
+                "Assets, Gallery and How To as rail overlays, the last with a Do It that runs "
+                "the command it is describing",
+                "Resource Manager: every picture and every font the publication uses, with the "
+                "three font states that matter at the printer &mdash; bundled with the app, "
+                "installed on this machine only, or missing",
+                "Context toolbar that swaps contents per tool and per selection, across all "
+                "thirty-five states",
+                "Status bar: cursor position in ruler units, page navigation, zoom, snapping "
+                "toggles and a preflight dot",
+                "Hint bar: one-line contextual help for the hovered control or the active tool",
+                "Saved workspace layouts; restore last session on launch; High-DPI crispness at "
+                "100, 125, 150 and 200&nbsp;%",
+            ],
+            "Templates & the way in": [
+                "Startup Assistant: Open with recent history, New Publication from a page "
+                "setup, Templates, Learn, News, and a keyword search across publication names, "
+                "page sizes and template names",
+                "Jan&rsquo;s 698 PagePlus X8 Premium templates, each with its preview and each "
+                "opened at its own page size",
+                "My Templates &mdash; a folder of your own, and Save as Template puts a "
+                "publication in it",
+                "Design templates browsable by family and kind, with a preview",
+                "Theme layouts: pick a theme, then publication types and layout options within "
+                "it, use several layouts as new pages, and fill the picture placeholders with "
+                "your own pictures",
+                "Asset Browser: pictures, graphics, backgrounds, picture frames and styles, by "
+                "pack and searchable, dragged onto the page",
+                "Gallery: ready-made logos, flashes and picture frames, and your own designs added",
+                "Object defaults set from a selected object; autosave and crash recovery; "
+                "several publications open at once with a Window menu",
+                "Options dialog: units, autosave interval, colour management &mdash; and your "
+                "Python PAGEdesigner preferences carried across once, after a backup, on first run",
+                "64 bundled typefaces installed to the session font directory",
+                "Help: User Guide and Quick Start Guide, Check for Updates, Options, About and "
+                "Buy Me a Coffee; and Launch Another just a&hellip; App, which lists every "
+                "sibling whether it is installed or not",
+            ],
+            "Export & output": [
+                "Preflight check &mdash; overflowing text, missing or low-resolution pictures, "
+                "objects off the page or in the bleed, RGB in a CMYK job, missing fonts, "
+                "overprint &mdash; each one clickable through to the object",
+                "Interactive Print / PDF Preview: imposition, tiling, scaling, fit-to-page, "
+                "thumbnails, mail-merge record stepping, and print or PDF from inside the preview",
+                "Printing: printer, page range, copies, collation, scale, tile, print selection, "
+                "separations, crop and registration marks, bleed",
+                "Publish PDF, written by the application&rsquo;s own PDF writer, with PDF/X-1, "
+                "PDF/X-1a, PDF/X-3, PDF/X-4 and PDF/X-5 profiles",
+                "PDF bookmarks from the contents list or outline; PDF slideshow; PDF forms "
+                "&mdash; fields, submit, collect data",
+                "eBook publishing: EPUB, and the Kindle route",
+                "EPS export, with compatibility, colour and overprint settings",
+                "Export as a picture: PNG, JPEG, TIFF, GIF, BMP, WebP and SVG &mdash; selection, "
+                "page, whole publication or a custom area, with DPI and transparency control",
+                "Collect for output: the linked pictures and the fonts gathered beside the "
+                "publication; and share by email",
+                "Open a Serif PagePlus <code>.ppp</code> publication &mdash; read-only on the "
+                "original, imported onto a new unsaved publication",
+                "Place or import a PDF as publication content, with pass-through for a placed PDF",
+                "Import word-processor text: RTF, DOCX, ODT and plain text",
+                "Import from Canva and export for Canva: PowerPoint, PDF and images",
+            ],
+        },
+        not_carried=[
+            ("Websites &mdash; navigation bars, forms, search boxes, share buttons, HTML "
+             "fragments, photo galleries, SEO and publish-to-HTML",
+             "the Python build is WEBcreator&rsquo;s codebase with its web half hidden, and 24 "
+             "of its dialogs cannot be opened in its print build either. "
+             "<a href=\"webcreator.html\">just a&hellip; WEBcreator</a> owns this and is better "
+             "at it."),
+            ("Opening Serif WebPlus <code>.wpp</code> sites",
+             "the same answer: a web publication belongs in WEBcreator, which opens them."),
+            ("Insert &rsaquo; contact details field",
+             "part of the same inheritance: it filled itself in from Site Properties, which a "
+             "print publication has no equivalent of."),
+            ("A choice of AI picture provider, and the two API-key fields",
+             "a picture from a description is here, through the one provider that needs no "
+             "account. The other two were left out on purpose, so that the application has no "
+             "credential field anywhere in it and nothing to keep secret on disk."),
+            ("Edit in PAINTcanvas, sending the selected picture out to another editor and "
+             "picking the saved result back up on the page",
+             "<b>built, on a branch.</b> The rebuild has Edit in Cutout&hellip; and Edit in "
+             "Photo Filters&hellip; of its own, but an editor of your choosing is not the same "
+             "thing as a built-in one, so the round trip was written: Edit &rsaquo; Edit in "
+             "PAINTcanvas&hellip; and a picture-bar button, with the editor named by the same "
+             "<code>imagePainterCmd</code> setting this build uses. It is not in the installed "
+             "build yet &mdash; the position Create with AI and My Templates were in before "
+             "they landed. Two differences when it does: a picture that comes back is one named "
+             "undo entry, which here it is not; and an embedded picture comes back embedded, "
+             "where this build always exports a copy, so the round trip cannot leave a "
+             "self-contained publication linking into <code>/tmp</code>."),
+            ("The guides opening in a window of the application&rsquo;s own",
+             "the User Guide and the Quick Start Guide open in whichever PDF reader you already "
+             "use, which also keeps a ~150&nbsp;MB browser engine out of a page-layout "
+             "application. If neither the installed copy nor the online one can be found it "
+             "names every path it looked in."),
+            ("A per-page height, and a per-page background colour",
+             "a print publication&rsquo;s pages are all the publication&rsquo;s size, which is "
+             "what a signature, an imposition and a trim mark each assume; PagePlus has no "
+             "per-page size either. A background here is an object you draw, so it can take a "
+             "gradient and a filter effect that a colour field cannot."),
+            ("<b>Add a File&hellip;</b> on a hyperlink putting the file itself inside the "
+             "publication",
+             "the rebuild&rsquo;s <b>Browse&hellip;</b> offers the same fifteen file types and "
+             "stores the path, not the file&rsquo;s bytes."),
+        ],
+    ),
 }
