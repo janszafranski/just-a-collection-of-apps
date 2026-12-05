@@ -16,6 +16,13 @@
 #     repo, not as two checkouts
 #   - a tree somebody is editing right now must not be reported as loose work
 #   - a clean, pushed, tracked repo must produce no output and exit 0
+#   - a branch ahead of an upstream ref that stopped moving when the work was
+#     merged to main is a note: calling that a breach is what JAN-265 caught
+#
+# The cases that must shout now include the ones no scan root contains. The
+# checked-in repo-audit-extra-paths list is the only reason webcreator and
+# TrademarkRewrite are seen at all, so both the mechanism and the two entries
+# are tested.
 #
 # The "remotes" here are bare repos on disk, with each clone's origin URL
 # rewritten to an https one afterwards: the already-fetched refs/remotes/origin
@@ -56,11 +63,32 @@ run_audit() {                                     # run_audit <root> [args...]
     STATUS=$?
 }
 
+# Same thing with a list of paths to visit on top of the root. Setting
+# REPO_AUDIT_EXTRA_PATHS is what brings the list into play beside an explicit
+# root, so the real ~/.local/share/webcreator is never involved in a test run.
+run_audit_listing() {                 # run_audit_listing <list> <root> [args...]
+    local list=$1 root=$2; shift 2
+    OUT=$(REPO_AUDIT_EXTRA_PATHS="$list" "$AUDIT" "$@" "$root" 2>&1)
+    STATUS=$?
+}
+
 line_for() {                                      # line_for <path substring>
     printf '%s\n' "$OUT" | grep -- "$1" | head -1
 }
 
 mkdir -p "$WORK/remotes" "$WORK/seed"
+
+# Every fixture below is built out of commits, so check once that this git can
+# make one. A Paperclip agent run has a git shim first on PATH that exports an
+# empty GIT_AUTHOR_NAME, which overrides the identity set above and fails every
+# commit — without this check that reads as a dozen unrelated test failures.
+git init -q "$WORK/probe"
+if ! git -C "$WORK/probe" commit -q --allow-empty -m probe 2>/dev/null; then
+    printf 'cannot build fixtures: %s cannot make a commit here.\n' "$(command -v git)" >&2
+    printf 'If a wrapper is first on PATH, re-run with the real git ahead of it.\n' >&2
+    exit 2
+fi
+rm -rf "$WORK/probe"
 
 # ---------------------------------------------------------------- the quiet root
 # Everything here is correct, so the audit must print nothing and exit 0.
@@ -160,6 +188,28 @@ seed_remote india
 clone_as india "$NOISY/fresh-branch"
 git -C "$NOISY/fresh-branch" checkout -q -b jan-999-just-started
 
+# 10. jan-259-picture-filter's shape (JAN-265): a branch pushed to its own
+#     remote branch, then carried on and landed on main. Its own upstream ref
+#     never moved, so it is ahead of it by every commit since — and origin has
+#     all of them. Ahead of a stale upstream is a note, not seven lost commits.
+seed_remote juliet
+git clone -q -b main "$WORK/remotes/juliet.git" "$NOISY/stale-upstream"
+git -C "$NOISY/stale-upstream" checkout -q -b jan-259-picture-filter
+git -C "$NOISY/stale-upstream" push -q -u origin jan-259-picture-filter
+git -C "$NOISY/stale-upstream" commit -q --allow-empty -m 'the work'
+git -C "$NOISY/stale-upstream" commit -q --allow-empty -m 'the rest of it'
+git -C "$NOISY/stale-upstream" push -q origin HEAD:refs/heads/main
+git -C "$NOISY/stale-upstream" fetch -q origin
+git -C "$NOISY/stale-upstream" remote set-url origin "https://github.com/janszafranski/juliet.git"
+
+# 11. A bundle of the stranded commit, sitting on the same disk, next to the
+#     repo. link2ctl has exactly this (JAN-265) and it is still a breach: a
+#     bundle on this machine is not somewhere else.
+seed_remote kilo
+clone_as kilo "$NOISY/bundled"
+git -C "$NOISY/bundled" commit -q --allow-empty -m 'only here, but there is a bundle'
+git -C "$NOISY/bundled" bundle create -q "$NOISY/bundled-backup.bundle" --all 2>/dev/null
+
 run_audit "$NOISY"
 
 expect_breach() {                                 # expect_breach <dir> <regex>
@@ -192,9 +242,11 @@ expect_breach no-remote     'no origin remote'
 expect_breach local-origin  'origin is a local path'
 expect_breach no-upstream   'branch sideways has no upstream and 1 commit only here'
 expect_breach ahead         '1 commit on main not pushed'
+expect_breach bundled       '1 commit on main not pushed'
 expect_note   stale         'oldest uncommitted change is 3d'
 expect_note   stranded-ref  'refs/snapshots/wip'
 expect_note   fresh-branch  'no upstream, though origin has every commit on it'
+expect_note   stale-upstream '2 commits ahead of origin/jan-259-picture-filter'
 
 if printf '%s\n' "$OUT" | grep -q 'janszafranski/golf: 2 checkouts at 2 different commits'; then
     ok "two real checkouts at different commits are one line, not two"
@@ -226,6 +278,57 @@ if [ "$STATUS" -eq 0 ] && printf '%s\n' "$OUT" | grep -q '^note'; then
 else
     bad "notes are reported but do not fail the run" "status $STATUS, output: $OUT"
 fi
+
+# ------------------------------------------------- repos no root contains
+# webcreator and TrademarkRewrite are under no scan root, so the sweep could
+# not see them and reported 6 of 32 repos on a machine that had 8 of 34
+# (JAN-265). The list is the only thing that reaches them: a repo outside the
+# root must be audited because it is named, and a name that no longer points at
+# anything must say so rather than going quiet.
+
+OUTSIDE="$WORK/outside"
+mkdir -p "$OUTSIDE"
+git init -q "$OUTSIDE/elsewhere"
+git -C "$OUTSIDE/elsewhere" commit -q --allow-empty -m 'nowhere near a root'
+
+LIST="$WORK/extra-paths"
+cat >"$LIST" <<EOF
+# a comment, and a blank line, both ignored
+
+  $OUTSIDE/elsewhere
+$OUTSIDE/moved-away
+EOF
+
+run_audit "$QUIET"
+if printf '%s\n' "$OUT" | grep -q 'elsewhere'; then
+    bad "a repo outside the roots is invisible without the list" "$OUT"
+else
+    ok "a repo outside the roots is invisible without the list"
+fi
+
+run_audit_listing "$LIST" "$QUIET"
+expect_breach elsewhere 'no origin remote'
+if printf '%s\n' "$OUT" | grep -q 'moved-away.*not on this disk'; then
+    ok "a listed path that has gone is reported, so the list cannot rot"
+else
+    bad "a listed path that has gone is reported, so the list cannot rot" "$OUT"
+fi
+if [ "$STATUS" -eq 1 ]; then
+    ok "a listed repo outside the roots fails the run like any other breach"
+else
+    bad "a listed repo outside the roots fails the run like any other breach" "exit was $STATUS"
+fi
+
+# The mechanism is no use if the two trees it exists for are not in the list.
+CHECKED_IN_LIST="$(dirname -- "$AUDIT")/repo-audit-extra-paths"
+for entry in '~/.local/share/webcreator' '~/TrademarkRewrite'; do
+    if grep -qx -- "$entry" "$CHECKED_IN_LIST" 2>/dev/null; then
+        ok "the checked-in list still names $entry (JAN-232)"
+    else
+        bad "the checked-in list still names $entry (JAN-232)" \
+            "not in $CHECKED_IN_LIST"
+    fi
+done
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
