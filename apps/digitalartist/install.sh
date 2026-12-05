@@ -117,9 +117,7 @@ exec "$PYRUN" "$APPDIR/digitalartist.py" "\$@"
 LAUNCH
 chmod 755 "$BIN/digitalartist"
 log "Installing the menu entry"
-install -d "$APPS"
-sed "s|^Exec=digitalartist|Exec=$BIN/digitalartist|" "$SELF/digitalartist.desktop" > "$APPS/digitalartist.desktop"
-chmod 644 "$APPS/digitalartist.desktop"
+jaca_install_desktop_entry
 if [[ -z "$JACA_REFERENCE" ]]; then
   command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true
 fi

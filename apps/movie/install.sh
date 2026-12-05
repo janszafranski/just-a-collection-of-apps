@@ -129,9 +129,7 @@ LAUNCH
 chmod 755 "$BIN/movie"
 
 log "Installing the menu entry"
-install -d "$APPS"
-sed "s|^Exec=movie|Exec=$BIN/movie|" "$SELF/movie.desktop" > "$APPS/movie.desktop"
-chmod 644 "$APPS/movie.desktop"
+jaca_install_desktop_entry
 # The file types: this app's own .movp, and the Serif MoviePlus .mvp it can now
 # read. Registering .mvp is what gives his 30 projects an icon and a
 # double-click in the file manager instead of "no application knows this".
