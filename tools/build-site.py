@@ -340,6 +340,7 @@ APPS_META = [
                             "cmake --build build"],
                      install="./install.sh --replace",
                      replaces=True,
+                     linux_only=True,
                      deps="sudo pacman -S --needed cmake ninja qt6-base qt6-svg "
                           "qt6-webengine jxrlib"),
          deps="sudo pacman -S --needed pyside6 python-beautifulsoup4"),
@@ -399,6 +400,7 @@ APPS_META = [
                             "cmake -S app -B app/build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo",
                             "cmake --build app/build"],
                      replaces=False,
+                     linux_only=True,
                      deps="sudo pacman -S --needed cmake ninja nodejs qt6-base qt6-svg"),
          deps="sudo pacman -S --needed pyside6"),
     dict(key="movie", slug="movieeditor.html", title="MOVIEeditor",
@@ -471,6 +473,16 @@ def _native_block(meta):
                     build, False if it installs alongside it. This decides the
                     heading and four sentences that are flatly untrue under
                     the other answer, so it is not cosmetic.
+      ``linux_only``
+                    True while no Windows artifact of the rebuild exists, which
+                    adds the paragraph saying so. Both rebuilds are Linux Qt
+                    binaries and welcome.html offers a Windows Install button
+                    for every app, pointing at the *Python* build's .exe, so
+                    without this the page tells a Windows visitor that the
+                    rebuild is what he is running (JAN-318). Flip it to False
+                    the day there is a Windows build; the check in
+                    tools/check-native-blocks.py requires the key either way,
+                    because omitting it is the direction that lies.
 
     The ``replaces=False`` branch is written to reproduce the page this
     function used to emit character for character, so that adding the second
@@ -504,6 +516,15 @@ complete one and the one to use for real work. """)
         menu_effect = (f"It then puts the app in your\n"
                        f"menu as <b>{e(n['label'])}</b> and leaves the Python build exactly "
                        "where it is")
+    # Leading newline inside the string, not around the placeholder, so that a
+    # rebuild with a Windows build one day emits the page with no blank line
+    # where this paragraph used to be.
+    platform = ("""
+<p class="small mute"><b>Linux only.</b> The rebuild is a compiled Linux program; there is
+no Windows build of it. On Windows the <a href="welcome.html">Install button on the
+all-the-apps page</a> downloads the Python build described above, and that is the one to
+use there &mdash; nothing on this page changes what Windows gets.</p>""").rstrip("\n") \
+        if n.get("linux_only") else ""
     return f"""
 <h2>The native rebuild <span class="mute small" style="font-weight:400">{status}</span></h2>
 <p class="small mute">{e(meta['title'])} {tense} from scratch as a native
@@ -511,7 +532,7 @@ C++/Qt application &mdash; the same app, compiled, with {e(n['ancestor'])}&rsquo
 panels rather than an approximation of them. {standing}The rebuild&rsquo;s own
 <a href="{n['repo']}/blob/main/docs/FEATURE-PARITY.md">feature-parity checklist</a> is the
 honest, current answer on what it does and does not do yet &mdash; it is kept there, beside
-the code, rather than copied here where it would quietly go out of date.</p>
+the code, rather than copied here where it would quietly go out of date.</p>{platform}
 <pre><code>{e(n['deps'])}
 git clone {n['repo']}.git
 cd {e(n['dir'])}

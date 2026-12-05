@@ -27,6 +27,11 @@ So the facts live in the dict and this checks that none of them leak:
     "just a... PAGEdesigner (rebuild)" and only `--replace` gives it the plain
     name, so a block that promises the plain name while printing the bare
     command is a recipe for a different menu entry than the sentence beside it;
+  * `linux_only` is present. welcome.html gives every app a Windows Install
+    button and both rebuilds are Linux binaries, so a rebuild page that says
+    nothing about platform tells a Windows visitor the rebuild is what he is
+    running (JAN-318). The key may be False -- that is a claim someone made --
+    but it may not be absent, because absent reads as "no such thing";
   * the `<p>` tags balance, since the prose is assembled from two branches.
 
     python3 tools/check-native-blocks.py
@@ -46,7 +51,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 #: Keys `_native_block` reads. `install` is optional and defaults to
 #: "./install.sh"; everything else must be present or the page is a guess.
-REQUIRED = ("repo", "dir", "label", "deps", "build", "binary", "ancestor", "replaces")
+REQUIRED = ("repo", "dir", "label", "deps", "build", "binary", "ancestor", "replaces",
+            "linux_only")
 
 #: What the installer's default label ends with, per repository, when no
 #: `install` override is given. Read off each installer's own LABEL= lines.
