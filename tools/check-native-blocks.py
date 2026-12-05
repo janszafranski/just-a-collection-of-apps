@@ -32,6 +32,11 @@ So the facts live in the dict and this checks that none of them leak:
     nothing about platform tells a Windows visitor the rebuild is what he is
     running (JAN-318). The key may be False -- that is a claim someone made --
     but it may not be absent, because absent reads as "no such thing";
+  * a block that hides the other build's menu entry names `--restore` and does
+    not call `--uninstall` the reversal. `--uninstall` removes only the files
+    the rebuild installed, so after it the hidden entry is still hidden and the
+    menu has neither app in it -- the Python build installed, runnable and
+    invisible. The two sentences were correct separately and wrong together;
   * the `<p>` tags balance, since the prose is assembled from two branches.
 
     python3 tools/check-native-blocks.py
@@ -136,6 +141,24 @@ def main() -> int:
             faults.append(
                 f"{key}: block prints {install!r} to take the plain name over but "
                 f"quotes the suffixed label {n['label']!r}")
+
+        # A block that says it hides the other build's menu entry may not then
+        # offer `--uninstall` as the undo. That command removes this build's
+        # own files and never touches the other build's .desktop, so following
+        # it leaves a menu with neither app in it -- the hidden one still
+        # installed, still runnable, simply invisible. `--restore` is the undo
+        # of hiding. Checked on the rendered block rather than on `replaces`,
+        # because the fault is the pairing of those two sentences, and the
+        # pairing is what a future edit would reunite.
+        if "hides that build&#x27;s entry" in block or "hides that build's entry" in block:
+            if "--uninstall</code> reverses it" in block:
+                faults.append(
+                    f"{key}: block says it hides the other build's entry, then calls "
+                    f"--uninstall the reversal; --uninstall does not unhide")
+            if "--restore" not in block:
+                faults.append(
+                    f"{key}: block hides the other build's entry without naming "
+                    f"--restore, so the page never says how to undo it")
 
         # The prose is assembled from two branches, so the tags can unbalance.
         # `<p\b` and not "<p", because every block also has a <pre> in it.
