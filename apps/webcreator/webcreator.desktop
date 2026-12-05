@@ -7,5 +7,5 @@ Exec=webcreator %f
 Icon=webcreator
 Terminal=false
 Categories=Development;WebDevelopment;Graphics;
-MimeType=application/x-webcreator-site;
+MimeType=application/x-webcreator-site;application/x-serif-webplus;
 StartupWMClass=webcreator
