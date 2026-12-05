@@ -587,7 +587,22 @@ FLAT_R_CARD = 6
 FLAT_R_PILL = 999
 
 #: How wide a scroll bar is, measured off the screenshot's own (`flat_scroll`).
+#: This is the room reserved for it, and never what is painted at rest.
 FLAT_SCROLL_W = 8
+
+#: How much of that width is left either side of the handle while nothing is
+#: pointing at the bar, so what shows is a hairline rather than a bar. Taken off
+#: the *bar's* padding and not the handle's margin: Qt will not carry a
+#: widget-level `:hover` through to a sub-control (`QScrollBar:hover::handle` is
+#: not a selector it honours), and `QScrollBar::handle:hover` only fires with the
+#: pointer inside the handle itself -- a 4px target that nothing hits on purpose.
+#: Padding on the bar rule shrinks the groove the handle is laid out in, and the
+#: bar's own hover, which fires anywhere over its full width, drops it again.
+FLAT_SCROLL_INSET = 2
+
+#: The handle at rest, then: a line. The bar's extent never changes, so growing
+#: the handle on hover reflows nothing.
+FLAT_SCROLL_REST = FLAT_SCROLL_W - 2 * FLAT_SCROLL_INSET
 
 
 def flat_pill(px):
@@ -1295,10 +1310,16 @@ def flat_scroll(w, level=1, extra=''):
     Measured off the same screenshot as the rest of the look, on the popup's own
     list (x 2012..2019, y 120..351):
 
-        width   8px, and the handle fills it
-        handle  #4f5265 on a body of #282a36 -- 0.19 to 0.25 of the way to the
+        width   8px of room, reserved whatever is drawn in it
+        handle  4px of that at rest and the full 8 while the pointer is over the
+                bar -- Jan, 5 December, on all three code bases at once: *"The
+                scroll bars throughout the new apps seems too wide. Make them
+                narrower (possibly practically just lines that grow when hovered
+                over)."* The 8px handle the screenshot was measured at is the
+                hovered one now, and the resting one is the line he asked for
+        colour  #4f5265 on a body of #282a36 -- 0.19 to 0.25 of the way to the
                 text colour, so three tone steps, and four for the lift
-        caps    rounded at half the width: a pill, not a rectangle
+        caps    rounded at half the resting width: a pill, not a rectangle
         track   #292c3c against that same #282a36. dL* 0.70, under this look's
                 own 2.0 visibility floor -- so the track is not drawn at all,
                 and what is left is a line
@@ -1323,11 +1344,15 @@ def flat_scroll(w, level=1, extra=''):
         lift = flat_tone(level + 3)
         _FQApp.instance().setStyleSheet(
             f'QScrollBar:vertical{{background:transparent;border:none;'
-            f'width:{FLAT_SCROLL_W}px;margin:0;}}'
+            f'width:{FLAT_SCROLL_W}px;margin:0;'
+            f'padding:0 {FLAT_SCROLL_INSET}px;}}'
             f'QScrollBar:horizontal{{background:transparent;border:none;'
-            f'height:{FLAT_SCROLL_W}px;margin:0;}}'
+            f'height:{FLAT_SCROLL_W}px;margin:0;'
+            f'padding:{FLAT_SCROLL_INSET}px 0;}}'
+            f'QScrollBar:vertical:hover,QScrollBar:horizontal:hover{{'
+            f'padding:0;}}'
             f'QScrollBar::handle{{background:{line};border:none;'
-            f'border-radius:{flat_pill(FLAT_SCROLL_W)}px;}}'
+            f'border-radius:{flat_pill(FLAT_SCROLL_REST)}px;}}'
             f'QScrollBar::handle:vertical{{min-height:24px;}}'
             f'QScrollBar::handle:horizontal{{min-width:24px;}}'
             f'QScrollBar::handle:hover,QScrollBar::handle:pressed{{'
