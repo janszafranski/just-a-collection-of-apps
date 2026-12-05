@@ -639,6 +639,23 @@ FLAT_R_PILL = 999
 #: How wide a scroll bar is, measured off the screenshot's own (`flat_scroll`).
 FLAT_SCROLL_W = 8
 
+#: How much air a single line of text gets above and below it in the chrome -- a
+#: list row, a column header, a tab. Jan, on JAN-252 at 16:50 on 5 December, on a
+#: 3440x1440 screen: *"the text (especially on the right tab) look a bit cramped
+#: at my resolution... add a bit of liner spacing."*
+#:
+#: One token for all three, because they had drifted to 6px, 4px and 5px for no
+#: reason anybody wrote down, and a row and a tab are the same thing stood on its
+#: side (R4) -- so they should breathe the same. Bump this and every stacked line
+#: in all seven apps moves together; nudging one panel is what it exists to stop.
+#:
+#: It has to be padding, and `line-height` is the trap: Qt's stylesheet parser
+#: accepts the property and then silently ignores it, so that spelling would read
+#: as done in the diff and change nothing on screen. Measured, JAN-353 -- at 9pt
+#: Sans a row went 34px -> 38px and a tab 29px -> 35px on this bump, which is the
+#: evidence that padding is the lever and `line-height` is not.
+FLAT_ROW_PAD_V = 8
+
 
 def flat_pill(px):
     """`FLAT_R_PILL` as Qt will actually draw it on a box `px` across.
@@ -1026,14 +1043,15 @@ def flat_list(w, level=1, extra=''):
             f'QAbstractScrollArea{{background:{body};border:none;}}'
             f'QAbstractItemView{{background:{body};border:none;outline:none;'
             f'border-radius:{FLAT_R_FLUSH}px;}}'
-            f'QAbstractItemView::item{{padding:6px 8px;min-height:22px;}}'
+            f'QAbstractItemView::item{{padding:{FLAT_ROW_PAD_V}px 8px;'
+            f'min-height:22px;}}'
             f'QAbstractItemView::item:hover{{background:{hover};}}'
             f'QAbstractItemView::item:selected{{background:{chosen};'
             f'color:palette(text);}}'
             f'QAbstractItemView::item:selected:active{{background:{chosen};'
             f'color:palette(text);}}'
             f'QHeaderView::section{{background:{body};color:palette(text);'
-            f'border:none;padding:4px 6px;}}'
+            f'border:none;padding:{FLAT_ROW_PAD_V}px 6px;}}'
             + extra)
 
     flat_restyle(w, sheet)
@@ -1244,7 +1262,7 @@ def flat_tabs(w, level=1, extra=''):
         return (
             f'QTabBar{{background:{body};border:none;}}'
             f'QTabBar::tab{{background:transparent;border:none;margin:1px;'
-            f'border-radius:{FLAT_R_CARD}px;padding:5px 9px;'
+            f'border-radius:{FLAT_R_CARD}px;padding:{FLAT_ROW_PAD_V}px 9px;'
             f'color:palette(window-text);}}'
             f'QTabBar::tab:hover{{background:{hover};}}'
             f'QTabBar::tab:selected{{background:{chosen};color:palette(text);}}'
