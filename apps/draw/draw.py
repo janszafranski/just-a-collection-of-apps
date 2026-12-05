@@ -7008,10 +7008,13 @@ class Main(QMainWindow):
             try: tb.removeEventFilter(self)
             except Exception: pass
         self._studio_tabbars = []
-        docks = set(getattr(self, '_studio_docks', []))
+        # A bar is recognised by the panel names on it, so put the names back before
+        # looking: a collapsed bar carries no text and would otherwise go unrecognised,
+        # lose its event filter, and never adapt again (JAN-363).
+        self._show_studio_text()
+        names = set(self._studio_names().values())
         for tb in self.findChildren(QTabBar):
             titles = {tb.tabText(i) for i in range(tb.count())}
-            names = {d.windowTitle() for d in docks}
             if titles & names:               # a tab bar that hosts our studio docks
                 tb.setUsesScrollButtons(True)   # native scroll arrows only when icons overflow
                 flat_tabs(tb)                   # the tab bar on the right, flat (R6)
@@ -7019,32 +7022,91 @@ class Main(QMainWindow):
                 self._studio_tabbars.append(tb)
                 self._relabel_tabbar(tb)
 
+    # Coming back to text needs this many pixels of room over merely fitting, so a bar
+    # parked on the threshold cannot flip on every resize it causes itself.
+    STUDIO_TAB_HYSTERESIS = 24
+    _relabelling = False
+
+    def _studio_names(self):
+        """Each tabified studio dock's real panel name, kept apart from its windowTitle.
+
+        The windowTitle is what Qt copies into the tab, so it is what we blank to collapse
+        a tab to its icon; the name has to live somewhere that survives that."""
+        names = self.__dict__.setdefault('_studio_name_by_dock', {})
+        for d in getattr(self, '_studio_docks', []):
+            title = d.windowTitle()
+            if title:
+                names[d] = title
+        return {d: names.get(d, '') for d in getattr(self, '_studio_docks', [])}
+
+    def _show_studio_text(self, tb=None):
+        """Put the studio panels back into their text state: names on, icons off.
+
+        Both the width measurement and recognising a bar by its labels have to happen
+        in this state, and a collapsed bar is in neither."""
+        for d, name in self._studio_names().items():
+            d.setWindowIcon(QIcon())
+            if d.windowTitle() != name:
+                d.setWindowTitle(name)
+        for i in range(tb.count() if tb is not None else 0):
+            tb.setTabIcon(i, QIcon())
+
     def _relabel_tabbar(self, tb):
         """Show full text labels if they all fit the tab-bar width; otherwise collapse every
-        tab to its icon (name kept in the tooltip). Stores each tab's full name in UserRole."""
+        tab to its icon, with the panel name kept in the tooltip.
+
+        Three things make the decision hold still (JAN-363), because relabelling resizes
+        the bar and that resize comes straight back here:
+
+        * the mode is set on the *docks*, not on the tab bar. Qt re-copies each dock's
+          windowTitle and windowIcon into its tab on every dock layout pass, so a bar
+          labelled directly is in a race with Qt — it lands on text or icons depending on
+          who wrote last, and the icons get wiped. These docks have an empty title-bar
+          widget, so nothing else reads either property;
+        * the width the labels need is Qt's own `tabSizeHint` with the text in place, not
+          a guess at the per-tab chrome, so the test agrees with the layout it predicts;
+        * coming back to text asks for room to spare, so a bar sitting on the threshold
+          cannot oscillate."""
         n = tb.count()
-        if n == 0: return
-        # Capture the full panel name for each tab once (it may already be icon-only).
-        names = []
-        for i in range(n):
-            full = tb.tabData(i)
-            if not isinstance(full, str) or not full:
-                full = tb.tabText(i) or (self._studio_docks[i].windowTitle() if i < len(self._studio_docks) else '')
-                tb.setTabData(i, full)
-            names.append(full)
-        fm = QFontMetrics(tb.font())
-        # Width the full text labels would need (text + Qt's per-tab chrome/padding).
-        pad = 34
-        text_w = sum(fm.horizontalAdvance(nm) + pad for nm in names)
-        fits = text_w <= max(1, tb.width())
-        for i in range(n):
-            tb.setTabToolTip(i, names[i])
-            if fits:
-                tb.setTabText(i, names[i]); tb.setTabIcon(i, QIcon())
-            else:
-                tb.setTabText(i, '')
-                tb.setTabIcon(i, self._studio_tab_icon(names[i]))
-        tb.setIconSize(QSize(18, 18))
+        if n == 0 or self._relabelling: return
+        self._relabelling = True
+        try:
+            by_dock = self._studio_names()
+            # Measure with the text in place, which also puts the bar back in a state
+            # where tab i can be matched to its panel by name.
+            self._show_studio_text(tb)
+            fallback = list(by_dock.values())
+            names = [tb.tabText(i) or (fallback[i] if i < len(fallback) else '')
+                     for i in range(n)]
+            text_w = sum(tb.tabSizeHint(i).width() for i in range(n))
+            avail = max(1, tb.width())
+            fits = (text_w <= avail if getattr(tb, '_studio_tabs_text', False)
+                    else text_w + self.STUDIO_TAB_HYSTERESIS <= avail)
+            tb._studio_tabs_text = fits
+            icons = {} if fits else {nm: self._studio_tab_icon(nm)
+                                     for nm in by_dock.values()}
+            for d, name in by_dock.items():
+                d.setWindowIcon(icons.get(name, QIcon()))
+                if not fits:
+                    d.setWindowTitle('')
+            for i in range(n):
+                tb.setTabToolTip(i, names[i])
+                tb.setTabIcon(i, icons.get(names[i], QIcon()))
+            tb.setIconSize(QSize(18, 18))
+        finally:
+            self._relabelling = False
+
+    def _schedule_relabel(self, tb):
+        """Relabel `tb` once the current burst of resizes is over, not once per event."""
+        pending = self.__dict__.setdefault('_relabel_pending', set())
+        if tb in pending: return
+        pending.add(tb)
+
+        def run():
+            pending.discard(tb)
+            if tb in getattr(self, '_studio_tabbars', []):
+                self._relabel_tabbar(tb)
+        QTimer.singleShot(0, run)
 
     def eventFilter(self, obj, ev):
         """Adapt studio tab labels when their tab bar is resized. If the bar that resized is
@@ -7052,7 +7114,7 @@ class Main(QMainWindow):
         re-tabified."""
         if isinstance(obj, QTabBar) and ev.type() == QEvent.Resize:
             if obj in getattr(self, '_studio_tabbars', []):
-                self._relabel_tabbar(obj)
+                self._schedule_relabel(obj)
             else:
                 QTimer.singleShot(0, self._install_adaptive_tabs)
         return super().eventFilter(obj, ev)
