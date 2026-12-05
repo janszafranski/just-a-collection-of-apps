@@ -99,7 +99,11 @@ ROOT = Path(__file__).resolve().parent.parent
 #: and is deliberately not here: its Canvas paints brush strokes and pans, and
 #: has no selection, no rubber band and no handles -- there is no box for a
 #: readout to sit on, and giving it one would be a new selection tool rather
-#: than this feature. MOVIEeditor, WEBcreator and CREATORsuite have no canvas.
+#: than this feature. That was flagged rather than decided quietly, and the
+#: answer came back on JAN-355 on 5 Dec 2026: leave it out, and raise giving
+#: DIGITALartist a selection tool separately if it is ever wanted. So this list
+#: is three apps on purpose, not three apps because the fourth was forgotten.
+#: MOVIEeditor, WEBcreator and CREATORsuite have no canvas.
 APPS = [
     "draw",
     "pagecreator",
