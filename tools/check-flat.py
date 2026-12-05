@@ -130,7 +130,22 @@ FLAT_R_CARD = 6
 FLAT_R_PILL = 999
 
 #: How wide a scroll bar is, measured off the screenshot's own (`flat_scroll`).
+#: This is the room reserved for it, and never what is painted at rest.
 FLAT_SCROLL_W = 8
+
+#: How much of that width is left either side of the handle while nothing is
+#: pointing at the bar, so what shows is a hairline rather than a bar. Taken off
+#: the *bar's* padding and not the handle's margin: Qt will not carry a
+#: widget-level `:hover` through to a sub-control (`QScrollBar:hover::handle` is
+#: not a selector it honours), and `QScrollBar::handle:hover` only fires with the
+#: pointer inside the handle itself -- a 4px target that nothing hits on purpose.
+#: Padding on the bar rule shrinks the groove the handle is laid out in, and the
+#: bar's own hover, which fires anywhere over its full width, drops it again.
+FLAT_SCROLL_INSET = 2
+
+#: The handle at rest, then: a line. The bar's extent never changes, so growing
+#: the handle on hover reflows nothing.
+FLAT_SCROLL_REST = FLAT_SCROLL_W - 2 * FLAT_SCROLL_INSET
 
 
 def flat_pill(px):
@@ -838,10 +853,16 @@ def flat_scroll(w, level=1, extra=''):
     Measured off the same screenshot as the rest of the look, on the popup's own
     list (x 2012..2019, y 120..351):
 
-        width   8px, and the handle fills it
-        handle  #4f5265 on a body of #282a36 -- 0.19 to 0.25 of the way to the
+        width   8px of room, reserved whatever is drawn in it
+        handle  4px of that at rest and the full 8 while the pointer is over the
+                bar -- Jan, 5 December, on all three code bases at once: *"The
+                scroll bars throughout the new apps seems too wide. Make them
+                narrower (possibly practically just lines that grow when hovered
+                over)."* The 8px handle the screenshot was measured at is the
+                hovered one now, and the resting one is the line he asked for
+        colour  #4f5265 on a body of #282a36 -- 0.19 to 0.25 of the way to the
                 text colour, so three tone steps, and four for the lift
-        caps    rounded at half the width: a pill, not a rectangle
+        caps    rounded at half the resting width: a pill, not a rectangle
         track   #292c3c against that same #282a36. dL* 0.70, under this look's
                 own 2.0 visibility floor -- so the track is not drawn at all,
                 and what is left is a line
@@ -866,11 +887,15 @@ def flat_scroll(w, level=1, extra=''):
         lift = flat_tone(level + 3)
         _FQApp.instance().setStyleSheet(
             f'QScrollBar:vertical{{background:transparent;border:none;'
-            f'width:{FLAT_SCROLL_W}px;margin:0;}}'
+            f'width:{FLAT_SCROLL_W}px;margin:0;'
+            f'padding:0 {FLAT_SCROLL_INSET}px;}}'
             f'QScrollBar:horizontal{{background:transparent;border:none;'
-            f'height:{FLAT_SCROLL_W}px;margin:0;}}'
+            f'height:{FLAT_SCROLL_W}px;margin:0;'
+            f'padding:{FLAT_SCROLL_INSET}px 0;}}'
+            f'QScrollBar:vertical:hover,QScrollBar:horizontal:hover{{'
+            f'padding:0;}}'
             f'QScrollBar::handle{{background:{line};border:none;'
-            f'border-radius:{flat_pill(FLAT_SCROLL_W)}px;}}'
+            f'border-radius:{flat_pill(FLAT_SCROLL_REST)}px;}}'
             f'QScrollBar::handle:vertical{{min-height:24px;}}'
             f'QScrollBar::handle:horizontal{{min-width:24px;}}'
             f'QScrollBar::handle:hover,QScrollBar::handle:pressed{{'
@@ -1375,11 +1400,16 @@ mod.flat_scroll(win)
 bars = app.styleSheet()
 assert win.styleSheet() == '', 'flat_scroll put its sheet on the window, not the app'
 for want in (f'width:{mod.FLAT_SCROLL_W}px', f'height:{mod.FLAT_SCROLL_W}px',
-             f'border-radius:{mod.FLAT_SCROLL_W // 2}px',
+             f'border-radius:{mod.FLAT_SCROLL_REST // 2}px',
+             f'padding:0 {mod.FLAT_SCROLL_INSET}px', f'padding:{mod.FLAT_SCROLL_INSET}px 0',
+             'QScrollBar:vertical:hover,QScrollBar:horizontal:hover{padding:0;}',
              'QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0;'):
     assert want in bars, f'flat_scroll: no {want} -- {bars}'
 assert 'solid' not in bars and 'border:none' in bars, 'flat_scroll drew a box'
 assert bars.count('background:transparent') >= 4, 'flat_scroll drew a track'
+assert mod.FLAT_SCROLL_REST == 4, (
+    f'the resting handle is {mod.FLAT_SCROLL_REST}px, and JAN-351 asked for a 4px '
+    f'line in all three code bases')
 # and the handle is a step clear of the surface it runs down, on every palette
 for name, window, text in palettes:
     use(window, text)
@@ -1388,6 +1418,66 @@ for name, window, text in palettes:
     d = abs(lstar(handle) - lstar(body))
     assert d >= min_dl, (f'{name}: the scroll bar handle is {handle.name()} on '
                          f'{body.name()}, dL*={d:.2f} -- under {min_dl}, invisible')
+
+# JAN-351, and in pixels, because "too wide" was a measurement and not a taste:
+# a 4px line at rest, the full 8px bar while the pointer is anywhere over it, the
+# bar's extent the same in both -- so nothing reflows under the pointer -- and
+# the strip either side of the resting line showing whatever is behind the bar
+# rather than a track. Measured on a garish host, so a painted track cannot hide
+# in a near-match with the scheme.
+#
+# The hover is sent rather than pointed: `WA_UnderMouse` plus a QHoverEvent is
+# what a real pointer over the bar leaves behind, and it is the only form of it
+# available to a headless run.
+from PySide6.QtWidgets import QFrame, QScrollArea
+from PySide6.QtCore import QEvent, QPoint, QPointF
+from PySide6.QtGui import QHoverEvent
+
+HOST = '#00ff00'
+for name, window, text in (('dark', '#0d0d0d', '#e5e1e7'), ('light', '#e9eaf4', '#1a1b21')):
+    use(window, text)
+    host = QWidget(); host.setStyleSheet(f'background:{HOST};'); host.resize(220, 160)
+    area = QScrollArea(host); area.setGeometry(10, 10, 200, 140)
+    area.setFrameShape(QFrame.NoFrame)
+    inner = QLabel('x\n' * 200); area.setWidget(inner)
+    host.show(); app.processEvents()
+    mod.flat_scroll(win)                        # the sheet is the application's
+    app.processEvents()
+    vbar = area.verticalScrollBar()
+    assert vbar.isVisible(), f'{name}: no vertical scroll bar to measure'
+
+    def widest_handle_run():
+        img = host.grab().toImage()
+        at = vbar.mapTo(host, QPoint(0, 0))
+        assert vbar.width() == mod.FLAT_SCROLL_W, (
+            f'{name}: the bar is {vbar.width()}px of room, not {mod.FLAT_SCROLL_W} '
+            f'-- a hover that changes this reflows the view under the pointer')
+        widest, gutter_clean = 0, True
+        for y in range(at.y(), at.y() + vbar.height()):
+            row = [img.pixelColor(x, y).name()
+                   for x in range(at.x(), at.x() + vbar.width())]
+            widest = max(widest, sum(1 for c in row if c != HOST))
+            if any(c != HOST for c in row[:mod.FLAT_SCROLL_INSET] + row[-mod.FLAT_SCROLL_INSET:]):
+                gutter_clean = False
+        return widest, gutter_clean
+
+    rest, clean = widest_handle_run()
+    assert rest == mod.FLAT_SCROLL_REST, (
+        f'{name}: the resting handle measures {rest}px, not {mod.FLAT_SCROLL_REST}')
+    assert clean, (f'{name}: something is painted in the {mod.FLAT_SCROLL_INSET}px '
+                   f'either side of the resting line -- the track is back')
+
+    vbar.setAttribute(_Qt.WA_UnderMouse, True)
+    at = QPointF(vbar.width() / 2, vbar.height() - 4)   # over the bar, not the handle
+    app.sendEvent(vbar, QHoverEvent(QEvent.HoverEnter, at, QPointF(-1, -1)))
+    app.sendEvent(vbar, QHoverEvent(QEvent.HoverMove, at, QPointF(at.x(), at.y() - 1)))
+    app.processEvents()
+    hovered, _ = widest_handle_run()
+    assert hovered == mod.FLAT_SCROLL_W, (
+        f'{name}: the handle came out {hovered}px under the pointer, not the full '
+        f'{mod.FLAT_SCROLL_W} -- the bar\'s :hover rule is not reaching the groove')
+    vbar.setAttribute(_Qt.WA_UnderMouse, False)
+    host.hide(); host.deleteLater(); app.processEvents()
 
 # JAN-218: the menu bar, which is the one piece of chrome a third-party Qt style
 # takes off the suite. `darkly` hands the bar QMainWindow builds a per-widget
