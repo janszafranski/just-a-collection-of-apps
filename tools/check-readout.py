@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Does every canvas still say how big the box being dragged is?
+"""Does every canvas still say how big the box being dragged is, and where the
+box being moved is going?
 
 JAN-355. Jan, on JAN-252:
 
@@ -8,9 +9,22 @@ JAN-355. Jan, on JAN-252:
     horizontal co-ordinates along both the right and bottom sides, in a small
     font. Can you ad this feature"
 
+JAN-409 is the other half of that, and Jan asked for it by name on JAN-391:
+
+    "Yes -- show X / Y on the edges while moving as well."
+
+Serif's guide calls the readout's moment "positioning and scaling" (p. 18, quoted
+in full below), so the original said both things on the same two edges. A gesture
+that only *moves* an object changes no length, so JAN-355 drew nothing during one
+and the edges went blank exactly while you were placing something. They now carry
+the object's position instead: **X along the bottom, Y down the right**, matching
+the axis each edge already reports when the box is being sized, so the two modes
+do not swap the axes on the user.
+
     tools/check-readout.py            # non-zero if an app lost the kit or stopped calling it
     tools/check-readout.py --live     # also render a box offscreen and read the labels back
     tools/check-readout.py --gesture  # drive a real drag in each app: press, move, move, release
+    tools/check-readout.py --origin   # pin which point X / Y report, in each app's own units
     tools/check-readout.py --write    # stamp the sizing readout kit into the apps
 
 Four jobs. The first three are the three `check-flat.py` has, and for the same
@@ -84,6 +98,27 @@ small, is Jan's own first-hand reading of the real application, quoted above.
 DrawPlus was not installed on the machine this was written on, so it was not
 watched running. It did not need to be: the guide is the specification by rule,
 and the only part the guide does not state is the part Jan had already stated.
+
+## Which point X / Y report
+
+"Position" is ambiguous -- a box has four corners and a centre -- so the choice
+is written down here, asserted by `--origin`, and the same in all three apps:
+
+    X / Y are the **top-left corner of the box being moved**, in the same
+    coordinate space and the same unit the app's rulers and status bar already
+    use, with the origin where those put it.
+
+Per app that is: GRAPHICartist, canvas coordinates off the page's top-left,
+through `UNIT_PER_PX`; PAGEdesigner, *scene* coordinates, which is exactly where
+`Ruler.paintEvent` zeroes (`view.mapFromScene(QPointF(0, 0))`) and exactly the
+rect it shades for the selection extent, through `px_to_unit`; PAINTcanvas, image
+pixels off the picture's top-left, which is the only coordinate it has.
+
+Top-left rather than the centre because that is the number the rest of each
+application already quotes -- the object's `x`/`y`, the Properties panel's X/Y,
+the ruler's selection shading -- so the readout agrees with the panel beside it.
+Negative values are therefore possible and are shown: an object dragged off the
+top-left of the page is at a negative coordinate, and saying so is the point.
 """
 from __future__ import annotations
 
@@ -110,12 +145,21 @@ APPS = [
     "paint",
 ]
 
-#: How many places in each app hand a live box to the kit. One each: every app
-#: funnels its gestures through a single `_readout_box()` that answers "what is
-#: being sized right now", so there is one call and one place to add the next
-#: gesture to. An exact number rather than ">= 1" so that a second, divergent
-#: call site has to be declared here instead of appearing quietly.
+#: How many places in each app hand a live box to each half of the kit. One
+#: each: every app funnels its gestures through a single `_readout_box()` that
+#: answers "what is being sized right now" and a single `_readout_move_box()`
+#: that answers "what is being moved right now", so there is one call per half
+#: and one place to add the next gesture to. Exact numbers rather than ">= 1" so
+#: that a second, divergent call site has to be declared here instead of
+#: appearing quietly.
 CALLS = {
+    "draw": 1,
+    "pagecreator": 1,
+    "paint": 1,
+}
+
+#: The same, for `draw_position_readout` (JAN-409).
+MOVE_CALLS = {
     "draw": 1,
     "pagecreator": 1,
     "paint": 1,
@@ -132,7 +176,9 @@ END = "# --- end sizing readout kit --------------------------------------------
 # of what each one happens to import at the top.
 # =============================================================================
 KIT = '''\
-# The sizing readout (JAN-355) -- what a box being dragged says about itself.
+# The sizing readout (JAN-355, JAN-409) -- what a box being dragged says about
+# itself: how big it is while it is being sized, where it is while it is only
+# being moved.
 #
 # Serif, DrawPlus X8 user guide p. 18: "Ruler units used by DrawPlus determine
 # the units displayed on the rulers and the reported units shown when
@@ -140,6 +186,12 @@ KIT = '''\
 # Hintline)." So the unit is the ruler's, the moment is the gesture, and "around
 # the object" is the placement. Jan supplied the half the guide leaves out: the
 # vertical length down the right edge, the horizontal along the bottom, small.
+#
+# "Positioning *and* scaling" is two readouts on one widget, not two widgets.
+# `draw_sizing_readout` is the scaling half and `draw_position_readout` the
+# positioning half (JAN-409); they share every pixel of the drawing below, and a
+# gesture is one or the other, never both -- a move changes no length and a
+# resize is not where the object is going.
 #
 # Two things about how it is drawn.
 #
@@ -216,6 +268,30 @@ def draw_sizing_readout(p, widget, box, across, down, unit):
     gesture is in flight and not otherwise -- the readout going away when the
     drag ends is part of what Jan described.
     """
+    _readout_edges(p, widget, box, readout_length(across, unit),
+                   readout_length(down, unit))
+
+
+def draw_position_readout(p, widget, box, x, y, unit):
+    """Put the position of a live *moving* box on its right and bottom edges:
+    X along the bottom, Y down the right (JAN-409).
+
+    Same two edges, same font, same chip, same lifecycle as the sizing readout --
+    each edge keeps the axis it already reports when the box is being sized, so
+    switching gesture does not switch the axes under the user.
+
+    `box` is the box in *widget* pixels; `x` and `y` are its **top-left corner**
+    in ruler units, already converted, with the origin the app's own rulers use.
+    Which corner is a decision and not an accident: see "Which point X / Y
+    report" in tools/check-readout.py, and `--origin`, which asserts it.
+    """
+    _readout_edges(p, widget, box, readout_length(x, unit),
+                   readout_length(y, unit))
+
+
+def _readout_edges(p, widget, box, along, beside):
+    """The drawing both readouts are: `along` on the bottom edge of `box`,
+    `beside` down its right edge, in device space and in the small font."""
     r = _RdRectF(box).normalized()
     if r.width() < READOUT_MIN_PX and r.height() < READOUT_MIN_PX:
         return
@@ -242,10 +318,8 @@ def draw_sizing_readout(p, widget, box, across, down, unit):
     p.setRenderHint(_RdPainter.Antialiasing, True)
     p.setFont(font)
     p.setClipping(False)
-    # The horizontal length along the bottom edge, the vertical down the right:
-    # each label sits outside the edge whose length it is reporting.
-    along = readout_length(across, unit)
-    beside = readout_length(down, unit)
+    # The horizontal reading along the bottom edge, the vertical down the right:
+    # each label sits outside the edge whose axis it is reporting.
     places = (
         (along, _readout_chip(fm, along, r.center().x(),
                               r.bottom() + READOUT_GAP + (fm.height() + READOUT_PAD) / 2,
@@ -273,17 +347,18 @@ def stamped(app: str) -> str | None:
     return text.split(BEGIN, 1)[1].split(END, 1)[0].strip("\n") + "\n"
 
 
-def call_sites(app: str) -> list[int]:
-    """Lines that hand a live box to the kit, outside the kit's own text."""
+def call_sites(app: str, fn: str = "draw_sizing_readout") -> list[int]:
+    """Lines that hand a live box to `fn`, outside the kit's own text."""
     text = (ROOT / "apps" / app / f"{app}.py").read_text(encoding="utf-8")
     body = text.split(END, 1)[1] if END in text else text
     offset = text[: text.index(body)].count("\n") if END in text else 0
     return [offset + i for i, ln in enumerate(body.splitlines(), 1)
-            if re.search(r"\bdraw_sizing_readout\s*\(", ln)]
+            if re.search(r"\b%s\s*\(" % fn, ln)]
 
 
 def live() -> list[str]:
-    """Paint a box offscreen and read both labels back out of the pixels."""
+    """Paint a box offscreen and read both labels back out of the pixels, for
+    each half of the kit."""
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     try:
@@ -298,25 +373,30 @@ def live() -> list[str]:
     app = QApplication.instance() or QApplication([])
     w = QWidget()
     w.resize(400, 300)
-    img = QImage(400, 300, QImage.Format_RGB32)
-    img.fill(QColor("#ffffff"))
-    p = QPainter(img)
-    p.scale(4.0, 4.0)                                # a zoomed canvas, as in the apps
-    ns["draw_sizing_readout"](p, w, QRectF(40, 40, 160, 120), 160.0, 120.0, "px")
-    p.end()
-
     faults = []
     box = QRectF(40, 40, 160, 120)
-    right = [(x, y) for x in range(int(box.right()) + 1, 340)
-             for y in range(int(box.center().y()) - 10, int(box.center().y()) + 10)
-             if QColor(img.pixel(x, y)) != QColor("#ffffff")]
-    below = [(x, y) for y in range(int(box.bottom()) + 1, 280)
-             for x in range(int(box.center().x()) - 40, int(box.center().x()) + 40)
-             if QColor(img.pixel(x, y)) != QColor("#ffffff")]
-    if not right:
-        faults.append("live: nothing was painted past the right edge of the box")
-    if not below:
-        faults.append("live: nothing was painted below the bottom edge of the box")
+
+    # Both halves draw on the same two edges, so both are asked the same two
+    # questions. `draw_position_readout` is JAN-409's half and would otherwise be
+    # reachable only through a held drag in a real window.
+    for half, args in (("draw_sizing_readout", (160.0, 120.0)),
+                       ("draw_position_readout", (40.0, 40.0))):
+        img = QImage(400, 300, QImage.Format_RGB32)
+        img.fill(QColor("#ffffff"))
+        p = QPainter(img)
+        p.scale(4.0, 4.0)                            # a zoomed canvas, as in the apps
+        ns[half](p, w, QRectF(box), args[0], args[1], "px")
+        p.end()
+        right = [(x, y) for x in range(int(box.right()) + 1, 340)
+                 for y in range(int(box.center().y()) - 10, int(box.center().y()) + 10)
+                 if QColor(img.pixel(x, y)) != QColor("#ffffff")]
+        below = [(x, y) for y in range(int(box.bottom()) + 1, 280)
+                 for x in range(int(box.center().x()) - 40, int(box.center().x()) + 40)
+                 if QColor(img.pixel(x, y)) != QColor("#ffffff")]
+        if not right:
+            faults.append(f"live: {half} painted nothing past the right edge of the box")
+        if not below:
+            faults.append(f"live: {half} painted nothing below the bottom edge of the box")
 
     # A click must not leave a label behind.
     img2 = QImage(400, 300, QImage.Format_RGB32)
@@ -333,6 +413,43 @@ def live() -> list[str]:
         faults.append("live: a pixel length is not whole")
     if ns["readout_length"](42.34, "mm") != "42.3 mm":
         faults.append("live: a real-world length is not to one decimal")
+    if ns["readout_length"](-18.0, "px") != "-18 px":
+        faults.append("live: a negative coordinate is not reported as one -- an object "
+                      "dragged off the top-left of the page is at a negative X / Y and "
+                      "saying so is the point")
+
+    # Which edge carries which axis. Both halves put the *horizontal* reading
+    # along the bottom and the *vertical* down the right; a move that swapped
+    # them would still paint two labels in two bands and pass every check above,
+    # so the two values are made tellable apart and the chips are read back.
+    #
+    # `_readout_chip` is replaced in the kit's own namespace, which is where
+    # `_readout_edges` looks it up, so this watches the real placement.
+    for half, (across_or_x, down_or_y) in (("draw_sizing_readout", (12.0, 345.0)),
+                                           ("draw_position_readout", (12.0, 345.0))):
+        chips: list = []
+        real_chip = ns["_readout_chip"]
+
+        def spy(fm, text, cx, cy, bounds, _real=real_chip, _seen=chips):
+            _seen.append((text, cx, cy))
+            return _real(fm, text, cx, cy, bounds)
+
+        ns["_readout_chip"] = spy
+        try:
+            img3 = QImage(400, 300, QImage.Format_RGB32)
+            p3 = QPainter(img3)
+            ns[half](p3, w, QRectF(box), across_or_x, down_or_y, "px")
+            p3.end()
+        finally:
+            ns["_readout_chip"] = real_chip
+        bottom = [t for t, cx, cy in chips if cy > box.bottom()]
+        beside = [t for t, cx, cy in chips if cx > box.right()]
+        if bottom != ["12 px"]:
+            faults.append(f"live: {half} put {bottom} along the bottom edge, "
+                          f"expected ['12 px'] -- the bottom edge is the horizontal one")
+        if beside != ["345 px"]:
+            faults.append(f"live: {half} put {beside} down the right edge, "
+                          f"expected ['345 px'] -- the right edge is the vertical one")
     return faults
 
 
@@ -600,6 +717,366 @@ sys.exit(app.exec())
 '''
 
 
+# =============================================================================
+# --gesture / --origin: the *move*, in the real application (JAN-409).
+# =============================================================================
+
+#: The move each app is asked to perform, in that app's own words.
+MOVES = {
+    "draw": "a rectangle dragged by its middle with the Pointer",
+    "pagecreator": "a frame dragged by its middle with the Pointer",
+    "paint": "the crop frame dragged by its inside",
+}
+
+MOVE_PROBE = r'''
+"""Run one app, move something that is already on its canvas, and report both
+what the canvas drew about it and *which point* it called the position.
+
+Prints a single JSON object on stdout. `faults` is the lifecycle and the pixels,
+the same three frames the sizing probe reads. `origin` is the separate question
+the sizing probe never has to ask: a box has four corners and a centre, and
+"position" on its own does not say which of them X and Y report. Here the five
+candidates are computed from the application's own model, independently of the
+kit, and the one the kit was handed has to be the top-left and no other.
+
+The two hard-won rules from the sizing probe next door apply unchanged: this runs
+inside a real event loop, because PAGEdesigner puts a modal dialog over its own
+window and a `processEvents()` loop never returns from one; and the geometry is
+ours (`WA_DontShowOnScreen` plus an explicit resize) because Hyprland tiles a
+real window into whatever slot the workspace has going, which makes a drag
+written as a fraction of the canvas a different drag on every run.
+"""
+import importlib.util, json, sys
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer
+from PySide6.QtGui import QMouseEvent
+from PySide6.QtWidgets import QApplication, QDialog
+
+path, name = json.loads(sys.argv[1])
+app = QApplication(["jan409-move"])
+
+spec = importlib.util.spec_from_file_location("appmod", path)
+mod = importlib.util.module_from_spec(spec)
+sys.modules["appmod"] = mod
+spec.loader.exec_module(mod)
+if hasattr(mod, "theme_follow_desktop"):
+    mod.theme_follow_desktop(app)
+
+# Both halves of the kit are watched. The position half is what this is about;
+# the sizing half is watched so that a canvas which reports a *length* during a
+# move -- the thing JAN-355 deliberately did not do -- is a fault and not a pass.
+moves, sizes = [], []
+_real_pos, _real_size = mod.draw_position_readout, mod.draw_sizing_readout
+
+
+def pos_spy(p, widget, box, x, y, unit):
+    moves.append(dict(box=[box.x(), box.y(), box.width(), box.height()],
+                      x=x, y=y, unit=unit))
+    return _real_pos(p, widget, box, x, y, unit)
+
+
+def size_spy(p, widget, box, across, down, unit):
+    sizes.append(dict(across=across, down=down, unit=unit))
+    return _real_size(p, widget, box, across, down, unit)
+
+
+mod.draw_position_readout = pos_spy
+mod.draw_sizing_readout = size_spy
+
+
+def sweep():
+    for w in QApplication.topLevelWidgets():
+        if isinstance(w, QDialog) and w.isVisible():
+            w.close()
+
+
+class Paints(QObject):
+    """How many times the canvas has repainted itself.
+
+    This is here because of the one lifecycle fault the three-frame comparison
+    below physically cannot see: `QWidget.grab()` repaints the widget on the way
+    to photographing it, so "nothing is drawn after the button came up" is still
+    true of a canvas that merely *forgot to ask* for a repaint when the gesture
+    ended. On a real screen that canvas keeps both labels until something else
+    happens to repaint it -- a mouse move, a scroll, another window going past.
+    Counting paint events across the release is the only way to tell the two
+    apart, and the fault was real: GRAPHICartist's move release cleared its drag
+    state and asked for nothing (JAN-409)."""
+
+    def __init__(self):
+        super().__init__()
+        self.n = 0
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Paint:
+            self.n += 1
+        return False
+
+
+WINDOW = {"draw": ("Main", "canvas", False),
+          "paint": ("Main", "canvas", False),
+          "pagecreator": ("MainWindow", "view", True)}
+
+#: How far the object is moved, in widget pixels. Both components non-zero and
+#: different from each other, so a readout that reported dx for both, or swapped
+#: the axes, cannot come out looking right.
+MOVE_DX, MOVE_DY = 90.0, 55.0
+
+
+def corners(br, conv):
+    """The five points "position" could honestly mean, in ruler units."""
+    return dict(
+        topleft=(conv(br.left()), conv(br.top())),
+        topright=(conv(br.right()), conv(br.top())),
+        bottomleft=(conv(br.left()), conv(br.bottom())),
+        bottomright=(conv(br.right()), conv(br.bottom())),
+        centre=(conv(br.center().x()), conv(br.center().y())))
+
+
+def perform():
+    faults, origin = [], []
+    cls, holder_name, viewport = WINDOW[name]
+    win = getattr(mod, cls)()
+    win.setAttribute(Qt.WA_DontShowOnScreen, True)
+    win.resize(1100, 760)
+    win.show()
+    sweep()
+    holder = getattr(win, holder_name)
+    if hasattr(holder, "set_zoom"):
+        holder.set_zoom(1.0)     # so a widget pixel is a model unit while setting up
+    target = holder.viewport() if viewport else holder
+    vis = target.parentWidget() or target
+    QApplication.processEvents()
+
+    gorigin = target.mapToGlobal(QPoint(0, 0))
+
+    def send(kind, pos, buttons):
+        QApplication.sendEvent(target, QMouseEvent(
+            kind, pos, QPointF(gorigin.x() + pos.x(), gorigin.y() + pos.y()),
+            Qt.LeftButton, buttons, Qt.NoModifier))
+
+    def drag(a, b, steps=5):
+        send(QEvent.MouseButtonPress, a, Qt.LeftButton)
+        for i in range(1, steps + 1):
+            t = i / float(steps)
+            send(QEvent.MouseMove,
+                 QPointF(a.x() + (b.x() - a.x()) * t, a.y() + (b.y() - a.y()) * t),
+                 Qt.LeftButton)
+        send(QEvent.MouseButtonRelease, b, Qt.NoButton)
+        QApplication.processEvents()
+
+    # ---- put something on the canvas and work out where to grab it ----------
+    if name == "draw":
+        # Drawing a rectangle leaves it selected, which is the state a move
+        # starts from. Then the Pointer, and the grab is its middle.
+        win.set_tool("rect")
+        drag(QPointF(60, 60), QPointF(260, 200))
+        win.set_tool("select")
+        canvas = win.canvas
+
+        def model():
+            sel = canvas._selection()
+            if not sel:
+                return None, None
+            br = mod.obj_bounds(sel[0])
+            for o in sel[1:]:
+                br = br.united(mod.obj_bounds(o))
+            k = mod.UNIT_PER_PX.get(canvas.unit, 1.0)
+            return corners(br, lambda v: v * k), canvas.unit
+
+        grab = QPointF(160, 130)
+    elif name == "paint":
+        # The crop frame is PAINTcanvas's one positioning gesture: dragged out
+        # with the tool, then dragged about by its inside.
+        win.set_tool("crop")
+        drag(QPointF(40, 40), QPointF(240, 180))
+        canvas = win.canvas
+
+        def model():
+            if canvas.crop is None:
+                return None, None
+            return corners(QRectF(canvas.crop["rect"]), lambda v: v), "px"
+
+        grab = QPointF(140, 110)
+    else:
+        # PAGEdesigner's canvas is a QGraphicsView, so every point goes through
+        # mapFromScene: the page is centred in the viewport and scrolled, and a
+        # scene coordinate is not a viewport one.
+        view = win.view
+        win.set_tool("rect")
+        a = view.mapFromScene(QPointF(40, 40))
+        b = view.mapFromScene(QPointF(240, 180))
+        if not target.rect().contains(a) or not target.rect().contains(b):
+            return (["the page did not come up inside the viewport, so there was "
+                     "nowhere to drag a frame out (%s..%s in a %dx%d viewport)"
+                     % ((a.x(), a.y()), (b.x(), b.y()),
+                        target.width(), target.height())], [], "")
+        drag(QPointF(a), QPointF(b))      # create_object selects it and returns the Pointer
+
+        def model():
+            sel = win.sel_items()
+            if not sel:
+                return None, None
+            br = sel[0].sceneBoundingRect()
+            for it in sel[1:]:
+                br = br.united(it.sceneBoundingRect())
+            unit = win.site.get("units", "px")
+            return corners(br, lambda v: mod.px_to_unit(v, unit)), unit
+
+        c = view.mapFromScene(QPointF(140, 110))
+        grab = QPointF(c)
+
+    QApplication.processEvents()
+    before, _ = model()
+    if before is None:
+        return (["nothing ended up on the canvas to move"], [], "")
+
+    # ---- three frames: idle, mid-move, and after the button comes up --------
+    # The whole canvas, unlike the sizing probe's cropped window. A move takes
+    # the box somewhere the box was not, and the two labels follow it there, so
+    # a region sized from where the gesture *started* is the wrong region --
+    # which showed up as "past the right edge fell outside the photograph" and
+    # not as the fault it would have been hiding.
+    roi = QRect(target.rect())
+
+    def frame():
+        QApplication.processEvents()
+        del moves[:]
+        del sizes[:]
+        shot = target.grab(roi)
+        return shot.toImage(), shot.devicePixelRatio(), list(moves), list(sizes)
+
+    def differing(p, q, band):
+        s = QRect(QPoint(int(band.left() * dpr), int(band.top() * dpr)),
+                  QPoint(int(band.right() * dpr), int(band.bottom() * dpr)))
+        r = s.translated(-roi.topLeft() * dpr).intersected(
+            QRect(0, 0, p.width(), p.height()))
+        if r.isEmpty():
+            return None
+        return sum(1 for x in range(r.left(), r.right() + 1)
+                     for y in range(r.top(), r.bottom() + 1)
+                   if p.pixel(x, y) != q.pixel(x, y))
+
+    idle, dpr, idle_moves, _ = frame()
+    if idle_moves:
+        faults.append("a position was painted with nothing being moved "
+                      "(%d call(s) on an idle canvas)" % len(idle_moves))
+
+    send(QEvent.MouseButtonPress, grab, Qt.LeftButton)
+    for i in range(1, 6):
+        t = i / 5.0
+        send(QEvent.MouseMove, QPointF(grab.x() + MOVE_DX * t,
+                                       grab.y() + MOVE_DY * t), Qt.LeftButton)
+    held, _, held_moves, held_sizes = frame()
+
+    paints = Paints()
+    target.installEventFilter(paints)
+    send(QEvent.MouseButtonRelease,
+         QPointF(grab.x() + MOVE_DX, grab.y() + MOVE_DY), Qt.NoButton)
+    QApplication.processEvents()
+    target.removeEventFilter(paints)
+    if paints.n == 0:
+        faults.append("the canvas asked for no repaint when the button came up, so on a "
+                      "real screen both labels stay where they are until something else "
+                      "repaints it")
+    after, _, after_moves, _ = frame()
+
+    box = reads = None
+    if len(held_moves) != 1:
+        faults.append("mid-move the canvas handed the kit %d position(s), expected 1"
+                      % len(held_moves))
+        # Said on this channel too, or `--origin` reports a pass it never made:
+        # an unasked question is not an answered one.
+        origin.append("no position was painted during the move, so which point X / Y "
+                      "report could not be checked -- see --gesture")
+    else:
+        c = held_moves[0]
+        box = QRectF(*c["box"])
+        reads = "%s along the bottom, %s down the right" % (
+            mod.readout_length(c["x"], c["unit"]), mod.readout_length(c["y"], c["unit"]))
+        # Which point. The five candidates come from the model *now*, mid-move,
+        # which is also how this knows the readout tracks the drag rather than
+        # reporting where the object started.
+        want, unit = model()
+        if want is None:
+            faults.append("mid-move the selection went away")
+            origin.append("the selection went away, so which point X / Y report "
+                          "could not be checked")
+        else:
+            got = (c["x"], c["y"])
+            near = [k for k, v in want.items()
+                    if abs(v[0] - got[0]) < 0.6 and abs(v[1] - got[1]) < 0.6]
+            if "topleft" not in near:
+                origin.append("X / Y report %s %s, which is none of this box's "
+                              "corners -- the top-left is %s %s. X / Y are the "
+                              "top-left of the box being moved, in the unit the "
+                              "rulers use" % (
+                                  mod.readout_length(got[0], unit),
+                                  mod.readout_length(got[1], unit),
+                                  mod.readout_length(want["topleft"][0], unit),
+                                  mod.readout_length(want["topleft"][1], unit)))
+            elif near != ["topleft"]:
+                # A square box moved to a symmetric place could satisfy two
+                # readings at once; say so rather than passing by luck.
+                origin.append("this move cannot tell the top-left apart from %s, so "
+                              "it does not pin the origin -- move the object "
+                              "somewhere less symmetric" % near)
+        if before == want:
+            faults.append("mid-move the object has not actually moved, so the readout "
+                          "proves nothing about tracking the drag")
+    if held_sizes:
+        faults.append("mid-move the canvas also reported a *length* (%d call(s)) -- a "
+                      "move changes no length, and the two readouts share the two edges"
+                      % len(held_sizes))
+    if after_moves:
+        faults.append("the position was still painted after the button came up "
+                      "(%d call(s)) -- it is supposed to go when the move does"
+                      % len(after_moves))
+
+    if box is not None:
+        bands = {
+            "past the right edge":
+                QRect(int(box.right()) + 5, int(box.center().y()) - 9, 110, 18),
+            "below the bottom edge":
+                QRect(int(box.center().x()) - 55, int(box.bottom()) + 5, 110, 30),
+        }
+        for where, band in bands.items():
+            appeared = differing(held, idle, band)
+            if appeared is None:
+                faults.append("%s fell outside the photograph" % where)
+                continue
+            if appeared < 20:
+                faults.append("nothing appeared %s when the move started "
+                              "(%d pixels changed)" % (where, appeared))
+            left_over = differing(after, idle, band)
+            if left_over and left_over > 20:
+                faults.append("something is still drawn %s after the button came up "
+                              "(%d pixels differ from the idle canvas)"
+                              % (where, left_over))
+
+    seat = "%dx%d canvas at %gx" % (vis.width(), vis.height(), dpr)
+    if reads:
+        seat = "%s -- %s" % (seat, reads)
+    return faults, origin, seat
+
+
+def run():
+    try:
+        faults, origin, seat = perform()
+    except BaseException as exc:                     # a fault, not a traceback
+        faults, origin, seat = (["the move could not be performed: %r" % (exc,)], [], "")
+    print(json.dumps(dict(faults=faults, origin=origin, seat=seat)), flush=True)
+    app.quit()
+
+
+keep = QTimer()
+keep.setInterval(200)
+keep.timeout.connect(sweep)
+keep.start()
+QTimer.singleShot(1500, run)
+sys.exit(app.exec())
+'''
+
+
 def session_env() -> tuple[dict, str]:
     """Jan's live session if one answers, so the drag runs on the real platform
     plugin, the real fonts and the real palette. `offscreen` otherwise, said out
@@ -618,7 +1095,7 @@ def session_env() -> tuple[dict, str]:
 
 def gesture() -> list[str]:
     """Drive press -> move -> move -> release in each app and check all three
-    frames of it."""
+    frames of it, once for a box being *sized* and once for one being *moved*."""
     import json
     import subprocess
 
@@ -640,6 +1117,60 @@ def gesture() -> list[str]:
         if not got["faults"]:
             print(f"  {app}: {g['gesture']} on a {got['seat']} -- "
                   f"{got['reads']}, both gone on release")
+
+    for app, got in moved(env).items():
+        for f in got.get("faults", []):
+            faults.append(f"{app}: {f} [{got['seat']}]")
+        if not got.get("faults"):
+            print(f"  {app}: {MOVES[app]} on a {got['seat']}, both gone on release")
+    return faults
+
+
+_MOVED: dict = {}
+
+
+def moved(env: dict) -> dict:
+    """Run the move probe once per app, and remember it: `--gesture` and
+    `--origin` read two different answers out of the same drag."""
+    import json
+    import subprocess
+
+    if _MOVED:
+        return _MOVED
+    for app in APPS:
+        path = str(ROOT / "apps" / app / f"{app}.py")
+        run = subprocess.run([sys.executable, "-c", MOVE_PROBE, json.dumps([path, app])],
+                             capture_output=True, text=True, env=env, timeout=240)
+        tail = (run.stderr or "").strip().splitlines()
+        if run.returncode != 0 or not run.stdout.strip():
+            _MOVED[app] = dict(
+                faults=[f"the move ({MOVES[app]}) could not be performed "
+                        f"({tail[-1] if tail else 'no output'})"],
+                origin=[], seat="")
+            continue
+        _MOVED[app] = json.loads(run.stdout.strip().splitlines()[-1])
+    return _MOVED
+
+
+def origin() -> list[str]:
+    """Pin which point X / Y report. "Position" is ambiguous -- a box has four
+    corners and a centre -- so the answer is asserted against the application's
+    own model rather than left in a comment for someone to re-litigate."""
+    env, where = session_env()
+    print(f"origin: X / Y are the top-left of the box being moved, checked on {where}")
+    faults = []
+    for app, got in moved(env).items():
+        for f in got.get("origin", []):
+            faults.append(f"{app}: {f} [{got['seat']}]")
+        # A move that could not be performed has no origin to report, and
+        # --gesture is where that is said; here it would be a second voice on
+        # the same fault. But a silent pass would be worse than either.
+        if not got.get("origin") and not got.get("seat"):
+            faults.append(f"{app}: the move could not be performed, so which point "
+                          f"X / Y report was not checked -- see --gesture")
+        elif not got.get("origin"):
+            print(f"  {app}: {MOVES[app]} -- X / Y are its top-left, "
+                  f"and no other corner of it")
     return faults
 
 
@@ -651,6 +1182,8 @@ def main() -> int:
                     help="also render a box offscreen and read the labels back")
     ap.add_argument("--gesture", action="store_true",
                     help="also drive a real drag in each app: press, move, move, release")
+    ap.add_argument("--origin", action="store_true",
+                    help="also pin which point X / Y report, in each app's own units")
     args = ap.parse_args()
 
     if args.write:
@@ -665,30 +1198,36 @@ def main() -> int:
         if mine != KIT:
             faults.append(f"{app}: its sizing readout kit has drifted from "
                           f"tools/check-readout.py -- run --write")
-        sites = call_sites(app)
-        if len(sites) != CALLS[app]:
-            faults.append(f"{app}: {len(sites)} call site(s) for draw_sizing_readout, "
-                          f"expected {CALLS[app]}"
-                          + (f" (at lines {', '.join(map(str, sites))})" if sites else
-                             " -- the kit is stamped in and nothing paints it"))
+        for fn, want in (("draw_sizing_readout", CALLS[app]),
+                         ("draw_position_readout", MOVE_CALLS[app])):
+            sites = call_sites(app, fn)
+            if len(sites) != want:
+                faults.append(f"{app}: {len(sites)} call site(s) for {fn}, "
+                              f"expected {want}"
+                              + (f" (at lines {', '.join(map(str, sites))})" if sites else
+                                 " -- the kit is stamped in and nothing paints it"))
 
     if args.live:
         faults += live()
     if args.gesture:
         faults += gesture()
+    if args.origin:
+        faults += origin()
 
     if faults:
         print(f"{len(faults)} fault(s):", file=sys.stderr)
         for f in faults:
             print(f"  {f}", file=sys.stderr)
-        print("\nThe readout is JAN-355: while a sizing box is being dragged, its"
+        print("\nThe readout is JAN-355 and JAN-409: while a box is being sized its"
               "\nvertical length sits on the right edge and its horizontal length on"
-              "\nthe bottom, in ruler units and a small font, and both go when the"
-              "\ndrag does. DrawPlus X8 user guide p. 18 is the specification.",
-              file=sys.stderr)
+              "\nthe bottom; while it is only being moved those same two edges carry"
+              "\nits position, Y on the right and X on the bottom, reporting the box's"
+              "\ntop-left corner. Ruler units and a small font both times, and both"
+              "\nlabels go when the drag does. DrawPlus X8 user guide p. 18 is the"
+              "\nspecification.", file=sys.stderr)
         return 1
 
-    total = sum(CALLS[a] for a in APPS)
+    total = sum(CALLS[a] + MOVE_CALLS[a] for a in APPS)
     print(f"readout: OK -- {len(APPS)} apps carry the same kit, "
           f"{total} gestures through it")
     return 0
