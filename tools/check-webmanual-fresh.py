@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Check WEBcreator's manual is what tools/build-webmanual.py would produce now.
+
+    python3 tools/check-webmanual-fresh.py            # ~15s, exits 1 when stale
+    python3 tools/check-webmanual-fresh.py --verbose  # show the generator's output
+
+The point is the same one tools/check-site-fresh.py makes about docs/: a
+generator change that sits on main with stale artefacts beside it publishes
+itself as a side effect of the next unrelated rebuild (1b79b8e). But this file
+exists for a second reason, which is the one that bit JAN-417 and JAN-418.
+
+build-webmanual.py segfaulted. It had segfaulted for some time -- the last
+commit to touch apps/webcreator/manual.html before JAN-418 was fc188bd -- and
+nobody knew, because nothing ran it. JAN-417 needed one paragraph in the manual
+and could not regenerate the file to get it, so the paragraph went in by hand.
+A generator nobody runs is a generator nobody knows is broken, and the cheapest
+way to know is to run it: this check fails on a crash exactly as it fails on a
+stale page, and a run that cannot produce the artefacts is reported as a crash
+rather than as a mysterious diff.
+
+What makes this simple is that the generator is deterministic. Two consecutive
+runs produce byte-identical manual.html and quickstart.html, every one of the
+93 embedded screenshots included, so the comparison is a byte comparison and
+there is no tolerance to tune. That was measured, twice, not assumed -- and it
+only became true once JAN-418 fixed the device-preview capture, which used to
+race Chromium and land on a different frame each run. If a future change makes
+some capture non-deterministic again, this check will say so loudly and
+immediately, which is the right outcome: an artefact nobody can reproduce is
+not an artefact anybody can review.
+
+Three things to know about the comparison:
+
+1. *The build date is normalised, in both of the two places it is stamped.*
+   build-webmanual.py writes date.today() into each file's footer
+   ("generated 2026-12-06") and date.today().strftime("%B %Y") onto each cover
+   ("December 2026"). Without normalising those, every page looks stale the day
+   after it is built. Each pattern is counted and a pattern that matched
+   nothing is a failure, not a pass: a lint that goes green because its regex
+   stopped matching is worse than no lint.
+
+2. *The PDFs are not compared.* manual.pdf and quickstart.pdf are printed from
+   the HTML by QtWebEngine and carry their own timestamps and object ids, so two
+   runs produce different bytes from identical input. They are checked for
+   existence only -- their content is the HTML's, and that is compared in full.
+   So the rebuild runs --no-pdf, which is also what makes this check take 15s
+   rather than several minutes.
+
+3. *The generator is run over a copy, into a scratch directory.* OUT is a
+   module-level constant, so it is reassigned after import, exactly as
+   check-site-fresh.py does with DOCS. banner.png is read from OUT and never
+   written, so the scratch directory is seeded with it. Nothing under the
+   repository is written by a run of this check; `git status` is as clean after
+   one as before it.
+"""
+import argparse
+import contextlib
+import importlib.util
+import io
+import re
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "apps" / "webcreator"
+GENERATOR = ROOT / "tools" / "build-webmanual.py"
+
+# What the generator writes. The HTML is compared; the PDFs are printed from it
+# and are not reproducible byte for byte, so they are only required to exist.
+COMPARED = ("manual.html", "quickstart.html")
+REQUIRED = ("manual.pdf", "quickstart.pdf")
+
+# Read by _banner_uri() out of OUT, never written, so the scratch OUT needs it.
+SEEDED = ("banner.png",)
+
+_ISO = r"\d{4}-\d{2}-\d{2}"
+_MONTH = (r"January|February|March|April|May|June|July|August|September|"
+          r"October|November|December")
+
+# The two places build-webmanual.py stamps today's date, each anchored on the
+# text around it so a date that is genuinely part of the prose stays a real
+# difference. Counted, so a pattern that silently stops matching is reported.
+DATE_PATTERNS = (
+    ("footer", re.compile(rf"(· generated ){_ISO}( ·)"), r"\1BUILD-DATE\2"),
+    ("cover", re.compile(rf'(<div class="cv-date">)(?:{_MONTH}) \d{{4}}(</div>)'),
+     r"\1BUILD-DATE\2"),
+)
+
+
+def load_generator():
+    """Import build-webmanual.py, whose name is not a Python identifier.
+
+    Importing it builds a QApplication and loads webcreator.py, which is most of
+    what the run costs; there is nothing to do about that, and nothing that wants
+    doing, because running the generator is the point.
+    """
+    spec = importlib.util.spec_from_file_location("build_webmanual", GENERATOR)
+    module = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(GENERATOR.parent))
+    spec.loader.exec_module(module)
+    return module
+
+
+def regenerate(into: Path, verbose: bool):
+    """Rebuild the manual and the quick start into `into`."""
+    into.mkdir(parents=True, exist_ok=True)
+    for name in SEEDED:
+        src = OUT / name
+        if src.exists():
+            shutil.copy2(src, into / name)
+
+    generator = load_generator()
+    generator.OUT = into
+    generator._REAL_ARGS = ["--no-pdf"]
+    # Every grab goes through this one file on its way from Qt to Pillow, and it
+    # lives in tools/ by default. A check that leaves a .png behind in the tree it
+    # is checking is a check people turn off, so it is moved to the scratch
+    # directory with everything else.
+    generator._TMP = into / "_tmp_grab.png"
+
+    chatter = io.StringIO()
+    quiet = contextlib.nullcontext() if verbose \
+        else contextlib.redirect_stdout(chatter)
+    with quiet:
+        generator.main()
+
+
+def normalise(text: str, counts: dict) -> str:
+    for name, pattern, replacement in DATE_PATTERNS:
+        text, hits = pattern.subn(replacement, text)
+        counts[name] = counts.get(name, 0) + hits
+    return text
+
+
+def excerpt(committed: str, built: str, limit: int = 6) -> list:
+    """The first few lines that differ, short enough to read.
+
+    Every screenshot is a base64 data URI on its own stretch of line, so a line
+    that differs is often megabytes wide. They are cut to something a terminal
+    can show, and a difference that is *only* in the base64 is named as such --
+    that is a changed screenshot, which is a different kind of news from changed
+    prose.
+    """
+    import difflib
+    lines = []
+    for line in difflib.unified_diff(committed.splitlines(), built.splitlines(),
+                                     "committed", "rebuilt", n=0, lineterm=""):
+        if line.startswith(("---", "+++")):
+            continue
+        if len(line) > 160:
+            line = line[:157] + "..."
+        lines.append(line)
+        if len(lines) == limit:
+            lines.append("... (truncated)")
+            break
+    return lines
+
+
+def describe(name: str, committed: bytes, built: bytes, counts: dict):
+    """Lines describing how one file is stale, or None when it matches."""
+    left = normalise(committed.decode("utf-8"), counts)
+    right = normalise(built.decode("utf-8"), counts)
+    if left == right:
+        return None
+
+    # Which half moved is the first thing anybody reading this wants to know: a
+    # changed screenshot after an app change is expected news, changed prose
+    # after a generator change is the thing this check is here to catch.
+    def without_pictures(s):
+        return re.sub(r"data:image/[a-z]+;base64,[A-Za-z0-9+/=]+", "IMG", s)
+
+    what = ("pictures only -- the prose matches, a capture has changed"
+            if without_pictures(left) == without_pictures(right)
+            else "prose")
+    return [f"apps/webcreator/{name}: stale ({what}); "
+            f"{len(committed)} -> {len(built)} bytes"] + \
+           [f"    {line}" for line in excerpt(left, right)]
+
+
+def check(verbose: bool):
+    problems = []
+    counts = {}
+
+    for name in REQUIRED:
+        if not (OUT / name).exists():
+            problems.append(f"apps/webcreator/{name}: the generator writes this "
+                            f"and it is not committed")
+
+    with tempfile.TemporaryDirectory(prefix="check-webmanual-fresh-") as tmp:
+        built_root = Path(tmp) / "webcreator"
+        regenerate(built_root, verbose)
+
+        for name in COMPARED:
+            rebuilt = built_root / name
+            if not rebuilt.exists():
+                problems.append(f"apps/webcreator/{name}: the generator ran but "
+                                f"did not write it")
+                continue
+            committed = OUT / name
+            if not committed.exists():
+                problems.append(f"apps/webcreator/{name}: the generator writes "
+                                f"this and it is not committed")
+                continue
+            found = describe(name, committed.read_bytes(), rebuilt.read_bytes(),
+                             counts)
+            if found:
+                problems.extend(found)
+
+    for name, _pattern, _replacement in DATE_PATTERNS:
+        if not counts.get(name):
+            problems.append(
+                f"the '{name}' build-date pattern matched nothing. Either "
+                f"build-webmanual.py stopped stamping the date there or the "
+                f"wording around it changed; until DATE_PATTERNS in this file is "
+                f"updated, the manual will look stale a day after it is built")
+    return problems, counts
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--verbose", action="store_true",
+                    help="let build-webmanual.py print its own progress")
+    args = ap.parse_args()
+
+    problems, counts = check(args.verbose)
+    if problems:
+        print("webmanual-fresh: %d problem(s) -- regenerate with "
+              "`python3 tools/build-webmanual.py` and commit "
+              "apps/webcreator/" % len(problems), file=sys.stderr)
+        for p in problems:
+            print(f"  {p}", file=sys.stderr)
+        return 1
+    stamps = ", ".join(f"{n} {name}" for name, n in sorted(counts.items()))
+    print("webmanual-fresh: OK -- manual.html and quickstart.html match a fresh "
+          "run of build-webmanual.py; build dates normalised: %s; "
+          "manual.pdf and quickstart.pdf present (see --help for why their "
+          "bytes are not compared)" % stamps)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

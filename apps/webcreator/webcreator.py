@@ -10341,12 +10341,35 @@ class AutoHidePanels(QObject):
         # Edge watcher: while collapsed, poll the cursor; touching the edge reveals the panels.
         self._edge = QTimer(self); self._edge.setInterval(self.POLL_MS)
         self._edge.timeout.connect(self._watch_edge)
-        # App-wide filter so a revealed flyout collapses on the NEXT click (never on a timer).
-        app = QApplication.instance()
-        if app is not None: app.installEventFilter(self)
 
     # ---- public state machine -------------------------------------------------
     def is_pinned(self): return self.pinned
+
+    def _set_revealed(self, revealed):
+        """Set `revealed`, and hold the click filter only while it is True.
+
+        A revealed flyout collapses on the NEXT click (never on a timer), and a click
+        that landed on the canvas or a panel control is not an event this object would
+        otherwise hear. This used to be solved with a filter on the QApplication,
+        installed for the whole session. It must not be: an application-wide event
+        filter written in Python makes PySide materialise a Python wrapper for *every*
+        QObject in the process that receives an event, QtWebEngine's internals
+        included, and wrapping Chromium's `QWebEngineMessagePumpScheduler` faults
+        inside `dynamic_cast` and wrecks the heap. One WEBcreator window plus Device
+        Preview was enough to segfault the app a few edits later (JAN-418).
+
+        The window's own QWindow is the right place instead. Every mouse press in the
+        window arrives there first and is only then routed to the widget under the
+        pointer, so the same clicks are heard — but the only object this filter is ever
+        handed is that QWindow, and Chromium's objects are never wrapped.
+        """
+        revealed = bool(revealed)
+        if revealed == self.revealed: return
+        self.revealed = revealed
+        h = self.win.windowHandle()
+        if h is None: return
+        if revealed: h.installEventFilter(self)
+        else: h.removeEventFilter(self)
 
     def set_pinned(self, pinned):
         pinned = bool(pinned)
@@ -10354,13 +10377,13 @@ class AutoHidePanels(QObject):
             return
         self.pinned = pinned
         if pinned:
-            self._edge.stop(); self.revealed = False
+            self._edge.stop(); self._set_revealed(False)
             self._show_docks()
             if self._target_w: self._set_width(self._target_w)
         else:
             if self._visible_docks():
                 self._target_w = max((d.width() for d in self._visible_docks()), default=self._target_w)
-            self.revealed = False
+            self._set_revealed(False)
             self._hide_docks()
             self._edge.start()
         self._emit()
@@ -10370,14 +10393,14 @@ class AutoHidePanels(QObject):
     def reveal(self):
         """Slide the side's panels into view (unpinned only). Stays open until a click collapses it."""
         if self.pinned or self.revealed: return
-        self.revealed = True; self._edge.stop()
+        self._set_revealed(True); self._edge.stop()
         self._show_docks()
         self._animate_width(0, self._target_w or 260)
         self._emit()
 
     def hide_panels(self):
         if self.pinned or not self.revealed: return
-        self.revealed = False
+        self._set_revealed(False)
         self._animate_width(self._cur_width(), 0, then_hide=True)
         self._edge.start()
         self._emit()
@@ -10461,9 +10484,11 @@ class AutoHidePanels(QObject):
         return u is not None and u.adjusted(-6, -6, 6, 6).contains(gp)
 
     # ---- event filter: click-to-close (reveal is handled by the edge watcher) --
+    #: Installed on the window's QWindow by _set_revealed(), and only while a flyout
+    #: is open, so this runs for a few clicks rather than for every event of the
+    #: session on every object in the process. See _set_revealed() for why that
+    #: matters.
     def eventFilter(self, obj, ev):
-        if self.pinned:
-            return False
         if self.revealed and ev.type() == QEvent.MouseButtonPress:
             if self._pointer_inside():
                 QTimer.singleShot(0, self.hide_panels)
