@@ -1,0 +1,434 @@
+#!/usr/bin/env bash
+# Tests tools/install-source-guard.sh — the guard that stops an install from
+# one branch taking another branch's work off the machine, the stamp that
+# records which commit is installed, and the report that reads it back.
+#
+#   tools/test-install-guard.sh
+#
+# Three repositories carry a copy of that file (just-a-collection-of-apps,
+# graphicartist, pagedesigner), and this is the suite for all three: the last
+# section compares the copies byte for byte when the siblings are on this
+# machine, so one of them drifting is a failing test rather than a surprise
+# six weeks later. Point it at them with
+#
+#   ISG_SIBLINGS=/path/to/graphicartist:/path/to/pagedesigner
+#
+# if they are not beside this checkout.
+#
+# Why a suite rather than running it by hand once: the thing being tested is a
+# refusal, and a refusal is the one behaviour nobody exercises again after the
+# day it is written. JAN-368 is what a missing one cost — seven applications on
+# this machine, four of them silently reverted to another branch, with no error
+# anywhere. The cases that matter most here are the ones where the guard must
+# stay OUT of the way: a release tarball with no git in it, a checkout with no
+# `main`, a deliberate --force. A guard that refuses those gets switched off,
+# and then it is not a guard.
+#
+# Every case runs against a throwaway repository built below, not against this
+# one: this checkout's own topology changes under you in a fleet where nine
+# worktrees are live, and a suite that depended on it would pass or fail by
+# accident.
+set -uo pipefail
+
+REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+GUARD="$REPO/tools/install-source-guard.sh"
+
+PASS=0
+FAIL=0
+SKIP=0
+ok()   { PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; }
+bad()  { FAIL=$((FAIL + 1)); printf '  FAIL  %s\n' "$1"; printf '        %s\n' "$2"; }
+skip() { SKIP=$((SKIP + 1)); printf '  skip  %s\n' "$1"; }
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/isg-test.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+# `git` without a committer identity refuses to commit, and a test suite must
+# not care what the person running it has configured.
+g() { git -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false "$@"; }
+
+# ---------------------------------------------------------------------------
+# One fixture repository, with every topology the guard has an opinion about:
+#
+#   A ── B            main
+#         ╰── C       ahead   (a descendant: installing it is fine)
+#   ╰───── D          side    (diverged: B is not in it)
+#   A                 behind  (strictly behind: B is not in it)
+#
+# Built once. Each `git` here is a second or two under an agent run's wrapper,
+# and the suite is worth having fast enough that people run it.
+# ---------------------------------------------------------------------------
+FIX="$WORK/fixture"
+mkdir -p "$FIX"
+g init -q -b main "$FIX"
+printf 'one\n' > "$FIX/file"
+g -C "$FIX" add file
+g -C "$FIX" commit -qm 'A'
+A="$(g -C "$FIX" rev-parse HEAD)"
+printf 'two\n' > "$FIX/file"
+g -C "$FIX" commit -qam 'B — the commit a stale branch would undo'
+B="$(g -C "$FIX" rev-parse HEAD)"
+g -C "$FIX" branch behind "$A"
+g -C "$FIX" checkout -q -b ahead
+printf 'three\n' > "$FIX/file"
+g -C "$FIX" commit -qam 'C'
+C="$(g -C "$FIX" rev-parse HEAD)"
+g -C "$FIX" checkout -q -b side "$A"
+printf 'other\n' > "$FIX/other"
+g -C "$FIX" add other
+g -C "$FIX" commit -qm 'D'
+D="$(g -C "$FIX" rev-parse HEAD)"
+# Detached, so that no branch below is "already used by worktree" — the
+# fixture's own working tree is never looked at again.
+g -C "$FIX" checkout -q --detach
+
+# A worktree per branch, so a case never has to move the fixture's HEAD and
+# the cases stay independent of the order they run in.
+g -C "$FIX" worktree add -q "$WORK/on-main" main
+g -C "$FIX" worktree add -q "$WORK/on-ahead" ahead
+g -C "$FIX" worktree add -q "$WORK/on-behind" behind
+g -C "$FIX" worktree add -q "$WORK/on-side" side
+
+# A repository with no `main` at all: the normal shape of a clone whose default
+# branch is called something else, and a case the guard must not refuse.
+NOMAIN="$WORK/nomain"
+mkdir -p "$NOMAIN"
+g init -q -b trunk "$NOMAIN"
+printf 'x\n' > "$NOMAIN/file"
+g -C "$NOMAIN" add file
+g -C "$NOMAIN" commit -qm 'only commit'
+
+# Not a repository at all, and a repository with no commit yet.
+NOGIT="$WORK/nogit"; mkdir -p "$NOGIT"; printf 'x\n' > "$NOGIT/file"
+UNBORN="$WORK/unborn"; mkdir -p "$UNBORN"; g init -q -b main "$UNBORN"
+
+# ---------------------------------------------------------------------------
+# A case is a function run in a subshell with the library sourced, so one
+# case's INSTALL_SOURCE_GUARD_FORCE or ISG_COMMIT cannot reach the next.
+# ---------------------------------------------------------------------------
+run() { # run <shell to evaluate>; echoes its output, exits with its status
+    ( set +e
+      # shellcheck disable=SC1090
+      . "$GUARD"
+      eval "$*"
+    ) 2>&1
+}
+
+# The guard refuses by exiting, so the status has to be read off the subshell
+# rather than printed from the line after the call — which is the line that
+# never runs. GUARD_OUT and GUARD_RC are what the cases then assert on.
+guarded() { # guarded <source dir> [env assignment...]
+    local dir="$1"; shift
+    GUARD_OUT="$(run "$* install_source_guard \"$dir\"")"
+    GUARD_RC=$?
+}
+
+echo "fixture: main=${B:0:7} ahead=${C:0:7} side=${D:0:7} behind=${A:0:7}"
+echo
+
+# --- what the checkout is ----------------------------------------------------
+echo "install_source_describe:"
+
+out="$(run 'install_source_describe "'"$WORK/on-main"'" && printf "%s %s %s" "$ISG_COMMIT" "$ISG_BRANCH" "${ISG_DIRTY:-clean}"')"
+[ "$out" = "$B main clean" ] \
+    && ok "a clean checkout of main describes itself" \
+    || bad "a clean checkout of main describes itself" "got '$out', wanted '$B main clean'"
+
+printf 'edited\n' > "$WORK/on-main/file"
+out="$(run 'install_source_describe "'"$WORK/on-main"'" && printf "%s" "${ISG_DIRTY:-clean}"')"
+[ "$out" = 1 ] \
+    && ok "a tracked file edited makes the tree dirty" \
+    || bad "a tracked file edited makes the tree dirty" "got '$out'"
+g -C "$WORK/on-main" checkout -q -- file
+
+# The subtle one. An installer copies FILES, not commits, so a file that is
+# only untracked still lands on the machine — and a stamp that called that
+# install a commit would be wrong about it.
+printf 'new\n' > "$WORK/on-main/untracked"
+out="$(run 'install_source_describe "'"$WORK/on-main"'" && printf "%s" "${ISG_DIRTY:-clean}"')"
+[ "$out" = 1 ] \
+    && ok "an untracked file alone makes the tree dirty" \
+    || bad "an untracked file alone makes the tree dirty" "got '$out'"
+rm -f "$WORK/on-main/untracked"
+
+run 'install_source_describe "'"$NOGIT"'"' >/dev/null
+out="$(run 'if install_source_describe "'"$NOGIT"'"; then echo yes; else printf "no:%s" "$ISG_COMMIT$ISG_BRANCH$ISG_DIRTY"; fi')"
+[ "$out" = "no:" ] \
+    && ok "a directory that is not a checkout describes nothing, and says so" \
+    || bad "a directory that is not a checkout describes nothing, and says so" "got '$out'"
+
+out="$(run 'if install_source_describe "'"$UNBORN"'"; then echo yes; else echo no; fi')"
+[ "$out" = no ] \
+    && ok "a repository with no commit yet describes nothing" \
+    || bad "a repository with no commit yet describes nothing" "got '$out'"
+echo
+
+# --- the guard ---------------------------------------------------------------
+echo "install_source_guard:"
+
+for tree in on-main on-ahead; do
+    guarded "$WORK/$tree"
+    [ "$GUARD_RC" = 0 ] && [ -z "$GUARD_OUT" ] \
+        && ok "$tree installs, and the guard says nothing about it" \
+        || bad "$tree installs silently" "rc=$GUARD_RC, said '$GUARD_OUT'"
+done
+
+guarded "$WORK/on-behind"
+[ "$GUARD_RC" = 1 ] \
+    && ok "a branch main has moved past is refused" \
+    || bad "a branch main has moved past is refused" "rc=$GUARD_RC"
+case "$GUARD_OUT" in
+    *'does not carry everything main carries'*)
+        ok "the refusal says what is wrong with the tree" ;;
+    *)  bad "the refusal says what is wrong with the tree" "got '$GUARD_OUT'" ;;
+esac
+case "$GUARD_OUT" in
+    *"the commit a stale branch would undo"*)
+        ok "the refusal names the commits that would be lost" ;;
+    *)  bad "the refusal names the commits that would be lost" "got '$GUARD_OUT'" ;;
+esac
+case "$GUARD_OUT" in
+    *'--force'*) ok "the refusal names the way past it" ;;
+    *) bad "the refusal names the way past it" "got '$GUARD_OUT'" ;;
+esac
+
+guarded "$WORK/on-side"
+[ "$GUARD_RC" = 1 ] \
+    && ok "a branch that has diverged from main is refused" \
+    || bad "a branch that has diverged from main is refused" "rc=$GUARD_RC, said '$GUARD_OUT'"
+
+# The escape. The flag an installer takes sets this variable, so this is the
+# whole of it.
+guarded "$WORK/on-side" 'INSTALL_SOURCE_GUARD_FORCE=1'
+case "$GUARD_RC:$GUARD_OUT" in
+    0:*--force*) ok "--force installs a diverged branch, and says it did" ;;
+    *) bad "--force installs a diverged branch, and says it did" "rc=$GUARD_RC, said '$GUARD_OUT'" ;;
+esac
+
+# The cases where there is nothing to guard. Each of these is a real way to
+# install this software, and refusing any of them would get the guard removed.
+guarded "$NOMAIN"
+[ "$GUARD_RC" = 0 ] && [ -z "$GUARD_OUT" ] \
+    && ok "a repository with no main branch installs silently" \
+    || bad "a repository with no main branch installs silently" "rc=$GUARD_RC, said '$GUARD_OUT'"
+
+guarded "$NOGIT"
+[ "$GUARD_RC" = 0 ] && [ -z "$GUARD_OUT" ] \
+    && ok "an unpacked tarball — no git at all — installs silently" \
+    || bad "an unpacked tarball — no git at all — installs silently" "rc=$GUARD_RC, said '$GUARD_OUT'"
+
+# origin/main, for the fleet that lands by pulling rather than by local merge.
+# HEAD is `main` itself here and still behind it, which is exactly the case a
+# guard that only looked at the local branch would wave through.
+g -C "$FIX" update-ref refs/remotes/origin/main "$C"
+guarded "$WORK/on-main"
+case "$GUARD_RC:$GUARD_OUT" in
+    1:*'everything origin/main carries'*)
+        ok "main itself is refused when origin/main is ahead of it" ;;
+    *)  bad "main itself is refused when origin/main is ahead of it" "rc=$GUARD_RC, said '$GUARD_OUT'" ;;
+esac
+guarded "$WORK/on-ahead"
+[ "$GUARD_RC" = 0 ] && [ -z "$GUARD_OUT" ] \
+    && ok "a branch carrying both main and origin/main installs silently" \
+    || bad "a branch carrying both main and origin/main installs silently" "rc=$GUARD_RC, said '$GUARD_OUT'"
+g -C "$FIX" update-ref -d refs/remotes/origin/main
+echo
+
+# --- the stamp ---------------------------------------------------------------
+echo "install_source_record, and reading it back:"
+
+PAY="$WORK/payload"; mkdir -p "$PAY"
+run 'install_source_record "'"$WORK/on-ahead"'" "'"$PAY"'"' >/dev/null
+if [ -f "$PAY/.installed-from" ]; then
+    ok "the stamp is written beside the payload"
+    out="$(sed -n 's/^commit: //p' "$PAY/.installed-from")"
+    [ "$out" = "$C" ] \
+        && ok "the stamp names the commit installed" \
+        || bad "the stamp names the commit installed" "got '$out', wanted '$C'"
+    out="$(sed -n 's/^branch: //p' "$PAY/.installed-from")"
+    [ "$out" = ahead ] \
+        && ok "the stamp names the branch installed" \
+        || bad "the stamp names the branch installed" "got '$out'"
+    out="$(sed -n 's/^guard: //p' "$PAY/.installed-from")"
+    case "$out" in
+        *'carries main'*) ok "the stamp records that the guard was satisfied" ;;
+        *) bad "the stamp records that the guard was satisfied" "got '$out'" ;;
+    esac
+else
+    bad "the stamp is written beside the payload" "no $PAY/.installed-from"
+fi
+
+# A forced install is the one an installed tree most needs to be able to own
+# up to later: it is the install that may be missing somebody else's work.
+FORCED="$WORK/forced"; mkdir -p "$FORCED"
+run 'INSTALL_SOURCE_GUARD_FORCE=1 install_source_record "'"$WORK/on-side"'" "'"$FORCED"'"' >/dev/null
+out="$(sed -n 's/^guard: //p' "$FORCED/.installed-from")"
+case "$out" in
+    *forced*) ok "a --force install is recorded as one" ;;
+    *) bad "a --force install is recorded as one" "got '$out'" ;;
+esac
+
+# Nowhere to write it is not an error: the payload directory is missing when
+# the install did not get as far as creating it.
+out="$(run 'install_source_record "'"$WORK/on-main"'" "'"$WORK/not-there"'"; printf "rc=%s" "$?"')"
+[ "$out" = "rc=0" ] && [ ! -e "$WORK/not-there" ] \
+    && ok "a payload directory that does not exist is stamped nowhere, quietly" \
+    || bad "a payload directory that does not exist is stamped nowhere, quietly" "got '$out'"
+
+out="$(run 'install_source_stamp_field "'"$PAY"'" commit')"
+[ "$out" = "$C" ] \
+    && ok "install_source_stamp_field reads a field back" \
+    || bad "install_source_stamp_field reads a field back" "got '$out'"
+echo
+
+# --- the report --------------------------------------------------------------
+# What --check says about the commit a payload came from. The wording matters
+# as much as the verdict: "behind" is a routine upgrade, "diverged" is the
+# JAN-368 symptom, and they must not read the same.
+echo "install_source_check:"
+
+check() { # check <source worktree> <payload>
+    run 'findings=(); install_source_check "'"$1"'" "'"$2"'" findings; printf "%s\n" "${findings[@]:-}"'
+}
+
+out="$(check "$WORK/on-ahead" "$PAY")"
+[ -z "${out//[[:space:]]/}" ] \
+    && ok "a payload installed from this very commit raises nothing" \
+    || bad "a payload installed from this very commit raises nothing" "got '$out'"
+
+out="$(check "$WORK/on-main" "$PAY")"
+case "$out" in
+    *AHEAD*) ok "a payload from a commit this checkout does not have says AHEAD" ;;
+    *) bad "a payload from a commit this checkout does not have says AHEAD" "got '$out'" ;;
+esac
+
+BEHINDPAY="$WORK/payload-behind"; mkdir -p "$BEHINDPAY"
+run 'install_source_record "'"$WORK/on-behind"'" "'"$BEHINDPAY"'"' >/dev/null
+out="$(check "$WORK/on-main" "$BEHINDPAY")"
+case "$out" in
+    *'behind this checkout'*) ok "a payload from an older commit says how far behind" ;;
+    *) bad "a payload from an older commit says how far behind" "got '$out'" ;;
+esac
+
+out="$(check "$WORK/on-side" "$BEHINDPAY")"
+case "$out" in
+    *'behind this checkout'*) ok "an ancestor of a diverged branch is still just behind it" ;;
+    *) bad "an ancestor of a diverged branch is still just behind it" "got '$out'" ;;
+esac
+
+SIDEPAY="$WORK/payload-side"; mkdir -p "$SIDEPAY"
+run 'INSTALL_SOURCE_GUARD_FORCE=1 install_source_record "'"$WORK/on-side"'" "'"$SIDEPAY"'"' >/dev/null
+out="$(check "$WORK/on-ahead" "$SIDEPAY")"
+case "$out" in
+    *DIVERGED*) ok "a payload from another branch's line says DIVERGED" ;;
+    *) bad "a payload from another branch's line says DIVERGED" "got '$out'" ;;
+esac
+
+# The same commit, installed out of a tree that had edits in it. The verdict is
+# not "wrong", it is "the commit named does not settle it".
+DIRTYPAY="$WORK/payload-dirty"; mkdir -p "$DIRTYPAY"
+printf 'edited\n' > "$WORK/on-ahead/file"
+run 'install_source_record "'"$WORK/on-ahead"'" "'"$DIRTYPAY"'"' >/dev/null
+out="$(check "$WORK/on-ahead" "$DIRTYPAY")"
+case "$out" in
+    *'uncommitted changes'*) ok "a payload installed from an edited tree says so" ;;
+    *) bad "a payload installed from an edited tree says so" "got '$out'" ;;
+esac
+g -C "$WORK/on-ahead" checkout -q -- file
+
+# A commit this repository has never heard of: a branch rewritten or deleted
+# since the install, or a payload from a different clone. Both ancestry tests
+# fail, so without this it reads as a divergence of "?" commits either way.
+GONEPAY="$WORK/payload-gone"; mkdir -p "$GONEPAY"
+run 'install_source_record "'"$WORK/on-main"'" "'"$GONEPAY"'"' >/dev/null
+sed -i 's/^commit: .*/commit: 0123456789012345678901234567890123456789/' "$GONEPAY/.installed-from"
+out="$(check "$WORK/on-main" "$GONEPAY")"
+case "$out" in
+    *'not a commit in this repository'*)
+        ok "a payload from a commit this repository does not have says exactly that" ;;
+    *)  bad "a payload from a commit this repository does not have says exactly that" "got '$out'" ;;
+esac
+
+# An install made before any of this existed. Reported as a note and NOT as a
+# problem: every install already on this machine is one, and a --check that
+# cries wolf gets ignored along with its real findings.
+BARE="$WORK/payload-unstamped"; mkdir -p "$BARE"
+out="$(check "$WORK/on-main" "$BARE")"
+[ -z "${out//[[:space:]]/}" ] \
+    && ok "a payload with no stamp is not a problem" \
+    || bad "a payload with no stamp is not a problem" "got '$out'"
+out="$(run 'install_source_check_note "'"$BARE"'"')"
+case "$out" in
+    *'not recorded'*) ok "a payload with no stamp gets a note saying why" ;;
+    *) bad "a payload with no stamp gets a note saying why" "got '$out'" ;;
+esac
+out="$(run 'install_source_check_note "'"$PAY"'"')"
+[ -z "$out" ] \
+    && ok "a stamped payload gets no note" \
+    || bad "a stamped payload gets no note" "got '$out'"
+echo
+
+# --- the trap this repository hangs the stamp on -----------------------------
+# install-common.sh writes the stamp from an EXIT trap, so that the eighth
+# application added here is stamped without a line in its installer. The
+# contract that makes that safe is the exit status: an install that died
+# halfway must not leave a stamp claiming a commit whose files are not all
+# there.
+echo "install-common.sh's EXIT trap:"
+
+trapcase() { # trapcase <status> <payload>
+    ( set +e
+      # shellcheck disable=SC1090
+      . "$REPO/tools/install-common.sh"
+      JACA_SELF="$WORK/on-main"
+      APPDIR="$2"
+      jaca_trap_record_source "$1"
+    ) >/dev/null 2>&1
+}
+
+TRAPOK="$WORK/trap-ok"; mkdir -p "$TRAPOK"
+trapcase 0 "$TRAPOK"
+[ -f "$TRAPOK/.installed-from" ] \
+    && ok "an install that exited 0 is stamped" \
+    || bad "an install that exited 0 is stamped" "no stamp in $TRAPOK"
+
+TRAPBAD="$WORK/trap-bad"; mkdir -p "$TRAPBAD"
+trapcase 1 "$TRAPBAD"
+[ ! -e "$TRAPBAD/.installed-from" ] \
+    && ok "an install that died halfway is stamped with nothing" \
+    || bad "an install that died halfway is stamped with nothing" "stamped anyway"
+echo
+
+# --- the three copies --------------------------------------------------------
+# One file, three repositories, because all three install into the same two
+# directories. Byte for byte, or the next person to fix a case in one of them
+# fixes it in one of them.
+echo "the sibling repositories' copies:"
+
+siblings=()
+if [ -n "${ISG_SIBLINGS:-}" ]; then
+    IFS=: read -r -a siblings <<<"$ISG_SIBLINGS"
+else
+    for name in graphicartist pagedesigner; do
+        siblings+=("$(dirname -- "$REPO")/$name")
+    done
+fi
+for sib in "${siblings[@]}"; do
+    copy="$sib/tools/install-source-guard.sh"
+    if [ ! -f "$copy" ]; then
+        skip "$(basename -- "$sib") is not beside this checkout (ISG_SIBLINGS names it)"
+        continue
+    fi
+    if cmp -s "$GUARD" "$copy"; then
+        ok "$(basename -- "$sib")'s copy is this file, byte for byte"
+    else
+        bad "$(basename -- "$sib")'s copy is this file, byte for byte" \
+            "$(diff "$GUARD" "$copy" | head -5)"
+    fi
+done
+echo
+
+printf '%s passed, %s failed' "$PASS" "$FAIL"
+[ "$SKIP" -gt 0 ] && printf ', %s skipped' "$SKIP"
+printf '\n'
+[ "$FAIL" -eq 0 ]

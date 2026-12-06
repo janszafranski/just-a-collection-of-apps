@@ -82,6 +82,33 @@ default is honoured, and an installer run from a sandbox whose `$HOME` is a
 temporary directory installs into your real home rather than installing
 perfectly into the sandbox and reporting success.
 
+### Which branch you are installing, and which one you already have
+
+An installer here replaces the whole application, not just the change the
+branch you are on made to it. So installing from a checkout that `main` has
+moved past takes other people's landed work off your machine — and says
+nothing about it. That happened on 5 December: four of the seven applications
+were quietly returned to another branch twenty minutes after the first install,
+with no error anywhere.
+
+So an installer now **refuses** to run from a tree that is not a descendant of
+`main`, names the commits that would be lost, and offers the two ways out —
+land the branch, or install it deliberately:
+
+```bash
+bash apps/webcreator/install.sh --force    # a one-off, and recorded as one
+```
+
+Every install writes `.installed-from` beside its payload, naming the commit,
+the branch and the worktree it came from, so **which** of several checkouts is
+on the machine is a question with an answer. `--where` prints it, and `--check`
+reports it against the checkout you are standing in — telling a routine upgrade
+("3 commits behind") apart from the symptom above ("DIVERGED").
+
+`tools/install-source-guard.sh` is all of it, and the reasoning;
+`tools/test-install-guard.sh` is the suite, which also keeps the copies in
+graphicartist and pagedesigner byte-for-byte identical to this one.
+
 ## Colours
 
 The apps follow your desktop's light and dark on their own, the way a browser
