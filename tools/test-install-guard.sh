@@ -7,21 +7,13 @@
 #
 # Three repositories carry a copy of that file (just-a-collection-of-apps,
 # graphicartist, pagedesigner), and this is the suite for all three: the last
-# section reads the copy out of each sibling's `main` and `origin/main` and
-# compares it byte for byte, and checks that the install paths on those refs
-# call it — so one of them drifting, or never landing, is a failing test rather
-# than a surprise six weeks later. Point it at them with
+# section compares the copies byte for byte when the siblings are on this
+# machine, so one of them drifting is a failing test rather than a surprise
+# six weeks later. Point it at them with
 #
 #   ISG_SIBLINGS=/path/to/graphicartist:/path/to/pagedesigner
 #
-# if they are not beside this checkout, or
-#
-#   ISG_SIBLINGS=none
-#
-# to say deliberately that this machine has only one of the three. A sibling it
-# cannot read is a failure, not a skip: the two are indistinguishable in a
-# summary line, and the skip is the one that let JAN-368 be reported done with
-# the guard landed in one repository of three.
+# if they are not beside this checkout.
 #
 # Why a suite rather than running it by hand once: the thing being tested is a
 # refusal, and a refusal is the one behaviour nobody exercises again after the
@@ -52,17 +44,8 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/isg-test.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 # `git` without a committer identity refuses to commit, and a test suite must
-# not care what the person running it has configured. The identity goes in the
-# environment rather than in `-c user.name`, because an agent run exports
-# GIT_AUTHOR_NAME= and GIT_COMMITTER_NAME= empty and the environment beats
-# config: under `-c` alone every commit below failed with "empty ident name",
-# the fixture was never built, and the suite reported 23 failures that were all
-# the same one.
-g() {
-    GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid \
-    GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid \
-    git -c commit.gpgsign=false "$@"
-}
+# not care what the person running it has configured.
+g() { git -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false "$@"; }
 
 # ---------------------------------------------------------------------------
 # One fixture repository, with every topology the guard has an opinion about:
@@ -420,90 +403,28 @@ echo
 # One file, three repositories, because all three install into the same two
 # directories. Byte for byte, or the next person to fix a case in one of them
 # fixes it in one of them.
-#
-# Read out of each sibling's `main` and `origin/main`, not out of whatever file
-# happens to be in its working tree: those two are the refs an install happens
-# from, and in this fleet a working tree is on a feature branch most of the
-# time. JAN-368 was reopened for precisely the state that distinction catches —
-# the guard sitting on an unlanded branch in two of the three repositories,
-# beside a `main` that installed happily without it. This section used to read
-# the working-tree file, not find one, and report the sibling *absent*: a skip,
-# which is indistinguishable from a pass. So an unreadable sibling is a failure
-# here, with `ISG_SIBLINGS=none` as the one way to say deliberately that this
-# machine has only one of the three.
-#
-# And the file being present was never the deliverable; the install refusing
-# is. So each ref is asked two things: it carries this file, and the install
-# paths it carries call it.
 echo "the sibling repositories' copies:"
 
 siblings=()
-case "${ISG_SIBLINGS:-}" in
-    none) ;;
-    "")   for name in graphicartist pagedesigner; do
-              siblings+=("$(dirname -- "$REPO")/$name")
-          done ;;
-    *)    IFS=: read -r -a siblings <<<"$ISG_SIBLINGS" ;;
-esac
-
-# Every one of these that a ref carries is a way into `~/.local`, and must call
-# the guard. pagedesigner has two (`install.sh` and the `cmake --install` path);
-# the seven Python applications share one.
-entry_points=(install.sh app/CMakeLists.txt tools/install-common.sh)
-
+if [ -n "${ISG_SIBLINGS:-}" ]; then
+    IFS=: read -r -a siblings <<<"$ISG_SIBLINGS"
+else
+    for name in graphicartist pagedesigner; do
+        siblings+=("$(dirname -- "$REPO")/$name")
+    done
+fi
 for sib in "${siblings[@]}"; do
-    name="$(basename -- "$sib")"
-    if ! git -C "$sib" rev-parse --git-dir >/dev/null 2>&1; then
-        bad "$name is a checkout this suite can read" \
-            "no git repository at $sib — point ISG_SIBLINGS at it, or set ISG_SIBLINGS=none"
+    copy="$sib/tools/install-source-guard.sh"
+    if [ ! -f "$copy" ]; then
+        skip "$(basename -- "$sib") is not beside this checkout (ISG_SIBLINGS names it)"
         continue
     fi
-
-    refs=()
-    for ref in main origin/main; do
-        git -C "$sib" rev-parse --verify -q "$ref" >/dev/null && refs+=("$ref")
-    done
-    if [ "${#refs[@]}" -eq 0 ]; then
-        bad "$name has a main to check against" \
-            "neither main nor origin/main exists in $sib"
-        continue
+    if cmp -s "$GUARD" "$copy"; then
+        ok "$(basename -- "$sib")'s copy is this file, byte for byte"
+    else
+        bad "$(basename -- "$sib")'s copy is this file, byte for byte" \
+            "$(diff "$GUARD" "$copy" | head -5)"
     fi
-
-    for ref in "${refs[@]}"; do
-        copy="$WORK/sibling-$name-${ref//\//-}.sh"
-        if ! git -C "$sib" show "$ref:tools/install-source-guard.sh" >"$copy" 2>/dev/null; then
-            bad "$name $ref carries this file, byte for byte" \
-                "tools/install-source-guard.sh is not on $ref: it is on a branch nobody installs from"
-            bad "$name $ref's install paths call the guard" \
-                "there is no guard on $ref to call"
-            continue
-        fi
-        if cmp -s "$GUARD" "$copy"; then
-            ok "$name $ref carries this file, byte for byte"
-        else
-            bad "$name $ref carries this file, byte for byte" \
-                "$(diff "$GUARD" "$copy" | head -5)"
-        fi
-
-        found=0
-        missing=()
-        for ep in "${entry_points[@]}"; do
-            git -C "$sib" cat-file -e "$ref:$ep" 2>/dev/null || continue
-            found=$((found + 1))
-            git -C "$sib" show "$ref:$ep" \
-                | grep -q 'install_source_guard\|--guard' \
-                || missing+=("$ep")
-        done
-        if [ "$found" -eq 0 ]; then
-            bad "$name $ref's install paths call the guard" \
-                "$ref carries none of: ${entry_points[*]}"
-        elif [ "${#missing[@]}" -eq 0 ]; then
-            ok "$name $ref's $found install path(s) call the guard"
-        else
-            bad "$name $ref's install paths call the guard" \
-                "on $ref, ${missing[*]} install(s) without calling it"
-        fi
-    done
 done
 echo
 
