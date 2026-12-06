@@ -1511,19 +1511,37 @@ DRAW_QT = dict(
     key='graphicartist', native=True, bannerdir='apps/draw',
     name='just a... GRAPHICartist',
     # What the description must not do is name as missing something the window
-    # plainly has: rulers, a units selector and the Grid/Guides/Snap toggles
-    # are all there to be seen on opening it, and so is the Startup Assistant
-    # — it is the *first* thing on screen, with eleven page presets, the recent
-    # list and the guides. Chapter A's "Startup screen" box is unticked for the
-    # templates it does not offer, which is not the same as not being there.
+    # plainly has. It used to say "Pre-release: nothing about your last run is
+    # restored, and panels cannot be floated or saved as a layout" — measured
+    # and true when it was written, and both halves false now: chapter A of the
+    # Qt repo's docs/FEATURE-PARITY.md, the application frame, is ticked
+    # through, the session is `app/src/Session.cpp`'s session.json, the layouts
+    # are `app/src/Workspace.cpp`'s workspaces.json, and a Studio panel tears
+    # off its tab strip and goes back (`StudioDock.h`'s FloatingPanel).
     #
-    # What is actually absent is the frame's memory: nothing about the last run
-    # is restored (no QSettings or saveState anywhere in app/src), and the
-    # Studio dock cannot be floated or saved as a layout (it is not a
-    # QDockWidget).
+    # That sentence is why this row's wording was JAN-164's to change, and not
+    # something that looks after itself. The *label* does look after itself —
+    # `read_desktop_name` reads it, so the plain name arrives here the moment
+    # the Qt installer takes it — but a row under the plain name still calling
+    # itself pre-release is the menu collision JAN-156 avoided wearing other
+    # clothes, and reading the label would never have caught it.
+    #
+    # What is still out is later-phase feature work rather than the frame, and
+    # the three named are read off the unticked boxes rather than guessed:
+    # pattern fills (chapter D — bitmap, plasma and the vector pattern library
+    # are the ones not in; solid and the four gradients are), graphic styles
+    # (chapter D, nothing of it in), and keyframe animation (chapter I).
+    #
+    # Each of those three is narrower than the obvious word for it, and the
+    # obvious word would be a lie in the same direction as "Pre-release" was.
+    # Not "brushes": the brush tool, the panel, twenty-six built-ins and My
+    # Brushes are all in and driven — only the *photo* category is empty. Not
+    # "animation": stopframe, the Frames panel and onion skinning are in. Not
+    # "fills": there are four kinds of gradient on the Fill tool.
     desc='The native rebuild — the same drawing app in C++, faster and closer to '
-         'DrawPlus. Pre-release: nothing about your last run is restored, and '
-         'panels cannot be floated or saved as a layout.')
+         'DrawPlus. The window is the finished one now — it reopens your last '
+         'session, and its panels tear off and save as layouts — with pattern '
+         'fills, graphic styles and keyframe animation still to come.')
 
 GRAPHIC_SLOT = native_slot(DRAW_PY, DRAW_QT)
 
