@@ -96,6 +96,18 @@ printf 'other\n' > "$FIX/other"
 g -C "$FIX" add other
 g -C "$FIX" commit -qm 'D'
 D="$(g -C "$FIX" rev-parse HEAD)"
+# `sibling` is JAN-412's whole case: a second branch off B, so `ahead` and
+# `sibling` are each 1 ahead of main and 0 behind it. Both pass the main check,
+# and neither is a descendant of the other — which is why nothing about their
+# topology against `main` can tell them apart, and only the stamp beside the
+# payload can. The file it adds is disjoint from `ahead`'s change, because that
+# is the shape JAN-366 actually had: two unrelated fixes, each the only copy of
+# itself.
+g -C "$FIX" checkout -q -b sibling "$B"
+printf 'readout\n' > "$FIX/sizing-readout"
+g -C "$FIX" add sizing-readout
+g -C "$FIX" commit -qm 'E — the sizing readout, on a branch and nowhere else'
+E="$(g -C "$FIX" rev-parse HEAD)"
 # Detached, so that no branch below is "already used by worktree" — the
 # fixture's own working tree is never looked at again.
 g -C "$FIX" checkout -q --detach
@@ -104,6 +116,7 @@ g -C "$FIX" checkout -q --detach
 # the cases stay independent of the order they run in.
 g -C "$FIX" worktree add -q "$WORK/on-main" main
 g -C "$FIX" worktree add -q "$WORK/on-ahead" ahead
+g -C "$FIX" worktree add -q "$WORK/on-sibling" sibling
 g -C "$FIX" worktree add -q "$WORK/on-behind" behind
 g -C "$FIX" worktree add -q "$WORK/on-side" side
 
@@ -139,6 +152,31 @@ guarded() { # guarded <source dir> [env assignment...]
     local dir="$1"; shift
     GUARD_OUT="$(run "$* install_source_guard \"$dir\"")"
     GUARD_RC=$?
+}
+
+# The same, with a payload directory — the second question the guard asks, and
+# the one no caller could ask before JAN-412 because the guard was never handed
+# the payload. A separate helper rather than a second argument on `guarded`, so
+# that the cases above keep asserting the no-payload behaviour this file
+# shipped with: a caller that has no payload to point at must still get the
+# main check and nothing else.
+guarded_against() { # guarded_against <source dir> <payload dir> [env assignment...]
+    local dir="$1" payload="$2"; shift 2
+    GUARD_OUT="$(run "$* install_source_guard \"$dir\" \"$payload\"")"
+    GUARD_RC=$?
+}
+
+# A payload directory stamped as if it had been installed from <source dir>,
+# with its files copied out of that tree so that the content comparison has
+# something real to look at.
+stamped_payload() { # stamped_payload <name> <source worktree> -> echoes the path
+    local dir="$WORK/$1"
+    rm -rf "$dir"; mkdir -p "$dir"
+    ( cd "$2" && git ls-files ) | while IFS= read -r f; do
+        [ -n "$f" ] && mkdir -p "$dir/$(dirname -- "$f")" && cp "$2/$f" "$dir/$f"
+    done
+    run "install_source_record \"$2\" \"$dir\"" >/dev/null
+    printf '%s' "$dir"
 }
 
 echo "fixture: main=${B:0:7} ahead=${C:0:7} side=${D:0:7} behind=${A:0:7}"
@@ -250,6 +288,185 @@ guarded "$WORK/on-ahead"
     && ok "a branch carrying both main and origin/main installs silently" \
     || bad "a branch carrying both main and origin/main installs silently" "rc=$GUARD_RC, said '$GUARD_OUT'"
 g -C "$FIX" update-ref -d refs/remotes/origin/main
+echo
+
+# --- the guard against what is installed (JAN-412) ---------------------------
+# The case the main check is structurally blind to. `ahead` and `sibling` are
+# each 1 ahead of main and 0 behind, so both pass every assertion above; the
+# only thing that distinguishes "installing `sibling` over `ahead`'s build"
+# from a routine upgrade is the stamp the payload carries.
+#
+# Measured on JAN-366 before any of this existed: pagedesigner was installed
+# from `jan-369-sizing-readout` (main + 1), and an install from
+# `jan-351-hairline-scrollbars` (main + 1) would have taken the sizing readout
+# off the machine — off a card already marked done — with the guard of the day
+# saying nothing at all.
+echo "install_source_guard, against what is already installed:"
+
+INSTALLED_AHEAD="$(stamped_payload installed-ahead "$WORK/on-ahead")"
+
+guarded_against "$WORK/on-sibling" "$INSTALLED_AHEAD"
+[ "$GUARD_RC" = 1 ] \
+    && ok "a sibling branch is refused over the other sibling's install" \
+    || bad "a sibling branch is refused over the other sibling's install" "rc=$GUARD_RC, said '$GUARD_OUT'"
+case "$GUARD_OUT" in
+    *'does not carry what is already installed'*)
+        ok "the refusal says it is about the installed build, not about main" ;;
+    *)  bad "the refusal says it is about the installed build, not about main" "got '$GUARD_OUT'" ;;
+esac
+case "$GUARD_OUT" in
+    *' C'*) ok "the refusal names the commit that would be lost" ;;
+    *) bad "the refusal names the commit that would be lost" "got '$GUARD_OUT'" ;;
+esac
+case "$GUARD_OUT" in
+    *'--force'*) ok "the installed-build refusal names the way past it" ;;
+    *) bad "the installed-build refusal names the way past it" "got '$GUARD_OUT'" ;;
+esac
+# And the pair is symmetrical, which is the point: neither sibling is the
+# privileged one, so whichever got installed first is the one protected.
+INSTALLED_SIBLING="$(stamped_payload installed-sibling "$WORK/on-sibling")"
+guarded_against "$WORK/on-ahead" "$INSTALLED_SIBLING"
+[ "$GUARD_RC" = 1 ] \
+    && ok "the refusal is symmetrical — whichever sibling installed first is protected" \
+    || bad "the refusal is symmetrical — whichever sibling installed first is protected" "rc=$GUARD_RC"
+
+# The cases this must NOT refuse. These matter more than the refusal: the
+# guard's own scar is that one which cries wolf gets forced past, and a `main`
+# check that refused a routine upgrade would be switched off in a day.
+INSTALLED_MAIN="$(stamped_payload installed-main "$WORK/on-main")"
+guarded_against "$WORK/on-ahead" "$INSTALLED_MAIN"
+[ "$GUARD_RC" = 0 ] && [ -z "$GUARD_OUT" ] \
+    && ok "a routine upgrade over an ancestor's install is silent" \
+    || bad "a routine upgrade over an ancestor's install is silent" "rc=$GUARD_RC, said '$GUARD_OUT'"
+
+guarded_against "$WORK/on-ahead" "$INSTALLED_AHEAD"
+[ "$GUARD_RC" = 0 ] && [ -z "$GUARD_OUT" ] \
+    && ok "reinstalling the very commit that is installed is silent" \
+    || bad "reinstalling the very commit that is installed is silent" "rc=$GUARD_RC, said '$GUARD_OUT'"
+
+guarded_against "$WORK/on-sibling" "$WORK/never-installed"
+[ "$GUARD_RC" = 0 ] && [ -z "$GUARD_OUT" ] \
+    && ok "a first install, with no payload there yet, is silent" \
+    || bad "a first install, with no payload there yet, is silent" "rc=$GUARD_RC, said '$GUARD_OUT'"
+
+guarded_against "$WORK/on-sibling" "$INSTALLED_AHEAD" 'INSTALL_SOURCE_GUARD_FORCE=1'
+case "$GUARD_RC:$GUARD_OUT" in
+    0:*--force*) ok "--force installs over another sibling's build, and says it did" ;;
+    *) bad "--force installs over another sibling's build, and says it did" "rc=$GUARD_RC, said '$GUARD_OUT'" ;;
+esac
+
+# A payload from a commit this repository does not have at all. Unprovable
+# either way — a build from Jan's own clone looks like this (JAN-315), and so
+# does one from a branch since rewritten — so it reports and installs. Refusing
+# it would make a second clone of the project uninstallable.
+FOREIGN="$WORK/installed-foreign"; mkdir -p "$FOREIGN"
+printf 'commit: %s\nbranch: elsewhere\nstate: clean\n' \
+    '0000000000000000000000000000000000000000' > "$FOREIGN/.installed-from"
+guarded_against "$WORK/on-sibling" "$FOREIGN"
+case "$GUARD_RC:$GUARD_OUT" in
+    0:*'not'*'a commit in this repository'*)
+        ok "a payload from another clone reports and installs, rather than refusing" ;;
+    *)  bad "a payload from another clone reports and installs, rather than refusing" "rc=$GUARD_RC, said '$GUARD_OUT'" ;;
+esac
+
+# The unstamped fallback: every install already on this machine when JAN-412
+# was written. There is no commit to do topology with, so it compares content
+# and REPORTS — refusing here would refuse the first install of the very fix
+# that starts writing the stamp.
+UNSTAMPED="$WORK/installed-unstamped"; mkdir -p "$UNSTAMPED"
+printf 'two\n' > "$UNSTAMPED/file"
+guarded_against "$WORK/on-sibling" "$UNSTAMPED"
+[ "$GUARD_RC" = 0 ] \
+    && ok "an unstamped payload is reported, not refused" \
+    || bad "an unstamped payload is reported, not refused" "rc=$GUARD_RC, said '$GUARD_OUT'"
+case "$GUARD_OUT" in
+    *'carries no .installed-from'*)
+        ok "the unstamped report says why it cannot be checked" ;;
+    *)  bad "the unstamped report says why it cannot be checked" "got '$GUARD_OUT'" ;;
+esac
+case "$GUARD_OUT" in
+    *'comparable file(s) match'*)
+        ok "an unstamped payload whose content matches says so" ;;
+    *)  bad "an unstamped payload whose content matches says so" "got '$GUARD_OUT'" ;;
+esac
+printf 'something else entirely\n' > "$UNSTAMPED/file"
+guarded_against "$WORK/on-sibling" "$UNSTAMPED"
+case "$GUARD_RC:$GUARD_OUT" in
+    0:*'differ from what this tree would install'*)
+        ok "an unstamped payload whose content differs reports the mismatch, and still installs" ;;
+    *)  bad "an unstamped payload whose content differs reports the mismatch, and still installs" "rc=$GUARD_RC, said '$GUARD_OUT'" ;;
+esac
+
+# A built payload — no file in it has a counterpart in the source tree, which
+# is every Qt install here. It must not read as "nothing to worry about" and it
+# must not read as a mismatch either.
+BUILT="$WORK/installed-built"; mkdir -p "$BUILT"
+printf '\177ELF not really\n' > "$BUILT/graphicartist"
+guarded_against "$WORK/on-sibling" "$BUILT"
+case "$GUARD_RC:$GUARD_OUT" in
+    0:*'carries no .installed-from'*)
+        case "$GUARD_OUT" in
+            *differ*|*match*) bad "a built payload with nothing comparable claims no content verdict" "got '$GUARD_OUT'" ;;
+            *) ok "a built payload with nothing comparable claims no content verdict" ;;
+        esac ;;
+    *)  bad "a built payload with nothing comparable claims no content verdict" "rc=$GUARD_RC, said '$GUARD_OUT'" ;;
+esac
+
+# Both questions at once, and the order they are asked in. A tree that is
+# behind `main` AND does not carry the installed build must refuse about the
+# installed build first: `main` holding commits is a condition, a payload being
+# overwritten is a loss, and the first sentence is the one that gets read.
+guarded_against "$WORK/on-behind" "$INSTALLED_AHEAD"
+case "$GUARD_RC:$GUARD_OUT" in
+    1:*'does not carry what is already installed'*)
+        ok "when both checks fail, the installed build is the one reported" ;;
+    *)  bad "when both checks fail, the installed build is the one reported" "rc=$GUARD_RC, said '$GUARD_OUT'" ;;
+esac
+
+# More than one payload, because pagedesigner installs into two directories and
+# a caller should be able to name both.
+GUARD_OUT="$(run "install_source_guard \"$WORK/on-sibling\" \"$INSTALLED_MAIN\" \"$INSTALLED_AHEAD\"")"
+GUARD_RC=$?
+[ "$GUARD_RC" = 1 ] \
+    && ok "several payload directories are all checked, not just the first" \
+    || bad "several payload directories are all checked, not just the first" "rc=$GUARD_RC, said '$GUARD_OUT'"
+echo
+
+# --- run as a command, which is the `cmake --install` path -------------------
+# pagedesigner has two ways into ~/.local and graphicartist has two; one of
+# each is `cmake --install`, which reaches this file through `install(CODE)`
+# and cannot source bash. So the argument handling in that dispatcher is a
+# second implementation of the same contract, and it was untested until
+# JAN-412 gave it an argument to forward.
+echo "run as a command:"
+
+out="$(bash "$GUARD" --guard "$WORK/on-sibling" "$INSTALLED_AHEAD" 2>&1)"; rc=$?
+case "$rc:$out" in
+    1:*'does not carry what is already installed'*)
+        ok "--guard forwards the payload directory and refuses on it" ;;
+    *)  bad "--guard forwards the payload directory and refuses on it" "rc=$rc, said '$out'" ;;
+esac
+
+# An empty payload argument, which is what the cmake path passes for a DESTDIR
+# build: a staging directory is not what is installed on this machine. It must
+# not be read as the current directory, and the `main` question must still be
+# asked.
+out="$(bash "$GUARD" --guard "$WORK/on-sibling" "" 2>&1)"; rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] \
+    && ok "an empty payload argument is dropped, not treated as a directory" \
+    || bad "an empty payload argument is dropped, not treated as a directory" "rc=$rc, said '$out'"
+
+out="$(bash "$GUARD" --guard "$WORK/on-behind" "" 2>&1)"; rc=$?
+case "$rc:$out" in
+    1:*'everything main carries'*)
+        ok "with no payload to check, the command form still checks main" ;;
+    *)  bad "with no payload to check, the command form still checks main" "rc=$rc, said '$out'" ;;
+esac
+
+out="$(bash "$GUARD" --guard 2>&1)"; rc=$?
+[ "$rc" = 1 ] \
+    && ok "--guard with no source directory is an error, not a silent pass" \
+    || bad "--guard with no source directory is an error, not a silent pass" "rc=$rc, said '$out'"
 echo
 
 # --- the stamp ---------------------------------------------------------------
