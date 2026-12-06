@@ -146,6 +146,9 @@ just-a-collection-of-apps/
 │   ├── xdg-session-paths.sh  where the session reads from; why it is not $HOME
 │   ├── install-common.sh     the destinations, --where and --check
 │   ├── check-theme.py        the desktop theme kit, and the guard on it
+│   ├── check-right-drag-pan.py  right-drag moves the page: the kit, and the
+│   │                            real gestures that prove each canvas still
+│   │                            answers a right-*click*
 │   ├── fixtures/             one dark scheme and one light, for that guard
 │   └── test-install-destinations.sh   their tests
 └── docs/                    the site at janszafranski.github.io
