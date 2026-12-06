@@ -14,7 +14,8 @@
 #
 #   ISG_SIBLINGS=/path/to/graphicartist:/path/to/pagedesigner
 #
-# if they are not beside this checkout, or
+# if they are not beside the main checkout of this one (which is where they are
+# looked for, so that running this from a worktree works), or
 #
 #   ISG_SIBLINGS=none
 #
@@ -437,11 +438,28 @@ echo
 # paths it carries call it.
 echo "the sibling repositories' copies:"
 
+# Beside the MAIN checkout, not beside this one. This suite is normally run
+# from a worktree under an agent's workspace, and that directory's neighbours
+# are a dozen other worktrees of the same repository rather than the three code
+# bases. `--git-common-dir` resolves to the main checkout's `.git` from any
+# worktree and to this one's from the main checkout, so one expression is right
+# from both. Getting this wrong is not cosmetic now that an unreadable sibling
+# is a failure: the default would fail every run from a worktree, and a suite
+# that cries wolf is turned off.
+isg_fleet_dir() {
+    local common
+    common="$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
+        && [ -n "$common" ] \
+        && { dirname -- "$(dirname -- "$common")"; return 0; }
+    dirname -- "$REPO"
+}
+
 siblings=()
 case "${ISG_SIBLINGS:-}" in
     none) ;;
-    "")   for name in graphicartist pagedesigner; do
-              siblings+=("$(dirname -- "$REPO")/$name")
+    "")   fleet="$(isg_fleet_dir)"
+          for name in graphicartist pagedesigner; do
+              siblings+=("$fleet/$name")
           done ;;
     *)    IFS=: read -r -a siblings <<<"$ISG_SIBLINGS" ;;
 esac
