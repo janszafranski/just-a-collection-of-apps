@@ -136,7 +136,13 @@ jaca_init() { # jaca_init <installer dir> <id> <label> [args...]
     # install" rather than as the sentence the guard wrote. --check answers the
     # ancestry question itself, through jaca_check below.
     if [ -z "$JACA_REFERENCE" ]; then
-        install_source_guard "$JACA_SELF"
+        # $APPDIR as well as the checkout. The guard's second question is
+        # whether this tree carries the commit already installed there, and it
+        # cannot ask that without being shown the payload — two sibling
+        # branches each one ahead of `main` are indistinguishable from each
+        # other by topology alone, and that is JAN-412. $APPDIR is resolved a
+        # few lines above, before anything installs, for exactly this.
+        install_source_guard "$JACA_SELF" "$APPDIR"
 
         # An EXIT trap rather than a line at the bottom of seven installers.
         # Not for brevity: the eighth application added tomorrow is stamped the
