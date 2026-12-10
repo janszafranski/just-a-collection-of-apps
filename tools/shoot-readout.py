@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Photograph the sizing readout mid-drag, on the real session.
+"""Photograph the readout mid-drag, on the real session: the size of a box being
+sized, and (JAN-409) the position of one being moved.
 
 JAN-355 asks for the readout to be shown working rather than described, and
 `shoot-flat.py` says why that is not the same as a `QWidget.grab()`:
@@ -13,8 +14,9 @@ real Wayland socket, with his own colour scheme, and `grim` captures the window
 off the compositor -- so what comes out has been through the whole stack:
 Hyprland, the Wayland buffer, his fonts, his palette, his display scale.
 
-    tools/shoot-readout.py                  # all three apps
-    tools/shoot-readout.py --only draw      # one
+    tools/shoot-readout.py                  # all three apps, both readouts
+    tools/shoot-readout.py --only draw      # one app
+    tools/shoot-readout.py --mode move      # just the position readout
     tools/shoot-readout.py --out DIR        # where the PNGs go
 
 The one thing it does synthesise is the hand. A readout only exists while a
@@ -45,20 +47,36 @@ ROOT = Path(__file__).resolve().parent.parent
 #: written in pixels lands off the edge of a narrow one. `zoom` is run before
 #: the drag where the app would otherwise open at a zoom that makes the
 #: readout technically right and useless to look at.
+#:
+#: `move` is JAN-409's shot of the same widget: the box from `press`/`to` is
+#: dragged out and *released* first, because a move needs something already
+#: there to move, and then grabbed by its middle and taken to `move["to"]` with
+#: the button still down. `move["tool"]` is what to pick up for the move itself,
+#: or None to stay on the tool that drew the box.
 SHOTS = {
     "draw": dict(
         title="GRAPHICartist", cls="Main", canvas="canvas", viewport=False,
         tool="rect", press=(0.10, 0.08), to=(0.55, 0.38), zoom=None,
+        move=dict(tool="select", to=(0.60, 0.50)),
     ),
     "paint": dict(
         title="PAINTcanvas", cls="Main", canvas="canvas", viewport=False,
         tool="mrect", press=(0.08, 0.07), to=(0.45, 0.30), zoom=None,
+        # A marquee cannot be moved in PAINTcanvas, and nothing else on its
+        # canvas can either -- the one positioning gesture it has is the crop
+        # frame dragged by its inside, so that is what this photographs.
+        move=dict(tool="crop", setup_tool="crop", to=(0.55, 0.45)),
     ),
     "pagecreator": dict(
         title="PAGEdesigner", cls="MainWindow", canvas="view", viewport=True,
         tool="rect", press=(0.15, 0.12), to=(0.70, 0.52), zoom=1.0,
+        # Releasing the frame tool creates the frame, selects it and hands the
+        # Pointer back, which is the state a person moves something from.
+        move=dict(tool="pointer", to=(0.50, 0.50)),
     ),
 }
+
+MODES = ("sizing", "move")
 
 PROBE = r'''
 import importlib.util, json, os, sys, time
@@ -66,7 +84,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication, QDialog
 
-path, shot, marker = json.loads(sys.argv[1])
+path, shot, marker, mode = json.loads(sys.argv[1])
 app = QApplication([marker])
 app.setApplicationName(marker)
 
@@ -102,11 +120,14 @@ def clear_dialogs():
 
 def drag():
     """Press on the canvas and move, without releasing -- the state a held
-    button leaves the application in, which is the only state the readout
-    exists in."""
+    button leaves the application in, which is the only state either readout
+    exists in. In `move` mode a box is dragged out and released first, because
+    a move needs something already on the canvas to move."""
     clear_dialogs()
+    mv = shot.get("move") or {}
+    setup_tool = mv.get("setup_tool", shot["tool"]) if mode == "move" else shot["tool"]
     if hasattr(win, "set_tool"):
-        win.set_tool(shot["tool"])
+        win.set_tool(setup_tool)
     holder = getattr(win, shot["canvas"])
     if shot["zoom"] and hasattr(holder, "set_zoom"):
         holder.set_zoom(shot["zoom"])
@@ -126,13 +147,25 @@ def drag():
                          Qt.LeftButton, buttons, Qt.NoModifier)
         QApplication.sendEvent(target, ev)
 
+    def sweep_to(a, b, buttons=Qt.LeftButton, steps=5):
+        # A few steps rather than one jump: some canvases only start the drag on
+        # the second move, and a real hand never teleports either.
+        for i in range(1, steps + 1):
+            t = i / float(steps)
+            send(QEvent.MouseMove, QPointF(a.x() + (b.x() - a.x()) * t,
+                                           a.y() + (b.y() - a.y()) * t), buttons)
+
     send(QEvent.MouseButtonPress, a, Qt.LeftButton)
-    # A few steps rather than one jump: some canvases only start the drag on the
-    # second move, and a real hand never teleports either.
-    for i in range(1, 6):
-        t = i / 5.0
-        send(QEvent.MouseMove, QPointF(a.x() + (b.x() - a.x()) * t,
-                                       a.y() + (b.y() - a.y()) * t), Qt.LeftButton)
+    sweep_to(a, b)
+    if mode == "move":
+        send(QEvent.MouseButtonRelease, b, Qt.NoButton)
+        QApplication.processEvents()
+        if mv.get("tool") and hasattr(win, "set_tool"):
+            win.set_tool(mv["tool"])
+        grab = QPointF((a.x() + b.x()) / 2.0, (a.y() + b.y()) / 2.0)
+        to = QPointF(mv["to"][0] * w, mv["to"][1] * h)
+        send(QEvent.MouseButtonPress, grab, Qt.LeftButton)
+        sweep_to(grab, to)
     target.update()
     print("DRAGGED", flush=True)
 
@@ -187,12 +220,12 @@ def window_geometry(env: dict, pid: int) -> str | None:
     return None
 
 
-def shoot(app: str, out_dir: Path, env: dict) -> int:
+def shoot(app: str, mode: str, out_dir: Path, env: dict) -> int:
     shot = SHOTS[app]
-    marker = f"jan355-{app}"
+    marker = f"jan355-{app}" if mode == "sizing" else f"jan409-{app}"
     path = str(ROOT / "apps" / app / f"{app}.py")
     proc = subprocess.Popen([sys.executable, "-c", PROBE,
-                             json.dumps([path, shot, marker])],
+                             json.dumps([path, shot, marker, mode])],
                             env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             text=True)
     try:
@@ -218,7 +251,7 @@ def shoot(app: str, out_dir: Path, env: dict) -> int:
         # whatever width the window got.
         time.sleep(9.0)                          # let the queued drag land and repaint
         geom = window_geometry(env, proc.pid) or geom
-        out = out_dir / f"{app}-sizing-readout.png"
+        out = out_dir / f"{app}-{mode}-readout.png"
         grab = subprocess.run(["grim", "-g", geom, str(out)],
                               capture_output=True, text=True, env=env)
         if grab.returncode != 0:
@@ -237,6 +270,7 @@ def shoot(app: str, out_dir: Path, env: dict) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--only", choices=sorted(SHOTS), help="shoot one app")
+    ap.add_argument("--mode", choices=MODES, help="shoot one of the two readouts")
     ap.add_argument("--out", default="/tmp/jan355", help="where the PNGs go")
     args = ap.parse_args()
 
@@ -245,7 +279,8 @@ def main() -> int:
     env = hypr_env()
     bad = 0
     for app in ([args.only] if args.only else list(SHOTS)):
-        bad += shoot(app, out_dir, env)
+        for mode in ([args.mode] if args.mode else list(MODES)):
+            bad += shoot(app, mode, out_dir, env)
     return 1 if bad else 0
 
 
