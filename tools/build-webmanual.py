@@ -794,7 +794,10 @@ reorder.</p>
   'choose <b>View ▸ Zoom In</b> / <b>Zoom Out</b>, or',
   'use <b>View ▸ Actual Size</b> and <b>Fit Page Width</b> to jump to 100% or to frame the full width.')}
 <p>The <b>Hand</b> tool &mdash; or holding the space bar and dragging &mdash; slides the page around when you
-are zoomed in.</p>"""),
+are zoomed in.</p>
+<p>So does <b>dragging with the right mouse button</b>, in any tool, and so does the middle button. The
+right button only pans once you have actually moved the mouse: a right-<i>click</i> that stays still opens
+the object menu exactly as it always did.</p>"""),
       ("Rulers, grid and snapping", f"""
 <p>The <b>rulers</b> along the top and left show position in pixels. From the <b>View</b> menu you can toggle
 the rulers, a background <b>grid</b>, <b>snap to grid</b> and a <b>crosshair</b> that follows the cursor.
