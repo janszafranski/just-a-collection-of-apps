@@ -1526,22 +1526,22 @@ DRAW_QT = dict(
     # itself pre-release is the menu collision JAN-156 avoided wearing other
     # clothes, and reading the label would never have caught it.
     #
-    # What is still out is later-phase feature work rather than the frame, and
-    # the three named are read off the unticked boxes rather than guessed:
-    # pattern fills (chapter D — bitmap, plasma and the vector pattern library
-    # are the ones not in; solid and the four gradients are), graphic styles
-    # (chapter D, nothing of it in), and keyframe animation (chapter I).
+    # So the wording says what the app *is for* and stops there (Jan, 11 Dec).
+    # It names no feature as missing and no build as newer, which is what kept
+    # going stale: every row that described its own lineage ("the native
+    # rebuild — the same app in C++, faster and closer to DrawPlus") or its own
+    # gaps had to be re-read against the parity table each time that table
+    # moved, and was wrong in between. A row that describes the product is true
+    # for as long as the product is, and reads to Jan the way the other six
+    # rows already do.
     #
-    # Each of those three is narrower than the obvious word for it, and the
-    # obvious word would be a lie in the same direction as "Pre-release" was.
-    # Not "brushes": the brush tool, the panel, twenty-six built-ins and My
-    # Brushes are all in and driven — only the *photo* category is empty. Not
-    # "animation": stopframe, the Frames panel and onion skinning are in. Not
-    # "fills": there are four kinds of gradient on the Fill tool.
-    desc='The native rebuild — the same drawing app in C++, faster and closer to '
-         'DrawPlus. The window is the finished one now — it reopens your last '
-         'session, and its panels tear off and save as layouts — with pattern '
-         'fills, graphic styles and keyframe animation still to come.')
+    # It is near-identical to DRAW_PY's desc above, and that is the point
+    # rather than an oversight: both rows are one product, only one of them is
+    # ever in the slot (`native_slot`), and the user is not meant to be picking
+    # a build. The Serif comparison is the one thing it adds, because that is
+    # what Jan's audience is coming from.
+    desc='Draw in vectors — shapes, lines and paths — just as you would in '
+         "Serif's DrawPlus. Saves a scalable SVG.")
 
 GRAPHIC_SLOT = native_slot(DRAW_PY, DRAW_QT)
 
@@ -1571,9 +1571,8 @@ PAGE_PY = dict(
 PAGE_QT = dict(
     key='pagedesigner', native=True, bannerdir='apps/pagecreator',
     name='just a... PAGEdesigner',
-    desc='The native rebuild — the same publishing app in C++, faster and closer '
-         'to PagePlus. Opens your .pagc publications and Serif PagePlus files, '
-         'and exports a vector PDF.')
+    desc='Design print documents page by page — just as you would in Serif\'s '
+         'PagePlus — and export a vector PDF.')
 
 PAGE_SLOT = native_slot(PAGE_PY, PAGE_QT)
 
@@ -2256,7 +2255,7 @@ class FilePane(QWidget):
         # into the OK button while having a clear border on the other side
         # (Jan, 5 Dec). 25 is measured off the picture, not chosen: see
         # jan349-measure.py, which scans a row of the grab either side.
-        v = QVBoxLayout(self); v.setContentsMargins(12, 12, 25, 12); v.setSpacing(6)
+        v = QVBoxLayout(self); v.setContentsMargins(12, 12, 25, 6); v.setSpacing(6)
 
         self.title = QLabel('Your files'); self.title.setObjectName('panetitle'); v.addWidget(self.title)
         head = QHBoxLayout()
@@ -2286,8 +2285,26 @@ class FilePane(QWidget):
         self.rec_list.itemActivated.connect(self.open_item); self.rec_list.itemDoubleClicked.connect(self.open_item)
         v.addWidget(self.rec_list)
 
-        self.files_lbl = QLabel('All files'); self.files_lbl.setObjectName('section')
-        flat_header(self.files_lbl, 3); v.addWidget(self.files_lbl)
+        # The "Filelist" header is the Recent header's twin, and is built out of
+        # the same parts rather than described as matching: the same widget
+        # class, the same object name, the same `flat_header` level. It had
+        # drifted into a bare QLabel carrying its own `FLAT_ROW_PAD_V` padding,
+        # which read as a tall gap with a word loose in it rather than a header
+        # (Jan, 11 Dec).
+        #
+        # It is a QToolButton and not a QLabel *because* of that complaint. A
+        # label and a tool button do not arrive at the same height on their own
+        # -- measured here, 20px against 33px -- so a label can only match by
+        # pinning a number, and a pinned number is wrong again at the next font
+        # size. Same class, same height, for nothing. It does not toggle: the
+        # file list below it is the pane's whole purpose and there is nothing to
+        # collapse it to, so it takes no focus and carries no pointer cursor.
+        self.files_lbl = QToolButton(); self.files_lbl.setObjectName('section')
+        self.files_lbl.setText('Filelist')
+        self.files_lbl.setFocusPolicy(Qt.NoFocus)
+        self.files_lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        flat_header(self.files_lbl, 3)
+        v.addWidget(self.files_lbl)
         self.files_list = QListWidget(); self.files_list.setObjectName('filelist'); self.files_list.setIconSize(QSize(32, 32))
         flat_list(self.files_list, 2)
         self.files_list.itemActivated.connect(self.open_item); self.files_list.itemDoubleClicked.connect(self.open_item)
@@ -2312,7 +2329,9 @@ class FilePane(QWidget):
         self.filter_app = app_key
         name = APP_LABELS.get(app_key)
         self.title.setText(name if name else 'Your files')
-        self.files_lbl.setText((name + ' files') if name else 'All files')
+        # The divider stays the constant "Filelist" rule; the app context is
+        # already shown by self.title above it.
+        self.files_lbl.setText('Filelist')
         self.refresh()
 
     def _add(self, listw, path, app, mtime=None):
@@ -2380,7 +2399,7 @@ class Launcher(QMainWindow):
         # A centred, frameless popup dialog rather than an ordinary window.
         self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
         central = QWidget(); central.setObjectName('popuproot'); self.setCentralWidget(central)
-        outer = QVBoxLayout(central); outer.setContentsMargins(0, 0, 0, 0); outer.setSpacing(0)
+        outer = QVBoxLayout(central); outer.setContentsMargins(0, 0, 0, 18); outer.setSpacing(0)
 
         # TOP — the title banner, spanning the full width over both panes
         self.header = QLabel(); self.header.setObjectName('headerbanner'); self.header.setAlignment(Qt.AlignCenter)
@@ -2434,7 +2453,7 @@ class Launcher(QMainWindow):
         # RIGHT — a slim actions strip: open the file selected in the hub, close
         # the window, and a Buy-Me-a-Coffee QR to tap or scan.
         side = QWidget(); side.setObjectName('sidebar'); side.setFixedWidth(148)
-        sv = QVBoxLayout(side); sv.setContentsMargins(12, 12, 12, 12); sv.setSpacing(8)
+        sv = QVBoxLayout(side); sv.setContentsMargins(12, 12, 12, 6); sv.setSpacing(8)
         self.ok_btn = QPushButton('OK'); self.ok_btn.setObjectName('sideok')
         self.ok_btn.setCursor(QCursor(Qt.PointingHandCursor))
         self.ok_btn.setToolTip('Open the file selected in the list')
@@ -2472,10 +2491,9 @@ class Launcher(QMainWindow):
         hm.addSeparator(); hm.addMenu(theme_menu(hm))
         hm.addSeparator(); hm.addAction('Buy Me a Coffee  ☕', self.buy_coffee)
         self.help_btn.setMenu(hm)
-        self.close_btn = QToolButton(central); self.close_btn.setObjectName('closebtn')
-        self.close_btn.setText('✕'); self.close_btn.setCursor(Qt.PointingHandCursor)
-        self.close_btn.setToolTip('Close (Esc)'); self.close_btn.clicked.connect(self.close)
-        for b in (self.help_btn, self.close_btn):
+        # Top-right close X removed (Jan, 11 Dec): the window closes via the
+        # sidebar "Close" button and Esc, so the banner carries only the ? menu.
+        for b in (self.help_btn,):
             b.setFixedSize(self.WINBTN, self.WINBTN)
 
         # Every colour here is a palette() reference, so the popup is whatever
@@ -2511,12 +2529,11 @@ class Launcher(QMainWindow):
         # (very old) but a flat line").
         self.setStyleSheet('''
             QMainWindow { background: transparent; }
-            #popuproot { background: palette(window); border: 1px solid palette(mid); }
-            #winbtn, #closebtn { background: palette(button); color: palette(button-text);
+            #popuproot { background: palette(window); border: none; }
+            #winbtn { background: palette(button); color: palette(button-text);
                 border: none; font-size: 13px; font-weight: 700; }
             #winbtn:hover { background: palette(midlight); }
-            #closebtn:hover { background: rgba(192,57,43,.95); color: #ffffff; }
-            #winbtn::menu-indicator, #closebtn::menu-indicator { image: none; width: 0; }
+            #winbtn::menu-indicator { image: none; width: 0; }
             #leftscroll { background: palette(window); border: none; }
             #leftcol { background: palette(window); }
             #approw { background: transparent; }
@@ -2573,7 +2590,7 @@ class Launcher(QMainWindow):
                as tall as its own text, so its radius is set in `_place_badge`
                off the height the badge came out, which is the only place that
                knows it. */
-            #winbtn, #closebtn {{ border-radius: {flat_pill(self.WINBTN)}px; }}
+            #winbtn {{ border-radius: {flat_pill(self.WINBTN)}px; }}
         ''')
         # The two tone steps that used to be lines: the file pane is a card on
         # the app column, and the side bar is one more step again.
@@ -2774,12 +2791,12 @@ class Launcher(QMainWindow):
             self.setFixedSize(self.width(), h)
 
     def _position_winbtns(self):
-        if not hasattr(self, 'close_btn'):
+        if not hasattr(self, 'help_btn'):
             return
         m = 8
-        self.close_btn.move(self.width() - self.WINBTN - m, m)
-        self.help_btn.move(self.width() - self.WINBTN * 2 - m - 6, m)
-        self.close_btn.raise_(); self.help_btn.raise_()
+        # The ? now owns the top-right slot the close X used to hold.
+        self.help_btn.move(self.width() - self.WINBTN - m, m)
+        self.help_btn.raise_()
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
