@@ -628,6 +628,9 @@ a tab that has slid out of view.</p>
   'choose <b>View ▸ Zoom In</b> / <b>Zoom Out</b> (' + K('Ctrl') + '+' + K('+') + ' / ' + K('Ctrl') + '+' + K('−') + ').')}
 <p><b>View ▸ Fit Page</b> and <b>Fit Width</b> frame the whole page or its full width at once. The
 <b>Pan</b> tool — or holding the space bar and dragging — slides the page around when you are zoomed in.</p>
+<p>So does <b>dragging with the right mouse button</b>, in any tool, and so does the middle button. The
+right button only pans once you have actually moved the mouse: a right-<i>click</i> that stays still opens
+the object menu exactly as it always did.</p>
 {fig(IM.get('statusbar'), 'The status bar: a hint on the left, the cursor position and current page, and the zoom control on the right.')}"""),
       ("Rulers, guides and the grid", f"""
 <p>The <b>rulers</b> along the top and left show position in your document's units. Drag out from a
