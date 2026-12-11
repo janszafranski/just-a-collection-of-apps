@@ -542,29 +542,67 @@ def PC_add(w, objs):
         pass
 
 
+def _settle_web_view(view, timeout_ms=20000):
+    """Pump events until a QWebEngineView has finished loading, then let it paint.
+
+    A fixed number of processEvents() calls is a race against Chromium, and it is
+    one the generator kept losing: the grab landed on a frame with a few pixels of
+    the page painted, or none at all, so the one figure in the manual that differed
+    between two runs was always this one. Waiting on loadFinished makes the capture
+    the same picture every time. Deliberately no nested QEventLoop — the app warns
+    twice that one is unsafe while QtWebEngine is live.
+    """
+    done = []
+    view.loadFinished.connect(lambda ok: done.append(ok))
+    from PySide6.QtCore import QElapsedTimer
+    clock = QElapsedTimer(); clock.start()
+    while not done and clock.elapsed() < timeout_ms:
+        app.processEvents()
+    if not done:
+        print("device preview: load did not finish in %gs" % (timeout_ms / 1000), flush=True)
+    elif not done[0]:
+        print("device preview: the page failed to load", flush=True)
+    # Loaded is not painted: give the compositor its frames.
+    for _ in range(60):
+        app.processEvents()
+    return bool(done) and done[0]
+
+
 def _capture_device_preview(win):
     """Open the in-app Device Preview window and grab it in phone mode."""
     try:
         cls = getattr(PC, "DevicePreviewDialog", None)
         if cls is None:
             return None
-        # Build a published preview file the dialog can load.
+        # Build a published preview file the dialog can load. It wants the same
+        # thing preview_device() hands it — a plain filesystem path, which it puts
+        # through QUrl.fromLocalFile itself. This passed a file:// URI instead, so
+        # fromLocalFile built a nonsense URL and the page never loaded at all.
+        #
+        # Fixing that does NOT fill in the phone frame, and the figure in the manual
+        # is still an empty white rectangle inside real dialog chrome. That is the
+        # offscreen platform, measured rather than assumed: the same QWebEngineView,
+        # same content, same grab() gives the painted page under QT_QPA_PLATFORM=xcb
+        # and pure white under offscreen, because QtWebEngine composites through the
+        # RHI and the offscreen plugin has nothing for it to composite into. What
+        # the load does buy is determinism — the grab used to catch a few stray
+        # pixels of a half-painted page on some runs and none on others, which was
+        # the only thing that differed between two builds of the manual.
         import tempfile
         tmp = Path(tempfile.mkdtemp())
         files = PC.publish_site(win.site, str(tmp))
         first = win.site["pages"][0]["file"]
-        url = (tmp / first).as_uri()
-        dlg = cls(win, url, first)
+        dlg = cls(win, str(tmp / first), first)
         dlg.setAttribute(Qt.WA_DontShowOnScreen, True)
         dlg.resize(1100, 780)
         dlg.show()
-        for _ in range(20):
-            app.processEvents()
+        _settle_web_view(dlg.view)
         try:
             dlg.set_device("phone")
         except Exception:
             pass
-        for _ in range(16):
+        # The device switch re-lays-out the view at 390x844; let it paint again.
+        for _ in range(40):
             app.processEvents()
         return _grab(dlg)
     except Exception as e:
