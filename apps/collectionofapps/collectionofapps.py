@@ -2493,7 +2493,7 @@ class Launcher(QMainWindow):
         self.setWindowTitle(APP)
         self.nam = QNetworkAccessManager(self)
         self.BANNER_W = 224
-        #: How big the two frameless-window buttons are. One number, because the
+        #: How big the frameless-window buttons are. One number, because the
         #: sheet's pill radius is half of it: Qt drops a border-radius larger
         #: than half the box rather than clamping it the way CSS does, so a
         #: radius that has drifted away from the size is a square (JAN-216).
