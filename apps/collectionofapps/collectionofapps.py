@@ -668,6 +668,19 @@ FLAT_SCROLL_REST = FLAT_SCROLL_W - 2 * FLAT_SCROLL_INSET
 #: evidence that padding is the lever and `line-height` is not.
 FLAT_ROW_PAD_V = 8
 
+#: The empty tone either side of the file pane's boxes, the same on both sides.
+#: 25 rather than 12 because the pane's left neighbour is the app column's
+#: scrollbar gutter, which has a scrollbar in it whenever the app list overflows
+#: -- so the gap the eye measures on the left starts at the scrollbar. See the
+#: layout in `FilePane.__init__` for the whole argument (JAN-461).
+PANE_SIDE_PAD = 25
+
+#: How tall the Recent list may get before it scrolls. The file list under it
+#: carries the layout's stretch, so this is a ceiling on Recent and not a share
+#: of the pane: raising it lends rows to Recent out of the file list's slack and
+#: moves nothing else (JAN-461, Jan asked for "slightly taller").
+PANE_RECENT_MAX_H = 180
+
 
 def flat_pill(px):
     """`FLAT_R_PILL` as Qt will actually draw it on a box `px` across.
@@ -2247,15 +2260,20 @@ class FilePane(QWidget):
         self.win = win
         self.filter_app = None
         self.setObjectName('filepane')
-        # The right margin is the odd one out at 25 rather than 12 on purpose.
-        # On the list's left there is the app column's reserved scrollbar gutter
-        # (13px) and then this pane's own 12px, so 25px of empty tone; on its
-        # right there was only the 12px, and the side bar beyond it is painted
-        # the same tone as the list itself, so the list read as running straight
-        # into the OK button while having a clear border on the other side
-        # (Jan, 5 Dec). 25 is measured off the picture, not chosen: see
-        # jan349-measure.py, which scans a row of the grab either side.
-        v = QVBoxLayout(self); v.setContentsMargins(12, 12, 25, 6); v.setSpacing(6)
+        # The same number on both sides, and the left one is the correction.
+        # The right has been 25 since 5 Dec; the left was 12, on the argument
+        # that the app column's 13px scrollbar gutter sat beside it and made up
+        # the same 25 of empty tone. That argument holds only while the gutter
+        # is empty, and on Jan's machine it is not: he runs enough apps for the
+        # left column to overflow, so there is a scrollbar drawn in that gutter
+        # and the eye measures the gap from the scrollbar, not from the banner
+        # behind it. The list therefore had 25 of tone on its right and 12 on
+        # its left -- "the centre columm needs moving slightly right: so that
+        # the file list boxes have an equal space left and right" (Jan, 11 Dec).
+        #
+        # One name used twice rather than two numbers that happen to agree,
+        # because what was asked for is that they stay equal.
+        v = QVBoxLayout(self); v.setContentsMargins(PANE_SIDE_PAD, 12, PANE_SIDE_PAD, 6); v.setSpacing(6)
 
         self.title = QLabel('Your files'); self.title.setObjectName('panetitle'); v.addWidget(self.title)
         head = QHBoxLayout()
@@ -2278,7 +2296,8 @@ class FilePane(QWidget):
         self.rec_toggle.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         flat_header(self.rec_toggle, 3)
         v.addWidget(self.rec_toggle)
-        self.rec_list = QListWidget(); self.rec_list.setObjectName('filelist'); self.rec_list.setMaximumHeight(140)
+        self.rec_list = QListWidget(); self.rec_list.setObjectName('filelist')
+        self.rec_list.setMaximumHeight(PANE_RECENT_MAX_H)
         # level 2: the pane itself is a card one step up from the app column, so
         # its lists have to be that same tone or the seam R4 removes comes back.
         self.rec_list.setIconSize(QSize(32, 32)); flat_list(self.rec_list, 2)
