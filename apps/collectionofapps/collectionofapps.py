@@ -668,19 +668,6 @@ FLAT_SCROLL_REST = FLAT_SCROLL_W - 2 * FLAT_SCROLL_INSET
 #: evidence that padding is the lever and `line-height` is not.
 FLAT_ROW_PAD_V = 8
 
-#: The empty tone either side of the file pane's boxes, the same on both sides.
-#: 25 rather than 12 because the pane's left neighbour is the app column's
-#: scrollbar gutter, which has a scrollbar in it whenever the app list overflows
-#: -- so the gap the eye measures on the left starts at the scrollbar. See the
-#: layout in `FilePane.__init__` for the whole argument (JAN-461).
-PANE_SIDE_PAD = 25
-
-#: How tall the Recent list may get before it scrolls. The file list under it
-#: carries the layout's stretch, so this is a ceiling on Recent and not a share
-#: of the pane: raising it lends rows to Recent out of the file list's slack and
-#: moves nothing else (JAN-461, Jan asked for "slightly taller").
-PANE_RECENT_MAX_H = 180
-
 
 def flat_pill(px):
     """`FLAT_R_PILL` as Qt will actually draw it on a box `px` across.
@@ -1537,6 +1524,24 @@ def flat_scroll(w, level=1, extra=''):
     flat_restyle(w, sheet)
     return w
 # --- end flat chrome kit ------------------------------------------------------
+
+#: The empty tone either side of the file pane's boxes, the same on both sides.
+#: 25 rather than 12 because the pane's left neighbour is the app column's
+#: scrollbar gutter, which has a scrollbar in it whenever the app list overflows
+#: -- so the gap the eye measures on the left starts at the scrollbar. See the
+#: layout in `FilePane.__init__` for the whole argument (JAN-461).
+#:
+#: Below the kit block, not in it: the kit is one text stamped into all seven
+#: apps by `tools/check-flat.py --write`, and the launcher's file pane is the
+#: only thing with a file pane. A number only this app has, put in there, is
+#: drift the next --write silently reverts.
+PANE_SIDE_PAD = 25
+
+#: How tall the Recent list may get before it scrolls. The file list under it
+#: carries the layout's stretch, so this is a ceiling on Recent and not a share
+#: of the pane: raising it lends rows to Recent out of the file list's slack and
+#: moves nothing else (JAN-461, Jan asked for "slightly taller").
+PANE_RECENT_MAX_H = 180
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHARE = os.path.dirname(HERE)            # ~/.local/share
