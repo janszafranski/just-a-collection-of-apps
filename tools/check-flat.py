@@ -40,6 +40,17 @@ own chrome.
 printed by `--ladder`, on both arms of the Appearance control and on the
 `surfaceContainer`-less fallback as well as on what the desktop resolves.
 
+**The bottom of the range, floored.** A relative ladder has nothing to be
+relative to at L* 0, and a scheme carrying only `background` resolves Window to
+pure #000000: the first rung there is +4.32 dL*, the thinnest in the table, and
+the whole of the chrome ends up inside the bottom L* 12 of the range -- which is
+what Jan photographed and called a black band (JAN-471). So the ladder's base is
+floored at `LADDER_MIN_LSTAR` and the rungs are counted off that base, which
+lifts the surfaces together and keeps their 6% spacing. The floor is the one
+absolute lightness in the look, it is deliberately below the Zoom screenshot's
+own L* 7.07, and `--live` asserts both halves of it: the dark end clears the
+floor, and no scheme already above the floor moves at all.
+
 **The desk, measured against the document.** The desk is the one surface whose
 job is to be told apart from something that is not chrome at all -- the page it
 holds -- so it gets a row of its own, against the paper (`DESK_MIN_DL`) and
@@ -212,7 +223,8 @@ def flat_step(base, n=1, toward=None):
     paper (dL* 0.00 again, at the other end). So a bare -1 step is **not** the
     desk any more -- `flat_desk_colour` picks the direction off the document and
     the distance off `FLAT_DESK_MIN_DL`, and this function is just the ruler it
-    measures with. The ladder's own rungs are 0, 1 and 2; the workings for all of
+    measures with. The ladder's own rungs are 0, 1 and 2, counted off
+    `flat_ladder_base` rather than off the window itself; the workings for all of
     it are `check-flat.py --ladder`.
     """
     col = _FQColor(base)
@@ -235,9 +247,14 @@ def flat_tone(n=1, base=None, toward=None):
     when the scheme changes. `flat_restyle` is how that is arranged. Resolving a
     tone into a sheet without it leaves one surface that keeps the old colour
     after a wallpaper change, which is the whole fault cfa119f was fixing.
+
+    With no `base`, the rungs are counted off `flat_ladder_base` -- the window
+    floored at the dark end (JAN-471) -- and not off the raw window colour. Every
+    ladder surface in the kit resolves its tone through here, which is what makes
+    that floor lift the whole ladder at once instead of one surface off it.
     """
     if base is None:
-        base = _FQApp.palette().color(_FQPalette.Window)
+        base = flat_ladder_base()
     return flat_step(base, n, toward).name()
 
 
@@ -265,6 +282,85 @@ def flat_lstar(col):
 def flat_dl(a, b):
     """How far apart two colours are in CIE L*. See `flat_lstar`."""
     return abs(flat_lstar(a) - flat_lstar(b))
+
+
+#: The lowest CIE L* the bottom rung of the ladder is allowed to sit at, and the
+#: one absolute lightness in a look that is otherwise entirely relative (JAN-471).
+#:
+#: A relative ladder has nothing to be relative *to* at L* 0. The step is 6% of
+#: the way from the surface to the text, so the room a step has is proportional to
+#: the distance left, and sRGB is at its least linear right at black: off a pure
+#: #000000 window -- which a scheme carrying only `background` still resolves to,
+#: and which Jan runs -- the first rung is +4.32 dL*, the thinnest first rung any
+#: reference palette gets (every other one is 4.25 light, 5.00 to 6.94 dark). It
+#: clears `FLAT_TONE_MIN_DL`, so nothing here is broken by the look's own floor;
+#: it is simply the whole of the chrome crowded into the bottom L* 12 of the
+#: range, which is what Jan photographed and called a black band.
+#:
+#: 6.0 is the smaller of the two figures measured on JAN-471, and the smaller was
+#: taken deliberately: it is under the L* 7.07 of the Zoom dark screenshot the
+#: whole look was measured off, so the reference image's own tone does not move
+#: and every earlier judgement against it stays comparable. What it moves is only
+#: the schemes darker than that screenshot -- mocha 3.64 -> 9.26, mocha with
+#: `surfaceContainer` deleted 2.74 -> 7.74, the light fixture's Dark arm
+#: 5.41 -> 11.39, pure black 0.00 -> 11.76. All five *light* reference palettes
+#: come out byte-identical, because none of them can enter the clamp.
+FLAT_LADDER_MIN_LSTAR = 6.0
+
+#: How many tone-steps the ladder's base may take to clear FLAT_LADDER_MIN_LSTAR.
+#: One is enough on every dark reference palette; pure black takes two, and a
+#: low-contrast near-black scheme (grey text on black) takes three. Four is the
+#: whole ladder and one more, as for the desk -- and a scheme that cannot clear
+#: L* 6 inside four steps is a scheme whose text is nearly the colour of its
+#: window, where no amount of stepping buys a visible surface.
+FLAT_LADDER_MAX_LIFT = 4
+
+
+def flat_ladder_base(w=None):
+    """The tone the ladder's rungs are counted off: the window, floored at black.
+
+    Every ladder surface in the kit -- panel body, list, header, card, tabs,
+    toolbar, scroll handle -- resolves its fill through `flat_tone`, which counts
+    its steps from here. So this is the one place the dark end of the range can be
+    answered, and answering it here is what makes the fix a *ladder* fix: the base
+    moves and the rungs move with it, keeping the 6% spacing they were designed
+    with (+5.38..+6.42 dL* on the palettes this moves, against the +4.25..+6.94
+    the untouched ones get). Lifting one surface instead -- a header taken from
+    `flat_tone(level - 1)` to `flat_tone(level + 1)`, which is the shape JAN-471
+    started as -- trebles that one gap and makes that surface the odd one out,
+    on the light schemes as much as the dark.
+
+    The window itself is **not** repainted: Qt fills it from the palette, and the
+    palette is the desktop's business (JAN-206). On a near-black scheme the chrome
+    therefore reads as lifted off the window rather than flush with it, which is
+    the intended result -- a panel you can see the edge of is the complaint being
+    answered -- and on every scheme above the floor nothing changes at all.
+
+    The desk is not counted off this either, and that is not an oversight: it is
+    derived from the document it holds rather than from the ladder
+    (`flat_desk_colour`), so mocha's desk is still the scheme's own #000000 that
+    JAN-208 settled. Flooring the ladder widens the gap between the desk and the
+    panel beside it (mocha 3.64 -> 9.26 dL*) and closes none: the narrowest that
+    pair gets on any reference palette is 4.25, printed per palette by
+    `check-flat.py --ladder`.
+
+    `w` is the widget being painted, so the base comes off the palette that widget
+    actually resolves, for the same reason `flat_desk_colour` takes one.
+    """
+    pal = w.palette() if w is not None else _FQApp.palette()
+    window = pal.color(_FQPalette.Window)
+    if flat_lstar(window) >= FLAT_LADDER_MIN_LSTAR:
+        return window                       # which is every light scheme, exactly
+    text = pal.color(_FQPalette.WindowText)
+    lifted = window
+    for n in range(1, FLAT_LADDER_MAX_LIFT + 1):
+        lifted = flat_step(window, n, text)
+        if flat_lstar(lifted) >= FLAT_LADDER_MIN_LSTAR:
+            break
+    # Either it cleared the floor, or four steps is as far as the ladder goes and
+    # this is the best of a scheme whose text is nearly its window; `--ladder`
+    # names the palette in that case rather than this guessing further.
+    return lifted
 
 
 #: The document surface the desk is derived against. A page is white because
@@ -725,6 +821,13 @@ def flat_menubar(w, level=1, extra=''):
     construction, on every palette. A menu bar is part of the window's own field
     rather than a lid on it, and the surface it has to be told apart from is the
     work below it.
+
+    Since JAN-471 the window's own rung is the *floored* window
+    (`flat_ladder_base`), so on a near-black scheme this bar is a shade above the
+    window Qt paints behind it rather than flush with it. The argument above is
+    unaffected and the pair it is about gets further apart, not closer: on mocha
+    the bar and the canvas desk under it go from dL* 3.64 to 9.26, and on every
+    light palette -- the side the argument was made on -- nothing moves at all.
     """
     def build(bar):
         pal = _FQApp.palette()
@@ -1089,6 +1192,13 @@ REFERENCE_PALETTES = (
     # to surfaceContainerLow: the chain check-theme.py's probe 2a exercises, measured
     # here as well because falling back is only correct if the ladder survives it.
     ("light fixture, no surfaceContainer", "#fff1e8", "#221a14"),
+    # And the bottom of the range itself (JAN-471). Not a fixture: a scheme that
+    # carries `background` and nothing else resolves Window to pure #000000, which
+    # is the scheme Jan was looking at when he called the header a black band --
+    # and the one palette whose first rung the table never measured, because no
+    # fixture carries it. It is where the 6% step has least to give, so it is the
+    # row FLAT_LADDER_MIN_LSTAR exists for.
+    ("pure #000000 (background only)", "#000000", "#ffffff"),
 )
 
 #: Minimum CIE L* between neighbouring rungs. 2.0 is about where a step across a
@@ -1103,6 +1213,13 @@ LADDER_MIN_DL = 2.0
 #: constant.
 DESK_MIN_DL = 8.0
 PAPER = "#ffffff"
+
+#: The kit's FLAT_LADDER_MIN_LSTAR, restated here for the same reason as
+#: DESK_MIN_DL: the guard must not take the figure from the thing it is checking,
+#: and the probe asserts the two agree. The argument for 6.0 is in the kit, beside
+#: the constant. This is the one *absolute* lightness in the look, so it is the
+#: one number here that is not a distance between two surfaces.
+LADDER_MIN_LSTAR = 6.0
 
 #: The rungs of the panel ladder: L1 panel+rows, L2 header or card, L3 field or
 #: selected row, each measured against the one before it.
@@ -1123,7 +1240,7 @@ LADDER_RUNGS = (0, 1, 2)
 #: same numbers, and a table passed to one and not the other is how the two come
 #: to disagree about what the look is.
 TABLE = json.dumps([[list(p) for p in REFERENCE_PALETTES], list(LADDER_RUNGS),
-                    LADDER_MIN_DL, DESK_MIN_DL, PAPER])
+                    LADDER_MIN_DL, DESK_MIN_DL, PAPER, LADDER_MIN_LSTAR])
 
 #: The hairlines that stay, each because tone cannot do its job, and named here
 #: rather than silently skipped the way check-theme.py names paper. A swatch
@@ -1229,7 +1346,7 @@ app = QApplication(['check-flat'])
 spec = importlib.util.spec_from_file_location('appmod', sys.argv[1])
 mod = importlib.util.module_from_spec(spec); sys.modules['appmod'] = mod
 spec.loader.exec_module(mod)
-palettes, rungs, min_dl, desk_min_dl, paper = json.loads(sys.argv[2])
+palettes, rungs, min_dl, desk_min_dl, paper, min_lstar = json.loads(sys.argv[2])
 
 
 def use(window, text):
@@ -1318,6 +1435,8 @@ assert mod.FLAT_DESK_MIN_DL == desk_min_dl, (
     f'the kit works to dL* {mod.FLAT_DESK_MIN_DL} off the paper, this file to {desk_min_dl}')
 assert mod.FLAT_TONE_MIN_DL == min_dl, (
     f'the kit works to dL* {mod.FLAT_TONE_MIN_DL} between surfaces, this file to {min_dl}')
+assert mod.FLAT_LADDER_MIN_LSTAR == min_lstar, (
+    f'the kit floors the ladder at L* {mod.FLAT_LADDER_MIN_LSTAR}, this file at {min_lstar}')
 # and the kit's own L* agrees with the one measuring it, to a rounding error
 for probe_col in ('#000000', '#0d0d0d', '#808080', '#f2f2f2', '#ffffff', '#fbebe1'):
     assert abs(mod.flat_lstar(probe_col) - lstar(QColor(probe_col))) < 1e-9, (
@@ -1328,12 +1447,53 @@ for probe_col in ('#000000', '#0d0d0d', '#808080', '#f2f2f2', '#ffffff', '#fbebe
 # suite can be handed -- including the pure black one Jan's own scheme supplies.
 for name, window, text in palettes:
     use(window, text)
-    seen = [(n, mod.flat_step(QColor(window), n)) for n in rungs]
+    # Off the ladder's own base rather than off the raw window, because that is
+    # what the apps paint: `flat_tone` counts from `flat_ladder_base` (JAN-471),
+    # and a ladder measured from somewhere the kit does not start is the mistake
+    # the desk rung made on JAN-217.
+    seen = [(n, mod.flat_step(mod.flat_ladder_base(), n)) for n in rungs]
     for (a, lo), (b, hi) in zip(seen, seen[1:]):
         d = abs(lstar(hi) - lstar(lo))
         assert d >= min_dl, (
             f'{name} ({window} on {text}): rungs {a} and {b} are {lo.name()} and '
             f'{hi.name()}, dL*={d:.2f} -- under {min_dl}, the surfaces merge')
+
+# JAN-471: and the bottom rung has somewhere to be. A relative ladder has nothing
+# to be relative to at L* 0 -- off pure black the first step is +4.32 dL*, the
+# thinnest first rung in the table -- so the base is floored, the whole ladder
+# lifts with it, and this is the pair of facts that makes that a ladder fix and
+# not a lift of one surface: the floor is cleared, and no scheme above the floor
+# moves by so much as a byte.
+for name, window, text in palettes:
+    use(window, text)
+    base = mod.flat_ladder_base()
+    if lstar(QColor(window)) >= min_lstar:
+        assert base.name() == QColor(window).name(), (
+            f'{name} ({window} on {text}): the window is L* '
+            f'{lstar(QColor(window)):.2f}, clear of the L* {min_lstar} floor, and '
+            f'the ladder still moved it to {base.name()} -- the floor is for the '
+            f'dark end and must leave every other scheme exactly as it was')
+        continue
+    assert lstar(base) >= min_lstar, (
+        f'{name} ({window} on {text}): the ladder\'s base is {base.name()}, L* '
+        f'{lstar(base):.2f} -- under the L* {min_lstar} floor after '
+        f'{mod.FLAT_LADDER_MAX_LIFT} steps, so the chrome is a black band')
+    # ...and the lift is a step *toward* the text, i.e. the direction the rungs
+    # go, so the base cannot have climbed past the rung above it.
+    assert lstar(base) < lstar(mod.flat_step(base, 1)), (
+        f'{name}: the floored base {base.name()} is not below its own first rung')
+# A widget with its own palette gets its own base, for the same reason it gets its
+# own desk: a dialog handed a black palette on a grey session is still black.
+solo_black = QWidget()
+p = QPalette()
+p.setColor(QPalette.Window, QColor('#000000')); p.setColor(QPalette.WindowText, QColor('#ffffff'))
+solo_black.setPalette(p)
+use('#efefef', '#000000')
+assert lstar(mod.flat_ladder_base(solo_black)) >= min_lstar, (
+    f'flat_ladder_base ignored the widget palette: '
+    f'{mod.flat_ladder_base(solo_black).name()} on a black widget in a grey session')
+assert mod.flat_ladder_base().name() == '#efefef', (
+    'flat_ladder_base moved a light application palette')
 
 # JAN-217: and the pair the ladder never carried. A desk is not a rung of the
 # panel stack -- it is the surface a document sits on, and its job is to be told
@@ -1382,7 +1542,12 @@ for window, text, up in (('#15161c', '#e4e5ec', True), ('#e9eaf4', '#1a1b21', Fa
     assert (two.lightness() > one.lightness()) is up, f'step 2 went the wrong way on {window}'
     assert (mod.flat_step(base, -1).lightness() < base.lightness()) is up, 'negative step'
     assert mod.flat_step(base, 0).name() == base.name(), 'step 0 moved'
-    assert mod.flat_tone(1) == one.name(), 'flat_tone disagrees with flat_step'
+    # Base spelt out, so this says the two functions agree and nothing about where
+    # the ladder starts; where it starts is the floor block above (JAN-471), and
+    # the two were worth separating -- #15161c is L* 7.36, a third of a dL* clear
+    # of the floor, so a one-assertion version of this would fail on a figure
+    # rather than on a disagreement the day the floor is raised.
+    assert mod.flat_tone(1, base) == one.name(), 'flat_tone disagrees with flat_step'
 assert (mod.FLAT_R_FLUSH, mod.FLAT_R_CARD, mod.FLAT_R_PILL) == (0, 6, 999), 'radius tokens'
 
 # The scroll bars: a line, not a box. Qt only honours a border-radius up to half
@@ -1437,7 +1602,10 @@ assert mod.FLAT_SCROLL_REST == 4, (
 for name, window, text in palettes:
     use(window, text)
     mod.flat_scroll(win)
-    handle = QColor(mod.flat_tone(3)); body = QColor(window)
+    # Against the surface the bar runs down -- the panel body, rung L1 -- and not
+    # against the raw window, which stopped being the same colour as that rung on
+    # a near-black scheme when the ladder got its floor (JAN-471).
+    handle = QColor(mod.flat_tone(3)); body = QColor(mod.flat_tone(0))
     d = abs(lstar(handle) - lstar(body))
     assert d >= min_dl, (f'{name}: the scroll bar handle is {handle.name()} on '
                          f'{body.name()}, dL*={d:.2f} -- under {min_dl}, invisible')
@@ -1560,8 +1728,12 @@ for window, text in (('#f2f2f2', '#1c181e'), ('#0d0d0d', '#e5e1e7'),
     assert got == window, (
         f'the menu bar palette is {got} on a window of {window} -- a scheme the '
         f'bar did not follow (dL*={abs(lstar(QColor(got)) - lstar(QColor(window))):.2f})')
-    assert bar_paint() == window, (
-        f'the menu bar paints {bar_paint()} on a window of {window}')
+    # The L1 rung and not the raw window, which are the same colour on every
+    # light palette and no longer are at the dark end (JAN-471's floor). What this
+    # is for is unchanged: `darkly`'s frozen #1d2027 is neither.
+    assert bar_paint() == mod.flat_tone(0), (
+        f'the menu bar paints {bar_paint()} on a window of {window}, and the L1 '
+        f'rung it is supposed to be on is {mod.flat_tone(0)}')
     # The roles that decide what a menu bar and its drop-downs look like: the
     # fill, the titles on it, and the accent behind an open menu. Base, Text,
     # Button and ButtonText are deliberately not here -- Qt's stylesheet
@@ -1666,8 +1838,10 @@ for arm, window, text in ARMS + ARMS[:1]:       # and back, so a change is a cha
     r = bar.geometry()
     px = win.grab().toImage().pixelColor(r.x() + r.width() - 3,
                                          r.y() + r.height() // 2).name()
-    assert px == window, (
-        f'{arm}: the menu bar paints {px} on a window of {window}')
+    assert px == mod.flat_tone(0), (
+        f'{arm}: the menu bar paints {px} on a window of {window}, and the L1 '
+        f'rung it is supposed to be on is {mod.flat_tone(0)} -- a fill the style '
+        f'is still painting itself reads #1d2027 here (JAN-218)')
     ink = bar.palette().color(QPalette.WindowText).name()
     assert ink == text, (
         f'{arm}: the menu bar text is {ink} and the scheme says {text}')
@@ -1703,7 +1877,7 @@ app = QApplication(['check-flat'])
 spec = importlib.util.spec_from_file_location('appmod', sys.argv[1])
 mod = importlib.util.module_from_spec(spec); sys.modules['appmod'] = mod
 spec.loader.exec_module(mod)
-palettes, rungs, min_dl, desk_min_dl, paper = json.loads(sys.argv[2])
+palettes, rungs, min_dl, desk_min_dl, paper, min_lstar = json.loads(sys.argv[2])
 
 def lstar(c):
     def lin(v):
@@ -1734,9 +1908,23 @@ for name, window, text in palettes:
         note += f'  <-- window under dL* {min_dl}, desk and panel are one field'
     print(f'  {"desk":<18}{"<-document":<9}  {desk.name()}  L*={lstar(desk):6.2f}  '
           f'paper {paper} dL*={d_paper:5.2f}  window dL*={d_win:5.2f}{note}')
+    # Then where the ladder starts, which on a near-black scheme is no longer the
+    # window (JAN-471). Printed as its own row because the lift is the thing to
+    # argue about when a floor figure is being settled, and because the row says
+    # out loud which schemes it does nothing to -- every one above the floor.
+    base = mod.flat_ladder_base()
+    lift = next((n for n in range(mod.FLAT_LADDER_MAX_LIFT + 1)
+                 if mod.flat_step(QColor(window), n).name() == base.name()), None)
+    how = 'window' if base.name() == QColor(window).name() else f'lift+{lift}'
+    note = ('' if lstar(base) >= min_lstar
+            else f'  <-- still under L* {min_lstar} after '
+                 f'{mod.FLAT_LADDER_MAX_LIFT} steps, the chrome is a black band')
+    print(f'  {"ladder base":<18}{how:<9}  {base.name()}  L*={lstar(base):6.2f}  '
+          f'floor L* {min_lstar}  window dL*={abs(lstar(base) - lstar(QColor(window))):5.2f}'
+          f'  desk dL*={abs(lstar(base) - lstar(desk)):5.2f}{note}')
     prev = None
     for n in (0, 1, 2, 3):
-        c = mod.flat_step(QColor(window), n)
+        c = mod.flat_step(base, n)
         rung = NAMES.get(n, f'(spare {n})')
         gap = '' if prev is None else f'dL*={lstar(c) - lstar(prev):+5.2f}'
         note = ''
