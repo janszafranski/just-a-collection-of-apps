@@ -1641,6 +1641,13 @@ def flat_scroll(w, level=1, extra=''):
 # And the pan tracks from where the button went down rather than from where the
 # threshold was crossed, so a right-drag covers exactly the ground a middle-drag
 # covers and the document does not lose the first ten pixels of the gesture.
+#
+# JAN-485 added the third decision, `pan_chord`: what a press of some *other*
+# button means while a right-press is still undecided. Only the right button
+# arms a candidate, so without it the candidate sat armed underneath somebody
+# else's gesture and that gesture's own release settled it -- firing the
+# right-click the user never made, and panning the view out from under the
+# gesture on the way.
 from PySide6.QtCore import Qt as _RpQt
 from PySide6.QtWidgets import QApplication as _RpApp, QScrollArea as _RpScrollArea
 
@@ -1652,6 +1659,34 @@ def pan_drag_threshold():
     press-or-drag call the desktop makes. The fallback is Qt's documented
     default, for a platform theme that reports zero."""
     return _RpApp.startDragDistance() or 10
+
+
+def pan_chord(rpan, button):
+    """A press of `button` arriving while `rpan` is undecided. JAN-485.
+
+    Returns `(rpan, drop)` -- what the caller's candidate slot should hold
+    now, and whether to return from the press without doing anything else.
+    Call it at the very top of `mousePressEvent`, ahead of every tool and
+    ahead of anything that returns early, because a press that lands on a
+    ruler or a handle has to disarm as much as any other press does.
+
+    The gesture is not shared. A candidate that has not travelled yet is
+    abandoned and the press falls through to the tool: there is no pan to
+    protect, and leaving it armed is what let somebody else's release fire the
+    right-click. A pan already under way instead keeps the pointer and the
+    press is dropped -- the move handler answers this object ahead of the
+    tool while a pan is live, so a gesture started now would never see a move
+    event and would settle on stale state at its own release.
+
+    A right-press while a right-press is undecided cannot happen -- the button
+    is already down -- so the right button is passed straight through rather
+    than being given a meaning it will never be asked for.
+    """
+    if button == _RpQt.RightButton or rpan is None:
+        return rpan, False
+    if rpan.panning:
+        return rpan, True
+    return None, False
 
 
 def pan_scroll_area(widget):
@@ -9506,6 +9541,20 @@ class Canvas(QGraphicsView):
         return super().mouseDoubleClickEvent(e)
 
     def mousePressEvent(self, e):
+        # JAN-485: another button goes down while a right-press is still
+        # undecided. Ahead of everything, because a press that returns early
+        # has to disarm the candidate as much as any other press does -- and
+        # this canvas has a great many of those.
+        #
+        # The candidate lives in `self.drag` here rather than in a field of its
+        # own, so a left-press that starts a drag of its own already replaced
+        # it. That masked this bug; it did not fix it. Every left-press path
+        # that returns *without* setting `self.drag` -- the Zoom tool is one --
+        # left the candidate sitting there for the left release to settle.
+        if self.drag and self.drag.get('mode') == 'rpan':
+            rpan, drop = pan_chord(self.drag['rpan'], e.button())
+            if drop: return
+            if rpan is None: self.drag = None
         win = self.win; vpos = e.position().toPoint(); sp = self.mapToScene(vpos)
         if win.booklet:
             win.hint('Booklet view — double-click a page to edit it, or turn off Booklet View to edit.')
@@ -9808,6 +9857,12 @@ class Canvas(QGraphicsView):
         if d['mode'] == 'pan':
             self.viewport().setCursor(Qt.OpenHandCursor if win.tool == 'hand' else Qt.ArrowCursor); return
         if d['mode'] == 'rpan':
+            # JAN-485: the right button, and not merely *a* button. This handler
+            # took the gesture out of `self.drag` on its way in, so a chorded
+            # release has to put it back: the right button is still down and the
+            # pan it is driving must survive the other button coming up.
+            if e.button() != Qt.RightButton:
+                self.drag = d; return
             d['rpan'].released()        # the object menu, unless this became a pan
             return
         if d['mode'] == 'guide':
