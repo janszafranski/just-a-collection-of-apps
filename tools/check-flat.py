@@ -131,7 +131,8 @@ KIT = '''\
 from PySide6.QtCore import QEvent as _FQEvent, QObject as _FQObject, Qt as _FQt
 from PySide6.QtGui import QColor as _FQColor, QPalette as _FQPalette
 from PySide6.QtWidgets import (QAbstractScrollArea as _FQScrollArea,
-                               QApplication as _FQApp, QFrame as _FQFrame)
+                               QApplication as _FQApp, QFrame as _FQFrame,
+                               QSizePolicy as _FQSizePolicy)
 
 #: Three radii and no others. Flush for anything full-bleed -- panels, docks, list
 #: rows, bars; card for what sits on top of something -- cards, fields, bubbles,
@@ -256,6 +257,46 @@ def flat_tone(n=1, base=None, toward=None):
     if base is None:
         base = flat_ladder_base()
     return flat_step(base, n, toward).name()
+
+
+#: The rung every chrome *bar* wears, and the one name all of them wear it by.
+#:
+#: JAN-535, carrying JAN-509's decisions across from PAGEdesigner. Three of the
+#: things Jan asked for there are one decision, not three:
+#:
+#:   * *"make the icon bars darker grey"* -- the bars moved L3 -> L2, measured
+#:     `#363636` -> `#282828` on his own scheme;
+#:   * *"the block headings: Assets, Pages, Character, colour etc should also be
+#:     the same grey"*;
+#:   * *"make the first line match the grey borders"* -- the hint line under the
+#:     canvas.
+#:
+#: So there is a grey that chrome bars wear, and everything that **is** a bar
+#: wears it: a toolbar, a ruler, a block heading, the hint line at the base, and
+#: a list that lives inside a toolbar rather than in a panel. It is one token and
+#: not five matching numbers on purpose -- in PAGEdesigner the bars and the
+#: borders inside a dock are literally the same token, so they cannot drift apart
+#: one commit at a time, and five numbers that happen to agree today is how that
+#: drift starts.
+#:
+#: **It is a rung and not a colour.** L2 resolves to `#262626` on Jan's scheme
+#: against the `#282828` PAGEdesigner measured, because this ladder is counted
+#: off a floored window (FLAT_LADDER_MIN_LSTAR) and PAGEdesigner's is not. The
+#: rung is the decision; the byte is what the scheme makes of it, and on a light
+#: scheme the same rung is a light grey.
+#:
+#: What it replaced here was *not* a grey at all. `flat_toolbar` defaulted to the
+#: desk rung, which is what the Zoom screenshot measures -- its toolbar and its
+#: stage are both `#050505`. That reading was right about the screenshot and
+#: wrong about Jan: on his own scheme it put every icon bar in the suite at
+#: `#0e0e0e` against a `#0d0d0d` window, one byte apart and invisible. A bar you
+#: cannot see is not a flat bar, it is a missing one.
+FLAT_BAR_LEVEL = 2
+
+
+def flat_bar_tone():
+    """The grey a chrome bar wears, as '#rrggbb'. See `FLAT_BAR_LEVEL`."""
+    return flat_tone(FLAT_BAR_LEVEL - 1)
 
 
 def flat_lstar(col):
@@ -624,6 +665,15 @@ def flat_list(w, level=1, extra=''):
     panel body (the common case), 2 for one inside a card or a popup. `extra` is
     appended to the sheet for a view that needs a little more -- an icon grid's
     item margin, say -- and is the only thing a caller should be adding.
+
+    **A view that lives inside a toolbar is `FLAT_BAR_LEVEL`** (JAN-535 item 7).
+    PAGEdesigner's empty Colour Scheme gallery is a `QListWidget` and took the
+    field tone, which drew 855x24 of near-black across the end of its third icon
+    bar. The rule it broke is the one worth keeping: a token names a *kind of
+    surface*, and the kind is decided by what the thing sits in, not by what
+    class it is. No view in these seven apps is in a toolbar today -- measured,
+    not assumed: every `addWidget` on a bar is a button, a label, a spin or a
+    combo -- so this is here to be read before the first one is.
     """
     try:
         w.setFrameShape(_FQFrame.NoFrame)
@@ -662,14 +712,28 @@ def flat_list(w, level=1, extra=''):
     return w
 
 
-def flat_toolbar(w, level=0, labels=None, extra=''):
+def flat_toolbar(w, level=FLAT_BAR_LEVEL, labels=None, extra=''):
     """A toolbar with no chrome until it is touched, and its labels under its icons.
 
     The bottom bar in Jan's screenshot -- Audio, Video, Chat, Participants,
     React, Share -- is icon above label with *no* button chrome at all at rest:
-    the fill appears on hover and nowhere else (spec R6/R7, section 2.5). The
-    bar itself is the desk rung, which is what the screenshot measures (its
-    toolbar and its stage are the same #050505), so `level` defaults to 0.
+    the fill appears on hover and nowhere else (spec R6/R7, section 2.5).
+
+    **The bar itself is `FLAT_BAR_LEVEL`, and was the desk rung until JAN-535.**
+    The desk rung is what the screenshot measures -- its toolbar and its stage
+    are both `#050505` -- and that is a true reading of a screenshot that has one
+    bar in it, across the bottom, with the stage above it. This suite is not that
+    window: it has three rows of icons at the top, a tool rail down the side and
+    a bar inside several panels, and on Jan's own scheme the desk rung put every
+    one of them at `#0e0e0e` against a `#0d0d0d` window. He has now said
+    *"make the icon bars darker grey"* about the same arrangement in
+    PAGEdesigner, where it was legible and he still wanted it a definite tone
+    rather than a near-match. Here it was never legible at all.
+
+    `level` is still a parameter, because a caller that genuinely is the
+    screenshot's one-bar case can say so -- but nothing in the suite is, and
+    `check-flat.py` fails an app that passes one, so the seven apps cannot drift
+    apart a bar at a time.
 
     Separators become space rather than a line, for the same reason rows in
     `flat_list` have none.
@@ -702,6 +766,48 @@ def flat_toolbar(w, level=0, labels=None, extra=''):
             f'QToolBar QToolButton:checked,QToolBar QToolButton:pressed{{'
             f'background:palette(highlight);color:palette(highlighted-text);}}'
             f'QToolBar QToolButton::menu-indicator{{width:0;}}'
+            + extra)
+
+    flat_restyle(w, sheet)
+    return w
+
+
+def flat_hint(w, extra=''):
+    """The line of hint and readout at the base of the window, as a chrome bar.
+
+    JAN-535 item 6. Jan, on PAGEdesigner's two rows at the base: *"make the first
+    line match the grey borders"*. The first line is the one directly under the
+    canvas that says what the pointer would do, and *the grey borders* is the
+    grey the icon bars wear -- so this is `FLAT_BAR_LEVEL` and not a tone of its
+    own. PAGEdesigner has a second row under it and that one stays on the window
+    tone, because two rows in the same grey is one row again; the six apps here
+    that have a status bar have exactly one row, which is the first one.
+
+    **And no line above it.** The seam a status bar draws along its own top edge
+    is the fault Jan pointed at last on 12 December -- *"remove the black row
+    across the base of the window, directly above text there"* -- measured at 2
+    rows of `#000000` across the full width of his window, between a grey hint
+    bar and the status bar's own text. An edge drawn in the one colour neither
+    surface beside it is wearing is a row he can see; the tone step is the edge.
+
+    `QStatusBar::item` is zeroed for the same reason: Qt will otherwise draw a
+    frame round each permanent widget, which is 45 panel outlines' worth of the
+    same idea in miniature.
+    """
+    name = _flat_id(w, 'flathint')
+
+    def sheet(bar):
+        body = flat_bar_tone()
+        hover = flat_tone(FLAT_BAR_LEVEL)
+        return (
+            f'#{name}{{background:{body};border:none;'
+            f'border-radius:{FLAT_R_FLUSH}px;}}'
+            f'#{name}::item{{border:none;}}'
+            f'#{name} QLabel{{background:transparent;}}'
+            f'#{name} QToolButton{{background:transparent;border:none;'
+            f'border-radius:{FLAT_R_CARD}px;padding:2px 6px;'
+            f'color:palette(window-text);}}'
+            f'#{name} QToolButton:hover{{background:{hover};}}'
             + extra)
 
     flat_restyle(w, sheet)
@@ -883,12 +989,23 @@ def flat_tabs(w, level=1, extra=''):
     return w
 
 
-def flat_header(w, level=2, extra=''):
+def flat_header(w, level=FLAT_BAR_LEVEL, extra=''):
     """A panel header as a flat strip: title left, bare glyphs right (spec R8).
 
     One tone step up from the panel it titles and *no rule under it* -- the step
     is what separates them, which is the whole of section 2.1. The glyph buttons
     are chromeless until hovered, as on the screenshot's panel header.
+
+    The rung is `FLAT_BAR_LEVEL` rather than a 2 of its own, and that is JAN-535
+    item 5 rather than tidying: Jan asked for the block headings to be *the same
+    grey* as the bars, so they have to be the same token. Two literal 2s agree
+    until one of them is changed, which is the drift this suite has had before --
+    the row padding was 6, 4 and 5 px in three places for no reason anybody wrote
+    down (`FLAT_ROW_PAD_V`).
+
+    A heading that is **not** routed through here keeps the panel's own
+    background, which is the fault Jan photographed in PAGEdesigner: a block
+    heading in the dock's own colour is a gap with words in it.
     """
     name = _flat_id(w, 'flathdr')
 
@@ -908,6 +1025,39 @@ def flat_header(w, level=2, extra=''):
 
     flat_restyle(w, sheet)
     return w
+
+
+def flat_block_head(w, extra=''):
+    """A block/group heading inside a panel: the bars' grey, full width, one row.
+
+    JAN-535 item 5. Jan, 12 December, on PAGEdesigner: *"the block headings:
+    Assets, Pages, Character, colour etc should also be the same grey"*. These
+    are the headings that name a group of things inside a dock -- Christmas and
+    Easter over the stickers, Layer mask over the mask controls, Clip Art /
+    Samples over the vectors -- and in six of the seven apps they were a bare
+    `QLabel` with a `font-weight` on it, which leaves them wearing whatever is
+    behind them. A heading in the panel's own background colour is a gap with
+    words in it.
+
+    Three things come with being a heading and not a bold label, and all three
+    are the launcher's Recent/Filelist pair argued once instead of seven times:
+
+      * the strip is the **full width** of the panel, because a header that
+        stopped at the end of its own word would read as a label with a box
+        round it rather than as the strip R8 asks for;
+      * it is one row deep, on `FLAT_ROW_PAD_V`, so every stacked line in the
+        suite still breathes the same (JAN-353);
+      * the ink is `palette(text)` and not `placeholder-text`. Half of these
+        were drawn in the placeholder role, which is the role for *absent* text;
+        on the bars' grey that is a heading that reads as disabled.
+    """
+    name = _flat_id(w, 'flatblockhead')
+    try:
+        w.setSizePolicy(_FQSizePolicy.Expanding, _FQSizePolicy.Fixed)
+    except AttributeError:
+        pass
+    return flat_header(w, extra=(f'#{name}{{font-weight:600;color:palette(text);'
+                                 f'padding:{FLAT_ROW_PAD_V}px 8px;}}' + extra))
 
 
 def flat_card(w, level=3, extra=''):
@@ -1087,6 +1237,10 @@ REMAINING = {
 #:   tabs     R6 on a tab bar -- the "tab bar on the right" from the screenshot
 #:   toolbar  R6/R7, chromeless until hovered, labels under icons
 #:   header   R8, a panel header as a flat strip with no rule under it
+#:   hint     JAN-535 item 6, the line of hint and readout at the base of the
+#:            window, on the bars' grey and with no seam above its own text.
+#:            CREATORsuite is a launcher with no status bar, so its 0 is the
+#:            honest figure the way its `menubar` 0 is
 #:   card     R2/R3/R5, a tone step and a card radius instead of a 1px box
 #:   swatch   R10, the documented exception: a swatch keeps its hairline
 #:   desk     the stage a document floats on, for the scroll areas Qt draws
@@ -1112,7 +1266,8 @@ RATCHET = {
     "list": ("flat_list",),
     "tabs": ("flat_tabs",),
     "toolbar": ("flat_toolbar",),
-    "header": ("flat_header",),
+    "header": ("flat_header", "flat_block_head"),
+    "hint": ("flat_hint",),
     "card": ("flat_card",),
     "swatch": ("flat_swatch",),
     "desk": ("flat_desk", "flat_desk_colour", "letterbox_desk"),
@@ -1132,13 +1287,13 @@ RATCHET = {
 #: only has to be stable and one-way, and the alternative lets three of the four
 #: go unnoticed.
 APPLIED = {
-    "collectionofapps": {"list": 2, "tabs": 0, "toolbar": 0, "header": 2, "card": 0, "swatch": 0, "desk": 0, "scroll": 1, "menubar": 0},
-    "digitalartist": {"list": 1, "tabs": 0, "toolbar": 0, "header": 1, "card": 0, "swatch": 3, "desk": 1, "scroll": 1, "menubar": 1},
-    "draw": {"list": 2, "tabs": 1, "toolbar": 3, "header": 0, "card": 1, "swatch": 4, "desk": 3, "scroll": 1, "menubar": 1},
-    "movie": {"list": 1, "tabs": 1, "toolbar": 1, "header": 0, "card": 2, "swatch": 0, "desk": 6, "scroll": 1, "menubar": 1},
-    "pagecreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 5, "scroll": 1, "menubar": 1},
-    "paint": {"list": 2, "tabs": 1, "toolbar": 3, "header": 0, "card": 7, "swatch": 4, "desk": 4, "scroll": 1, "menubar": 1},
-    "webcreator": {"list": 4, "tabs": 1, "toolbar": 9, "header": 1, "card": 2, "swatch": 2, "desk": 4, "scroll": 1, "menubar": 1},
+    "collectionofapps": {"list": 2, "tabs": 0, "toolbar": 0, "header": 2, "hint": 0, "card": 0, "swatch": 0, "desk": 0, "scroll": 1, "menubar": 0},
+    "digitalartist": {"list": 1, "tabs": 0, "toolbar": 0, "header": 2, "hint": 0, "card": 0, "swatch": 3, "desk": 1, "scroll": 1, "menubar": 1},
+    "draw": {"list": 2, "tabs": 1, "toolbar": 3, "header": 2, "hint": 1, "card": 1, "swatch": 4, "desk": 3, "scroll": 1, "menubar": 1},
+    "movie": {"list": 1, "tabs": 1, "toolbar": 1, "header": 1, "hint": 1, "card": 2, "swatch": 0, "desk": 6, "scroll": 1, "menubar": 1},
+    "pagecreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "hint": 1, "card": 2, "swatch": 2, "desk": 5, "scroll": 1, "menubar": 1},
+    "paint": {"list": 2, "tabs": 1, "toolbar": 3, "header": 3, "hint": 1, "card": 7, "swatch": 4, "desk": 4, "scroll": 1, "menubar": 1},
+    "webcreator": {"list": 4, "tabs": 1, "toolbar": 9, "header": 1, "hint": 1, "card": 2, "swatch": 2, "desk": 4, "scroll": 1, "menubar": 1},
 }
 
 #: The three chrome gradients, by the function they are in. Every other
@@ -2022,6 +2177,44 @@ def stray_radii(app: str) -> list[str]:
     return out
 
 
+def bar_levels(app: str) -> list[str]:
+    """Any app call that puts a toolbar on a rung of its own.
+
+    JAN-535 items 1 and 2: there is one grey that chrome bars wear
+    (`FLAT_BAR_LEVEL`), and in PAGEdesigner the bars and the borders inside a
+    dock are literally the same token so that they cannot drift apart. An app
+    that passes its own `level` to `flat_toolbar` has taken that decision again,
+    locally -- which is the state this change found. Four of PAGEcreator's bars
+    and three of WEBcreator's were on `level=1`, commented *"inside a panel, so
+    the panel's own tone"*, so a bar inside a panel was a different grey from the
+    bar across the top of the same window.
+
+    `flat_header`, `flat_list` and `flat_card` are deliberately **not** here. A
+    panel that sits on a raised card shifts every rung in it together, which is a
+    relative placement rather than a second opinion about the bars -- the
+    launcher's Recent/Filelist headers are the documented case. A toolbar has no
+    such case in this suite: a bar is a bar wherever it is hung.
+
+    The kit's own `def` line carries a default and is not a call, so taking the
+    kit block out leaves only what the app asked for.
+    """
+    text = source(app)
+    block = kit_block(text)
+    if block:
+        text = text.replace(block, "")
+    out = []
+    for node in ast.walk(ast.parse(text)):
+        if not isinstance(node, ast.Call):
+            continue
+        if getattr(node.func, "id", None) != "flat_toolbar":
+            continue
+        if (len(node.args) > 1) or any(k.arg == "level" for k in node.keywords):
+            out.append(f"{app}.py:{node.lineno}: flat_toolbar() is given a level "
+                       f"of its own -- every chrome bar wears FLAT_BAR_LEVEL so "
+                       f"they cannot drift apart a bar at a time (JAN-535)")
+    return out
+
+
 def counts(app: str) -> dict:
     text = source(app)
     tree = ast.parse(text)
@@ -2103,6 +2296,8 @@ def main() -> int:
         elif block != KIT:
             faults.append(f"{app}: its copy of the flat chrome kit has drifted from "
                           f"tools/check-flat.py -- run --write")
+
+        faults += bar_levels(app)
 
         for m in ZEBRA.finditer(text):
             faults.append(f"{app}: {m.group(0)} -- R4, a list is one unbroken fill "
