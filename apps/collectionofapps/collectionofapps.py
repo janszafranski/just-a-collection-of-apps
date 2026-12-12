@@ -668,6 +668,19 @@ FLAT_SCROLL_REST = FLAT_SCROLL_W - 2 * FLAT_SCROLL_INSET
 #: evidence that padding is the lever and `line-height` is not.
 FLAT_ROW_PAD_V = 8
 
+#: The empty tone either side of the file pane's boxes, the same on both sides.
+#: 25 rather than 12 because the pane's left neighbour is the app column's
+#: scrollbar gutter, which has a scrollbar in it whenever the app list overflows
+#: -- so the gap the eye measures on the left starts at the scrollbar. See the
+#: layout in `FilePane.__init__` for the whole argument (JAN-461).
+PANE_SIDE_PAD = 25
+
+#: How tall the Recent list may get before it scrolls. The file list under it
+#: carries the layout's stretch, so this is a ceiling on Recent and not a share
+#: of the pane: raising it lends rows to Recent out of the file list's slack and
+#: moves nothing else (JAN-461, Jan asked for "slightly taller").
+PANE_RECENT_MAX_H = 180
+
 
 def flat_pill(px):
     """`FLAT_R_PILL` as Qt will actually draw it on a box `px` across.
@@ -2339,27 +2352,34 @@ class FilePane(QWidget):
         self.win = win
         self.filter_app = None
         self.setObjectName('filepane')
-        # The right margin is the odd one out at 25 rather than 12 on purpose.
-        # On the list's left there is the app column's reserved scrollbar gutter
-        # (13px) and then this pane's own 12px, so 25px of empty tone; on its
-        # right there was only the 12px, and the side bar beyond it is painted
-        # the same tone as the list itself, so the list read as running straight
-        # into the OK button while having a clear border on the other side
-        # (Jan, 5 Dec). 25 is measured off the picture, not chosen: see
-        # jan349-measure.py, which scans a row of the grab either side.
+        # The sides and the bottom of this margin answer two different asks, so
+        # they are argued separately.
         #
-        # The bottom is 0, and that is the one of these four that is not about
-        # this pane: it is where the launcher's three columns bottom out. The
-        # app column's cards run to the bottom of `body` and so does the side
-        # bar's fill, because neither of them spends anything there; this pane
-        # spent 6, so the file list stopped 6px short of the other two and the
-        # foot of the window was three edges instead of one -- "the launcher has
-        # 3 colums... each should sit at the same base level", drawn with a red
+        # **Sides: the same number on both, and the left one is the correction.**
+        # The right has been 25 since 5 Dec; the left was 12, on the argument
+        # that the app column's 13px scrollbar gutter sat beside it and made up
+        # the same 25 of empty tone. That argument holds only while the gutter
+        # is empty, and on Jan's machine it is not: he runs enough apps for the
+        # left column to overflow, so there is a scrollbar drawn in that gutter
+        # and the eye measures the gap from the scrollbar, not from the banner
+        # behind it. The list therefore had 25 of tone on its right and 12 on
+        # its left -- "the centre columm needs moving slightly right: so that
+        # the file list boxes have an equal space left and right" (Jan, 11 Dec,
+        # JAN-461). One name used twice rather than two numbers that happen to
+        # agree, because what was asked for is that they stay equal.
+        #
+        # **Bottom: 0, and it is the one of these four that is not about this
+        # pane.** It is where the launcher's three columns bottom out. The app
+        # column's cards run to the bottom of `body` and so does the side bar's
+        # fill, because neither of them spends anything there; this pane spent
+        # 6, so the file list stopped 6px short of the other two and the foot of
+        # the window was three edges instead of one -- "the launcher has 3
+        # colums... each should sit at the same base level", drawn with a red
         # mark under each of the three (Jan, 12 Dec, JAN-510). The air under the
         # list is `outer`'s 18px bottom margin, which all three columns already
         # share. The side bar keeps a 6 of its own below the coffee caption, and
         # that one stays: it is padding inside a column, not the column's edge.
-        v = QVBoxLayout(self); v.setContentsMargins(12, 12, 25, 0); v.setSpacing(6)
+        v = QVBoxLayout(self); v.setContentsMargins(PANE_SIDE_PAD, 12, PANE_SIDE_PAD, 0); v.setSpacing(6)
 
         self.title = QLabel('Your files'); self.title.setObjectName('panetitle'); v.addWidget(self.title)
         head = QHBoxLayout()
@@ -2382,7 +2402,8 @@ class FilePane(QWidget):
         self.rec_toggle.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         flat_header(self.rec_toggle, 3)
         v.addWidget(self.rec_toggle)
-        self.rec_list = QListWidget(); self.rec_list.setObjectName('filelist'); self.rec_list.setMaximumHeight(140)
+        self.rec_list = QListWidget(); self.rec_list.setObjectName('filelist')
+        self.rec_list.setMaximumHeight(PANE_RECENT_MAX_H)
         # level 2: the pane itself is a card one step up from the app column, so
         # its lists have to be that same tone or the seam R4 removes comes back.
         self.rec_list.setIconSize(QSize(32, 32)); flat_list(self.rec_list, 2)
