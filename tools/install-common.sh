@@ -63,6 +63,10 @@ JACA_REFERENCE="${JACA_REFERENCE_BUILD:-}"
 
 JACA_CHECK=0
 JACA_WHERE=0
+# Which payload files no longer hold the bytes the last install wrote there.
+# Filled by jaca_check and read by jaca_payload_edited; empty everywhere else,
+# and declared here so that reading it never depends on jaca_check having run.
+JACA_EDITED=()
 
 jaca_help() {
     cat <<HELP
@@ -383,6 +387,85 @@ jaca_install_desktop_entry() {
     chmod 644 "$dest"
 }
 
+#: Was <path, relative to the data root> edited after it was installed? Reads
+#: the list jaca_check built, so asking it per file costs nothing.
+#:
+#: False for anything outside the payload directory. The menu entry, the icons
+#: and the command are installed elsewhere under the data root and are not in
+#: the manifest, so there is nothing to answer with — and each of them is
+#: generated or rewritten by the installer rather than a file anyone edits by
+#: hand. The payload is where the .py that IS edited by hand lives, which is
+#: every instance of this fault so far.
+jaca_payload_edited() { # jaca_payload_edited <path relative to DATA>
+    local rel="$1" e
+    case "$rel" in
+        "$JACA_ID/"*) rel="${rel#"$JACA_ID/"}" ;;
+        *) return 1 ;;
+    esac
+    for e in "${JACA_EDITED[@]:-}"; do
+        [ "$e" = "$rel" ] && return 0
+    done
+    return 1
+}
+
+#: Print, to stderr, what the edited payload files actually differ by, against
+#: the reference build at <reference share dir> — and the command to see the
+#: rest after this process has deleted that tree.
+#:
+#: This runs INSTEAD of "Fix it with: bash .../install.sh", and that
+#: substitution is the whole of JAN-472's sharper half. The detection was
+#: already there: --check correctly reported the installed launcher was "not
+#: the version in this checkout" and then recommended the one command that
+#: discards 487 lines of uncommitted work. A report that names the right file
+#: and the wrong remedy is worse than no report, because it gets acted on.
+jaca_report_edited() { # jaca_report_edited <reference share dir>
+    local share="$1" rel ref live counts added removed source
+    printf 'DO NOT start with install.sh.\n' >&2
+    printf '\n' >&2
+    printf '%s file(s) were edited after they were installed, in\n' "${#JACA_EDITED[@]}" >&2
+    printf '  %s\n' "$APPDIR" >&2
+    printf '\n' >&2
+    printf 'Those changes are in no commit — they were made there, not in a checkout — so\n' >&2
+    printf 'an install copies this checkout over the only copy of them, and nothing can\n' >&2
+    printf 'put them back. What they differ by, against what this checkout would install:\n' >&2
+    printf '\n' >&2
+    for rel in "${JACA_EDITED[@]}"; do
+        ref="$share/$JACA_ID/$rel"
+        live="$APPDIR/$rel"
+        if [ ! -f "$ref" ]; then
+            printf '  %s   (this checkout installs no such file)\n' "$rel" >&2
+        elif ! grep -Iqs . "$live"; then
+            # A line count is a lie about a PNG. `grep -I` is the cheap way to
+            # ask "is this text at all": it refuses to match in a binary file,
+            # so a failure here with the file non-empty means binary.
+            printf '  %s   (binary, %s bytes here against %s installed fresh)\n' \
+                "$rel" "$(wc -c <"$live")" "$(wc -c <"$ref")" >&2
+        else
+            # One diff, counted twice. Two `diff` runs over a 3,000-line file
+            # per edited file is a measurable wait for the same answer.
+            counts="$(diff "$ref" "$live" | cut -c1 | sort | uniq -c || true)"
+            added="$(printf '%s\n' "$counts" | awk '$2==">"{print $1}')"
+            removed="$(printf '%s\n' "$counts" | awk '$2=="<"{print $1}')"
+            printf '  %s   +%s -%s lines\n' "$rel" "${added:-0}" "${removed:-0}" >&2
+        fi
+        # And the command to read the whole thing. The reference tree goes away
+        # with this process, so it has to name something that outlives it: the
+        # installer directory is where the payload's own files are copied from,
+        # so for those — which is every file this has ever fired on — it is
+        # both durable and exact. Text only; `diff -u` on a PNG answers
+        # "Binary files differ", which the line above already said better.
+        source="$JACA_SELF/$rel"
+        if [ -f "$source" ] && grep -Iqs . "$live"; then
+            printf '    diff -u %s \\\n            %s\n' "$source" "$live" >&2
+        fi
+    done
+    printf '\n' >&2
+    printf 'Keep them by landing them here first: copy each one into this checkout, commit\n' >&2
+    printf 'it, and then install. Drop them by installing over them deliberately.\n' >&2
+    printf '\n' >&2
+    printf 'Everything else: bash %s/install.sh\n' "$JACA_SELF" >&2
+}
+
 # cmp, except that a desktop entry another installer has HIDDEN still counts as
 # the entry this checkout writes. Calling that a stale install would be a false
 # alarm, and one nothing here can fix.
@@ -456,13 +539,32 @@ EOF
 #      that is the question Jan was left with when four of the seven
 #      applications quietly went back to another branch (JAN-368). Read out of
 #      the stamp beside the payload rather than inferred.
+#   5. For each file that (1) found differing: WHY does it differ? Two causes,
+#      and the advice for them is opposite. A stale install differs because the
+#      checkout moved on, and `install.sh` is the fix. An install somebody
+#      edited in place differs because it holds work no commit has, and
+#      `install.sh` is the thing that destroys it. This used to report both as
+#      "is not the version in this checkout" and then print "Fix it with: bash
+#      .../install.sh" under both — recommending, as the fix, the exact command
+#      that makes the second case irrecoverable (JAN-472). The stamp's file
+#      manifest is what tells them apart: still the bytes that install wrote
+#      means stale, no longer those bytes means edited here.
 jaca_check() {
     local stale=() work file relative live interpreter orphan default_data line
     local lib="$_JACA_TOOLS/xdg-session-paths.sh"
-    local note
+    local note rel ref
 
     work="$(mktemp -d "${TMPDIR:-/tmp}/jaca-check.XXXXXX")"
     trap 'rm -rf "$work"' EXIT
+
+    # Asked once, up front, and before the reference build has had a chance to
+    # take four seconds: which payload files no longer hold the bytes the last
+    # install wrote there. Empty for a payload whose stamp predates the
+    # manifest, in which case everything below behaves exactly as it did.
+    JACA_EDITED=()
+    while IFS= read -r line; do
+        [ -n "$line" ] && JACA_EDITED+=("$line")
+    done < <(install_source_edited_files "$APPDIR")
 
     if ! JACA_REFERENCE_BUILD=1 \
          XDG_SESSION_PATHS_HOME="$work" \
@@ -512,9 +614,22 @@ jaca_check() {
         if [ ! -e "$live" ]; then
             stale+=("$live is missing")
         elif ! jaca_same "$file" "$live"; then
-            stale+=("$live is not the version in this checkout")
+            # An edited one is reported below instead, once, in its own words.
+            # Below rather than here because the manifest can name a file this
+            # checkout does not install at all — which this loop never visits,
+            # and which would then be edited work reported by nothing.
+            jaca_payload_edited "$relative" \
+                || stale+=("$live is not the version in this checkout")
         fi
     done < <(find "$work/share" -type f -print0)
+
+    # The files that differ because somebody edited them HERE, as opposed to
+    # because the checkout moved on. Same list the footer explains; said as a
+    # problem first so that it is counted among the problems.
+    for rel in "${JACA_EDITED[@]:-}"; do
+        [ -n "$rel" ] || continue
+        stale+=("$APPDIR/$rel has changes this checkout has never seen — it was edited after it was installed, and install.sh would overwrite them")
+    done
 
     # Every face in assets/fonts is installed SOMEWHERE under the font root.
     jaca_check_licensed_fonts stale
@@ -583,7 +698,11 @@ jaca_check() {
     xdg_session_paths_report >&2
     install_source_report "$APPDIR" >&2
     echo >&2
-    printf 'Fix it with:  bash %s/install.sh\n' "$JACA_SELF" >&2
+    if [ "${#JACA_EDITED[@]}" -gt 0 ]; then
+        jaca_report_edited "$work/share"
+    else
+        printf 'Fix it with:  bash %s/install.sh\n' "$JACA_SELF" >&2
+    fi
     exit 1
 }
 
