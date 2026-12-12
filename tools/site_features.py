@@ -479,9 +479,17 @@ FEATURES = {
 #
 # A key with no entry here renders exactly the page it rendered before, which
 # is how adding PAGEdesigner's rebuild leaves the other four feature pages
-# byte-identical. GRAPHICartist's rebuild is deliberately absent: it installs
-# *alongside* the Python build as an early preview (`replaces=False`), so its
-# page has one build in the menu and nothing to disambiguate.
+# byte-identical. GRAPHICartist's rebuild is still absent, and the reason has
+# narrowed: it installs *alongside* the Python build (`replaces=False`), so its
+# page has one build in the menu and nothing to disambiguate. It is no longer
+# absent because the rebuild is early -- that rebuild reached the end of its
+# phase plan on 2026-12-12. It wants an entry here the day its installer takes
+# the plain menu name over (`./install.sh --replace-draw`, gated by
+# tools/check-rename-gate.mjs in that repository, which is now open), and that
+# entry needs the one thing the rebuild has not got: a docs/PYTHON-GAP-AUDIT.md
+# of its own. `not_carried` below is sourced from PAGEdesigner's, and an entry
+# written without one is a list of what somebody remembered, which is the
+# failure this whole catalogue is built against.
 #
 # Keep this honest the way FEATURES is kept honest, with one addition that
 # matters more here: every line below is a line ticked in the rebuild's own

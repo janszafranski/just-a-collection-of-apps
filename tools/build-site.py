@@ -487,10 +487,15 @@ def _native_block(meta):
                     tools/check-native-blocks.py requires the key either way,
                     because omitting it is the direction that lies.
 
-    The ``replaces=False`` branch is written to reproduce the page this
+    The ``replaces=False`` branch was written to reproduce the page this
     function used to emit character for character, so that adding the second
-    app provably changed only the second app's page. There is a check for that
-    in tools/check-native-blocks.py.
+    app provably changed only the second app's page. That no longer holds, on
+    purpose: the branch's two "early preview" sentences went stale when
+    GRAPHICartist's rebuild finished its phase plan, and are gone. What
+    tools/check-native-blocks.py checks is unchanged and has never been the
+    byte comparison -- it checks that each block carries its own app's facts
+    and no other app's, and that the label it quotes is the one the installer
+    command it prints actually produces.
     """
     n = meta.get("native")
     if not n:
@@ -523,12 +528,35 @@ rebuild hides its menu entry, it does not remove the app.</p>
                     "Python build&rsquo;s entry hidden, so run <code>--restore</code> too if you\n"
                     "want it in your menu) and")
     else:
-        status = "&middot; early preview"
-        tense = "is being rebuilt"
+        status = "&middot; installed alongside the Python build"
+        # Past tense on this branch too, which makes it the same string in both
+        # and is the point: the tense is about whether the rebuild is finished,
+        # and `replaces` is about whose name is in the menu. They were conflated
+        # while the only rebuild that had finished was also the only one that had
+        # taken the name over. Keep the two branches' copy separate even when a
+        # line of it agrees, so that the next thing to diverge can.
+        tense = "has been rebuilt"
+        # This branch used to say "early preview" and that the Python build was
+        # "the complete one and the one to use for real work". Both were
+        # measured and true when written and both went stale without anything
+        # noticing: GRAPHICartist's rebuild reached the end of its phase plan on
+        # 2026-12-12 (chapter A ticked through, which is what
+        # tools/check-rename-gate.mjs in that repository gates the menu rename
+        # on) while this page still called it early and still sent a reader to
+        # the other build for real work.
+        #
+        # What replaces them is deliberately not a better claim in the same
+        # shape. No parity figure and no "which one is further on" goes on this
+        # page, for the reason the paragraph below already gives: the number
+        # lives in the rebuild's own repository and nothing on this side could
+        # notice it going stale, which is exactly how the heading above came to
+        # read "early preview" for an app that was not. So this branch now
+        # states only what `replaces=False` *is* -- two builds installed, the
+        # Python one untouched -- and leaves maturity to the linked checklist.
         standing = ("""It installs alongside the Python build above
 and is listed separately in the launcher, so trying it costs you nothing.</p>
-<p class="small mute"><b>It is an early preview.</b> The Python build on this page is the
-complete one and the one to use for real work. """)
+<p class="small mute"><b>Both builds stay installed.</b> Nothing on this page removes or
+replaces the Python build above, and that build is still the one Windows gets. """)
         menu_effect = (f"It then puts the app in your\n"
                        f"menu as <b>{e(n['label'])}</b> and leaves the Python build exactly "
                        "where it is")
