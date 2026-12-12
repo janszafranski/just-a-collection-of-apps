@@ -342,10 +342,10 @@ def sweep() -> list[str]:
 #: for a canvas that carries its own offset.
 GESTURES = {
     "pagecreator": dict(cls="MainWindow", canvas="view", viewport=True, tool="pointer",
-                        watch="win.context_menu", scroll="view",
+                        watch="win.context_menu", scroll="view", chord_tool="zoom",
                         means="the canvas object menu"),
     "webcreator": dict(cls="MainWindow", canvas="view", viewport=True, tool="pointer",
-                       watch="win.context_menu", scroll="view",
+                       watch="win.context_menu", scroll="view", chord_tool="zoom",
                        means="the canvas object menu"),
     "movie": dict(cls="Main", canvas="timeline", viewport=False, tool=None,
                   watch="canvas._context_menu", scroll="area", seed="clip",
@@ -599,6 +599,29 @@ def perform():
                       "%s -> %s" % (mid, after))
     if ran or ran_after:
         faults.append("a %dpx left-drag with the right button held ran %s" % (FAR, g["means"]))
+
+    # --- 5. ... and the same chord on a press that starts no drag of its own -
+    #
+    # PAGEcreator and WEBcreator keep the candidate in the single `self.drag`
+    # slot, so the left-press above -- which starts a marquee of its own --
+    # replaced it, and questions 4 pass there even unfixed. The paths that do
+    # bite in those two are the ones that return *without* setting `self.drag`,
+    # and the Zoom tool is one: before JAN-485 a left-click there popped the
+    # canvas object menu. Asked only of the apps that need it, because for the
+    # four with an `_rpan` field of their own it is the same question again.
+    #
+    # Only `fired` is read here. That tool's left-click zooms, which moves the
+    # view by design, so the view's position says nothing in this run.
+    if g.get("chord_tool"):
+        win.set_tool(g["chord_tool"])
+        QApplication.processEvents()
+        _, _, _, ran, ran_after = chord((0, 0))
+        if ran or ran_after:
+            faults.append("in the %s tool, a left-click with the right button held ran %s "
+                          "-- that tool's press returns without replacing the candidate "
+                          "pan, so the left release settled it"
+                          % (g["chord_tool"], g["means"]))
+        win.set_tool(g["tool"])
 
     seat = "%dx%d canvas, threshold %dpx" % (target.width(), target.height(), thr)
     return faults, seat
