@@ -2347,7 +2347,19 @@ class FilePane(QWidget):
         # into the OK button while having a clear border on the other side
         # (Jan, 5 Dec). 25 is measured off the picture, not chosen: see
         # jan349-measure.py, which scans a row of the grab either side.
-        v = QVBoxLayout(self); v.setContentsMargins(12, 12, 25, 6); v.setSpacing(6)
+        #
+        # The bottom is 0, and that is the one of these four that is not about
+        # this pane: it is where the launcher's three columns bottom out. The
+        # app column's cards run to the bottom of `body` and so does the side
+        # bar's fill, because neither of them spends anything there; this pane
+        # spent 6, so the file list stopped 6px short of the other two and the
+        # foot of the window was three edges instead of one -- "the launcher has
+        # 3 colums... each should sit at the same base level", drawn with a red
+        # mark under each of the three (Jan, 12 Dec, JAN-510). The air under the
+        # list is `outer`'s 18px bottom margin, which all three columns already
+        # share. The side bar keeps a 6 of its own below the coffee caption, and
+        # that one stays: it is padding inside a column, not the column's edge.
+        v = QVBoxLayout(self); v.setContentsMargins(12, 12, 25, 0); v.setSpacing(6)
 
         self.title = QLabel('Your files'); self.title.setObjectName('panetitle'); v.addWidget(self.title)
         head = QHBoxLayout()
@@ -2877,7 +2889,16 @@ class Launcher(QMainWindow):
         # and their sizeHint is the one-line guess that under-measures them.
         inner = self.leftscroll.widget()
         rows_h = inner.heightForWidth(self.leftscroll.viewport().width())
-        need = self.header.height() + rows_h + 2
+        # The window is the header, the column, and the margin `outer` keeps
+        # under the column. That last term used to be a flat `+ 2` while `outer`
+        # was spending 18 down there, so the height asked for here came out 16px
+        # short of the one the column needs: the scroll bar appeared and the
+        # bottom card was sliced through its description on a screen with the
+        # room to show it whole, which is the app column's half of the ragged
+        # foot in JAN-510. Read off the layout rather than written down again,
+        # so moving that margin moves this with it.
+        need = (self.header.height() + rows_h
+                + self.centralWidget().layout().contentsMargins().bottom())
         h = max(260, min(need, self._max_h))
         if h != self.height():
             self.setFixedSize(self.width(), h)
