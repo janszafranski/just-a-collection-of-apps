@@ -432,6 +432,147 @@ GUARD_RC=$?
     || bad "several payload directories are all checked, not just the first" "rc=$GUARD_RC, said '$GUARD_OUT'"
 echo
 
+# --- the install directory someone edited in place (JAN-472) -----------------
+# The case every assertion above is structurally blind to, and the one the
+# stamp made WORSE rather than better. All of them are questions about commits;
+# a file edited in the install directory belongs to no commit, so the most
+# routine thing anybody does here — reinstall the commit that is already
+# installed — took the `[ "$installed" = "$ISG_COMMIT" ] && return 0` short
+# circuit and copied over the edit without a word. An UNSTAMPED payload at
+# least got _isg_unstamped_report's content comparison; recording the stamp was
+# what switched that off.
+#
+# Measured on JAN-462: 487 lines of uncommitted drift in the installed launcher,
+# four edits of it made on 11 December between 14:03 and 14:33, surviving only
+# because somebody noticed before the next install ran. The cases below that
+# matter most are again the ones where this must stay OUT of the way: the `.bak-`
+# copies this convention already produces by hand, the bytecode Python rewrites
+# under the install directory, and every stamp written before the manifest
+# existed.
+echo "install_source_edited_files, and the guard's content question:"
+
+EDITED="$(stamped_payload installed-edited "$WORK/on-ahead")"
+
+out="$(run 'install_source_stamp_manifest "'"$EDITED"'" | wc -l')"
+[ "$out" -gt 0 ] \
+    && ok "the stamp records a SHA-256 per payload file, not just the commit" \
+    || bad "the stamp records a SHA-256 per payload file, not just the commit" "manifest is empty"
+grep -q '^files:$' "$EDITED/.installed-from" \
+    && ok "the manifest sits under a header, so the stamp is still readable by eye" \
+    || bad "the manifest sits under a header, so the stamp is still readable by eye" "no 'files:' line"
+out="$(run 'install_source_stamp_field "'"$EDITED"'" commit')"
+[ "$out" = "$C" ] \
+    && ok "the header fields still read back with a manifest beneath them" \
+    || bad "the header fields still read back with a manifest beneath them" "got '$out'"
+
+out="$(run 'install_source_edited_files "'"$EDITED"'"')"
+[ -z "$out" ] \
+    && ok "an untouched payload reports nothing edited" \
+    || bad "an untouched payload reports nothing edited" "got '$out'"
+
+# The edit itself, in the install directory and in no commit.
+printf 'a line Jan added in ~/.local/share and never committed\n' >> "$EDITED/file"
+out="$(run 'install_source_edited_files "'"$EDITED"'"')"
+[ "$out" = file ] \
+    && ok "a file edited in the install directory is named" \
+    || bad "a file edited in the install directory is named" "got '$out'"
+
+# And through the guard, reinstalling the IDENTICAL commit — the short circuit
+# that made this silent. `on-ahead` is the very commit $EDITED is stamped at, so
+# every commit test in the guard says "routine upgrade".
+guarded_against "$WORK/on-ahead" "$EDITED"
+case "$GUARD_OUT" in
+    *'has been EDITED since it was installed'*)
+        ok "reinstalling the same commit over an edited payload is no longer silent" ;;
+    *)  bad "reinstalling the same commit over an edited payload is no longer silent" "got '$GUARD_OUT'" ;;
+esac
+case "$GUARD_OUT" in
+    *'      file'*) ok "the content report names the file that would be overwritten" ;;
+    *) bad "the content report names the file that would be overwritten" "got '$GUARD_OUT'" ;;
+esac
+[ "$GUARD_RC" = 0 ] \
+    && ok "an edited payload is reported and still installs — refusing it is JAN-472's open call" \
+    || bad "an edited payload is reported and still installs" "rc=$GUARD_RC"
+
+# The status, under the `set -e` every installer here runs with. `sha256sum
+# --check` exits 1 when a checksum does not match, which is this function's
+# ANSWER and not an error; letting that out killed install.sh at the assignment
+# having printed not one character to stdout or stderr. Found by running the
+# real installer, not by reading it.
+out="$(bash -c 'set -euo pipefail; . "$1"; x="$(install_source_edited_files "$2")"; printf "survived:%s" "$x"' \
+    _ "$GUARD" "$EDITED" 2>&1)"
+[ "$out" = "survived:file" ] \
+    && ok "a mismatch does not take the caller's set -e down with it" \
+    || bad "a mismatch does not take the caller's set -e down with it" "got '$out'"
+
+# The two kinds of change that must NOT be reported, because each of them is
+# something a routine reinstall or a careful human does on purpose.
+# Built from `side`, which is the one fixture branch carrying two tracked
+# files, so that removing one leaves something behind to compare.
+UNTOUCHED="$(stamped_payload installed-untouched "$WORK/on-side")"
+cp "$UNTOUCHED/file" "$UNTOUCHED/file.bak-before-install-143301"
+out="$(run 'install_source_edited_files "'"$UNTOUCHED"'"')"
+[ -z "$out" ] \
+    && ok "a hand-made .bak- copy appearing beside the payload is not a problem" \
+    || bad "a hand-made .bak- copy appearing beside the payload is not a problem" "got '$out'"
+rm -f "$UNTOUCHED/file.bak-before-install-143301"
+[ -f "$UNTOUCHED/other" ] || bad "the deletion case has a file to delete" "no $UNTOUCHED/other"
+rm -f "$UNTOUCHED/other"
+out="$(run 'install_source_edited_files "'"$UNTOUCHED"'"')"
+[ -z "$out" ] \
+    && ok "a file that has gone is not reported as edited" \
+    || bad "a file that has gone is not reported as edited" "got '$out'"
+
+# Bytecode. Python rewrites a .pyc under the install directory the first time
+# the app imports anything bundled beside it, so recording it would make the
+# second run of every app report its own install as edited. --check already
+# skips it for the same reason (JAN-246).
+PYC="$(stamped_payload installed-pyc "$WORK/on-ahead")"
+mkdir -p "$PYC/__pycache__"
+printf 'bytecode\n' > "$PYC/__pycache__/thing.cpython-313.pyc"
+run 'install_source_record "'"$WORK/on-ahead"'" "'"$PYC"'"' >/dev/null
+grep -q 'pycache' "$PYC/.installed-from" \
+    && bad "generated bytecode is left out of the manifest" "it is recorded" \
+    || ok "generated bytecode is left out of the manifest"
+printf 'rewritten by the interpreter\n' > "$PYC/__pycache__/thing.cpython-313.pyc"
+out="$(run 'install_source_edited_files "'"$PYC"'"')"
+[ -z "$out" ] \
+    && ok "the interpreter rewriting its own bytecode is not an edit" \
+    || bad "the interpreter rewriting its own bytecode is not an edit" "got '$out'"
+
+# Every install that was on this machine the day the manifest was written. A
+# stamp with a commit and no manifest must answer "nothing to say" rather than
+# "everything is edited" — the difference between a guard and a guard switched
+# off in a week.
+OLDSTAMP="$WORK/installed-oldstamp"; mkdir -p "$OLDSTAMP"
+printf 'three\n' > "$OLDSTAMP/file"
+printf 'commit: %s\nbranch: ahead\nstate: clean\n' "$C" > "$OLDSTAMP/.installed-from"
+out="$(run 'install_source_edited_files "'"$OLDSTAMP"'"')"
+[ -z "$out" ] \
+    && ok "a stamp from before the manifest reports nothing edited, rather than everything" \
+    || bad "a stamp from before the manifest reports nothing edited, rather than everything" "got '$out'"
+printf 'edited since\n' > "$OLDSTAMP/file"
+guarded_against "$WORK/on-ahead" "$OLDSTAMP"
+case "$GUARD_RC:$GUARD_OUT" in
+    0:) ok "a pre-manifest stamp still installs silently, as it did before" ;;
+    *)  bad "a pre-manifest stamp still installs silently, as it did before" "rc=$GUARD_RC, said '$GUARD_OUT'" ;;
+esac
+
+# The sentence that was pointing the wrong way. The unstamped report used to
+# close with "This install records the stamp, so the next one is checked
+# properly" — which was false for this fault and backwards: recording a stamp
+# was what took the content comparison off the next run.
+guarded_against "$WORK/on-sibling" "$UNSTAMPED"
+case "$GUARD_OUT" in
+    *'so the next one is checked properly'*)
+        bad "the unstamped report no longer promises a check the stamp used to prevent" \
+            "the old sentence is still there" ;;
+    *'SHA-256 of every file'*)
+        ok "the unstamped report no longer promises a check the stamp used to prevent" ;;
+    *)  bad "the unstamped report no longer promises a check the stamp used to prevent" "got '$GUARD_OUT'" ;;
+esac
+echo
+
 # --- run as a command, which is the `cmake --install` path -------------------
 # pagedesigner has two ways into ~/.local and graphicartist has two; one of
 # each is `cmake --install`, which reaches this file through `install(CODE)`
@@ -632,6 +773,61 @@ trapcase 1 "$TRAPBAD"
 [ ! -e "$TRAPBAD/.installed-from" ] \
     && ok "an install that died halfway is stamped with nothing" \
     || bad "an install that died halfway is stamped with nothing" "stamped anyway"
+echo
+
+# --- what --check does with an edited install (JAN-472's sharper half) --------
+# The detection was never the gap. `--check` correctly reported the installed
+# launcher was "not the version in this checkout" and then printed, as the fix,
+# `bash .../install.sh` — the one command that discards 487 lines of
+# uncommitted work irrecoverably. These two assert the substitution: an edited
+# file is described as edited rather than as stale, and the footer stops
+# recommending the installer.
+echo "install-common.sh's --check, on an install edited in place:"
+
+common() { # common <shell to evaluate, with JACA_* set>
+    ( set +e
+      # shellcheck disable=SC1090
+      . "$REPO/tools/install-common.sh"
+      JACA_SELF="$WORK/on-main"
+      JACA_ID=app
+      JACA_LABEL="a test app"
+      APPDIR="$WORK/check-payload"
+      eval "$*"
+    ) 2>&1
+}
+
+out="$(common 'JACA_EDITED=(launcher.py); jaca_payload_edited app/launcher.py && echo yes || echo no')"
+[ "$out" = yes ] \
+    && ok "a payload file on the edited list is recognised through its data-root path" \
+    || bad "a payload file on the edited list is recognised through its data-root path" "got '$out'"
+
+out="$(common 'JACA_EDITED=(launcher.py); jaca_payload_edited applications/app.desktop && echo yes || echo no')"
+[ "$out" = no ] \
+    && ok "a file outside the payload directory is never called edited" \
+    || bad "a file outside the payload directory is never called edited" "got '$out'"
+
+out="$(common 'JACA_EDITED=(); jaca_payload_edited app/launcher.py && echo yes || echo no')"
+[ "$out" = no ] \
+    && ok "with nothing edited, no file is called edited — and set -u does not bite" \
+    || bad "with nothing edited, no file is called edited — and set -u does not bite" "got '$out'"
+
+# The footer. The reference tree is the thing a real --check diffs against, so
+# one is built here by hand: the installed copy has a line the checkout's does
+# not, which is exactly the shape of every instance of this fault.
+mkdir -p "$WORK/check-payload" "$WORK/check-ref/app"
+printf 'one\ntwo\n'            > "$WORK/check-ref/app/launcher.py"
+printf 'one\ntwo\nJan added\n' > "$WORK/check-payload/launcher.py"
+out="$(common 'JACA_EDITED=(launcher.py); jaca_report_edited "'"$WORK/check-ref"'"')"
+case "$out" in
+    *'DO NOT start with install.sh'*)
+        ok "the footer stops recommending the command that would destroy the edits" ;;
+    *)  bad "the footer stops recommending the command that would destroy the edits" "got '$out'" ;;
+esac
+case "$out" in
+    *'launcher.py   +1 -0 lines'*)
+        ok "the footer says what the edits actually are, not just that they exist" ;;
+    *)  bad "the footer says what the edits actually are, not just that they exist" "got '$out'" ;;
+esac
 echo
 
 # --- the three copies --------------------------------------------------------
