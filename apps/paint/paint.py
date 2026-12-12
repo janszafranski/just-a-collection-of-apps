@@ -1630,6 +1630,13 @@ def flat_scroll(w, level=1, extra=''):
 # And the pan tracks from where the button went down rather than from where the
 # threshold was crossed, so a right-drag covers exactly the ground a middle-drag
 # covers and the document does not lose the first ten pixels of the gesture.
+#
+# JAN-485 added the third decision, `pan_chord`: what a press of some *other*
+# button means while a right-press is still undecided. Only the right button
+# arms a candidate, so without it the candidate sat armed underneath somebody
+# else's gesture and that gesture's own release settled it -- firing the
+# right-click the user never made, and panning the view out from under the
+# gesture on the way.
 from PySide6.QtCore import Qt as _RpQt
 from PySide6.QtWidgets import QApplication as _RpApp, QScrollArea as _RpScrollArea
 
@@ -1641,6 +1648,34 @@ def pan_drag_threshold():
     press-or-drag call the desktop makes. The fallback is Qt's documented
     default, for a platform theme that reports zero."""
     return _RpApp.startDragDistance() or 10
+
+
+def pan_chord(rpan, button):
+    """A press of `button` arriving while `rpan` is undecided. JAN-485.
+
+    Returns `(rpan, drop)` -- what the caller's candidate slot should hold
+    now, and whether to return from the press without doing anything else.
+    Call it at the very top of `mousePressEvent`, ahead of every tool and
+    ahead of anything that returns early, because a press that lands on a
+    ruler or a handle has to disarm as much as any other press does.
+
+    The gesture is not shared. A candidate that has not travelled yet is
+    abandoned and the press falls through to the tool: there is no pan to
+    protect, and leaving it armed is what let somebody else's release fire the
+    right-click. A pan already under way instead keeps the pointer and the
+    press is dropped -- the move handler answers this object ahead of the
+    tool while a pan is live, so a gesture started now would never see a move
+    event and would settle on stale state at its own release.
+
+    A right-press while a right-press is undecided cannot happen -- the button
+    is already down -- so the right button is passed straight through rather
+    than being given a meaning it will never be asked for.
+    """
+    if button == _RpQt.RightButton or rpan is None:
+        return rpan, False
+    if rpan.panning:
+        return rpan, True
+    return None, False
 
 
 def pan_scroll_area(widget):
@@ -5980,6 +6015,11 @@ class Canvas(QWidget):
         return pen
 
     def mousePressEvent(self, e):
+        # JAN-485: another button goes down while a right-press is still
+        # undecided. Ahead of everything, because a press that returns early
+        # has to disarm the candidate as much as any other press does.
+        self._rpan, drop = pan_chord(self._rpan, e.button())
+        if drop: return
         # JAN-417: the middle button pans in every tool, including Smart Mask --
         # which is the one tool that keeps the right button, so it needs a way
         # out. Ahead of every tool, as the drawing applications all have it.
@@ -6119,7 +6159,10 @@ class Canvas(QWidget):
     def mouseReleaseEvent(self, e):
         if self._pan is not None:                       # JAN-417
             self._pan = None; self.setCursor(self._pan_cursor); return
-        if self._rpan is not None:
+        # JAN-485: the right button, and not merely *a* button -- the release of
+        # something chorded onto a live right-drag must not end the drag while
+        # the right button is still held down.
+        if self._rpan is not None and e.button() == Qt.RightButton:
             rp, self._rpan = self._rpan, None
             rp.released()                 # nothing to run: see mousePressEvent
             return
