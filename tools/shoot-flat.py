@@ -87,13 +87,20 @@ SHOTS = [
 #: widgets on the main window and the shot is the rectangle round the lot of
 #: them, plus `pad` pixels of whatever they sit on.
 #:
-#: The launcher's two window buttons are here because a border-radius Qt has
-#: dropped is only visible at the corner of the thing (JAN-216): a shot of the
-#: whole window puts those two corners twelve pixels wide in the top right of
-#: 760x480 and settles nothing. Anchoring the crop on the widgets rather than on
-#: a fixed rect means it stays on them whatever height the popup opens at.
+#: The launcher's window buttons are here because a border-radius Qt has dropped
+#: is only visible at the corner of the thing (JAN-216): a shot of the whole
+#: window puts that corner twenty pixels wide in the top right of 760x480 and
+#: settles nothing. Anchoring the crop on the widgets rather than on a fixed rect
+#: means it stays on them whatever height the popup opens at.
+#:
+#: There is one of them left: the top-right close X went on 11 December, so the
+#: banner carries only the ? menu, and asking for `close_btn` here failed every
+#: run over this app for a fortnight (JAN-512). The label stays plural because it
+#: names the chrome -- the `winbtn` pill, sized off `Launcher.WINBTN` -- rather
+#: than counting the buttons wearing it, and because that keeps the filename the
+#: same as the JAN-216 shots it is compared against.
 GRABS = [
-    ("collectionofapps", "CREATORsuite -- window buttons", ["help_btn", "close_btn"], 6),
+    ("collectionofapps", "CREATORsuite -- window buttons", ["help_btn"], 6),
 ]
 
 #: Qt names the main window differently in each app and always has.
@@ -160,7 +167,13 @@ if grabs:
     for name in grabs:
         w = getattr(win, name, None)
         if w is None:
-            raise SystemExit(name + " is not on " + cls.__name__)
+            # Still a failure and not a warning. Anchoring on widgets is what
+            # keeps the crop right when one *moves*; a name that has gone is the
+            # other thing, and carrying on would save a shot labelled for chrome
+            # it no longer holds -- or, once the last name goes, a grab of an
+            # empty rect. Only GRABS can put that right, so say so.
+            raise SystemExit(f"{name} is not on {cls.__name__} -- drop it from "
+                             f"GRABS in tools/shoot-flat.py, or correct the name")
         rect = rect.united(QRect(w.mapTo(win, w.rect().topLeft()), w.size()))
     rect = rect.adjusted(-pad, -pad, pad, pad).intersected(win.rect())
     win.grab(rect).save(out)
