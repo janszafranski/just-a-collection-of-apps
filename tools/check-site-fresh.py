@@ -17,13 +17,22 @@ being merged -- a generator change sitting on main with stale pages is worse
 than a no-op, because the next person to regenerate the site for an unrelated
 app publishes the earlier change as a side effect of their own commit.
 
-    python3 tools/check-site-fresh.py            # ~80s, exits 1 when stale
+    python3 tools/check-site-fresh.py            # ~11s, exits 1 when stale
     python3 tools/check-site-fresh.py --verbose  # show the generator's output
 
 There is deliberately no --fast. build-site.py has one and passing it through
-looked worth doing until it was timed: 74s against 80s, because the cost is
-loading webcreator and photographing its dialog, not the 92 template previews.
-Six seconds does not buy a mode that leaves 92 files unchecked.
+looked worth doing until it was timed. The flag exists only on the generator,
+so that is where the delta has to be measured: 7.4s with --fast against 9.0s
+without, medians of five runs each. The 92 previews are therefore ~1.5s of a
+check that takes 10.8s end to end, and the cost really is loading webcreator
+and photographing its dialog rather than the renders. A second and a half does
+not buy a mode that leaves 92 files unchecked.
+
+Those figures read 74s, 80s and "six seconds" until 2026-12-13 and do not
+reproduce; the conclusion survives the correction, but the margin is
+proportionally thinner than it was -- the previews are 14% of a run rather
+than 7.5% of one. Timed on c548040, clean worktree, QT_QPA_PLATFORM=offscreen,
+on the 8-core i7-7820HQ desktop everything here is built on.
 
 Three things make this harder than diffing a rebuild, all measured on main
 rather than guessed:
