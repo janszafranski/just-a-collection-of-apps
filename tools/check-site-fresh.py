@@ -60,6 +60,35 @@ rather than guessed:
    previews, the banners, the screenshot and the icon -- is deterministic
    across runs and compared as decoded pixels.
 
+The 92 template previews look like the same class of thing as chooser.png and
+are not. They are re-rendered on every run, so every run gets a chance to
+disagree -- but the rendering reproduces. The previews committed on 2026-11-10
+came back byte-for-byte identical from a rebuild on 2026-12-13, all 92 of them,
+426 commits later, and nothing in the text stack had moved in between:
+noto-fonts, freetype2, harfbuzz, fontconfig, qt6-base and pyside6 were all
+installed on or before 2026-10-21. That is the font set these pictures are
+deterministic against. The nav bars are what carries the difference when there
+is one; they ask for the 'nav' default font, 'Noto Sans' at a 15px pixel size,
+which fc-match here resolves to /usr/share/fonts/noto/NotoSans-Regular.ttf.
+
+e18f063 ("The rebuild is not an early preview any more") replaced all 92 with a
+rendering this box cannot produce, inside a commit about page copy -- the exact
+shape this file was written to catch, which is how it was found. The geometry of
+those renders was identical to the pixel: same nav rows, same item widths, same
+left and right extents, so the same horizontalAdvance() for every label. Only
+the anti-aliased coverage of the smallest text differed -- ~15% more ink on the
+white-on-dark nav labels and nothing else in the frame, with every other 8x8
+block decoding bit-identically, which rules out a different JPEG encoder and so
+a different Qt. No fontconfig hintstyle, autohint, rgba or lcdfilter setting, no
+FREETYPE_PROPERTIES interpreter version and none of the platform plugins
+installed here reproduces it. It reads as the chooser.png story one step
+removed: a build run somewhere that rasterises text differently from
+QT_QPA_PLATFORM=offscreen. JAN-574 reverted the 92 rather than adopt them.
+
+So the previews stay strict, with no tolerance. A rebuild that disagrees with
+them is either a real generator change or a build run outside the offscreen
+path, and both of those are worth the red.
+
 build-site.py needs no new flag to be redirected: DOCS is a module-level
 constant, so it is reassigned after import. It does write one file outside
 DOCS -- apps/webcreator/assets/chooser.png, copied for the app's README -- so
