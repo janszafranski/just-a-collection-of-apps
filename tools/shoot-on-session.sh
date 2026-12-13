@@ -28,18 +28,15 @@
 #   --click X,Y    click the left button at X,Y in the main window's own
 #                  coordinates before shooting; repeatable, applied in order.
 #
-#                  KNOWN, and it is why this is not used for the shots in the
-#                  repo: on this machine a click reproducibly summons his
-#                  `quickshell:sidebarLeft` drawer, the layer check below
-#                  refuses the frame it contaminates, and the drawer is left
-#                  OPEN on his own screen when the headless output goes away.
-#                  Put it back with
-#
-#                      qs -c ii ipc call sidebarLeft close
-#
-#                  and see JAN-547 for why this script will not do that itself:
-#                  messaging his shell to undo a side effect is a larger
-#                  liberty than the side effect.
+#                  This used to be unusable, and JAN-551 is why it is not any
+#                  more. It was not the press: the pointer was aimed with
+#                  `ydotool mousemove --absolute`, every one of which transits
+#                  layout 0,0 — the top-left hot corner that Jan's shell opens
+#                  `sidebarLeft` from on hover alone. The aiming summoned his
+#                  drawer onto the headless output, where it is exclusive and
+#                  stood in the frame, and the layer check below then refused
+#                  every click-driven shot. See aim_at, which now asks Hyprland
+#                  to move its own cursor and transits nothing.
 #   --wait N       seconds to wait for our first toplevel (default 90). All
 #                  seven are up inside ten on an idle machine.
 #   --settle N     seconds between the last window appearing and the shot
@@ -209,7 +206,11 @@ while [ $# -gt 0 ]; do
         --click)      CLICKS+=("$2"); shift 2 ;;
         --wait)       WAIT_SECS="$2"; shift 2 ;;
         --settle)     SETTLE="$2"; shift 2 ;;
-        -h|--help)    sed -n '2,36p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        # Everything above "Why this exists", which is the usage block. Anchored
+        # rather than a line range: the range said 2,36 and the block had grown
+        # past it, so --help cut off in the middle of a sentence and never
+        # mentioned --wait or --settle at all.
+        -h|--help)    awk '/^# Why this exists/{exit} NR>1' "${BASH_SOURCE[0]}"; exit 0 ;;
         -*)           echo "unknown option: $1" >&2; exit 2 ;;
         *)            if [ -z "$APP" ]; then APP="$1"; else OUT="$1"; fi; shift ;;
     esac
@@ -333,11 +334,18 @@ print($1)"
 # against, so it is read and not assumed. And a layer surface over our window
 # would be IN the frame with nothing in the client list to show for it.
 #
-# That is not hypothetical and it is why this function exists. `--click` summons
-# his `quickshell:sidebarLeft` — 490x1080, level 2, exclusive, reproducibly, on
-# the headless output and not on his. It re-tiled our window from 1862x1068 at
-# 3492,6 to 1402x1068 at 3952,6 and stood 24 px inside the frame, and both the
-# clients check and the focus readback were clean through all of it.
+# That is not hypothetical and it is why this function exists. `--click`'s old
+# pointer aiming summoned his `quickshell:sidebarLeft` — 490x1080, level 2,
+# exclusive, reproducibly, on the headless output and not on his. It re-tiled
+# our window from 1862x1068 at 3492,6 to 1402x1068 at 3952,6 and stood 24 px
+# inside the frame, and both the clients check and the focus readback were clean
+# through all of it. This check is the only thing that saw it.
+#
+# JAN-551 fixed the cause, so nothing in this script summons it any more — see
+# aim_at. The check stays, and not out of sentiment: it is the only one of the
+# three that can see a layer surface at all, the cause was a hover region 5 px
+# tall that no amount of reading the client list would have revealed, and his
+# shell's configuration is his to change.
 #
 # The rule is a BASELINE rather than a list of namespace names: whatever is on
 # the output before the application launches is his permanent chrome and is
@@ -371,66 +379,79 @@ print('; '.join(sorted(set(out))))"
 # Put the pointer on a point in the compositor's own coordinates, and say
 # whether it got there. Leaves the reading in `cur_x`/`cur_y` either way.
 #
-# `ydotool mousemove --absolute` does NOT take compositor pixels, and believing
-# that it does is how a JAN-504 acceptance shot was taken of a window nothing
-# had been pressed in. It writes ABS_X/ABS_Y to a uinput device of its own and
-# the compositor stretches that device's range over the WHOLE monitor layout, so
-# the number means "this fraction of the desktop" and the fraction moves
-# whenever an output is added — which this script does, every run. There is no
-# constant to hardcode.
+# This asks HYPRLAND to move its own cursor, and not `ydotool mousemove
+# --absolute`, which used to do it here. JAN-551 is what that cost, and the
+# reason is worth keeping because the replacement looks like a mere tidy-up.
 #
-# So aim closed-loop: move, read the pointer back out of Hyprland, correct
-# proportionally (the mapping is linear), and stop only when it is really within
-# a pixel or two. An unaimed press is the one thing here that can reach Jan's
-# own windows, so the caller refuses rather than pressing on a false return.
+# ydotool's absolute mode does not take compositor pixels. It writes ABS_X/ABS_Y
+# to a uinput device of its own and the compositor stretches that device's range
+# over the WHOLE monitor layout, so the number means "this fraction of the
+# desktop" — measured here as a factor of two, request 500,300 landing at
+# 1001,601 across a 5360x1440 layout — and the fraction moves whenever an output
+# is added, which this script does every run. There is no constant to hardcode,
+# so the old code aimed closed-loop: move, read the pointer back, correct
+# proportionally, up to eight times.
+#
+# It converged, and on the way it swept the pointer across the desktop. Jan's
+# shell has `sidebar.cornerOpen.clickless: true`, which makes the top-left
+# 250x5 of EVERY output a hot region that opens `sidebarLeft` on pointer-enter
+# with no click at all — measured directly: a warp to 10,2 opens the drawer, a
+# warp to 10,12, same panel but below the 5 px input mask, does not. And every
+# single `ydotool mousemove --absolute` transits layout 0,0, which is that
+# region on his own monitor. Measured as a toggle, four identical moves to one
+# mid-output point giving open, closed, open, closed, whatever the destination
+# and whether or not the request pinned against the layout edge.
+#
+# So the aiming loop was summoning his drawer onto the headless output, where it
+# is exclusive, re-tiled our window under it and stood in the frame. The
+# layer-arrival check below caught it and refused every click-driven shot.
+#
+# `hl.dsp.cursor.move` has none of that: compositor pixels, exact, one call, and
+# it never passes through anywhere on the way. Measured off by 0,0 and clean
+# four times running. It is the Lua-parser form for the same reason everything
+# else here is — see fact 2 in the header; Jan's own shell calls it this way.
+#
+# Exact equality and not a tolerance: the target has already been bounds-checked
+# into the headless output, so a cursor that did not land on it means something
+# is wrong rather than something is close, and an unaimed press is the one thing
+# here that can reach Jan's own windows. The caller refuses on a false return.
 aim_at() {  # aim_at <x> <y>
-    local gx=$1 gy=$2 req_x=$1 req_y=$2 prev_x= prev_y= dx dy
+    local gx=$1 gy=$2
     cur_x=; cur_y=
-    for _ in 1 2 3 4 5 6 7 8; do
-        ydotool mousemove --absolute -x "$req_x" -y "$req_y"
-        sleep 0.4
-        read -r cur_x cur_y < <(hyprctl cursorpos | tr -d ' ' | tr ',' ' ')
-        case "$cur_x$cur_y" in *[!0-9]*|'') echo "cannot read cursorpos: $cur_x,$cur_y" >&2; return 1 ;; esac
-        dx=$(( gx - cur_x )); dy=$(( gy - cur_y ))
-        [ "${dx#-}" -le 2 ] && [ "${dy#-}" -le 2 ] && return 0
-        echo "  aim: asked $req_x,$req_y -> pointer $cur_x,$cur_y (off by $dx,$dy)"
-        # Proportional while the pointer is moving; halve when a changed request
-        # did not move it at all, which is the signature of it being pinned
-        # against the end of the layout. Pinned, the reading carries no
-        # information about how far past the edge the request was, and the
-        # proportional step crawls. The pinned value is not `lay_w - 1` either,
-        # so this tests the symptom rather than a number that would have to be
-        # guessed right. An axis already on target is left alone: the axes
-        # converge at different rates, and re-correcting a y that is one pixel
-        # out would walk it off the button while x is still closing.
-        if [ "${dx#-}" -gt 2 ]; then
-            if [ -n "$prev_x" ] && [ "$cur_x" -eq "$prev_x" ]; then
-                req_x=$(( req_x / 2 ))
-            elif [ "$cur_x" -gt 0 ]; then
-                req_x=$(( gx * req_x / cur_x ))
-            fi
-        fi
-        if [ "${dy#-}" -gt 2 ]; then
-            if [ -n "$prev_y" ] && [ "$cur_y" -eq "$prev_y" ]; then
-                req_y=$(( req_y / 2 ))
-            elif [ "$cur_y" -gt 0 ]; then
-                req_y=$(( gy * req_y / cur_y ))
-            fi
-        fi
-        prev_x=$cur_x; prev_y=$cur_y
-    done
+    hyprctl dispatch "hl.dsp.cursor.move({x=$gx,y=$gy})" >/dev/null || return 1
+    sleep 0.3
+    read -r cur_x cur_y < <(hyprctl cursorpos | tr -d ' ' | tr ',' ' ')
+    case "$cur_x$cur_y" in *[!0-9]*|'') echo "cannot read cursorpos: $cur_x,$cur_y" >&2; return 1 ;; esac
+    [ "$cur_x" -eq "$gx" ] && [ "$cur_y" -eq "$gy" ] && return 0
+    echo "  aim: asked $gx,$gy -> pointer $cur_x,$cur_y" >&2
     return 1
 }
 
 # The whole of "did I leave his desktop as I found it", in one line.
+#
+# `layers=` is in it because of JAN-551, where the thing this script left behind
+# on his screen was a drawer his shell paints through wlr-layer-shell — and
+# every field here was counting clients, so the before and after lines matched
+# exactly while his sidebar sat open in front of him. A count would not have
+# shown it either: the drawer replaces nothing, it joins. So the namespaces are
+# listed, on HIS monitor, which is the screen the question is about.
+his_layers() {
+    hyprctl -j layers | python3 -c "
+import json,sys
+mon = json.load(sys.stdin).get('${home_mon:-}', {'levels': {}})
+print(','.join(sorted({it['namespace']
+                       for lvl, items in mon['levels'].items() if int(lvl) >= 2
+                       for it in items})) or 'none')"
+}
 snapshot() {
-    printf 'monitors=%s workspaces=%s clients=%s focus=%s/%s pointer=%s' \
+    printf 'monitors=%s workspaces=%s clients=%s focus=%s/%s pointer=%s layers=%s' \
         "$(j monitors   | pick '.__len__()')" \
         "$(j workspaces | pick '.__len__()')" \
         "$(j clients    | pick '.__len__()')" \
         "$(j activeworkspace | pick '["monitor"]')" \
         "$(j activeworkspace | pick '["id"]')" \
-        "$(hyprctl cursorpos | tr -d ' ')"
+        "$(hyprctl cursorpos | tr -d ' ')" \
+        "$(his_layers)"
 }
 
 home_mon=$(j activeworkspace | pick '["monitor"]')
@@ -457,15 +478,17 @@ cleanup() {
     # His pointer, and every run disturbs it — not just a --click run. Focusing
     # the headless output warps the cursor onto it, and removing that output
     # re-centres it on HDMI-A-2, so without this the script hands him back a
-    # pointer in the middle of his screen whatever it was doing. Put back while
-    # the layout is still the one `aim_at` has been calibrating against, which
-    # is why this is the first thing in cleanup and not the last.
+    # pointer in the middle of his screen whatever it was doing.
     #
-    # Best effort: `ydotool` is a hard requirement for --click and nothing else,
-    # and refusing to run the whole script without it would be out of proportion
-    # to moving a pointer back.
-    if [ -n "${PTR_HOME_X:-}" ] && command -v ydotool >/dev/null \
-       && [ -S "${YDOTOOL_SOCKET:-$XDG_RUNTIME_DIR/.ydotool_socket}" ]; then
+    # Unconditional since JAN-551. This used to go through `ydotool` and so had
+    # to be skipped when ydotool was absent — and worse, it meant every run of
+    # this script, --click or not, put a `ydotool mousemove --absolute` through
+    # Jan's top-left hot corner on the way home. See aim_at. `hl.dsp.cursor.move`
+    # needs nothing this script is not already using.
+    #
+    # Still the first thing in cleanup rather than the last, because it is a
+    # position in the layout that is about to lose an output.
+    if [ -n "${PTR_HOME_X:-}" ]; then
         if aim_at "$PTR_HOME_X" "$PTR_HOME_Y" >/dev/null 2>&1; then
             echo "pointer back to $PTR_HOME_X,$PTR_HOME_Y"
         else
@@ -692,11 +715,10 @@ if [ ${#CLICKS[@]} -gt 0 ]; then
         echo "--click needs ydotoold; no socket at ${YDOTOOL_SOCKET:-$XDG_RUNTIME_DIR/.ydotool_socket}" >&2
         exit 6
     }
-    read -r lay_w lay_h < <(j monitors | python3 -c \
-        "import json,sys
-ms=json.load(sys.stdin)
-print(max(m['x']+m['width'] for m in ms), max(m['y']+m['height'] for m in ms))")
-    echo "layout is ${lay_w}x${lay_h}"
+    # The monitor layout's bounding box used to be read and printed here. It was
+    # ydotool's absolute range that made it meaningful — the request was a
+    # fraction of the whole layout — and nothing is translated against it now
+    # that the pointer is placed in compositor coordinates directly.
     for spot in "${CLICKS[@]}"; do
         intruders=$(intruders_on_hl)
         if [ -n "$intruders" ]; then
@@ -732,11 +754,23 @@ print(max(m['x']+m['width'] for m in ms), max(m['y']+m['height'] for m in ms))")
             exit 6
         fi
         echo "  pointer on $cur_x,$cur_y"
-        # A relative nudge, there and back, before the press. The absolute move
-        # warps the compositor's cursor — `hyprctl cursorpos` proves it — but the
-        # application does not get a motion event out of it, so Qt still believes
-        # the pointer is where it last saw it and delivers the press THERE.
-        # One pixel of relative movement makes it a real motion.
+        # A relative nudge, there and back, before the press.
+        #
+        # This was once load-bearing: `ydotool mousemove --absolute` warped the
+        # compositor's cursor — `hyprctl cursorpos` proved it — without the
+        # application getting a motion event out of it, so Qt still believed the
+        # pointer was where it last saw it and delivered the press THERE. One
+        # pixel of relative movement made it a real motion.
+        #
+        # `hl.dsp.cursor.move` does not have that problem: it delivers motion to
+        # the client, measured both ways on JAN-551 — his shell's corner region
+        # reacts to a bare warp, and the press lands on the button with these two
+        # lines deleted. So this is no longer required, and it is kept anyway,
+        # for one reason: a press that does not land is SILENT. The script writes
+        # a perfectly plausible screenshot of a dialog nobody pressed and exits
+        # 0, which is the JAN-504 failure. Two lines of relative motion are a
+        # cheap hedge against that, and relative motion transits nothing, so it
+        # cannot cost what the absolute aiming cost.
         ydotool mousemove -x 1 -y 0
         sleep 0.2
         ydotool mousemove -x -1 -y 0
