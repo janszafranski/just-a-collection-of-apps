@@ -31,11 +31,25 @@ Fusion grey, so it is handed the one the current code resolves: the two halves
 differ in chrome and in nothing else, which is the only thing a before/after is
 allowed to be about.
 
-Two things it cannot do. There is no display in an agent run, so these are
+One thing it cannot do. There is no display in an agent run, so these are
 `QWidget.grab()` renders on Qt's offscreen platform -- exact in shape and
-colour, but not a photograph of his session. And PAGEdesigner and WEBcreator
-are not in the table: their `MainWindow` constructor blocks for minutes on I/O
-when it is started outside a session, on changed and unchanged code alike.
+colour, but not a photograph of his session. `tools/shoot-on-session.sh` is the
+other venue, on a headless output of Jan's live Hyprland, and the only one that
+can answer a question about where a window ended up.
+
+PAGEdesigner and WEBcreator are still not in the table, but NOT for the reason
+this said until JAN-547, which was that their `MainWindow` constructor blocks
+for minutes on I/O outside a session. Measured with `faulthandler`, that
+constructor takes 2.2 s and 1.3 s. What blocks is `after_show()`, on a MODAL
+dialog -- the Startup Assistant, or the "Couldn't open ..." warning raised
+because `after_show` treats `sys.argv[1]` as a document and a probe harness had
+left its own path there. `exec()` on a modal is an event loop waiting for a
+click that offscreen can never arrive, so it looks exactly like a slow
+constructor and never ends.
+
+Both open offscreen in 3.5 s and 1.3 s given a clean `sys.argv` and their own
+`--no-startup`. Adding them here is therefore a question of giving the probe a
+whole-window mode and those two arguments, not of fixing either app.
 """
 
 from __future__ import annotations
