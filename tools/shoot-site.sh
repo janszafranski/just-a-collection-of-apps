@@ -74,6 +74,14 @@
 # any of it.) That script does not launch on his session at all -- read its
 # header for why offscreen is the right answer there and the wrong one here.
 #
+# `docs/assets/chooser.png` is the tenth picture the site serves and it is not
+# in the table either, because it is not a window: it is WEBcreator's Startup
+# Assistant grabbed off-screen by `tools/build-site.py` itself (`grab_chooser`),
+# which rewrites it on every build. Shooting it here would last until the next
+# `build-site.py` run and no longer, so the fix for it went there instead --
+# JAN-451, which is also where the reason it was a light Fusion dialog until
+# 2026-12-13 is written down.
+#
 # Five more `shot-*.png` sit in docs/assets/ that no page references at all
 # (`shot-draw.png`, `-brush`, `-export`, `-moon`, `shot-quickshapes.png`). They
 # are not shot here and they are deliberately not deleted here either.
