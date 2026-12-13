@@ -479,17 +479,28 @@ FEATURES = {
 #
 # A key with no entry here renders exactly the page it rendered before, which
 # is how adding PAGEdesigner's rebuild leaves the other four feature pages
-# byte-identical. GRAPHICartist's rebuild is still absent, and the reason has
-# narrowed: it installs *alongside* the Python build (`replaces=False`), so its
-# page has one build in the menu and nothing to disambiguate. It is no longer
-# absent because the rebuild is early -- that rebuild reached the end of its
-# phase plan on 2026-12-12. It wants an entry here the day its installer takes
-# the plain menu name over (`./install.sh --replace-draw`, gated by
-# tools/check-rename-gate.mjs in that repository, which is now open), and that
-# entry needs the one thing the rebuild has not got: a docs/PYTHON-GAP-AUDIT.md
-# of its own. `not_carried` below is sourced from PAGEdesigner's, and an entry
-# written without one is a list of what somebody remembered, which is the
-# failure this whole catalogue is built against.
+# byte-identical. There are two entries now: `"draw"` joined on 2026-12-13, the
+# day GRAPHICartist's installer took the plain menu name over
+# (`./install.sh --replace-draw`, gated by tools/check-rename-gate.mjs in that
+# repository, which reads OPEN at 12 of 12). Until that day its page had one
+# build in the menu and nothing to disambiguate, which is why it was absent --
+# not because the rebuild was early. It stopped being early on 2026-12-12.
+#
+# The prerequisite that held `"draw"` up was not the rename. `not_carried`
+# below is sourced from the rebuild's own docs/PYTHON-GAP-AUDIT.md, and an
+# entry written without one is a list of what somebody remembered, which is the
+# failure this whole catalogue is built against. GRAPHICartist had no such
+# document, so the sweep it rests on was done against the tree instead and is
+# written down in full where the next person can re-run it: `draw.py`'s whole
+# menu tree, 76 items, matched literally against `origin/main` of the rebuild
+# and then discounted by hand for X8-vocabulary differences (27 had no literal
+# match, 23 of which were wording -- `Open SVG…` is `File ▸ Import ▸ SVG`,
+# `Make Cusp` is X8's `Sharp` node type, `PhotoLab` is the Photo Filters
+# studio). JAN-556 owes that audit as a committed document in the rebuild's own
+# docs/, which is where it belongs and where it can be kept current; the four
+# items the sweep found are below either way, because leaving them out until
+# the paperwork catches up is exactly the silent loss both documents exist to
+# prevent.
 #
 # Keep this honest the way FEATURES is kept honest, with one addition that
 # matters more here: every line below is a line ticked in the rebuild's own
@@ -772,6 +783,246 @@ NATIVE_FEATURES = {
              "publication",
              "the rebuild&rsquo;s <b>Browse&hellip;</b> offers the same fifteen file types and "
              "stores the path, not the file&rsquo;s bytes."),
+        ],
+    ),
+    "draw": dict(
+        # One sentence here is deliberately not PAGEdesigner's. That entry can
+        # say "the same extension, nothing to convert" because both builds save
+        # `.pagc`; these two do not. The Python build's working format is SVG
+        # and the rebuild's is `.jai`, with SVG on the way in (File ▸ Import ▸
+        # SVG) and on the way out (Export as Picture ▸ SVG), so the drawings
+        # open and the sentence that says so has to say which door they come
+        # through. Claiming the PAGEdesigner wording here would be the one thing
+        # a reader with a folder of .svg files would act on and find false.
+        note="This is the one in your applications menu. It is a native C++/Qt "
+             "application written against Serif DrawPlus X8&rsquo;s own menu tree. The "
+             "drawings the Python build saved open here through <b>File &rsaquo; Import "
+             "&rsaquo; SVG</b>, and this build saves its own <code>.jai</code> format and "
+             "exports SVG again from <b>Export as Picture</b> &mdash; so nothing is "
+             "stranded, but the two builds do not share a working file.",
+        python_note="Still installed and still runs. The rebuild hides this build&rsquo;s "
+                    "menu entry; it does not remove the app, <code>draw</code> still starts "
+                    "from a terminal, and <code>./install.sh --restore-draw</code> in the "
+                    "rebuild&rsquo;s checkout hands the plain menu name back. Nothing has "
+                    "been removed from it &mdash; this is the list it has always had.",
+        cats={
+            "The window": [
+                "File, Edit, View, Insert, Format, Tools, Arrange, Window and Help menus "
+                "&mdash; X8&rsquo;s own menu tree, with <b>Buy Me a Coffee &#9749;</b> last "
+                "in Help behind its own separator, where it sits in every other app here",
+                "Standard toolbar: new, open, save, export, print, publish PDF, cut, copy, "
+                "paste, undo, redo, order, rotate, group, Options and the Export Overlay",
+                "A context toolbar under it that swaps contents completely per active tool "
+                "and per selection type &mdash; the backbone of the interface",
+                "Vertical Drawing toolbar down the left edge with flyout groups, which "
+                "floats off as a narrow palette and re-docks",
+                "Right-hand Studio dock: tabbed, collapsible, detachable, re-dockable, with "
+                "a 26px folded rail and panels that float over the drawing area",
+                "Status bar: active tool, live cursor readout in ruler units, selection, "
+                "active layer, page navigation, Grid / Guides / Snap toggles and a "
+                "logarithmic zoom slider with Fit Page",
+                "Hint bar &mdash; one line of contextual help for the hovered control or the "
+                "active tool",
+                "Startup screen: new, open recent, templates and learning links",
+                "Restore the last session on launch",
+                "Saved workspace layouts &mdash; group composition, tab order, collapsed "
+                "state, floating geometry and the toolbars, restored where you left them; "
+                "four read-only built-ins plus Save Current&hellip; and Manage&hellip;",
+                "Measurement units and a drawing scale per document, with every dimension "
+                "label read through the scale",
+                "Rulers, guides, dynamic guides, a grid, snapping and a pasteboard around "
+                "the page; Guides Manager from either ruler&rsquo;s context menu",
+                "High-DPI crispness at 100, 125, 150 and 200%",
+                "Full keyboard shortcut parity, with a Shortcuts dialog",
+            ],
+            "Drawing tools": [
+                "Pointer: select, move, scale, and smart proportional multi-object sizing",
+                "Node tool: sharp, smooth and symmetric nodes; add, delete, join, break and "
+                "close a curve",
+                "Rotate, with a custom centre of rotation, and shear",
+                "Pan and Zoom",
+                "Pencil &mdash; freehand with curve fitting and a Smoothness control",
+                "Pen &mdash; B&eacute;zier, click or drag segments, in Smooth, Smart or Line "
+                "mode",
+                "B-Spline &mdash; polygon-framework curves, convertible to B&eacute;zier",
+                "Straight Line",
+                "Smart Shapes flyout (the QuickShapes) &mdash; parametric shapes with slider "
+                "handles, Arc and Triangle included",
+                "Shape Builder &mdash; combine and subtract regions by painting over them",
+                "Flood tool &mdash; colour the area enclosed by intersecting curves, and the "
+                "result is a real closed shape",
+                "Fill tool, dragging the gradient handles on the canvas",
+                "Transparency tool &mdash; the same gradient types applied to opacity",
+                "Brush &mdash; natural-media and photo-quality spray brushes",
+                "Paint / Freeform Paint",
+                "Erase, Knife (cut objects) and Crop (crop to shape / clip)",
+                "Blend, and Shadow with on-canvas drop-shadow handles",
+                "Replicate &mdash; rows and columns of copies with live spacing, "
+                "re-editable afterwards &mdash; and Clone Selection",
+                "Colour Picker, sampling colour from anywhere on screen",
+                "Artistic Text and Frame Text",
+            ],
+            "Dimensions and connectors": [
+                "Nine connection points on every object &mdash; four edge midpoints, four "
+                "corners and the centre &mdash; measured off the box the object occupies on "
+                "the page, so a shape inside a rotated group has its points where it looks "
+                "like it has them",
+                "Dimensions and connectors that <b>stay attached</b>: each end holds an "
+                "object and a port rather than a pair of coordinates, and the geometry is "
+                "rebuilt after every edit inside the same undo entry, so one gesture is "
+                "still one undo",
+                "Dimension lines: Auto, Horizontal, Vertical, Slanted and Angular, with live "
+                "labels that go through the drawing scale &mdash; Auto is re-read every "
+                "refresh, so rotating what it measures carries the line with it",
+                "Connectors: straight, right-angled and curved routing, rounding objects, "
+                "with the links kept as the shapes move",
+                "Both kinds draw, hit-test, print and export through the same path as every "
+                "other object, and snap to a connection point like any other snap target",
+            ],
+            "Lines, curves and shapes": [
+                "Select one, several, inside groups, or by type",
+                "Draw lines, curves and closed shapes; close a curve with or without a new "
+                "segment",
+                "Convert a shape to editable curves",
+                "Join, break, reverse, average and align nodes",
+                "Boolean operations: add, subtract, intersect and exclude",
+                "Contours",
+                "Hairline strokes and pressure-profiled strokes",
+                "A gallery of ready-made objects &mdash; drag one onto the page, and add "
+                "your own to it",
+            ],
+            "Fills, colour and transparency": [
+                "Fill types: solid, linear, radial, conical, three- and four-colour "
+                "gradients, bitmap, plasma and vector pattern",
+                "A vector pattern library &mdash; brick, tile, dot, screen, line, hatch "
+                "&mdash; with scale, spacing, rotation and recolour, plus custom patterns "
+                "made from shapes you have drawn",
+                "Line properties: weight, dash pattern, caps, joins, mitre, arrowheads, "
+                "calligraphic and line brush",
+                "Opacity per object and per fill stop, and transparency gradients",
+                "Colour panel models: HSL wheel, HSL box, HSL sliders, RGB sliders, RGB hex, "
+                "CMYK sliders and tinting",
+                "Swatch panel: the document palette, standard palettes, themed palettes and "
+                "custom swatches",
+                "Brushes panel: natural-media and photo-quality spray brushes, by category, "
+                "with My Brushes",
+                "Graphic styles panel, applied and detached, with a Bevel &amp; Emboss "
+                "control",
+            ],
+            "Objects, layers and pages": [
+                "Copy, paste, cut, delete, paste in place and paste format",
+                "Resize with and without proportion, with the option to scale line weights "
+                "and effects",
+                "Rotate, shear and flip; proportional multi-object transform",
+                "Group, ungroup and enter-group editing",
+                "Align and distribute panel",
+                "Z-order: bring to front, send to back, forward, backward",
+                "Layers panel: add, reorder, lock, hide, rename, and move objects between "
+                "layers; Edit All Layers",
+                "Multi-page documents &mdash; add, delete and reorder pages &mdash; and "
+                "master pages",
+                "Arrange panel, and a Transform panel with numeric X, Y, W, H, rotation and "
+                "shear",
+            ],
+            "Text": [
+                "Artistic text and frame text, edited in place on the canvas",
+                "Character and paragraph controls, with a font list that previews each face",
+                "Fit text to a path",
+                "Flow text inside a shape, link frames, and an overflow indicator",
+                "Text as curves, and text carrying fills, strokes, effects and contours",
+            ],
+            "Pictures": [
+                "Import pictures, linked or embedded",
+                "Cutout",
+                "Photo Filters &mdash; a non-destructive filter stack including Vibrance, "
+                "Split Tone, Tilt Shift, Clarity, a vignette with position and size, "
+                "gradient-mask blending and a clone brush",
+                "AutoTrace &mdash; a bitmap to editable vectors, with B/W, Logo and Photo "
+                "presets",
+                "Pressure panel, graphics-tablet pressure and tilt, and simulated pressure",
+            ],
+            "Effects and styles": [
+                "2D filter effects: drop shadow (contoured and variable-intensity), inner "
+                "shadow, glow, bevel, emboss, blur, feather (with cutoff and directional or "
+                "gradient feather), outline, colour fill, reflection with ripple, and Trail",
+                "3D filter effects: lighting, bevel profiles, texture and pattern depth",
+                "Effects are a live, re-editable, reorderable stack per object",
+                "Graphic styles: eight categories, the gallery, Add Style from Selection, "
+                "Detach Style, Format &rsaquo; Graphic Style, and a Style Manager with "
+                "Re-apply",
+                "Blends between two objects, with step count and ramp",
+                "Stencils panel",
+                "Instant 3D-style on-canvas manipulation, and perspective and "
+                "envelope/mesh warp &mdash; Format &rsaquo; Warp, with Envelope, Arch, Arch "
+                "Down, Bulge, Pinch, Flag and Fisheye presets",
+            ],
+            "Animation and presentation": [
+                "Stopframe mode: Frames panel, onion skinning, frame duration, duplicate and "
+                "insert frames",
+                "Keyframe mode: Storyboard panel, a timeline, per-object keyframes, tweening, "
+                "and an Easing panel with editable curves",
+                "Presentation Camera: slide-by-slide pan and zoom, transitions, progressive "
+                "and layer-by-layer reveals, and preset slide layouts",
+                "Export an animation as GIF, video, an image sequence or a sprite sheet",
+            ],
+            "Print, publish and export": [
+                "Interactive print / PDF preview with imposition",
+                "Print: scale, tile, fit and separations basics",
+                "Export PNG, JPG, TIFF, GIF, BMP, SVG, native EPS and PDF",
+                "Export the selection, the page, the whole drawing or a custom area, with "
+                "DPI and transparency options",
+                "An Export Overlay you aim on the page &mdash; dragged by its middle, "
+                "resized by any of eight handles, snapped like any other box, one gesture to "
+                "one undo entry &mdash; with its own context row, and a Print Overlay beside "
+                "it for <b>Print &rsaquo; Range &rsaquo; Overlay Area</b>",
+                "Import SVG, PDF, EPS and the common raster formats",
+                "A native <code>.jai</code> document format with a forward-compatible schema",
+            ],
+            "The things easy to forget": [
+                "Undo and redo across <b>every</b> operation, panel edits and tool drags "
+                "included",
+                "Autosave and crash recovery",
+                "60fps pan and zoom on a 5,000-object drawing",
+                "Preferences dialog: units, snapping, autosave, tablet, performance and "
+                "accessibility",
+                "Accessibility: a scalable interface, full keyboard operation of the panels, "
+                "and high-contrast-safe icons",
+            ],
+        },
+        # Four items, from the sweep described in the comment above this dict
+        # rather than from a document that does not exist yet (JAN-556 owes it).
+        # Three of the four are a capability with no way into it and the fourth
+        # is a command with no single equivalent; the twenty-three vocabulary
+        # differences the sweep turned up are not here, because a renamed menu
+        # item is not a loss and listing it as one would bury these.
+        not_carried=[
+            ("<b>File &rsaquo; Edit in PAINTcanvas&hellip;</b> and the same item on the "
+             "Picture menu &mdash; sending the selected picture out to another editor and "
+             "picking the saved result back up on the page",
+             "<b>deferred, deliberately, with no dead menu item left behind.</b> The "
+             "rebuild has Cutout and the Photo Filters studio of its own, and the round "
+             "trip was the one item of the seventy-six this sweep checked that is a "
+             "capability rather than a rename. The reason it was not carried is written "
+             "down in the rebuild&rsquo;s own history rather than guessed at here; it is "
+             "the position Edit in PAINTcanvas is in on PAGEdesigner too, one step "
+             "further on."),
+            ("<b>View &rsaquo; Grid Spacing&hellip;</b>",
+             "the grid itself is here &mdash; View &rsaquo; Grid draws it, Snap to Grid "
+             "snaps to it, and the drawing carries a spacing and a number of divisions in "
+             "its own file &mdash; but nothing in the interface changes them. A drawing "
+             "opens on the spacing it was saved with, or on 5&nbsp;mm if it names none. "
+             "This is a dialog that is owed, not a decision: the document field, the "
+             "painter and the snapping all read it already."),
+            ("<b>Detach Text from Path</b>",
+             "<b>Fit Text to Path</b> is here and its inverse is not, so text put on a "
+             "curve comes off again by undoing rather than by a menu item. Reopen the "
+             "drawing and the undo is gone with the session."),
+            ("<b>View &rsaquo; Clear Guides</b>, emptying the page of guides in one go",
+             "the guides are all here and so is managing them &mdash; the Guides Manager "
+             "adds, repositions and deletes, and a guide dragged off the page is deleted "
+             "by the gesture X8 uses &mdash; but deleting the lot is one row at a time. "
+             "A convenience, listed because the rule for this list is that nothing goes "
+             "missing quietly, not because it is the same size as the three above."),
         ],
     ),
 }

@@ -32,11 +32,21 @@ So the facts live in the dict and this checks that none of them leak:
     nothing about platform tells a Windows visitor the rebuild is what he is
     running (JAN-318). The key may be False -- that is a claim someone made --
     but it may not be absent, because absent reads as "no such thing";
-  * a block that hides the other build's menu entry names `--restore` and does
-    not call `--uninstall` the reversal. `--uninstall` removes only the files
-    the rebuild installed, so after it the hidden entry is still hidden and the
-    menu has neither app in it -- the Python build installed, runnable and
-    invisible. The two sentences were correct separately and wrong together;
+  * a block that hides the other build's menu entry names *its own* restore
+    command and does not call `--uninstall` the reversal. `--uninstall` removes
+    only the files the rebuild installed, so after it the hidden entry is still
+    hidden and the menu has neither app in it -- the Python build installed,
+    runnable and invisible. The two sentences were correct separately and wrong
+    together;
+  * every `./install.sh` command the block prints is one that app declares, or
+    one every installer here has. This is the same fault as the build recipe's,
+    one paragraph further down: the undo sentence said `./install.sh --restore`
+    literally, which is PAGEdesigner's flag and correct while PAGEdesigner was
+    the only app on that branch. GRAPHICartist's installer takes
+    `--restore-draw` and has no `--restore`, so the day it took its menu name
+    over the page would have printed, under a `git clone` of *its* repository,
+    the one command in the paragraph that errors -- read by the one reader who
+    had decided he wanted his old menu entry back (JAN-523);
   * the `<p>` tags balance, since the prose is assembled from two branches.
 
     python3 tools/check-native-blocks.py
@@ -59,9 +69,16 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 REQUIRED = ("repo", "dir", "label", "deps", "build", "binary", "ancestor", "replaces",
             "linux_only")
 
+#: Required on top of REQUIRED when `replaces` is True, and meaningless when it
+#: is False: only a block that says it hid the other build's menu entry has an
+#: undo for that to name. Kept separate from REQUIRED so a `replaces=False`
+#: dict is not made to carry a command its page never prints.
+REQUIRED_WHEN_REPLACES = ("restore",)
+
 #: What the installer's default label ends with, per repository, when no
 #: `install` override is given. Read off each installer's own LABEL= lines.
-#: A `--replace`-style flag is what drops the suffix.
+#: A `--replace`-style flag is what drops the suffix. Matched by prefix, which
+#: is why `--replace-draw` needs no entry of its own.
 PLAIN_NAME_FLAGS = ("--replace",)
 
 
@@ -86,6 +103,8 @@ def main() -> int:
     for meta in metas:
         key, n = meta["key"], meta["native"]
         missing = [r for r in REQUIRED if r not in n]
+        if n.get("replaces"):
+            missing += [r for r in REQUIRED_WHEN_REPLACES if r not in n]
         for required in missing:
             faults.append(f"{key}: native dict has no {required!r}")
         if missing:
@@ -103,13 +122,27 @@ def main() -> int:
         def present(value: str) -> bool:
             return html.escape(value) in block
 
+        # A command is only *the other app's* when it is not also the start of
+        # this app's own: `./install.sh --restore` is a substring of
+        # `./install.sh --restore-draw`, so a plain `in` test reports every
+        # GRAPHICartist block as carrying PAGEdesigner's undo command. The
+        # boundary is "not followed by another flag character".
+        def present_as_command(value: str) -> bool:
+            return re.search(re.escape(html.escape(value)) + r"(?![\w-])", block) is not None
+
         # Its own facts must be in it.
         for label, value in (("dir", n["dir"]), ("binary", n["binary"]),
                              ("ancestor", n["ancestor"])):
             if not present(value):
                 faults.append(f"{key}: block never mentions its {label} ({value!r})")
 
-        # No other rebuild's facts may be.
+        # No other rebuild's facts may be. `install` and `restore` are in this
+        # loop because leaking one of them is the fault with teeth: the block
+        # is a recipe that clones *this* repository, so the other app's flag
+        # does not merely read oddly, it does not exist in the checkout the
+        # reader has in front of him. That is how `./install.sh --restore` came
+        # to be published under a `git clone .../graphicartist` for the one
+        # reader who wanted his old menu entry back (JAN-523).
         for other in metas:
             if other["key"] == key:
                 continue
@@ -120,6 +153,12 @@ def main() -> int:
                 if present(value):
                     faults.append(
                         f"{key}: block carries {other['key']}'s {label} ({value!r})")
+            for label in ("install", "restore"):
+                value = o.get(label)
+                if value and value != n.get(label) and present_as_command(value):
+                    faults.append(
+                        f"{key}: block carries {other['key']}'s {label} command "
+                        f"({value!r}), which does not exist in {n['dir']}")
 
         # Its own build commands, in order, must be the ones printed.
         for line in n["build"]:
@@ -131,6 +170,28 @@ def main() -> int:
         install = n.get("install", "./install.sh")
         if not present(install):
             faults.append(f"{key}: installer command {install!r} is not printed")
+
+        # And the general form of the leak above, which is the one with teeth,
+        # because it does not depend on the other app declaring the flag that
+        # leaked. The fault shape is a flag written into `_native_block`'s prose
+        # rather than read off the dict: for as long as PAGEdesigner was the
+        # only app on the replaces=True branch, `./install.sh --restore` was
+        # correct there and a literal, so the branch was right for its one
+        # caller and wrong for every later one -- the same mistake, in the undo
+        # sentence, that the `native` dict exists to have stopped making in the
+        # build recipe. Every install.sh command the block prints must therefore
+        # be one this app declares, or one every installer in the collection
+        # has (`--uninstall`, `--check`).
+        allowed = {install, "./install.sh", "./install.sh --uninstall",
+                   "./install.sh --check"}
+        if n.get("restore"):
+            allowed.add(n["restore"])
+            allowed.add("./install.sh " + n["restore"].rsplit(" ", 1)[-1])
+        printed = set(re.findall(r"\./install\.sh(?:\s+--[\w-]+)?", html.unescape(block)))
+        for command in sorted(printed - allowed):
+            faults.append(
+                f"{key}: block prints {command!r}, which is not a command this app "
+                f"declares -- its installer is {n['dir']}/install.sh")
         bare = not any(flag in install for flag in PLAIN_NAME_FLAGS)
         suffixed = n["label"].rstrip().endswith(")")
         if bare and not suffixed:
@@ -146,19 +207,32 @@ def main() -> int:
         # offer `--uninstall` as the undo. That command removes this build's
         # own files and never touches the other build's .desktop, so following
         # it leaves a menu with neither app in it -- the hidden one still
-        # installed, still runnable, simply invisible. `--restore` is the undo
-        # of hiding. Checked on the rendered block rather than on `replaces`,
-        # because the fault is the pairing of those two sentences, and the
-        # pairing is what a future edit would reunite.
+        # installed, still runnable, simply invisible. The restore flag is the
+        # undo of hiding. Checked on the rendered block rather than on
+        # `replaces`, because the fault is the pairing of those two sentences,
+        # and the pairing is what a future edit would reunite.
+        #
+        # `restore` and not the literal string `--restore`: that literal was
+        # what this check looked for, and it is PAGEdesigner's flag. It passed
+        # on a GRAPHICartist block naming it, which is the fault rather than
+        # the evidence -- the printed recipe clones graphicartist, whose
+        # installer takes `--restore-draw` and has no `--restore` at all. The
+        # question this check is for is whether the page says how to undo it,
+        # and only the app's own command answers that.
         if "hides that build&#x27;s entry" in block or "hides that build's entry" in block:
             if "--uninstall</code> reverses it" in block:
                 faults.append(
                     f"{key}: block says it hides the other build's entry, then calls "
                     f"--uninstall the reversal; --uninstall does not unhide")
-            if "--restore" not in block:
+            restore = n.get("restore")
+            if not restore:
+                faults.append(
+                    f"{key}: block hides the other build's entry and the native dict "
+                    f"has no 'restore', so the page cannot say how to undo it")
+            elif not present(restore):
                 faults.append(
                     f"{key}: block hides the other build's entry without naming "
-                    f"--restore, so the page never says how to undo it")
+                    f"{restore!r}, so the page never says how to undo it")
 
         # The prose is assembled from two branches, so the tags can unbalance.
         # `<p\b` and not "<p", because every block also has a <pre> in it.
