@@ -19,6 +19,7 @@ import html
 import importlib.util
 import json
 import os
+import pwd
 import shutil
 import sys
 from datetime import date
@@ -1141,25 +1142,77 @@ part that was worth recreating; the drawing is ours.</p>
         encoding="utf-8")
 
 
+def session_scheme_path(wc):
+    """Where the desktop's scheme really is, from a process that is not his.
+
+    `wc.theme_scheme_path()` resolves through $XDG_STATE_HOME / $HOME, which is
+    right inside a launched app and wrong here: this script is very often run by
+    an agent, and an agent run rewrites HOME to a /tmp sandbox that holds no
+    scheme at all. The lookup then finds nothing, `theme_resolve()` answers
+    ('light', 'qt'), and the grab below is a Fusion #efefef dialog -- which is
+    exactly what `docs/assets/chooser.png` had been since 2 Dec while every
+    other shot on the site was dark (JAN-451).
+
+    So: the app's own answer first, because JUSTA_SCHEME_FILE and a real
+    XDG_STATE_HOME are both deliberate and `tools/check-theme.py --live` drives
+    this path from a fixture. Only when that names nothing that exists does this
+    fall through to the real home from the passwd database -- the same rule
+    `tools/xdg-session-paths.sh` uses, and for the same reason.
+    """
+    asked = Path(wc.theme_scheme_path())
+    if asked.exists():
+        return asked
+    real_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    return real_home / ".local" / "state" / "caelestia" / "scheme.json"
+
+
 def grab_chooser(wc):
-    """A real screenshot of the Startup Assistant, taken off-screen."""
+    """A real screenshot of the Startup Assistant, taken off-screen.
+
+    Wearing the desktop's palette, which is the part that is easy to miss. The
+    dialog is built here against a bare QApplication, and the suite's palette is
+    installed by `theme_follow_desktop()` in each app's own main() -- which this
+    script never calls. The palette is therefore set directly and put back
+    afterwards: the 92 template previews are rendered after this returns, they
+    are checked byte-for-byte by `tools/check-site-fresh.py`, and a palette left
+    behind here would be a palette they were rendered under.
+    """
     from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QTreeWidgetItemIterator
-    win = wc.MainWindow()
-    dlg = wc.StartupAssistant(win)
-    dlg.setAttribute(Qt.WA_DontShowOnScreen, True)
-    dlg.resize(1040, 660)
-    dlg.show()
-    it = QTreeWidgetItemIterator(dlg.ttree)
-    while it.value():
-        data = it.value().data(0, Qt.UserRole)
-        if data and data[0] == "serif" and data[1].endswith("stack-stone"):
-            dlg.ttree.setCurrentItem(it.value())
-            break
-        it += 1
-    dlg.show_template()
-    (DOCS / "assets").mkdir(parents=True, exist_ok=True)
-    dlg.grab().save(str(DOCS / "assets" / "chooser.png"))
+    from PySide6.QtGui import QGuiApplication, QPalette
+    from PySide6.QtWidgets import QApplication, QTreeWidgetItemIterator
+    app = QApplication.instance()
+    scheme = wc.theme_read_scheme(str(session_scheme_path(wc)))
+    pal = wc.theme_palette_from_scheme(scheme) if scheme is not None else None
+    if pal is None:
+        print("chooser.png: no desktop scheme found — the dialog will be "
+              "photographed in Qt's own palette, not his", file=sys.stderr)
+    was = QPalette(app.palette())
+    try:
+        if pal is not None:
+            polarity = wc.theme_polarity(pal.color(QPalette.Window))
+            app.setPalette(pal)
+            try:
+                QGuiApplication.styleHints().setColorScheme(
+                    Qt.ColorScheme.Dark if polarity == "dark" else Qt.ColorScheme.Light)
+            except (AttributeError, RuntimeError):
+                pass                        # a hint, and a no-op on some platforms
+        win = wc.MainWindow()
+        dlg = wc.StartupAssistant(win)
+        dlg.setAttribute(Qt.WA_DontShowOnScreen, True)
+        dlg.resize(1040, 660)
+        dlg.show()
+        it = QTreeWidgetItemIterator(dlg.ttree)
+        while it.value():
+            data = it.value().data(0, Qt.UserRole)
+            if data and data[0] == "serif" and data[1].endswith("stack-stone"):
+                dlg.ttree.setCurrentItem(it.value())
+                break
+            it += 1
+        dlg.show_template()
+        (DOCS / "assets").mkdir(parents=True, exist_ok=True)
+        dlg.grab().save(str(DOCS / "assets" / "chooser.png"))
+    finally:
+        app.setPalette(was)
     # The app's own README shows the same picture.
     shutil.copy2(DOCS / "assets" / "chooser.png",
                  ROOT / "apps" / "webcreator" / "assets" / "chooser.png")
