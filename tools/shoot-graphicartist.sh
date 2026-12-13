@@ -49,11 +49,13 @@
 #    there. The lifted oval is a second thing in the same position: it is the
 #    result of a click in the gallery and a click on the Lift Stencil chip.
 #
-#    `--click` is the tool shoot-on-session.sh has for that, and it is the one
-#    thing in that file documented as reproducibly unsafe here — it summons
-#    Jan's `quickshell:sidebarLeft` on the headless output, the layer-arrival
-#    check then refuses the frame, and the drawer is left open on his own
-#    screen (JAN-551).
+#    `--click` is the tool shoot-on-session.sh has for that. When this was
+#    written it was also the one thing in that file documented as reproducibly
+#    unsafe here, summoning Jan's `quickshell:sidebarLeft` onto the headless
+#    output. JAN-551 found the cause — the pointer was aimed with `ydotool
+#    mousemove --absolute`, which transits his top-left hover corner — and
+#    fixed it, so that is no longer a reason to avoid it. It does not change
+#    the decision below, which never rested on it.
 #
 # The application already drives that state itself, in a test that asserts it:
 # `ShellTest::theStencilsPanelPutsACardOnThePageAndLiftsIt`. With
