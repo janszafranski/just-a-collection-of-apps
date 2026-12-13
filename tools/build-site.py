@@ -321,10 +321,17 @@ APPS_META = [
                         "certificates, invitations and more. Each one is drawn by the app itself; pick "
                         "one and replace the placeholder text and pictures with your own.",
                    ph="Filter templates by name or category…"),
-         gallery=[("shot-page.png", "Lay out pages with rulers and guides, the tool palette down the "
-                   "left, and the Pages, Layers and Transform panels to the right of the canvas."),
-                  ("shot-page-start.png", "Start from a paper size — A-sizes, business cards, booklets "
-                   "or posters — or set your own, then open a blank page ready to lay out.")],
+         # Both captions describe what is in the frame and nothing beside it.
+         # The pair they replaced named a "Layers and Transform" panel the
+         # window does not open with and "paper sizes" the assistant does not
+         # lead with, which is what happens when a shot is re-taken and the
+         # prose under it is not (JAN-537).
+         gallery=[("shot-page.png", "A menu laid out on the page — rulers and guides, the tool palette "
+                   "down the left, the Assets browser beside it, and the colour, Pages and Master "
+                   "pages panels to the right of the canvas."),
+                  ("shot-page-start.png", "The Startup Assistant: ready-made designs — business cards, "
+                   "certificates, flyers and more — with your own PagePlus library, a new publication "
+                   "at any paper size, and your recent work one click away.")],
          # `replaces=True`, unlike the drawing app's: this rebuild has taken
          # the plain menu name over from the Python build and hidden its entry
          # (`./install.sh --replace`, JAN-210). The build lines are its own —
@@ -417,9 +424,12 @@ APPS_META = [
                 "QuickMovie theme gallery, Video groups, Storyboard, markers & chapters, disc authoring",
                 "Exports MP4/WebM/MOV/MKV with YouTube & Instagram presets — rendered with ffmpeg"],
          based="MoviePlus",
-         gallery=[("shot-movie.png", "Editing a real recording: the Media bin on the left, a live "
-                   "preview above the multi-track timeline (video, overlay and audio), with the "
-                   "Storyboard view, trim/split and transitions a click away.")],
+         # Not "a real recording", which the shot it captioned did not show
+         # either: that frame had an empty Media bin and a black preview.
+         gallery=[("shot-movie.png", "A cut in progress: the Media bin of sample title cards on the "
+                   "left, a live preview above the multi-track timeline — video, overlay and audio, "
+                   "with fades and a cross-fade drawn on the clips — and the Storyboard view, "
+                   "trim/split and transitions a click away.")],
          deps="sudo pacman -S --needed pyside6 ffmpeg"),
 ]
 
