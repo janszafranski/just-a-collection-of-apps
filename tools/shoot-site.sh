@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+# shoot-site.sh — re-take every screenshot docs/ actually serves, in one run.
+#
+#   tools/shoot-site.sh                 # shoot the lot into docs/assets/
+#   tools/shoot-site.sh --out DIR       # somewhere else, to look before committing
+#   tools/shoot-site.sh --only shot-page.png [--only ...]
+#   tools/shoot-site.sh --list          # what it would shoot, and in what state
+#
+# Why this exists, and why it is a script rather than a procedure
+# ---------------------------------------------------------------
+# JAN-537 asked for the site's screenshots to be refreshed after the JAN-535
+# chrome rollout. The set that was there had been taken by hand over five weeks
+# -- `git log` dates the nine files across 23 Nov to 2 Dec -- and it showed:
+# `shot-movie.png` was captioned "the Media bin on the left" over a bin that was
+# empty, and `shot-page-start.png` was captioned "start from a paper size" over
+# an assistant that offers designs. A set shot one file at a time drifts from
+# its own captions, which is the thing this file is against.
+#
+# It is the only honest way to meet the card's "one consistent look" as well:
+# every shot here comes out of one run, against one installed build, on one
+# scheme.
+#
+# What it needs
+# -------------
+# `tools/shoot-on-session.sh`, which opens a headless Hyprland output on Jan's
+# live session and photographs a window there without putting anything on a
+# screen he is looking at. Read its header before changing anything here; the
+# three facts about his compositor and the two about misleading output are all
+# in it. It is NOT on main at the time of writing -- it is PR #32 -- so this
+# script checks for it and says so rather than failing obscurely.
+#
+# The HOME farm, which is the part that is easy to get wrong
+# ----------------------------------------------------------
+# `shoot-on-session.sh` launches with the SESSION's $HOME, because these apps
+# read their theme through `os.path.expanduser('~')` and a sandbox home
+# photographs a desktop nobody has. Correct, and it has a consequence this
+# script has to answer: three of these apps WRITE under that home while being
+# photographed.
+#
+#   movie.py   `_justapps_recent()` on open        -> ~/.local/share/justapps/recents.json
+#   movie.py   `_sample_dir()` on first launch     -> ~/.local/share/justapps/movie-sample-media/
+#   paint.py   the same recents list on open
+#
+# and `collectionofapps` READS all of it: its Recent list is that file and its
+# file list is a scan of ~/Documents/just a... and ~/Pictures/just a..., so a
+# shot of the launcher is a photograph of Jan's own documents. One of his
+# filenames is not something to publish on a marketing page, and that is reason
+# enough on its own; the recents writes are the other half.
+#
+# So the launched app gets a $HOME that is a SYMLINK FARM: every entry of his
+# home is linked through, except the three directories on the path to the
+# document world, which are rebuilt as farms of their own down to
+# `justapps/recents.json` and the two `just a...` folders. Qt, fontconfig, the
+# caelestia scheme and `justapps/theme.json` are all reached through the links,
+# so the window is painted and typeset exactly as his own launch paints it.
+# Nothing in this script writes inside /home/jan.
+#
+# `shoot-on-session.sh` sets HOME itself, so the farm is applied by `--bin`
+# pointing at a generated wrapper that re-exports HOME and `exec`s the installed
+# launcher. `exec`, so the pid the shooter waits on and frames by is the
+# application's own.
+#
+# What it does not shoot
+# ----------------------
+# `docs/assets/shot-draw-*.png` are the NATIVE GRAPHICartist (the Qt rebuild in
+# janszafranski/graphicartist), not `apps/draw`. Same window, different program:
+# the rebuild's menu bar is File/Edit/View/Insert/Format/Tools/Arrange/Window
+# and it has the Stencils panel the caption names, which `apps/draw` does not.
+# They need that repository's build and its own document format, so they are
+# JAN-553 and not this file.
+#
+# Five more `shot-*.png` sit in docs/assets/ that no page references at all
+# (`shot-draw.png`, `-brush`, `-export`, `-moon`, `shot-quickshapes.png`). They
+# are not shot here and they are deliberately not deleted here either.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tools/xdg-session-paths.sh
+. "$here/tools/xdg-session-paths.sh"
+xdg_session_paths_resolve
+
+SHOOTER="$here/tools/shoot-on-session.sh"
+
+# app | output file | the app's own argument for the document, or "-" | extra
+# shoot-on-session.sh options. `doc` names a key built by make-shot-docs.py;
+# "-" means the app opens with nothing.
+#
+# The state column of each row is the site's own alt/figcaption text, which the
+# replacement has to keep true -- see build-site.py's `gallery=` entries.
+SHOTS="
+shot-hub.png          collectionofapps  -            -
+shot-paint.png        paint             paint        --no-startup
+shot-page.png         pagecreator       pagecreator  --no-startup
+shot-page-start.png   pagecreator       -            -
+shot-movie.png        movie             movie        --no-startup
+screenshot.png        webcreator        webcreator   --no-startup
+"
+
+OUT_DIR="$here/docs/assets"
+ONLY=()
+LIST=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --out)  OUT_DIR="$2"; shift 2 ;;
+        --only) ONLY+=("$2"); shift 2 ;;
+        --list) LIST=1; shift ;;
+        -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        *) echo "unknown option: $1" >&2; exit 2 ;;
+    esac
+done
+
+if [ -n "$LIST" ]; then
+    printf '%-22s %-18s %-12s %s\n' FILE APP DOCUMENT OPTIONS
+    awk 'NF' <<<"$SHOTS" | while read -r f a d o; do
+        printf '%-22s %-18s %-12s %s\n' "$f" "$a" "$d" "$o"
+    done
+    exit 0
+fi
+
+[ -x "$SHOOTER" ] || {
+    echo "tools/shoot-on-session.sh is missing. It is PR #32 and is not on main yet:" >&2
+    echo "    git fetch origin && git checkout origin/jan547-session-shooter -- tools/shoot-on-session.sh" >&2
+    exit 2
+}
+mkdir -p "$OUT_DIR"
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/shoot-site.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+FARM="$WORK/home"
+
+# Link every entry of <src> into <dst>, except the names listed after it, which
+# the caller is about to rebuild. The whole of the farm is this one idea applied
+# four times down one path.
+farm_level() {  # farm_level <src dir> <dst dir> [name to skip ...]
+    local src="$1" dst="$2"; shift 2
+    mkdir -p "$dst"
+    local entry base skip
+    for entry in "$src"/* "$src"/.[!.]*; do
+        [ -e "$entry" ] || continue
+        base=$(basename "$entry")
+        skip=""
+        for name in "$@"; do [ "$base" = "$name" ] && skip=1; done
+        [ -n "$skip" ] && continue
+        ln -sfn "$entry" "$dst/$base"
+    done
+}
+
+echo "building the document farm under $FARM"
+farm_level "$XDGS_HOME"                      "$FARM"                     .local Documents Pictures
+farm_level "$XDGS_HOME/.local"               "$FARM/.local"              share
+farm_level "$XDGS_HOME/.local/share"         "$FARM/.local/share"        justapps
+farm_level "$XDGS_HOME/.local/share/justapps" "$FARM/.local/share/justapps" recents.json movie-sample-media
+farm_level "$XDGS_HOME/Documents"            "$FARM/Documents"           'just a...'
+farm_level "$XDGS_HOME/Pictures"             "$FARM/Pictures"            'just a...'
+
+python3 "$here/tools/make-shot-docs.py" --into "$FARM"
+
+shoot() {  # shoot <app> <out.png> <doc key or -> <extra shoot-on-session options...>
+    local app="$1" out="$2" doc="$3"; shift 3
+    local wrapper="$WORK/run-$app"
+    local docpath=""
+    if [ "$doc" != "-" ]; then
+        docpath=$(python3 "$here/tools/make-shot-docs.py" --into "$FARM" --path "$doc")
+        [ -f "$docpath" ] || { echo "no demo document for $doc" >&2; return 1; }
+    fi
+    # The farm, and the document as the app's own argv[1]. shoot-on-session.sh
+    # has no argument passthrough on purpose -- it takes a --bin, and this is
+    # what a --bin is for.
+    {
+        echo '#!/bin/sh'
+        echo "export HOME=\"$FARM\""
+        printf 'exec "%s"' "$XDGS_BIN_DIR/$app"
+        [ -n "$docpath" ] && printf ' "%s"' "$docpath"
+        echo ' "$@"'
+    } > "$wrapper"
+    chmod +x "$wrapper"
+    echo
+    echo "=============== $out  ($app${docpath:+, ${docpath##*/}})"
+    # --settle 8, not the shooter's default 4. Two of these apps put a path in
+    # the status bar when they open a document -- movie.py's `Opened <path>`
+    # holds for 4000 ms -- and the path is this run's temporary farm. A shot
+    # taken at 4 s catches it and publishes a /tmp directory on the site. The
+    # messages time out; waiting is the whole fix.
+    "$SHOOTER" "$app" "$OUT_DIR/$out" --bin "$wrapper" --settle 8 "$@"
+    rm -f "$OUT_DIR/$out.log"
+    trim_offscreen "$OUT_DIR/$out"
+}
+
+# A window can be a pixel or two taller than the output it is on -- the
+# launcher comes up 1082 high at y=-1 on a 1080-high headless output -- and the
+# shooter frames the WINDOW, so `grim` is asked for rows the compositor has no
+# pixels for and returns them pure black. Two black lines down the edge of a
+# screenshot read as part of the application. Trimmed here rather than in the
+# shooter because the shooter's frame is deliberately the window's own box.
+#
+# Deliberately capped at 4 px a side: this is for an overhang of one or two
+# rows, and a cap means a genuinely black-edged window loses a hairline at
+# worst instead of being eaten a side at a time.
+trim_offscreen() {  # trim_offscreen <png>
+    python3 - "$1" <<'PY'
+import sys
+from PIL import Image
+
+CAP = 4
+path = sys.argv[1]
+with Image.open(path) as src:
+    im = src.convert("RGB")
+w, h = im.size
+px = im.load()
+
+def black_row(y):  return all(px[x, y] == (0, 0, 0) for x in range(w))
+def black_col(x):  return all(px[x, y] == (0, 0, 0) for y in range(h))
+
+top = next((y for y in range(min(CAP, h)) if not black_row(y)), 0)
+bot = next((y for y in range(min(CAP, h)) if not black_row(h - 1 - y)), 0)
+left = next((x for x in range(min(CAP, w)) if not black_col(x)), 0)
+right = next((x for x in range(min(CAP, w)) if not black_col(w - 1 - x)), 0)
+if top or bot or left or right:
+    im.crop((left, top, w - right, h - bot)).save(path, "PNG")
+    print(f"trimmed {left},{top},{right},{bot} px of off-output black "
+          f"-> {w - left - right}x{h - top - bot}")
+PY
+}
+
+# Not `... | while read`: a pipeline's right-hand side is a subshell, so the
+# failure count set in there is lost and the script exits 0 having refused every
+# shot. Read from a here-string instead, in this shell.
+rc=0
+while read -r file app doc opts; do
+    [ -n "$file" ] || continue
+    if [ ${#ONLY[@]} -gt 0 ]; then
+        want=""
+        for name in "${ONLY[@]}"; do [ "$name" = "$file" ] && want=1; done
+        [ -n "$want" ] || continue
+    fi
+    [ "$opts" = "-" ] && opts=""
+    # shellcheck disable=SC2086 -- $opts is a deliberate word split of the table
+    shoot "$app" "$file" "$doc" $opts || rc=1
+done <<<"$(awk 'NF' <<<"$SHOTS")"
+
+if [ "$rc" -ne 0 ]; then
+    echo >&2
+    echo "at least one shot was refused or failed; nothing above it was committed." >&2
+fi
+exit $rc
