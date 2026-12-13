@@ -339,6 +339,7 @@ APPS_META = [
                      build=["cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo",
                             "cmake --build build"],
                      install="./install.sh --replace",
+                     restore="./install.sh --restore",
                      replaces=True,
                      linux_only=True,
                      deps="sudo pacman -S --needed cmake ninja qt6-base qt6-svg "
@@ -391,15 +392,31 @@ APPS_META = [
                    "down the left and the Colour, Brushes and Layers panels to the right."),
                   ("shot-draw-stencils.png", "The Stencils panel open on a set of frame shapes, with "
                    "the Transparency and Arrange studio tabs — drop a shape and shape it on the page.")],
+         # `replaces=True` since 2026-12-13, and the trigger was measured rather
+         # than reported: `tools/check-rename-gate.mjs` in that repository reads
+         # Gate OPEN at 12 of 12, `origin/main` carries the P9 chain
+         # (`jan136-export-overlay` is an ancestor), and on Jan's machine
+         # `graphicartist.desktop` is `Name=just a... GRAPHICartist` with
+         # `draw.desktop` `NoDisplay=true` — one visible entry, no suffix. The
+         # prose this flag turns on says "It is what your applications menu
+         # opens now", so publishing it before all three were true was the whole
+         # fault JAN-523 was written against.
+         #
+         # Its undo flag is **not** PAGEdesigner's. This installer's pair is
+         # `--replace-draw` / `--restore-draw` (graphicartist/install.sh:67-68);
+         # `./install.sh --restore` does not exist in that repository and would
+         # send a reader to a command that errors.
          native=dict(repo="https://github.com/janszafranski/graphicartist",
                      dir="graphicartist",
-                     label="just a… GRAPHICartist (Qt preview)",
+                     label="just a… GRAPHICartist",
                      ancestor="DrawPlus X8",
                      binary="app/build/graphicartist",
                      build=["node tools/build-ui-spec.mjs && node tools/build-tokens.mjs",
                             "cmake -S app -B app/build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo",
                             "cmake --build app/build"],
-                     replaces=False,
+                     install="./install.sh --replace-draw",
+                     restore="./install.sh --restore-draw",
+                     replaces=True,
                      linux_only=True,
                      deps="sudo pacman -S --needed cmake ninja nodejs qt6-base qt6-svg"),
          deps="sudo pacman -S --needed pyside6"),
@@ -468,6 +485,18 @@ def _native_block(meta):
                     gives it the name this page quotes, so printing the bare
                     command would be a recipe for a different menu entry than
                     the sentence underneath promises.
+      ``restore``   the command that hands the plain menu name back to the
+                    Python build. Required under ``replaces=True`` and unused
+                    otherwise. **Not a shared string:** PAGEdesigner's
+                    installer takes ``--restore`` and GRAPHICartist's takes
+                    ``--restore-draw``, and each repository has only its own.
+                    This branch hard-coded ``./install.sh --restore`` in three
+                    places while PAGEdesigner was the only caller, so the day
+                    GRAPHICartist took the name over the page would have named
+                    a flag that does not exist in the checkout it had just told
+                    the reader to clone -- the undo half of the
+                    ``install``-vs-``label`` fault that
+                    tools/check-native-blocks.py already catches on the way in.
       ``ancestor``  the Serif application it is faithful to
       ``replaces``  True if it takes the plain menu name over from the Python
                     build, False if it installs alongside it. This decides the
@@ -506,27 +535,43 @@ def _native_block(meta):
         status = "&middot; now the one in your menu"
         # Past tense: it is finished, and it is what his menu opens.
         tense = "has been rebuilt"
+        # The undo command comes off the dict, like `install` does and for the
+        # same reason. These three sentences said `./install.sh --restore`
+        # literally while PAGEdesigner was the only app on this branch, and
+        # that flag exists in PAGEdesigner's installer and nowhere else:
+        # GRAPHICartist's pair is `--replace-draw` / `--restore-draw`
+        # (graphicartist/install.sh:67-68). So the day a second app took its
+        # menu name over, this branch would have printed, underneath a recipe
+        # that clones *that* repository, the one command in the paragraph that
+        # errors out -- and the reader following it is a reader who has already
+        # decided he wants his old menu entry back. `--restore` is quoted a
+        # second time in the reversal's parenthesis, which is why the short
+        # flag is derived from the command rather than written out again.
+        restore = n["restore"]
+        restore_flag = restore.rsplit(" ", 1)[-1]
         standing = (f"""It is what your applications menu
 opens now. The Python build on this page is still installed and still runs &mdash; the
 rebuild hides its menu entry, it does not remove the app.</p>
 <p class="small mute"><b>Changing your mind is one command.</b>
-<code>./install.sh --restore</code> hands the plain menu name back to the Python build.
+<code>{e(restore)}</code> hands the plain menu name back to the Python build.
 """)
         menu_effect = (f"It then takes the menu name <b>{e(n['label'])}</b> over from the\n"
                        "Python build and hides that build's entry")
         # `--uninstall` removes this build's own files and nothing else: it
         # never touches the Python build's .desktop (pagedesigner/install.sh
         # :192-220 -- the only place that line is stripped again is
-        # `--restore`, :137). So naming it as the undo of a sentence whose
-        # second half is "and hides that build's entry" sends the reader to a
-        # menu with no PAGEdesigner in it at all, the Python app still
-        # installed and still runnable and simply invisible. The undo of
-        # hiding is `--restore`; the undo of installing is `--uninstall`, and
-        # on this branch they are two different commands.
-        reversal = ("<code>./install.sh --restore</code> puts that entry back,\n"
+        # `--restore`, :137; graphicartist/install.sh:546 is the same shape,
+        # and stamps who hid the entry so `--restore-draw` can undo exactly
+        # that). So naming it as the undo of a sentence whose second half is
+        # "and hides that build's entry" sends the reader to a menu with
+        # neither app in it, the Python app still installed and still runnable
+        # and simply invisible. The undo of hiding is the restore flag; the
+        # undo of installing is `--uninstall`, and on this branch they are two
+        # different commands.
+        reversal = (f"<code>{e(restore)}</code> puts that entry back,\n"
                     "<code>./install.sh --uninstall</code> removes this build (it leaves the\n"
-                    "Python build&rsquo;s entry hidden, so run <code>--restore</code> too if you\n"
-                    "want it in your menu) and")
+                    f"Python build&rsquo;s entry hidden, so run <code>{e(restore_flag)}</code> "
+                    "too if you\nwant it in your menu) and")
     else:
         status = "&middot; installed alongside the Python build"
         # Past tense on this branch too, which makes it the same string in both
