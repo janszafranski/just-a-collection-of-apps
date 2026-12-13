@@ -26,8 +26,10 @@
 # live session and photographs a window there without putting anything on a
 # screen he is looking at. Read its header before changing anything here; the
 # three facts about his compositor and the two about misleading output are all
-# in it. It is NOT on main at the time of writing -- it is PR #32 -- so this
-# script checks for it and says so rather than failing obscurely.
+# in it. It was PR #32 and unmerged when this was written; it rode onto main
+# with PR #34 on 2026-12-13 and now sits beside this file. The check below is
+# kept for a checkout that predates that, and says what to do rather than
+# failing obscurely.
 #
 # The HOME farm, which is the part that is easy to get wrong
 # ----------------------------------------------------------
@@ -66,8 +68,11 @@
 # janszafranski/graphicartist), not `apps/draw`. Same window, different program:
 # the rebuild's menu bar is File/Edit/View/Insert/Format/Tools/Arrange/Window
 # and it has the Stencils panel the caption names, which `apps/draw` does not.
-# They need that repository's build and its own document format, so they are
-# JAN-553 and not this file.
+# They need that repository's build, so they are `tools/shoot-graphicartist.sh`
+# and JAN-573, not this file. (This line said JAN-553 until 2026-12-13, which is
+# the platform card about the watchdog staleness gate and has nothing to do with
+# any of it.) That script does not launch on his session at all -- read its
+# header for why offscreen is the right answer there and the wrong one here.
 #
 # Five more `shot-*.png` sit in docs/assets/ that no page references at all
 # (`shot-draw.png`, `-brush`, `-export`, `-moon`, `shot-quickshapes.png`). They
@@ -118,8 +123,9 @@ if [ -n "$LIST" ]; then
 fi
 
 [ -x "$SHOOTER" ] || {
-    echo "tools/shoot-on-session.sh is missing. It is PR #32 and is not on main yet:" >&2
-    echo "    git fetch origin && git checkout origin/jan547-session-shooter -- tools/shoot-on-session.sh" >&2
+    echo "tools/shoot-on-session.sh is missing. It is on main (it arrived with PR #34)," >&2
+    echo "so this checkout predates it:" >&2
+    echo "    git fetch origin && git checkout origin/main -- tools/shoot-on-session.sh" >&2
     exit 2
 }
 mkdir -p "$OUT_DIR"
