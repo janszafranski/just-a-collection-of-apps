@@ -9600,6 +9600,17 @@ class Canvas(QGraphicsView):
         self.set_zoom(z)
         self.centerOn(QPointF(self.win.site['width'] / 2, self.mapToScene(self.viewport().rect().center()).y()))
 
+    def fit_width_from_top(self):
+        # What a document shows the moment it opens: fitted to the width, and at the
+        # top of its own first page. fit_width deliberately keeps the viewport's
+        # current centre y so Ctrl+0 on an open document zooms without scrolling you
+        # away — which means a freshly loaded site would otherwise inherit whatever y
+        # the PREVIOUS scene was left at and open a page scrolled past its headline
+        # (JAN-579). The scroll has to come after the fit, so it lives here and not
+        # in fit_width.
+        self.fit_width()
+        self.verticalScrollBar().setValue(self.verticalScrollBar().minimum())
+
     # -- painting
     def drawBackground(self, p, rect):
         pal = self.palette()
@@ -16818,7 +16829,7 @@ class MainWindow(QMainWindow):
                 if o['type'] in ('text', 'artistic', 'button') and 'style=' in o.get('html', ''): lift_text_format(o)
         self.site = site; self.site.setdefault('assets', {}); self.path = path; self.dirty = False
         self.undo, self.redo = [], []; self.cur_page = site['pages'][0]['id']; self.edit_master = None; self.sel = []
-        _PIX.clear(); self.refresh(); QTimer.singleShot(0, self.view.fit_width)
+        _PIX.clear(); self.refresh(); QTimer.singleShot(0, self.view.fit_width_from_top)
 
     def startup(self):
         if not self.maybe_save(): return
@@ -18130,8 +18141,7 @@ class MainWindow(QMainWindow):
     def after_show(self):
         if self.settings.value('autoUpdate', True, type=bool) and self.update_repo():
             self.check_updates(quiet=True)
-        self.view.fit_width(); self.view.verticalScrollBar().setValue(self.view.verticalScrollBar().minimum())
-        self.view.centerOn(QPointF(self.site['width'] / 2, 300))
+        self.view.fit_width_from_top()
         args = [a for a in sys.argv[1:] if not a.startswith('-')]
         if args and os.path.exists(args[0]) and args[0].lower().endswith(WPP_EXT): self.load_webplus(args[0])
         elif args and os.path.exists(args[0]): self.load_path(args[0])
