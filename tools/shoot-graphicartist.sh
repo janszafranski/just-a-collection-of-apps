@@ -118,10 +118,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 #                                  stacks a fresh window opens on.
 #   shot-draw-canvas.png        "a fresh canvas ... rulers, the tool palette
 #                               down the left"
-#                               -> an empty page. --tool node and --theme dark
-#                                  are kept from the frame committed on 2 Dec:
-#                                  the gallery deliberately shows one dark
-#                                  window, and this is it.
+#                               -> an empty page. --tool node is kept from the
+#                                  frame committed on 2 Dec.
 #   shot-draw-stencils.png      "the Stencils panel open on a set of frame
 #                               shapes, with the Transparency and Arrange
 #                               studio tabs"
@@ -132,8 +130,22 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 #                                  dock keeps them; running the one case alone
 #                                  gives Colour and Layers, and the caption is
 #                                  then wrong in two of its three clauses.
+#
+# All three are dark, and that is a decision rather than a default: JAN-573
+# kept the 2 Dec mix of one dark window and two light ones, and the Staff
+# Manager settled it the other way on JAN-451 (2026-12-13) -- nine of the ten
+# shots the site serves follow Jan's own dark scheme, and this page was the
+# last inconsistency. Jan can have the mix back by putting `--theme light` on
+# the first row and dropping GRAPHICARTIST_SHOT_THEME from ga() below.
+#
+# `dark` and not `desktop`: offscreen there is no platform theme to follow, so
+# "the desktop" is Qt's own light palette and `--theme desktop` photographs
+# #efefef. The native build maps its Desktop colours from QGuiApplication's
+# palette and not from scheme.json (SuiteTheme.h, measured on JAN-256), so dark
+# here is #1f242a -- the shipped dark set -- and cannot be the Python suite's
+# #0d0d0d. That difference is by design; do not chase it.
 SHOTS="
-shot-draw-illustration.png  cli:--sample --theme light
+shot-draw-illustration.png  cli:--sample --theme dark
 shot-draw-canvas.png        cli:--theme dark --tool node
 shot-draw-stencils.png      suite:81-stencil-lifted
 "
@@ -204,26 +216,40 @@ echo "commit:   $COMMIT  $(git -C "$REPO" log -1 --format='%s')"
 # closes the pipe on the fifth line, find dies of SIGPIPE, and `pipefail` turns
 # that into a 141 that `set -e` acts on -- so the script would exit silently in
 # exactly the case the refusal below is written for. sed reads to the end.
-newer_than() {  # newer_than <file> -- up to five sources newer than it
+#
+# "Its own sources", per binary and not per repository. The application is not
+# built from `app/tests`, so an edit to tst_shell.cpp leaves `graphicartist`
+# older than a file it does not read -- and the commit's application sources are
+# unchanged, so the shot it takes IS of that commit. Refusing there is a false
+# alarm, and the tempting way past a false alarm is to touch a file until the
+# guard stops talking, which is the one thing this check exists to prevent.
+# Measured on JAN-451, which landed a change to tst_shell.cpp and nothing else.
+# The suite keeps the wider set: it is built from both.
+newer_than() {  # newer_than <file> [find-prune-expr...] -- up to five newer sources
+    local what="$1"; shift
     local all
     all=$( (cd "$REPO" && find app spec assets CMakeLists.txt \
-            -name build -prune -o -type f -newer "$1" -print) 2>/dev/null ) || true
+            -name build -prune "$@" -o -type f -newer "$what" -print) 2>/dev/null ) || true
     printf '%s\n' "$all" | sed -n '1,5p'
 }
-for what in "$BIN" "$SUITE"; do
+require_fresh() {  # require_fresh <binary> [find-prune-expr...]
+    local what="$1"; shift
     [ -x "$what" ] || {
         echo "no such binary: $what" >&2
         echo "Build it first:  cd $REPO && tools/run-app.sh --check" >&2
         exit 2
     }
-    stale=$(newer_than "$what")
+    local stale
+    stale=$(newer_than "$what" "$@")
     if [ -n "$stale" ]; then
         echo "REFUSING TO SHOOT: $(basename "$what") is older than its own sources:" >&2
         printf '%s\n' "$stale" | sed 's/^/    /' >&2
         echo "Rebuild, or the shot would be attributed to $COMMIT without being of it." >&2
         exit 3
     fi
-done
+}
+require_fresh "$BIN" -o -path app/tests -prune
+require_fresh "$SUITE"
 echo "binary:   $BIN"
 echo "          sha256 $(sha256sum "$BIN" | cut -c1-16)…  $("$BIN" --version)"
 
@@ -245,6 +271,12 @@ mkdir -p "$WORK/config" "$WORK/recovery" "$WORK/data" "$WORK/shots"
 # the suite is otherwise pure). Set for both binaries because the application
 # does not read it, and a `suite:` row that silently wrote nowhere is a worse
 # failure than one extra variable -- which is how this was found.
+#
+# GRAPHICARTIST_SHOT_THEME is the scheme those frames are taken in, and it is
+# the suite's counterpart to the `--theme` on the `cli:` rows: a `suite:` frame
+# has no command line to put it on, because the suite's own initTestCase()
+# starts on §3.9's Desktop default. Read only by the suite -- the application
+# ignores it, and `--theme` on a `cli:` row would win anyway.
 ga() {  # ga <binary> <args...>
     local what="$1"; shift
     env HOME="$WORK" \
@@ -253,6 +285,7 @@ ga() {  # ga <binary> <args...>
         GRAPHICARTIST_CONFIG_DIR="$WORK/config/graphicartist" \
         GRAPHICARTIST_RECOVERY_DIR="$WORK/recovery" \
         GRAPHICARTIST_SHOT_DIR="$WORK/shots" \
+        GRAPHICARTIST_SHOT_THEME=dark \
         QT_QPA_PLATFORM=offscreen \
         "$what" "$@"
 }
