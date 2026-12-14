@@ -6833,7 +6833,14 @@ def obj_html(o, site, page, img):
                       f'k="wc_hits_{oid}",v=0;try{{v=(parseInt(localStorage.getItem(k),10)||0)+1;'
                       'localStorage.setItem(k,v);}catch(_){v=1;}'
                       'e.textContent=p>0?String(v).padStart(p,"0"):String(v);})();</script>')
-        return (f'<div class="obj obj-hitcounter" id="{oid}" style="{st}"{anim_attr(o)}>'
+        # No id on the wrapper. `lift()` in publish_page keys off
+        # `class="obj …" style="…"` being adjacent, so an id written in between
+        # left this one object out of the rewrite: it kept a long inline style
+        # and the phone media query emitted `#oN{order:…;max-width:…}` against an
+        # id that was on no element, so the counter never reflowed. The scripts
+        # above address `{oid}-n`, the span, and never the wrapper, so the
+        # attribute was doing nothing for them either.
+        return (f'<div class="obj obj-hitcounter" style="{st}"{anim_attr(o)}>'
                 f'<span>{pre}{inner_fig}{post}</span>{script}</div>')
     anc = sanitise_anchor(o.get('anchor_name') or '')
     anc_attr = f' data-anchor="{esc(anc)}"' if anc else ''
