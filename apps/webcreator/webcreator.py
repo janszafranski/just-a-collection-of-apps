@@ -2101,7 +2101,17 @@ def library_picker(parent, title='Picture from Library'):
 # Bump when the default docks/toolbars change so a stale saved layout is discarded
 # (restoreState ignores a state saved under a different version) and users see the new panels.
 # v8: discard layouts that had collapsed the Site studio group (file-list + its toolbar) to zero.
-LAYOUT_VERSION = 8
+# v9: the hint bar arrived (JAN-620). A saved layout has never heard of its dock, and
+#     restoreState() drops a dock that is not in the state it is restoring -- so without
+#     the bump the new row is invisible to everyone who has ever closed the app before.
+LAYOUT_VERSION = 9
+
+#: The hint row's height, from PAGEdesigner's `--region-hint` (spec/tokens.json: 22px).
+#: The same number in all three apps is the point -- Jan reads them side by side.
+REGION_HINT_H = 22
+#: Its left inset, from the same spec's `--space-3`, so the hint text starts on the
+#: same column as PAGEdesigner's.
+REGION_HINT_PAD = 6
 
 
 def open_external(target, is_file=False):
@@ -10880,6 +10890,7 @@ class MainWindow(QMainWindow):
         self.build_toolbars()
         self.build_studio()
         self.build_status()
+        self.build_hint_bar()       # after build_status: the row sits under that bar
         self.restore_layout()
         self.style_separators()
         self.flatten_dock_tabs()
@@ -10962,7 +10973,7 @@ class MainWindow(QMainWindow):
         assets = self.site.get('assets', {}); self.site = json.loads(snap); self.site['assets'] = assets
 
     def hint(self, text):
-        self.hint_label.setText(text)
+        self.hint_bar.setText(text)
 
     # ------------------------------------------------------------ build UI
     def build_canvas_area(self):
@@ -11328,13 +11339,58 @@ class MainWindow(QMainWindow):
         for t in (tb, ins, self.ctx, photo, tt):
             t.setMovable(True); self.view_menu.addAction(t.toggleViewAction())
 
+    def build_hint_bar(self):
+        """The hint row under the canvas — PAGEdesigner's `HintBarRow` in Python.
+
+        A `QLabel` in a chromeless dock, deliberately not a `QToolBar`: a
+        `QToolBarLayout` re-reads its contents margins from the style on *every*
+        `StyleChange`, so a toolbar here would lose its left inset the first time
+        the desktop scheme moved, which is every `theme_follow_desktop` wake.
+
+        **It wears the bar grey and draws no edge of its own**, both from
+        `flat_hint` -- which is also why `flat_hint` has moved off the status bar
+        and onto this row. It is `flat_hint`'s own rule: JAN-535 item 6 is about
+        *"the first line"*, meaning the one directly under the canvas, and with a
+        second row below it two rows in the same grey would read as one row
+        again. That is now the same arrangement PAGEdesigner's base is in, and
+        the reason that app measures `#272627` over `#0d0d0d` rather than one
+        band. No `border-top` for the same reason the status bar has none: an
+        edge drawn in a colour neither surface beside it is wearing is a line Jan
+        can see, and a drawn line exactly there is the thing he has now asked
+        twice to have taken off. The tone step is the edge.
+        """
+        self.hint_bar = QLabel()
+        self.hint_bar.setObjectName('hintBar')
+        self.hint_bar.setTextInteractionFlags(Qt.NoTextInteraction)
+        self.hint_bar.setFixedHeight(REGION_HINT_H)
+        self.hint_bar.setContentsMargins(REGION_HINT_PAD, 0, 0, 0)
+        flat_hint(self.hint_bar)
+
+        d = QDockWidget('Hint Bar', self)
+        d.setObjectName('hintBarDock')
+        d.setTitleBarWidget(QWidget(d))          # no grab handle: it is a row, not a panel
+        d.setContentsMargins(0, 0, 0, 0)         # or the dock eats the label's last pixel
+        d.setFixedHeight(REGION_HINT_H)          # and the row reads a pixel short
+        d.setFeatures(QDockWidget.NoDockWidgetFeatures)
+        d.setAllowedAreas(Qt.BottomDockWidgetArea)
+        d.setWidget(self.hint_bar)
+        self.hint_dock = d
+        self.addDockWidget(Qt.BottomDockWidgetArea, d)
+        self.view_menu.addAction(d.toggleViewAction())
+
     def build_status(self):
         sb = self.statusBar()
-        # JAN-535 item 6: the line at the base of the window is a chrome bar
-        # and wears the bars' grey, with no seam drawn above its own text.
-        flat_hint(sb)
-        self.hint_label = QLabel(); self.hint_label.setTextInteractionFlags(Qt.NoTextInteraction)
-        sb.addWidget(self.hint_label, 1)
+        # JAN-535 item 6's `flat_hint` has moved to the hint row above, which is
+        # the "first line" that item is about now that there is one; this bar is
+        # the second row and stays on the window tone, because two rows in the
+        # same grey is one row again. `build_hint_bar` has the workings.
+        #
+        # The hint text used to live here, in the stretch slot. It has its own row
+        # now, so this slot carries what PAGEdesigner's leftmost segment carries:
+        # the current tool. Nothing left the window -- the hint moved up one row.
+        self.tool_label = QLabel(); self.tool_label.setTextInteractionFlags(Qt.NoTextInteraction)
+        sb.addWidget(self.tool_label, 1)
+        self.sel_label = QLabel(); sb.addPermanentWidget(self.sel_label)
         self.pos_label = QLabel(); self.pos_label.setMinimumWidth(130)
         f = self.pos_label.font(); f.setFamily('monospace'); f.setStyleHint(QFont.Monospace); self.pos_label.setFont(f)
         sb.addPermanentWidget(self.pos_label)
@@ -12492,6 +12548,16 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f'{"● " if self.dirty else ""}{name} — {APP}')
 
     def update_hint(self):
+        # The two status segments say the same two things the row does, in one word
+        # each, so they belong on this call and not on `update_ui`: `set_tool` comes
+        # straight here, and a Tool segment still reading Pointer after the Rectangle
+        # tool was picked is worse than no segment at all.
+        t = next((x for x in TOOLS if x[0] == self.tool), None)
+        self.tool_label.setText(t[1] if t else '')
+        chosen = self.sel_objs()
+        self.sel_label.setText('' if not chosen
+                               else TYPE_NAMES[chosen[0]['type']] if len(chosen) == 1
+                               else f'{len(chosen)} objects')
         if self.sel:
             os_ = self.sel_objs()
             if len(os_) == 1:
