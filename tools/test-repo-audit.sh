@@ -36,8 +36,17 @@
 # repo that looks remote without this test needing a network.
 set -uo pipefail
 
-AUDIT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/repo-audit.sh"
+TOOLS="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+AUDIT="$TOOLS/repo-audit.sh"
 [ -x "$AUDIT" ] || { printf 'not executable: %s\n' "$AUDIT" >&2; exit 2; }
+
+# Every `git` below builds a fixture, so it goes to a git that can commit —
+# which under an agent run is not the one first on PATH (JAN-591). The function
+# is not exported, so repo-audit.sh itself still runs under the PATH it would
+# see in the sweep: the thing under test keeps its own environment.
+# shellcheck source=tools/fixture-git.sh
+. "$TOOLS/fixture-git.sh"
+git() { fgit "$@"; }
 
 PASS=0
 FAIL=0
@@ -46,6 +55,9 @@ bad() { FAIL=$((FAIL + 1)); printf '  FAIL  %s\n' "$1"; printf '        %s\n' "$
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/repo-audit-test.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
+# For repo-audit.sh itself, which runs as a child and reads whatever it is
+# given. `fgit` supplies the fixtures' own ident per call and does not read
+# these — an agent run deletes them before git ever sees them (JAN-591).
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 
@@ -63,10 +75,13 @@ clone_as() {                                      # clone_as <remote> <path>
     git -C "$2" remote set-url origin "https://github.com/janszafranski/$1.git"
 }
 
+# STATUS is captured before the filter runs, so the audit's exit code is the
+# audit's own and never grep's.
 run_audit() {                                     # run_audit <root> [args...]
     local root=$1; shift
     OUT=$("$AUDIT" "$@" "$root" 2>&1)
     STATUS=$?
+    OUT=$(printf '%s\n' "$OUT" | without_launcher_noise)
 }
 
 # Same thing with a list of paths to visit on top of the root. Setting
@@ -76,6 +91,7 @@ run_audit_listing() {                 # run_audit_listing <list> <root> [args...
     local list=$1 root=$2; shift 2
     OUT=$(REPO_AUDIT_EXTRA_PATHS="$list" "$AUDIT" "$@" "$root" 2>&1)
     STATUS=$?
+    OUT=$(printf '%s\n' "$OUT" | without_launcher_noise)
 }
 
 line_for() {                                      # line_for <path substring>
@@ -84,17 +100,9 @@ line_for() {                                      # line_for <path substring>
 
 mkdir -p "$WORK/remotes" "$WORK/seed"
 
-# Every fixture below is built out of commits, so check once that this git can
-# make one. A Paperclip agent run has a git shim first on PATH that exports an
-# empty GIT_AUTHOR_NAME, which overrides the identity set above and fails every
-# commit — without this check that reads as a dozen unrelated test failures.
-git init -q "$WORK/probe"
-if ! git -C "$WORK/probe" commit -q --allow-empty -m probe 2>/dev/null; then
-    printf 'cannot build fixtures: %s cannot make a commit here.\n' "$(command -v git)" >&2
-    printf 'If a wrapper is first on PATH, re-run with the real git ahead of it.\n' >&2
-    exit 2
-fi
-rm -rf "$WORK/probe"
+# Every fixture below is built out of commits, so prove once that this git can
+# make one — otherwise a single cause reads as a dozen unrelated failures.
+fixture_git_require || exit 2
 
 # ---------------------------------------------------------------- the quiet root
 # Everything here is correct, so the audit must print nothing and exit 0.
@@ -363,6 +371,7 @@ git -C "$SELFDIR" remote set-url origin "https://github.com/janszafranski/mike.g
 run_audit_from() {                            # run_audit_from <script> <root>
     OUT=$("$1" "$2" 2>&1)
     STATUS=$?
+    OUT=$(printf '%s\n' "$OUT" | without_launcher_noise)
 }
 
 run_audit_from "$SELFDIR/tools/repo-audit.sh" "$QUIET"
