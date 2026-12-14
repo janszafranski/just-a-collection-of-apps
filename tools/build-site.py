@@ -322,17 +322,36 @@ APPS_META = [
                         "certificates, invitations and more. Each one is drawn by the app itself; pick "
                         "one and replace the placeholder text and pictures with your own.",
                    ph="Filter templates by name or category…"),
+         # Both pictures are the NATIVE REBUILD since 2026-12-14, taken by
+         # `tools/shoot-pagedesigner.sh`. They were `pagecreator` frames from
+         # `tools/shoot-site.sh` until then, and that was the whole reason none
+         # of JAN-509, -511, -464, -465, -541, -476 or -596 was visible anywhere
+         # on this site: the page that would have shown the restyle was
+         # photographing the other application. Jan settled which one it should
+         # be on JAN-596 -- the rebuild, and this copy to match it -- which is
+         # the answer JAN-573 had already given for the drawing app.
+         #
          # Both captions describe what is in the frame and nothing beside it.
          # The pair they replaced named a "Layers and Transform" panel the
          # window does not open with and "paper sizes" the assistant does not
          # lead with, which is what happens when a shot is re-taken and the
-         # prose under it is not (JAN-537).
-         gallery=[("shot-page.png", "A menu laid out on the page — rulers and guides, the tool palette "
-                   "down the left, the Assets browser beside it, and the colour, Pages and Master "
-                   "pages panels to the right of the canvas."),
-                  ("shot-page-start.png", "The Startup Assistant: ready-made designs — business cards, "
-                   "certificates, flyers and more — with your own PagePlus library, a new publication "
-                   "at any paper size, and your recent work one click away.")],
+         # prose under it is not (JAN-537). The pair THEY replaced named "the
+         # colour, Pages and Master pages panels", which the rebuild groups
+         # differently, and "your recent work one click away", which is a route
+         # in the assistant rather than anything in the frame.
+         shots_of="The two pictures below are the native rebuild — the compiled C++/Qt "
+                  "PAGEdesigner described at the foot of this page, which is the one your "
+                  "applications menu opens. The Python build that the install lines further "
+                  "down give you is the same app in a different coat: two rows of word "
+                  "buttons rather than one row of icons, and a light window.",
+         gallery=[("shot-page.png", "An event poster on the page — one row of tools above it, the "
+                   "tool rail and the Assets browser down the left, and the Pages · Layers · "
+                   "Preflight, Character · Paragraph and Colour · Swatches · Line stacks to the "
+                   "right of the canvas."),
+                  ("shot-page-start.png", "The Startup Assistant: ready-made designs grouped by the "
+                   "job — posters and flyers, newsletters and menus, stationery and personal cards — "
+                   "each with a live preview at its own page size, and Open, New Publication, My "
+                   "Templates and your PagePlus library beside them.")],
          # `replaces=True`, unlike the drawing app's: this rebuild has taken
          # the plain menu name over from the Python build and hidden its entry
          # (`./install.sh --replace`, JAN-210). The build lines are its own —
@@ -393,6 +412,13 @@ APPS_META = [
                    note="Twenty ready-made shapes, each one drawn by the app itself. Drag a shape onto "
                         "the page, then resize, recolour and add effects.",
                    ph="Filter shapes by name…"),
+         # All three are the native rebuild, by `tools/shoot-graphicartist.sh`
+         # and JAN-573. The note says so for the same reason PAGEdesigner's
+         # does -- see `shots_of` there.
+         shots_of="The three pictures below are the native rebuild — the compiled C++/Qt "
+                  "GRAPHICartist described at the foot of this page, which is the one your "
+                  "applications menu opens. The Python build that the install lines further "
+                  "down give you is the same app with a plainer window.",
          gallery=[("shot-draw-illustration.png", "A finished illustration — QuickShapes, a gradient-"
                    "filled star and circle, a Bézier spiral, text running along a curve and flowing "
                    "frame text — with the Colour, Brushes and Layers panels to the right."),
@@ -778,7 +804,19 @@ def _app_body(m):
         img, cap = m["gallery"][0]
         hero = (f'<figure style="margin:.3em 0 1.6em"><img class="shot" style="margin-bottom:.5em" '
                 f'src="assets/{img}" alt="{e(cap)}"><figcaption class="mute small">{e(cap)}</figcaption></figure>\n')
-    tour = "" if is_hub else (f"<h2>A closer look</h2>\n{gallery}" if gallery else "")
+    # Which of the two builds the pictures are of, said out loud.
+    #
+    # Both apps that have a rebuild now show the REBUILD in "A closer look"
+    # while "Install <app>" directly below still installs the Python one, and a
+    # reader with no way of telling them apart would reasonably take the
+    # pictures for pictures of the thing the install line gives them. They are
+    # not: the rebuild's menu bar, chrome and panels are all different. GRAPHIC-
+    # artist's page has had that gap since JAN-573 and PAGEdesigner's since
+    # JAN-596; one line closes both. Only set where a `native=` block exists to
+    # explain it -- the other five apps have one build and need no note.
+    shots_note = (f'<p class="mute small" style="margin:-.6em 0 1.4em">{e(m["shots_of"])}</p>\n'
+                  if m.get("shots_of") else "")
+    tour = "" if is_hub else (f"<h2>A closer look</h2>\n{shots_note}{gallery}" if gallery else "")
     return f"""<nav class="crumbs mute"><a href="index.html">{e(SITE)}</a> &rsaquo; just a&hellip; {e(m['title'])}</nav>
 <h2 style="margin-top:0">just a&hellip; {e(m['title'])}</h2>
 <img class="shot" src="assets/{m['banner']}" alt="just a… {e(m['title'])}">
