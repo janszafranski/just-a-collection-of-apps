@@ -3,7 +3,7 @@
 #
 #   tools/shoot-site.sh                 # shoot the lot into docs/assets/
 #   tools/shoot-site.sh --out DIR       # somewhere else, to look before committing
-#   tools/shoot-site.sh --only shot-page.png [--only ...]
+#   tools/shoot-site.sh --only shot-movie.png [--only ...]
 #   tools/shoot-site.sh --list          # what it would shoot, and in what state
 #
 # Why this exists, and why it is a script rather than a procedure
@@ -74,6 +74,17 @@
 # any of it.) That script does not launch on his session at all -- read its
 # header for why offscreen is the right answer there and the wrong one here.
 #
+# `docs/assets/shot-page.png` and `shot-page-start.png` left this table on
+# 2026-12-14 for the same reason, one card later. They were taken from
+# `pagecreator` here, and the gap had grown wider than the drawing app's: the
+# rebuild's menu bar is File/Edit/View/Insert/Format/Table/Text/Tools/Arrange/
+# Window, it follows Jan's dark scheme, and since JAN-476 it carries ONE toolbar
+# row of icons where the Python build has two rows of word buttons. So the site's
+# PAGEdesigner page was photographing an application nobody's menu opens, and
+# none of the JAN-509/511/464/465/541/476/596 restyle was visible anywhere on the
+# site. Jan settled it on JAN-596 -- the rebuild, and the page's copy to match.
+# They are `tools/shoot-pagedesigner.sh` now.
+#
 # `docs/assets/chooser.png` is the tenth picture the site serves and it is not
 # in the table either, because it is not a window: it is WEBcreator's Startup
 # Assistant grabbed off-screen by `tools/build-site.py` itself (`grab_chooser`),
@@ -105,8 +116,6 @@ SHOOTER="$here/tools/shoot-on-session.sh"
 SHOTS="
 shot-hub.png          collectionofapps  -            -
 shot-paint.png        paint             paint        --no-startup
-shot-page.png         pagecreator       pagecreator  --no-startup
-shot-page-start.png   pagecreator       -            -
 shot-movie.png        movie             movie        --no-startup
 screenshot.png        webcreator        webcreator   --no-startup
 "
