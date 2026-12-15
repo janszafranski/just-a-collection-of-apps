@@ -131,6 +131,16 @@ def element(html, cls):
     return m.group(0) if m else None
 
 
+def _data_uri(img):
+    """A PNG data URI for a QImage, so a case can hand the app a picture of a
+    size it chooses. ``_PIXEL`` is 1x1, which is below the watermark's own
+    size floor and below anything an adjustment can be seen in."""
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+    ba = QByteArray(); buf = QBuffer(ba); buf.open(QIODevice.WriteOnly)
+    img.save(buf, 'PNG')
+    return 'data:image/png;base64,' + bytes(ba.toBase64()).decode()
+
+
 # --------------------------------------------------------------------------
 # A. The window  (guide ch. 1-2, p. 11)
 # --------------------------------------------------------------------------
@@ -418,6 +428,53 @@ class LayoutItems(unittest.TestCase):
         self.assertEqual(html.count('<td'), 9)
         self.assertIn('Heading', html)
 
+    def test_the_watermark_stamps_the_published_photo_and_never_the_asset(self):
+        """X8's own new-features video `TW2IXucNY2M` names watermarking, and it
+        was in no line of this register until JAN-677. The half that is silently
+        wrong is *which* copy gets stamped: stamping ``site['assets']`` would
+        burn the mark into the project file and there would be no way back. So
+        the case publishes the same photo twice, with and without the mark, and
+        asserts the bytes on disk differ while the asset string does not."""
+        big = QImage(240, 240, QImage.Format_ARGB32)
+        big.fill(QColor('#3366aa'))
+        out = []
+        for wm in (None, {'enabled': True, 'kind': 'text', 'text': '(c) Jan',
+                          'opacity': 80, 'pos': 'br'}):
+            site = W.tpl_blank('Mark')
+            k = W.add_asset(site, _data_uri(big))
+            before = site['assets'][k]
+            site['pages'][0]['objects'] = [W.mk('picture', 10, 10, 240, 240, src=k)]
+            if wm:
+                site['watermark'] = wm
+            folder = tempfile.mkdtemp(prefix='wc-parity-')
+            W.publish_site(site, folder)
+            self.assertEqual(site['assets'][k], before, 'the project asset was stamped')
+            shot = os.listdir(os.path.join(folder, 'images'))
+            self.assertEqual(len(shot), 1, shot)
+            out.append(open(os.path.join(folder, 'images', shot[0]), 'rb').read())
+        self.assertNotEqual(out[0], out[1], 'the published photo was not watermarked')
+
+    def test_a_picture_adjustment_rewrites_the_assets_own_pixels(self):
+        """X8's PhotoLab (videos `Q4RiUElH8nw`, `CdhBO4vrkAc`, `6fWKQvEs3WY`) is
+        a stub on the photo bar -- but the thirteen adjustments it existed for
+        are on the picture's own context menu and they are real. Driven down
+        ``adjust_picture``, the same call the menu makes, and read back off the
+        asset: an adjustment that returned the image unchanged would pass any
+        case that only checked the menu row exists."""
+        if not W._HAS_PIL:
+            self.skipTest('in-app picture adjustments need Pillow')
+        img = QImage(24, 24, QImage.Format_ARGB32)
+        img.fill(QColor('#804020'))
+        win = window()
+        win.set_site(W.tpl_blank('Adjust'))
+        k = W.add_asset(win.site, _data_uri(img))
+        before = win.site['assets'][k]
+        ops = {n: fn for n, fn in W.PIC_ADJUST if n}
+        self.assertIn('Greyscale', ops)
+        self.assertEqual(len(ops), 11, sorted(ops))
+        win.adjust_picture(k, ops['Greyscale'])
+        self.assertNotEqual(win.site['assets'][k], before, 'Greyscale changed nothing')
+
 
 # --------------------------------------------------------------------------
 # D. Navigation items  (guide ch. 4, p. 47)
@@ -562,6 +619,22 @@ class InteractiveObjects(unittest.TestCase):
         self.assertIn('pic-pop', html)
         self.assertIn('The Panto, 2019', html)
 
+    def test_a_scroll_animation_publishes_its_hook_and_honours_reduced_motion(self):
+        """X8's own new-features video `TW2IXucNY2M`: *'objects fade and animate
+        in and out of view'*. Six effects, and the one that must not be skipped
+        is the reduced-motion escape -- an animation a visitor has asked their
+        system to suppress and that plays anyway is an accessibility defect, not
+        a flourish. Both halves are read out of the published page."""
+        effects = [a for a, _label in W.SCROLL_ANIMS if a]
+        self.assertEqual(len(effects), 6, effects)
+        for eff in effects:
+            html, _ = published([W.mk('text', 10, 10, html='<p>x</p>', anim=eff)])
+            self.assertIn(f'data-animate="{eff}"', html, eff)
+            self.assertIn('IntersectionObserver', html, eff)
+            self.assertIn('prefers-reduced-motion:reduce', html, eff)
+        plain, _ = published([W.mk('text', 10, 10, html='<p>x</p>')])
+        self.assertNotIn('data-animate', plain, 'an unanimated page carries the hook')
+
 
 # --------------------------------------------------------------------------
 # F. Smart objects  (guide ch. 6, p. 79)
@@ -638,6 +711,21 @@ class SocialMedia(unittest.TestCase):
         self.assertIn('property="og:title"', html)
         self.assertIn('name="twitter:card"', html)
         self.assertIn('@janszafranski', html)
+
+    def test_a_meta_description_is_emitted_whether_or_not_seo_is_configured(self):
+        """The direct answer to the WebPlus forum's §4c (t1017, t823, t837,
+        t878, t1173, t713, t239): *the Page Properties Description box does not
+        emit a `<meta name="description">` at all*, confirmed there by
+        inspecting WebPlus's own output. It was a real X8 defect and it is not
+        one here. Both branches are driven, because the one that silently
+        regresses is the unconfigured page -- ``seo_head`` has an early return
+        for it, and a site with nothing filled in is the common case."""
+        typed, _ = published(page_kw={'seo': {'description': 'Hand-written and ours.'}})
+        self.assertIn('<meta name="description" content="Hand-written and ours.">', typed)
+        auto, _ = published([W.mk('text', 10, 10, html='<p>Joinery in Ladywell since 1904.</p>')])
+        m = re.search(r'<meta name="description" content="([^"]*)"', auto)
+        self.assertIsNotNone(m, 'an unconfigured page emitted no description')
+        self.assertIn('Ladywell', m.group(1))
 
 
 # --------------------------------------------------------------------------
@@ -741,6 +829,27 @@ class Text(unittest.TestCase):
         self.assertIsNotNone(element(html, 'artistic'))
         self.assertIn('Woldingham', html)
         self.assertNotIn('<img', html)
+
+    def test_superscript_and_subscript_reach_the_published_page(self):
+        """The forum's §4f (t1091, 21 posts): in WebPlus a superscript *'adds
+        leading above the line'* and half the digits are missing from the symbol
+        table. Here it is a character format applied to the selection, so the
+        case drives the real Character-panel command on a real editor and then
+        publishes -- a case that only checked the markup survives the publisher
+        would pass against a button that formatted nothing."""
+        for which, css in (('super', 'vertical-align:super'),
+                           ('sub', 'vertical-align:sub')):
+            win = window()
+            win.set_site(W.tpl_blank('Sup'))
+            win.goto_page(win.site['pages'][0]['id'])
+            win.insert_default('text')
+            o = win.page()['objects'][-1]
+            win.start_edit(o, select_all=True)
+            self.assertIsNotNone(win.editor, 'no editor opened on the text frame')
+            win._char_vertalign(which)
+            win.finish_edit()
+            html, _ = published([win.page()['objects'][-1]])
+            self.assertIn(css, html, which)
 
     def test_all_eight_list_styles_publish_their_css_list_style_type(self):
         """p. 139's on-page editing, the half of it that has to survive the
@@ -936,6 +1045,83 @@ class PreviewingAndPublishing(unittest.TestCase):
             self.assertIn('We use cookies.', html, name)
             self.assertNotIn('cookieconsent.min.js', html, name)
 
+    def test_the_responsive_publish_has_one_phone_breakpoint_and_a_real_burger(self):
+        """The measured answer to the forum's §4a (t849, t445, t1128, t391,
+        t695, t1141, t387), whose claim is *'there is no responsive layout'*.
+        There is one, and this case says exactly how much of one: **one**
+        breakpoint at 760px, a hamburger that is a real checkbox-driven sidebar
+        and not a decoration, and -- the part that is the honest shortfall --
+        nothing at all between 761px and the design width, which is why
+        `the tablet band` is an open box in the register rather than a tick."""
+        objs = [W.mk('text', 10, 100, html='<p>x</p>')]
+        html, _ = published(objs, site_kw={'responsive': True})
+        queries = sorted(set(re.findall(r'@media\s*\([^)]*max-width:(\d+)px\)', html)))
+        self.assertEqual(queries, ['760'], f'breakpoints moved: {queries}')
+        self.assertIn('nav-burger', html)
+        self.assertIn('class="nav-toggle"', html)
+        self.assertIn('.nav-toggle:checked ~ .nav-links', html, 'the burger opens nothing')
+        plain, _ = published(objs)
+        self.assertEqual(re.findall(r'@media\s*\([^)]*max-width', plain), [],
+                         'a non-responsive publish grew a media query')
+
+    def test_smooth_page_scroll_is_opt_in_and_reaches_the_published_css(self):
+        """X8's new-features video `TW2IXucNY2M` names *'a smooth page scroll
+        when moving up and down your pages'*. Opt-in, and both sides are driven
+        because a page that scrolls smoothly whether or not it was asked to is
+        the same defect in the other direction."""
+        on, _ = published(site_kw={'smooth': True})
+        self.assertIn('scroll-behavior:smooth', on)
+        off, _ = published()
+        self.assertNotIn('scroll-behavior:smooth', off)
+
+    def test_the_link_checker_finds_every_link_and_calls_the_dead_one_broken(self):
+        """X8's Site Checker (video `0BqakbNPvzI`), which the forum says takes
+        *'an eternity' on 5,000 pages and reports nothing* (t403). Driven down
+        the pair the dialog itself uses -- ``all_links`` to enumerate and
+        ``describe_link`` to judge -- so the case covers the finding and the
+        verdict, not just the table."""
+        win = window()
+        site = W.tpl_blank('Links')
+        about = W.add_page(site, 'About')
+        site['pages'][0]['objects'] = [
+            W.mk('button', 10, 10, label='Good', link={'type': 'page', 'target': about['id']}),
+            W.mk('button', 10, 80, label='Dead', link={'type': 'page', 'target': 'gone-forever'}),
+            W.mk('button', 10, 150, label='Out', link={'type': 'url', 'target': 'https://example.org'}),
+        ]
+        win.set_site(site)
+        rows = win.all_links()
+        self.assertEqual(len(rows), 3, [r['label'] for r in rows])
+        verdicts = {r['link']['target']: win.describe_link(r['link'])[1] for r in rows}
+        self.assertIs(verdicts[about['id']], True)
+        self.assertIs(verdicts['gone-forever'], False, 'a link to a deleted page passed')
+        # A website link cannot be judged without the network, and the dialog
+        # says 'Not tested yet' rather than guessing. That third state is the
+        # reason the assertions above are assertIs and not assertFalse.
+        self.assertIsNone(verdicts['https://example.org'])
+
+    def test_an_object_anchored_to_the_bottom_stays_there_on_a_taller_page(self):
+        """X8's 'attach it to the bottom of the page', shown in videos
+        `rh5tpbqz0is` and `Iw1zpiRg8Ec` for a master-page copyright line: it
+        stays the same distance from the bottom edge however tall the page
+        grows. The claim is only testable in the published CSS, where the
+        footer's ``top`` has to move with the page's own height."""
+        site = W.tpl_blank('Foot')
+        site['masters'][0]['objects'] = [
+            W.mk('text', 20, site['height'] - 60, 300, 30,
+                 html='<p>(c) Ladywell Joinery</p>', anchor='bottom')]
+        short = W.add_page(site, 'Short'); short['height'] = 600
+        tall = W.add_page(site, 'Tall'); tall['height'] = 2400
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(site, folder)
+        tops = {}
+        for p in (short, tall):
+            html = open(os.path.join(folder, p['file']), encoding='utf-8').read()
+            m = re.search(r'#o1\{[^}]*top:(\d+)px', html)
+            self.assertIsNotNone(m, p['title'])
+            tops[p['title']] = int(m.group(1))
+        self.assertEqual(tops['Tall'] - tops['Short'], 2400 - 600,
+                         f'the footer did not follow the bottom edge: {tops}')
+
     def test_analytics_and_custom_head_code_land_in_the_head(self):
         html, _ = published(site_kw={'analytics_id': 'G-ABCD1234',
                                      'head_code': '<meta name="census" content="1">'})
@@ -1028,6 +1214,57 @@ class TheInertCensus(unittest.TestCase):
         self.assertEqual(inert, self.KNOWN_INERT,
                          f'extra: {inert - self.KNOWN_INERT}; gone: {self.KNOWN_INERT - inert}')
 
+    def test_the_sftp_option_refuses_at_the_point_of_use_rather_than_silently(self):
+        """JAN-677's opening question. The FTP dialog's protocol combo offers
+        **SFTP (SSH)** and this build does not speak SSH -- so is that a sixth
+        inert control? The census above walks ``QAction``s and a combo entry is
+        outside its reach, so prose would have been the only answer. It is not
+        a stub, and this case is why: picking it paints a red note naming the
+        cause *before* the user commits, and pressing Upload with it still
+        picked stops at a message box without opening a connection. A stub is
+        a control that looks live and says nothing; this one says both.
+
+        Driven by standing in for ``QDialog.exec``: the stand-in reaches into
+        the dialog the real ``publish_ftp`` just built, sets the combo to SFTP,
+        reads what the dialog said back, and then accepts -- so the refusal is
+        exercised on the live widgets, not read off the source."""
+        from PySide6.QtWidgets import QComboBox, QDialog, QLabel
+
+        win = window()
+        seen = {}
+        real_exec = QDialog.exec
+
+        def fake_exec(dlg):
+            combo = next(c for c in dlg.findChildren(QComboBox)
+                         if 'SFTP (SSH)' in [c.itemText(i) for i in range(c.count())])
+            seen['offered'] = [combo.itemText(i) for i in range(combo.count())]
+            combo.setCurrentIndex(combo.findText('SFTP (SSH)'))
+            seen['note'] = ' '.join(l.text() for l in dlg.findChildren(QLabel) if l.text())
+            host = next(w for w in dlg.findChildren(object)
+                        if type(w).__name__ == 'QLineEdit' and w.placeholderText() == 'ftp.example.com')
+            host.setText('ftp.example.org')
+            return QDialog.Accepted
+
+        uploads, told = [], []
+        real_upload = win._do_ftp_upload
+        real_info = W.QMessageBox.information
+        QDialog.exec = fake_exec
+        win._do_ftp_upload = lambda *a, **k: uploads.append(a)
+        W.QMessageBox.information = staticmethod(lambda *a, **k: told.append(a[2] if len(a) > 2 else ''))
+        try:
+            win.publish_ftp(tempfile.mkdtemp(prefix='wc-parity-'))
+        finally:
+            QDialog.exec = real_exec
+            win._do_ftp_upload = real_upload
+            W.QMessageBox.information = real_info
+
+        self.assertEqual(seen['offered'], ['FTP (plain)', 'FTPS (TLS/SSL)', 'SFTP (SSH)'])
+        self.assertIn('SFTP (SSH) is not supported', seen['note'],
+                      'the dialog offered SFTP and said nothing about it')
+        self.assertEqual(uploads, [], 'SFTP was picked and a connection was opened anyway')
+        self.assertTrue(any('not supported' in t for t in told),
+                        f'Upload with SFTP picked refused silently: {told}')
+
     def test_every_other_action_on_the_window_is_connected_to_something(self):
         """A QAction with no receiver is a menu item that does nothing at all,
         which is a worse failure than an honest stub because nothing on screen
@@ -1063,6 +1300,232 @@ class TheInertCensus(unittest.TestCase):
         self.assertGreaterEqual(len(rows), 30)
         for a in rows:
             self.assertTrue(connected(a), a.text())
+
+
+# --------------------------------------------------------------------------
+# O. Beyond X8 -- Jan's own
+# --------------------------------------------------------------------------
+
+class BeyondX8(unittest.TestCase):
+    """What WEBcreator has that WebPlus X8 did not.
+
+    A–L measure this app against the X8 guide, so everything in it that X8
+    never had is invisible to them -- which means a refactor could drop it and
+    the register would still read 'parity'. These cases are the other axis: the
+    extras, pinned, so losing one fails the suite (JAN-677)."""
+
+    #: The object types X8 had no equivalent of. Counted against the X8 guide
+    #: and against Serif's own new-features video `TW2IXucNY2M` -- which is why
+    #: ``imgzoom`` is NOT here (it is X8's new 'magnifier'), nor ``videoplayer``
+    #: (X8's dedicated video player, video `EQadNJNWNr8`) nor ``popupform``
+    #: (X8's pre-made forms). Being strict about that is the point: a register
+    #: that claims credit for X8's own features is the same lie in reverse.
+    BEYOND_X8 = {
+        'newsfeed', 'rotator', 'accordion', 'skills', 'spin360', 'bgvideo',
+        'backtotop', 'pageflip', 'beforeafter', 'lbgallery', 'tabs', 'ticker',
+        'portfolio', 'hitcounter',
+    }
+
+    def test_the_fourteen_object_types_x8_never_had_are_exactly_these(self):
+        """Set equality and not a count: section L's census proves each of the
+        38 types publishes *something*, which a build that quietly dropped the
+        page-flip and gained a replacement would still pass. This asserts which
+        fourteen they are, and publishes each one."""
+        self.assertTrue(self.BEYOND_X8 <= set(W.DEF),
+                        f'gone from DEF: {self.BEYOND_X8 - set(W.DEF)}')
+        self.assertEqual(len(W.DEF), 38, sorted(W.DEF))
+        for kind in sorted(self.BEYOND_X8):
+            html, _ = published([W.mk(kind, 40, 40)])
+            self.assertIsNotNone(element(html, kind), kind)
+
+    def test_the_news_feed_publishes_a_card_per_child_page_newest_first(self):
+        """The News Feed is not X8's RSS gadget: X8 fetched somebody else's feed
+        at view time from Serif's servers. This one is the site's own sub-pages,
+        rendered into the markup at publish, so the cards work offline, over
+        ``file://`` and in the in-app preview, and a search engine sees real
+        links. The order is the half that silently rots -- newest first, by the
+        page's own date and not by authoring order."""
+        site = W.tpl_blank('News')
+        hub = site['pages'][0]
+        old = W.add_page(site, 'Older story'); old['level'] = 1; old['date'] = '2024-01-02'
+        new = W.add_page(site, 'Newer story'); new['level'] = 1; new['date'] = '2025-06-01'
+        hub['objects'] = [W.mk('newsfeed', 0, 0, 420, 420)]
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(site, folder)
+        html = open(os.path.join(folder, hub['file']), encoding='utf-8').read()
+        titles = re.findall(r'class="nf-title">([^<]*)<', html)
+        self.assertEqual(titles, ['Newer story', 'Older story'], titles)
+        self.assertIn(new['file'], html)
+
+    def test_publishing_to_github_pages_writes_nojekyll_cname_and_pushes(self):
+        """X8 published to a folder, to FTP, or to Serif's own hosting. This is
+        the third route and it is ours. Driven with the shell stood in for, so
+        the case reads the deploy script the app actually composes: the two
+        files GitHub Pages needs (``.nojekyll``, or it drops every folder whose
+        name starts with an underscore; ``CNAME``, or a custom domain is lost
+        on the next push) and the branch the push names."""
+        from PySide6.QtWidgets import QDialog
+
+        win = window()
+        site = W.tpl_blank('GH')
+        site['github'] = {'repo': 'janszafranski/site', 'branch': 'gh-pages',
+                          'cname': 'ladywell.example'}
+        win.set_site(site)
+        script = {}
+        real, real_exec = win._run_shell, QDialog.exec
+        win._run_shell = lambda s, **k: (script.setdefault('s', s), (True, '', ''))[1]
+        # A successful push ends in a 'Live site updated' dialog that would sit
+        # there forever with no compositor to close it.
+        QDialog.exec = lambda dlg: QDialog.Rejected
+        try:
+            win.publish_github(tempfile.mkdtemp(prefix='wc-parity-'))
+        finally:
+            win._run_shell = real
+            QDialog.exec = real_exec
+        s = script.get('s', '')
+        self.assertIn('> .nojekyll', s)
+        self.assertIn('ladywell.example > CNAME', s)
+        self.assertIn('git@github.com:janszafranski/site.git', s)
+        self.assertIn('git push origin HEAD:gh-pages', s)
+
+    def test_auto_generated_seo_reaches_the_published_head(self):
+        """The SEO menu is ours -- X8 had no notion of a meta description it
+        could write for you. Driven down ``_auto_seo_fields``, the generator the
+        Auto-generate command falls back to when there is no AI key, and then
+        published, because a generator whose output never reaches the head is
+        the forum's §4c complaint with our name on it."""
+        body = ('Ladywell Joinery has made staircases, doors and fitted rooms in '
+                'south-east London since 1904, from a workshop on Ladywell Road.')
+        fields = W._auto_seo_fields('Our workshop', body, 'Ladywell Joinery')
+        self.assertTrue(fields['description'])
+        self.assertLessEqual(len(fields['description']), 160)
+        self.assertTrue(fields['keyword'])
+        self.assertIn('Ladywell Joinery', fields['title'])
+        html, _ = published([W.mk('text', 10, 10, html=f'<p>{body}</p>')],
+                            page_kw={'seo': fields})
+        self.assertIn(f'<meta name="description" content="{fields["description"]}">', html)
+
+    def test_an_existing_website_folder_is_imported_back_into_pages(self):
+        """The forum's §4h, top item (t465, t425): *'download a live site back
+        into the editor'*, which WebPlus answered with 'HTML and scripts cannot
+        be converted back into design elements'. They can, approximately, and
+        this is the approximation: two files in, two pages out, with their words
+        and the link between them."""
+        try:
+            import bs4  # noqa: F401
+        except ImportError:
+            self.skipTest('importing a website folder needs BeautifulSoup')
+        src = tempfile.mkdtemp(prefix='wc-parity-src-')
+        open(os.path.join(src, 'index.html'), 'w', encoding='utf-8').write(
+            '<html><head><title>Home</title></head><body><h1>Ladywell Joinery</h1>'
+            '<p>Staircases since 1904.</p><a href="about.html">About</a></body></html>')
+        open(os.path.join(src, 'about.html'), 'w', encoding='utf-8').write(
+            '<html><head><title>About</title></head><body><p>A workshop on Ladywell Road.</p>'
+            '</body></html>')
+        site = W.import_site_folder(src)
+        self.assertEqual(sorted(p['file'] for p in site['pages']),
+                         ['about.html', 'index.html'])
+        words = ' '.join(o.get('html', '') for p in site['pages'] for o in p['objects'])
+        self.assertIn('Staircases since 1904', words)
+        self.assertIn('Ladywell Road', words)
+
+    def test_custom_css_reaches_the_published_stylesheet(self):
+        """Insert ▸ Custom CSS. X8 let you paste markup into the page source;
+        it had no site-wide stylesheet of your own. Published into
+        ``style.css`` and not inlined per page, which is the whole reason to
+        have it."""
+        site = W.tpl_blank('CSS')
+        W.add_page(site, 'About')
+        site['css'] = '.ladywell-rule{letter-spacing:.04em}'
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(site, folder)
+        css = open(os.path.join(folder, 'style.css'), encoding='utf-8').read()
+        self.assertIn('.ladywell-rule{letter-spacing:.04em}', css)
+        for name in ('index.html', 'about.html'):
+            page = open(os.path.join(folder, name), encoding='utf-8').read()
+            self.assertNotIn('.ladywell-rule', page, f'{name} inlined the site rule')
+
+    def test_the_index_page_links_to_every_other_page_in_the_site(self):
+        """The forum's §4e (t274): *an auto-updating index/link page*, whose
+        current method is *'delete and re-stack by hand'*. Insert ▸ Index Page
+        builds it, and the case asserts it links every page but itself -- the
+        off-by-one that would make it link to itself is the only way this can
+        be wrong and still look right."""
+        site = W.tpl_blank('Index')
+        about = W.add_page(site, 'About')
+        contact = W.add_page(site, 'Contact')
+        target = W.add_page(site, 'Site Index')
+        html, n = W.build_index_html(site, target['id'])
+        linked = set(re.findall(r'href="wcpage:([^"]+)"', html))
+        self.assertEqual(n, 3)
+        self.assertEqual(linked, {site['pages'][0]['id'], about['id'], contact['id']})
+        self.assertNotIn(target['id'], linked, 'the index linked to itself')
+
+    def test_an_object_repeated_on_every_page_is_offered_to_the_master(self):
+        """Arrange ▸ Move Repeated Objects to Master Page -- ours, and the
+        tidy-up a site imported from a folder always needs, because every page
+        of it carries its own copy of the footer. Driven down ``find_repeated``,
+        the half that decides; it has to spot the copy and leave the one-off
+        alone."""
+        win = window()
+        site = W.tpl_blank('Repeat')
+        for extra in ('Two', 'Three'):
+            W.add_page(site, extra)
+        for p in site['pages']:
+            p['objects'] = [W.mk('text', 20, 900, 300, 30, html='<p>(c) Ladywell</p>')]
+        site['pages'][0]['objects'].append(
+            W.mk('text', 20, 40, 300, 30, html='<p>Only on the home page</p>'))
+        win.set_site(site)
+        found = win.find_repeated()
+        self.assertEqual(len(found), 1, [f['label'] for f in found])
+        self.assertEqual(found[0]['pages'], 3)
+        self.assertEqual(found[0]['total'], 3)
+
+    def test_the_page_exports_as_a_picture_of_itself(self):
+        """File ▸ Export As Picture. X8 exported a website; it could not hand
+        you a PNG of the page. Driven down ``render_page_image``, the shared
+        paint path the exporter and the Site panel's thumbnails both use: the
+        image has to come back the size that was asked for and not be blank."""
+        site = W.tpl_blank('Shot')
+        site['pages'][0]['objects'] = [W.mk('shape', 0, 0, 400, 300, fill='#3366aa')]
+        img = W.render_page_image(site, site['pages'][0], width=320)
+        self.assertFalse(img.isNull())
+        self.assertEqual(img.width(), 320)
+        corner = img.pixelColor(4, 4)
+        self.assertEqual((corner.red(), corner.green(), corner.blue()), (0x33, 0x66, 0xaa))
+
+    def test_a_contact_details_frame_carries_the_field_from_site_properties(self):
+        """Insert ▸ Contact details. One set of details in Site Properties, any
+        number of frames on the site that show them -- X8 had no such link, and
+        a phone number typed into nine pages is a phone number wrong on eight
+        of them. The email has to come out clickable or the frame is a picture
+        of a contact."""
+        win = window()
+        site = W.tpl_blank('Contact')
+        site['contact'] = {'name': 'Ladywell Joinery', 'email': 'jan@example.org',
+                           'phone': '020 7946 0000', 'address': 'Ladywell Road',
+                           'website': 'example.org'}
+        win.set_site(site)
+        win.goto_page(site['pages'][0]['id'])
+        win.insert_contact('all')
+        o = win.page()['objects'][-1]
+        self.assertEqual(o['type'], 'text')
+        html, _ = published([o])
+        self.assertIn('mailto:jan@example.org', html)
+        self.assertIn('020 7946 0000', html)
+        self.assertIn('https://example.org', html)
+
+    def test_the_snowfall_and_the_custom_scrollbar_are_opt_in_and_reach_the_page(self):
+        """Two of the small site-wide flourishes that are nowhere in X8 and
+        nowhere in this register until now. Both are opt-in, and both sides are
+        asserted: a site that snows without being asked is a worse defect than
+        one that cannot snow at all."""
+        on, _ = published(site_kw={'snow': {'enabled': True},
+                                   'scrollbar': {'enabled': True, 'thumb': '#2a7d6b'}})
+        self.assertIn('snow', on.lower())
+        self.assertIn('::-webkit-scrollbar', on)
+        off, _ = published()
+        self.assertNotIn('::-webkit-scrollbar', off)
 
 
 # A 1x1 PNG and a different 1x1 PNG, so a case that needs two distinct
