@@ -7647,18 +7647,21 @@ def publish_site(site, folder):
     return written
 
 
-# ---- FTP / FTPS publish (WebPlus "Publish to host") -------------------------
-# We upload a already-published folder tree to a web host via Python's stdlib
-# ftplib (plain FTP or FTPS/TLS). No SFTP/SSH (that needs paramiko) — the dialog
-# refuses SFTP with a clear note. The walker is factored out so it is testable
-# with a mock FTP object: it walks `local_root`, creates each remote dir with
-# mkd and sends each file with storbinary, under `remote_dir`.
+# ---- FTP / FTPS / SFTP publish (WebPlus "Publish to host") ------------------
+# We upload an already-published folder tree to a web host three ways: plain FTP
+# and FTPS/TLS through Python's stdlib ftplib, and SFTP/SSH by driving OpenSSH's
+# own `sftp` in batch mode (see sftp_batch_script below for why that and not
+# paramiko). All three share ONE walker: `upload_tree` decides the file set, the
+# directory order and the relative remote paths, and the transports differ only
+# in the two callables it is handed. A forked walker is how the FTP and SFTP
+# paths would quietly grow different ideas about `public_html`.
 
-def ftp_upload_tree(ftp, local_root, remote_dir='', progress=None):
-    """Upload every file under `local_root` to `ftp` beneath `remote_dir`,
-    creating directories as needed. `ftp` is any object exposing mkd/cwd/
-    storbinary (ftplib.FTP/FTP_TLS or a mock). `progress(done, total, relpath)`
-    is called per file. Returns the sorted list of remote paths uploaded."""
+def upload_tree(local_root, remote_dir='', mkdir=None, put=None, progress=None):
+    """Walk `local_root` and hand every directory to `mkdir(path)` and every
+    file to `put(local_full, remote_path)`, beneath `remote_dir`. Remote paths
+    are relative (to the login directory), forward-slashed, and every ancestor
+    is offered to `mkdir` exactly once, parents first. `progress(done, total,
+    relpath)` is called per file. Returns the sorted list of remote paths."""
     remote_dir = (remote_dir or '').strip().strip('/')
     # Gather files first so we can report a total and upload deterministically.
     files = []
@@ -7670,26 +7673,200 @@ def ftp_upload_tree(ftp, local_root, remote_dir='', progress=None):
     files.sort(key=lambda t: t[1])
     made = set(); sent = []
     def ensure_dir(path):
-        # mkd each ancestor once; ignore "already exists" errors from the server.
+        # Offer each ancestor once, outermost first; the transport ignores the
+        # "already exists" answer (FTP's 550, SFTP's Failure) — both harmless.
         parts = [p for p in path.split('/') if p]
         cur = ''
         for part in parts:
             cur = (cur + '/' + part) if cur else part
             if cur in made: continue
             made.add(cur)
-            try: ftp.mkd(cur)
-            except Exception: pass   # dir already there (550) — harmless
+            mkdir(cur)
     if remote_dir: ensure_dir(remote_dir)
     total = len(files)
     for i, (full, rel) in enumerate(files, 1):
         remote = (remote_dir + '/' + rel) if remote_dir else rel
         d = remote.rsplit('/', 1)[0] if '/' in remote else ''
         if d: ensure_dir(d)
-        with open(full, 'rb') as fh:
-            ftp.storbinary('STOR ' + remote, fh)
+        put(full, remote)
         sent.append(remote)
         if progress: progress(i, total, rel)
     return sorted(sent)
+
+
+def ftp_upload_tree(ftp, local_root, remote_dir='', progress=None):
+    """Upload every file under `local_root` to `ftp` beneath `remote_dir`,
+    creating directories as needed. `ftp` is any object exposing mkd/cwd/
+    storbinary (ftplib.FTP/FTP_TLS or a mock). `progress(done, total, relpath)`
+    is called per file. Returns the sorted list of remote paths uploaded."""
+    def mkdir(path):
+        try: ftp.mkd(path)
+        except Exception: pass   # dir already there (550) — harmless
+    def put(full, remote):
+        with open(full, 'rb') as fh:
+            ftp.storbinary('STOR ' + remote, fh)
+    return upload_tree(local_root, remote_dir, mkdir=mkdir, put=put, progress=progress)
+
+
+# ---- SFTP / SSH publish -----------------------------------------------------
+# The forum's largest cluster (research/serif-forum-wishlist.md §4b, ~12 topics)
+# opens on `FTP has been disabled, use SFTP instead` and its community answer was
+# to run Bitvise as an FTP-to-SFTP bridge. We speak SFTP by driving OpenSSH's own
+# `sftp -b -` rather than by importing paramiko, because this app installs either
+# into the system interpreter (where it cannot add a Python package) or into a
+# private venv, and a hard paramiko dependency only works on the second — the
+# refusal box would move from the dialog to the terminal. Driving `sftp` also
+# honours the person's `~/.ssh/config`, keys and agent, which anyone who was
+# publishing over SSH already has set up.
+
+def sftp_quote(path):
+    """Quote one path for an sftp batch line. `sftp` splits on whitespace and
+    glob-expands `put`'s local argument, so a bare `my pics/c[1].png` is two
+    broken arguments; double quotes stop both, and an embedded quote escapes."""
+    return '"' + str(path).replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def sftp_batch_script(local_root, remote_dir=''):
+    """Build the `sftp -b` command script that uploads `local_root` beneath
+    `remote_dir`, and the ordered list of (remote, relpath) it will send.
+
+    Shares `upload_tree` with the FTP walker, so the file set, the parents-first
+    directory order and the relative remote paths are the same code, not a
+    mirror of it. Directories go out as `-mkdir` — the leading `-` is sftp's own
+    "ignore this one's error", the exact counterpart of the FTP walker swallowing
+    550 for a directory that is already there. Returns (lines, files)."""
+    lines, files = [], []
+    def mkdir(path):
+        lines.append('-mkdir ' + sftp_quote(path))
+    def put(full, remote):
+        lines.append('put ' + sftp_quote(full) + ' ' + sftp_quote(remote))
+        files.append((remote, os.path.relpath(full, local_root).replace(os.sep, '/')))
+    upload_tree(local_root, remote_dir, mkdir=mkdir, put=put)
+    return lines, files
+
+
+def sftp_argv(host, port=22, user='', with_password=False, sftp_bin='sftp', known_hosts=None):
+    """The argument list for one batch upload. Order is load-bearing and is the
+    whole reason this is a function with a test rather than a literal inline:
+
+    `sftp -b` appends its own `-obatchmode yes`, and for ssh command-line options
+    the *first* occurrence wins. So `-o BatchMode=no` — which is what lets
+    SSH_ASKPASS hand over a password at all — only works if it comes BEFORE `-b`.
+    Put it after and the askpass helper is never called and the connection dies
+    as `Permission denied` with no prompt and nothing on screen saying why.
+
+    StrictHostKeyChecking is `yes`, never `accept-new`: an unknown host is shown
+    to the person and written to known_hosts by sftp_known_host/sftp_learn_host
+    first, so a key that changes underneath a known host is a hard failure here
+    rather than a silent re-trust."""
+    argv = [sftp_bin]
+    if with_password:
+        # Must precede -b; see above. One prompt only, so a wrong password fails
+        # fast instead of calling the askpass helper three times with the same
+        # wrong answer.
+        argv += ['-o', 'BatchMode=no', '-o', 'NumberOfPasswordPrompts=1']
+    else:
+        argv += ['-o', 'BatchMode=yes']
+    argv += ['-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=30']
+    # `known_hosts` is normally None, meaning the person's own ~/.ssh/known_hosts
+    # — the file sftp_known_host checked and sftp_learn_host wrote to. When one
+    # IS named it goes to sftp too, so the file we decided trust from can never
+    # be a different file from the one ssh enforces it with.
+    if known_hosts:
+        argv += ['-o', 'UserKnownHostsFile=' + str(known_hosts)]
+    if int(port or 22) != 22:
+        argv += ['-P', str(int(port))]
+    argv += ['-b', '-', (f'{user}@{host}' if user else str(host))]
+    return argv
+
+
+def sftp_host_alias(host, port=22):
+    """How OpenSSH names a host in known_hosts: bare for 22, `[host]:port` else."""
+    return str(host) if int(port or 22) == 22 else f'[{host}]:{int(port)}'
+
+
+def sftp_known_host(host, port=22, path=None, run=None):
+    """True when this host:port is already in known_hosts (`path`, or the
+    person's own ~/.ssh/known_hosts when that is None)."""
+    run = run or subprocess.run
+    args = ['ssh-keygen', '-F', sftp_host_alias(host, port)]
+    if path: args += ['-f', path]
+    try:
+        r = run(args, capture_output=True, text=True, timeout=15)
+    except Exception:
+        return False
+    return r.returncode == 0 and bool((r.stdout or '').strip())
+
+
+def sftp_scan_host(host, port=22, run=None):
+    """Fetch `host:port`'s public keys with ssh-keyscan. Returns
+    (known_hosts_lines, fingerprint_lines) — the second is what we show the
+    person, because a base64 blob is not something anyone can check."""
+    run = run or subprocess.run
+    args = ['ssh-keyscan']
+    if int(port or 22) != 22: args += ['-p', str(int(port))]
+    args.append(str(host))
+    r = run(args, capture_output=True, text=True, timeout=30)
+    lines = [l for l in (r.stdout or '').splitlines() if l.strip() and not l.startswith('#')]
+    if not lines: return [], []
+    fps = []
+    try:
+        f = run(['ssh-keygen', '-lf', '-'], input='\n'.join(lines) + '\n',
+                capture_output=True, text=True, timeout=15)
+        fps = [l for l in (f.stdout or '').splitlines() if l.strip()]
+    except Exception:
+        pass
+    return lines, fps
+
+
+def sftp_learn_host(lines, path=None):
+    """Append accepted known_hosts `lines` to the person's known_hosts, creating
+    ~/.ssh (0700) and the file (0600) if they are not there. Returns the path."""
+    path = path or os.path.expanduser('~/.ssh/known_hosts')
+    d = os.path.dirname(path)
+    if d and not os.path.isdir(d): os.makedirs(d, mode=0o700, exist_ok=True)
+    fresh = not os.path.exists(path)
+    with open(path, 'a', encoding='utf-8') as fh:
+        for l in lines:
+            fh.write(l.rstrip('\n') + '\n')
+    if fresh:
+        try: os.chmod(path, 0o600)
+        except OSError: pass
+    return path
+
+
+def sftp_askpass_env(password, env=None, tmpdir=None):
+    """Env for one password upload, plus the throwaway askpass helper's path.
+
+    OpenSSH will not read a password from stdin; the supported non-interactive
+    route is SSH_ASKPASS, with SSH_ASKPASS_REQUIRE=force (OpenSSH 8.4+) so it is
+    used even though there is no X display. The helper script itself holds no
+    secret — it echoes an environment variable — so what lands on disk is a
+    three-line shell script, and the password is only ever in this process's and
+    ssh's environment, which is no more exposed than the copy QSettings already
+    keeps for FTP. Caller must remove the returned path when the upload ends."""
+    tmpdir = tempfile.mkdtemp(prefix='wc-sftp-', dir=tmpdir)
+    helper = os.path.join(tmpdir, 'askpass')
+    with open(helper, 'w', encoding='utf-8') as fh:
+        fh.write('#!/bin/sh\nprintf \'%s\\n\' "$WEBCREATOR_SFTP_PASSWORD"\n')
+    os.chmod(helper, 0o700)
+    e = dict(os.environ if env is None else env)
+    e['SSH_ASKPASS'] = helper
+    e['SSH_ASKPASS_REQUIRE'] = 'force'
+    e['WEBCREATOR_SFTP_PASSWORD'] = password or ''
+    return e, helper
+
+
+#: sftp echoes every batch command it is about to run as `sftp> put <l> <r>`.
+#: That echo is the only per-file signal there is in batch mode, so it is what
+#: drives the progress bar — coarser than ftplib's, which is the price of route
+#: 2 and is written down here rather than hidden.
+SFTP_PUT_ECHO = re.compile(r'^sftp>\s*put\s')
+
+#: "remote mkdir ...: Failure" is what a host says when the folder is already
+#: there. The `-mkdir` prefix already stopped it aborting the batch; this stops
+#: it being shown to the person as if something went wrong.
+SFTP_MKDIR_NOISE = re.compile(r'^remote mkdir .*: (Failure|File exists)\s*$')
 
 # ----------------------------------------------------------------------------
 # Importing an existing website folder
@@ -17856,14 +18033,15 @@ class MainWindow(QMainWindow):
         root.addWidget(g2)
 
         # --- FTP / FTPS to your own web host ---
-        gf = QGroupBox('3.  FTP / FTPS  —  upload to your own web host')
+        gf = QGroupBox('3.  FTP / FTPS / SFTP  —  upload to your own web host')
         vf = QVBoxLayout(gf)
-        tf = QLabel('If your host gave you FTP details (host, username, password), upload the site '
+        tf = QLabel('If your host gave you upload details (host, username, password), upload the site '
                     'straight to it from here — great for traditional hosting (cPanel, shared hosting, etc.). '
-                    'FTPS (TLS) is supported for a secure connection; SFTP/SSH is not.')
+                    'All three are here: plain FTP, <b>FTPS (TLS)</b>, and <b>SFTP (SSH)</b> for the hosts '
+                    'that have turned plain FTP off.')
         tf.setWordWrap(True); tf.setTextFormat(Qt.RichText); vf.addWidget(tf)
         hf = QHBoxLayout()
-        fb1 = QPushButton('Upload via FTP…')
+        fb1 = QPushButton('Upload via FTP / SFTP…')
         fb1.clicked.connect(lambda: self.publish_ftp(folder))
         hf.addWidget(fb1); hf.addStretch(); vf.addLayout(hf)
         root.addWidget(gf)
@@ -17897,17 +18075,22 @@ class MainWindow(QMainWindow):
         dlg.show(); dlg.raise_(); dlg.activateWindow()
         dlg.exec()
 
+    #: Default port per protocol-combo index: FTP, FTPS, SFTP.
+    PUBLISH_PORTS = (21, 21, 22)
+
     def publish_ftp(self, folder):
-        """Collect FTP/FTPS connection details, then upload the published `folder`
-        tree to the host via ftplib. Settings (minus the password unless the user
-        opts to remember it) persist in QSettings. SFTP is refused with a note."""
+        """Collect FTP/FTPS/SFTP connection details, then upload the published
+        `folder` tree to the host. Settings (minus the password unless the user
+        opts to remember it) persist in QSettings, one saved set for all three
+        protocols — the forum's §4b asks twice for credentials that stick."""
         s = self.settings
-        dlg = QDialog(self); dlg.setWindowTitle('Upload via FTP'); dlg.setMinimumWidth(460)
+        dlg = QDialog(self); dlg.setWindowTitle('Upload to your web host'); dlg.setMinimumWidth(460)
         v = QVBoxLayout(dlg); form = QFormLayout(); v.addLayout(form)
         proto = QComboBox(); proto.addItems(['FTP (plain)', 'FTPS (TLS/SSL)', 'SFTP (SSH)'])
         proto.setCurrentIndex(int(s.value('ftp/proto', 0) or 0))
         host = QLineEdit(s.value('ftp/host', '') or ''); host.setPlaceholderText('ftp.example.com')
-        port = QSpinBox(); port.setRange(1, 65535); port.setValue(int(s.value('ftp/port', 21) or 21))
+        port = QSpinBox(); port.setRange(1, 65535)
+        port.setValue(int(s.value('ftp/port', self.PUBLISH_PORTS[proto.currentIndex()]) or 21))
         user = QLineEdit(s.value('ftp/user', '') or '')
         pw = QLineEdit(s.value('ftp/pw', '') or ''); pw.setEchoMode(QLineEdit.Password)
         rdir = QLineEdit(s.value('ftp/dir', '') or ''); rdir.setPlaceholderText('/public_html  (blank = home)')
@@ -17916,24 +18099,29 @@ class MainWindow(QMainWindow):
         form.addRow('Protocol:', proto); form.addRow('Host:', host); form.addRow('Port:', port)
         form.addRow('Username:', user); form.addRow('Password:', pw); form.addRow('Remote folder:', rdir)
         v.addWidget(passive); v.addWidget(remember)
-        note = QLabel(''); note.setWordWrap(True); note.setStyleSheet('color:#c0392b'); v.addWidget(note)
-        # Plain FTP uses 21, FTPS implicit sometimes 990 — leave port to the user; just
-        # warn when SFTP is picked (we don't do SSH) and offer the FTPS/FTP alternatives.
+        note = QLabel(''); note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(note)
+        # Plain FTP uses 21, FTPS implicit sometimes 990, SSH 22. Move the port with
+        # the protocol only while it is still the other protocol's default, so a
+        # host that wants 2222 is never overwritten.
         def on_proto(i):
+            want = self.PUBLISH_PORTS[i]
+            if port.value() in self.PUBLISH_PORTS and port.value() != want:
+                port.setValue(want)
+            passive.setVisible(i != 2)
+            host.setPlaceholderText('sftp.example.com' if i == 2 else 'ftp.example.com')
             if i == 2:
-                note.setText('SFTP (SSH) is not supported here — only FTP and FTPS (TLS). '
-                             'Pick FTP or FTPS, or use your host’s file manager for SFTP.')
+                note.setText('SFTP uploads through OpenSSH, so your <code>~/.ssh/config</code>, keys '
+                             'and ssh-agent are all used. <b>Leave the password blank</b> to log in '
+                             'with a key or the agent. The first time you connect to a host, its '
+                             'fingerprint is shown for you to accept.')
             else:
                 note.setText('')
+        note.setTextFormat(Qt.RichText)
         proto.currentIndexChanged.connect(on_proto); on_proto(proto.currentIndex())
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText('Upload')
         bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); v.addWidget(bb)
         if dlg.exec() != QDialog.Accepted: return
-        if proto.currentIndex() == 2:
-            QMessageBox.information(self, APP, 'SFTP (SSH) is not supported. Only FTP and FTPS (TLS) '
-                                    'can be used to upload from here.')
-            return
         # Persist settings (password only if asked to remember).
         s.setValue('ftp/proto', proto.currentIndex()); s.setValue('ftp/host', host.text().strip())
         s.setValue('ftp/port', port.value()); s.setValue('ftp/user', user.text().strip())
@@ -17941,6 +18129,10 @@ class MainWindow(QMainWindow):
         s.setValue('ftp/pw', pw.text() if remember.isChecked() else '')
         if not host.text().strip():
             QMessageBox.warning(self, APP, 'Please enter the host name.'); return
+        if proto.currentIndex() == 2:
+            self._do_sftp_upload(folder, host.text().strip(), port.value(),
+                                 user.text().strip(), pw.text(), rdir.text().strip())
+            return
         self._do_ftp_upload(folder, proto.currentIndex() == 1, host.text().strip(), port.value(),
                             user.text().strip(), pw.text(), rdir.text().strip(), passive.isChecked())
 
@@ -17981,6 +18173,130 @@ class MainWindow(QMainWindow):
                 except Exception:
                     try: ftp.close()
                     except Exception: pass
+
+    def _sftp_accept_host_key(self, host, port, known_hosts=None):
+        """Settle the host key before anything is typed at the server.
+
+        Returns True to carry on. A host already in known_hosts goes straight
+        through. An unknown one is scanned, its fingerprint shown, and only on
+        an explicit Yes is it written to known_hosts — so the trust decision has
+        a person behind it and a line on disk afterwards, which is the thing
+        `AutoAddPolicy` and `StrictHostKeyChecking=accept-new` both skip."""
+        if sftp_known_host(host, port, path=known_hosts):
+            return True
+        # ssh-keyscan can sit for its full timeout on a host that is not there,
+        # and this runs on the UI thread, so say the window is working.
+        self.hint(f'Checking {host}’s SSH key…')
+        QApplication.setOverrideCursor(Qt.WaitCursor); QApplication.processEvents()
+        try:
+            lines, fps = sftp_scan_host(host, port)
+        except Exception as ex:
+            QMessageBox.warning(self, APP, f'Could not reach {esc(host)} to check its SSH key:\n{ex}')
+            return False
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not lines:
+            QMessageBox.warning(self, APP, f'No SSH service answered at {esc(host)} port {int(port)}.\n'
+                                'Check the host name and port — SFTP is usually port 22.')
+            return False
+        shown = '\n'.join(fps) or '\n'.join(lines)
+        if QMessageBox.question(
+                self, APP,
+                f'This is the first time you have connected to <b>{esc(host)}</b>.<br><br>'
+                'Its SSH key fingerprint is:<br><pre>' + esc(shown) + '</pre>'
+                'Check this against what your web host published. If it matches, accept it and '
+                'it will be remembered; if it does not, say No.<br><br>Accept this key?',
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            self.hint('Upload cancelled — the host key was not accepted.')
+            return False
+        try:
+            where = sftp_learn_host(lines, path=known_hosts)
+        except OSError as ex:
+            QMessageBox.warning(self, APP, f'Could not record the host key:\n{ex}')
+            return False
+        self.hint(f'Host key for {host} recorded in {where}.')
+        return True
+
+    def _do_sftp_upload(self, folder, host, port, user, pw, rdir, sftp_bin=None, known_hosts=None):
+        """Upload the tree over SFTP by driving OpenSSH's `sftp -b -`.
+
+        Runs through QProcess with a local event loop for the same reason
+        `_run_netlify` does: `subprocess.run` would freeze the window for the
+        length of the upload and the progress dialog would look hung. Progress
+        comes from sftp's own echo of each `put`, which is the only per-file
+        signal batch mode has."""
+        from PySide6.QtCore import QProcess, QProcessEnvironment, QEventLoop
+        from PySide6.QtWidgets import QProgressDialog
+        exe = sftp_bin or shutil.which('sftp')
+        if not exe:
+            QMessageBox.warning(self, APP, 'OpenSSH’s “sftp” command was not found, so SFTP uploads '
+                                'cannot run.\n\nInstall OpenSSH (Debian/Ubuntu/Mint: '
+                                'sudo apt install openssh-client), or use FTPS instead.')
+            return
+        if not self._sftp_accept_host_key(host, port, known_hosts=known_hosts):
+            return
+        lines, files = sftp_batch_script(folder, rdir)
+        if not files:
+            QMessageBox.warning(self, APP, 'There is nothing to upload — publish the site first.'); return
+        helper = None
+        try:
+            env = dict(os.environ)
+            if pw:
+                env, helper = sftp_askpass_env(pw, env=env)
+            proc = QProcess(self)
+            qenv = QProcessEnvironment()
+            for k, val in env.items(): qenv.insert(k, val)
+            proc.setProcessEnvironment(qenv)
+            prog = QProgressDialog('Connecting…', 'Cancel', 0, len(files), self)
+            prog.setWindowTitle(APP); prog.setWindowModality(Qt.WindowModal)
+            prog.setMinimumDuration(0); prog.setAutoClose(False); prog.setAutoReset(False); prog.setValue(0)
+            out, err, done = [], [], {'n': 0}
+            def on_out():
+                out.append(bytes(proc.readAllStandardOutput()).decode('utf-8', 'replace'))
+                # Count the puts sftp has echoed so far rather than the chunks we
+                # were handed: a read can split or merge lines.
+                n = sum(1 for l in ''.join(out).splitlines() if SFTP_PUT_ECHO.match(l))
+                while done['n'] < min(n, len(files)):
+                    rel = files[done['n']][1]; done['n'] += 1
+                    prog.setValue(done['n']); prog.setLabelText(f'Uploading {rel}…')
+            proc.readyReadStandardOutput.connect(on_out)
+            proc.readyReadStandardError.connect(
+                lambda: err.append(bytes(proc.readAllStandardError()).decode('utf-8', 'replace')))
+            loop = QEventLoop(); st = {'cancelled': False}
+            proc.finished.connect(lambda *a: loop.quit())
+            prog.canceled.connect(lambda: (st.__setitem__('cancelled', True), proc.kill(), loop.quit()))
+            prog.show()
+            argv = sftp_argv(host, port, user, with_password=bool(pw), sftp_bin=exe,
+                             known_hosts=known_hosts)
+            proc.start(argv[0], argv[1:])
+            if not proc.waitForStarted(5000):
+                prog.close(); QMessageBox.warning(self, APP, f'Could not run {esc(exe)}.'); return
+            proc.write(('\n'.join(lines) + '\n').encode('utf-8'))
+            proc.closeWriteChannel()
+            loop.exec()
+            if proc.state() != QProcess.NotRunning:
+                proc.kill(); proc.waitForFinished(2000)
+            on_out()
+            # Read the flag BEFORE closing: QProgressDialog::close() emits
+            # canceled() — measured, not assumed — so a dialog closed on success
+            # sets `cancelled` and a finished upload would report itself as
+            # abandoned.
+            cancelled, code = st['cancelled'], proc.exitCode()
+            prog.close()
+            if cancelled:
+                self.hint('SFTP upload cancelled.'); return
+            if code != 0:
+                # Drop the "already exists" answers to -mkdir: the walker expects
+                # those and they are not what went wrong.
+                why = '\n'.join(l for l in (''.join(err) + '\n' + ''.join(out)).splitlines()
+                                if l.strip() and not SFTP_MKDIR_NOISE.match(l) and not l.startswith('sftp>'))
+                QMessageBox.warning(self, APP, f'SFTP upload failed:\n{why.strip() or "sftp exited with an error."}')
+                return
+            self.hint(f'Uploaded {len(files)} file(s) via SFTP.')
+            QMessageBox.information(self, APP, f'Upload finished — {len(files)} file(s) sent to {esc(host)}.')
+        finally:
+            if helper:
+                shutil.rmtree(os.path.dirname(helper), ignore_errors=True)
 
     # ------------------------------------------------------------ updates
     def update_repo(self):

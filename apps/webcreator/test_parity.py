@@ -27,6 +27,8 @@ whole file runs on any machine with PySide6.
 
 import os
 import re
+import shutil
+import stat
 import sys
 import tempfile
 import unittest
@@ -42,6 +44,17 @@ from PySide6.QtWidgets import (QApplication, QDockWidget, QMessageBox,  # noqa: 
 APP = QApplication.instance() or QApplication([])
 
 import webcreator as W                                              # noqa: E402
+
+#: ``MainWindow.__init__`` arms ``QTimer.singleShot(0, self.after_show)``, and
+#: ``after_show`` checks for updates over the network and then opens the startup
+#: chooser -- a modal dialog with no visible Cancel offscreen. Most of this file
+#: never notices, because it reads widgets without ever running an event loop;
+#: the SFTP upload case does run one, and without this it hangs inside the
+#: chooser rather than inside anything it is testing. ``singleShot`` binds the
+#: method at construction, so this has to be the class and has to be here,
+#: before the first ``window()``. ``test_chrome.py`` does the same and says why
+#: at greater length.
+W.MainWindow.after_show = lambda self: None
 
 
 # --------------------------------------------------------------------------
@@ -129,6 +142,70 @@ def element(html, cls):
     """The published element carrying ``obj-<cls>``, or None."""
     m = re.search(r'<(?:div|a|nav|form)[^>]*class="obj obj-' + cls + r'[^"]*"[^>]*>', html)
     return m.group(0) if m else None
+
+
+def sftp_args(line):
+    """Split one sftp batch line into its arguments, undoing ``sftp_quote``.
+    The same parse OpenSSH's own batch reader does: double quotes group, and a
+    backslash inside them escapes the next character."""
+    out, cur, i, quoted = [], '', line.index(' ') + 1, False
+    while i < len(line):
+        c = line[i]
+        if c == '"':
+            quoted = not quoted
+        elif c == '\\' and quoted:
+            i += 1; cur += line[i]
+        elif c == ' ' and not quoted:
+            if cur: out.append(cur); cur = ''
+        else:
+            cur += c
+        i += 1
+    if cur: out.append(cur)
+    return out
+
+
+#: A stand-in for OpenSSH's ``sftp``, written to a file and handed to
+#: ``_do_sftp_upload`` as ``sftp_bin``. It keeps OpenSSH's side of the contract
+#: and nothing else: ask ``$SSH_ASKPASS`` for the password, read the batch
+#: script from stdin, echo each command back as ``sftp> …`` (which is the only
+#: per-file progress signal batch mode has), and carry out ``-mkdir`` and
+#: ``put`` against a local directory standing in for the server.
+_SFTP_STUB = '''#!/usr/bin/env python3
+import os, subprocess, sys
+
+def args_of(line):
+    out, cur, quoted = [], '', False
+    i = line.index(' ') + 1
+    while i < len(line):
+        c = line[i]
+        if c == '"':
+            quoted = not quoted
+        elif c == '\\\\' and quoted:
+            i += 1; cur += line[i]
+        elif c == ' ' and not quoted:
+            if cur: out.append(cur); cur = ''
+        else:
+            cur += c
+        i += 1
+    if cur: out.append(cur)
+    return out
+
+dest = os.environ['WC_SFTP_STUB_DEST']
+helper = os.environ.get('SSH_ASKPASS')
+pw = subprocess.run([helper], capture_output=True, text=True).stdout.strip() if helper else ''
+with open(os.environ['WC_SFTP_STUB_ARGV'], 'w') as log:
+    log.write(pw + '\\n' + ' '.join(sys.argv[1:]) + '\\n')
+for line in sys.stdin.read().splitlines():
+    if not line.strip():
+        continue
+    sys.stdout.write('sftp> ' + line + '\\n'); sys.stdout.flush()
+    a = args_of(line)
+    if line.startswith('-mkdir'):
+        os.makedirs(os.path.join(dest, a[0]), exist_ok=True)
+    else:
+        with open(a[0], 'rb') as src, open(os.path.join(dest, a[1]), 'wb') as out:
+            out.write(src.read())
+'''
 
 
 def _data_uri(img):
@@ -1160,6 +1237,298 @@ class PreviewingAndPublishing(unittest.TestCase):
         self.assertTrue(any(p.startswith('public_html/images/') for p in sent), sent)
         self.assertEqual(len(rec.files), len(sent))
 
+    def test_the_sftp_script_walks_the_tree_with_the_same_code_as_the_ftp_walker(self):
+        """JAN-678's "shared or mirrored, not forked", asked of the two walkers
+        rather than of the diff. Both go through ``upload_tree``, so the file
+        set, the parents-first ``mkdir`` order and the relative remote paths
+        are one implementation -- and this case proves it by running each
+        transport over the same published tree and comparing the two
+        transcripts. A fork that agreed today and drifted tomorrow is exactly
+        what the comparison catches."""
+        root = tempfile.mkdtemp(prefix='wc-parity-')
+        site = W.tpl_blank('SFTP')
+        k = W.add_asset(site, _PIXEL)
+        site['pages'][0]['objects'] = [W.mk('picture', 10, 10, src=k)]
+        W.publish_site(site, root)
+
+        ftp_dirs, ftp_files = [], []
+
+        class Recorder:
+            def mkd(self, path):
+                ftp_dirs.append(path)
+
+            def storbinary(self, cmd, fh):
+                ftp_files.append(cmd.split(' ', 1)[1]); fh.read()
+
+        W.ftp_upload_tree(Recorder(), root, remote_dir='public_html')
+        lines, files = W.sftp_batch_script(root, 'public_html')
+
+        sftp_dirs = [sftp_args(l)[0] for l in lines if l.startswith('-mkdir ')]
+        sftp_files = [sftp_args(l)[1] for l in lines if l.startswith('put ')]
+        self.assertEqual(sftp_dirs, ftp_dirs, 'the two walkers disagree about folders')
+        self.assertEqual(sftp_files, ftp_files, 'the two walkers disagree about files')
+        self.assertEqual([r for r, _rel in files], ftp_files)
+        self.assertTrue(any(p.startswith('public_html/images/') for p in sftp_files), sftp_files)
+
+    def test_a_path_with_a_space_or_a_glob_in_it_survives_the_sftp_script(self):
+        """``sftp`` splits its batch lines on whitespace and glob-expands
+        ``put``'s local argument, so ``my pics/shot[1].png`` is two broken
+        arguments and a file that never arrives. The quoting is checked against
+        the characters that actually turn up in a site folder, because the
+        failure is silent -- sftp reports success having uploaded nothing."""
+        root = tempfile.mkdtemp(prefix='wc parity ')
+        os.makedirs(os.path.join(root, 'my pics'))
+        for nm in ('shot[1].png', 'a b.png', 'star*.png', 'quo"te.png', 'back\\slash.png'):
+            with open(os.path.join(root, 'my pics', nm), 'wb') as fh:
+                fh.write(b'x')
+        lines, files = W.sftp_batch_script(root, 'pub lic')
+        self.assertTrue(all(l.count('"') >= 2 for l in lines), lines)
+        for l in lines:
+            # Every argument is wrapped, so nothing outside the quotes can be
+            # taken as a separator or a glob.
+            args = l.split(' ', 1)[1]
+            self.assertTrue(args.startswith('"') and args.endswith('"'), l)
+        self.assertEqual(W.sftp_quote('a "b" c\\d'), '"a \\"b\\" c\\\\d"')
+        self.assertEqual(len(files), 5)
+
+    def test_the_sftp_arguments_let_a_password_through_and_never_auto_trust(self):
+        """The one-line mistake this whole route can make, pinned.
+
+        ``sftp -b`` appends its own ``-obatchmode yes`` as it parses ``-b``, and
+        for ssh command-line options the *first* occurrence wins -- so
+        ``-o BatchMode=no``, which is what lets SSH_ASKPASS hand over a
+        password at all, only works if it comes **before** ``-b``. Put it after
+        and the askpass helper is never called, the connection dies as
+        ``Permission denied``, and nothing on screen says why. Measured against
+        a real sshd on 127.0.0.1:2222 while JAN-678 was written; asserted here
+        so a tidy-up that reorders the list fails instead.
+
+        The second half is the host-key promise: ``StrictHostKeyChecking`` is
+        ``yes`` and never ``accept-new`` or ``no``, because an unknown host is
+        shown to the person first and a *changed* key must stay a hard stop."""
+        argv = W.sftp_argv('ftp.example.org', 2222, 'web', with_password=True, sftp_bin='/usr/bin/sftp')
+        self.assertLess(argv.index('BatchMode=no'), argv.index('-b'),
+                        f'-o BatchMode=no must precede -b, or no password is ever sent: {argv}')
+        self.assertIn('NumberOfPasswordPrompts=1', argv)
+        self.assertEqual(argv[-1], 'web@ftp.example.org')
+        self.assertEqual(argv[argv.index('-P') + 1], '2222', 'a non-default port was dropped')
+        # Key / agent login: no password to deliver, so batch mode is right and
+        # a passphrase prompt should fail fast rather than hang on no tty.
+        keyed = W.sftp_argv('ftp.example.org', 22, 'web', with_password=False)
+        self.assertIn('BatchMode=yes', keyed)
+        self.assertNotIn('-P', keyed, 'port 22 is the default and should not be passed')
+        for a in (argv, keyed):
+            self.assertIn('StrictHostKeyChecking=yes', a)
+            self.assertNotIn('StrictHostKeyChecking=accept-new', a)
+            self.assertNotIn('StrictHostKeyChecking=no', a)
+        # The file trust was decided from is the file ssh enforces it with. A
+        # named known_hosts that only the check reads would be a seam that lies.
+        self.assertFalse([x for x in keyed if x.startswith('UserKnownHostsFile')],
+                         'the default run should leave known_hosts to ssh')
+        named = W.sftp_argv('h', 22, 'u', known_hosts='/tmp/kh')
+        self.assertIn('UserKnownHostsFile=/tmp/kh', named)
+        env, helper = W.sftp_askpass_env('hunter2', env={})
+        try:
+            self.assertEqual(env['SSH_ASKPASS'], helper)
+            self.assertEqual(env['SSH_ASKPASS_REQUIRE'], 'force')
+            self.assertEqual(env['WEBCREATOR_SFTP_PASSWORD'], 'hunter2')
+            # The helper on disk echoes an environment variable; the password
+            # itself is never written to a file.
+            with open(helper, encoding='utf-8') as fh:
+                self.assertNotIn('hunter2', fh.read())
+            self.assertEqual(stat.S_IMODE(os.stat(helper).st_mode), 0o700)
+        finally:
+            shutil.rmtree(os.path.dirname(helper), ignore_errors=True)
+
+    def test_an_unknown_host_key_is_shown_and_written_down_rather_than_auto_added(self):
+        """*"Never silently AutoAddPolicy with no record."* The scan is driven
+        against a canned ``ssh-keyscan`` so the case needs no network, and the
+        part that matters -- that accepting leaves a line in known_hosts, and
+        that what the person is shown is a fingerprint and not a base64 blob --
+        is checked on the real files."""
+        key = ('[ftp.example.org]:2222 ssh-ed25519 '
+               'AAAAC3NzaC1lZDI1NTE5AAAAIJjXrctwIUB0A8XJPMU6kzp0/CQ8aCJuPa5RCslFm1/p')
+        fp = '256 SHA256:jgIzDQ39Yfpy01FovMzFccpjwCLc8aJpSbmeZYTIbS8 [ftp.example.org]:2222 (ED25519)'
+
+        class Done:
+            def __init__(self, out, rc=0):
+                self.stdout, self.stderr, self.returncode = out, '', rc
+
+        asked = []
+
+        def fake_run(args, **kw):
+            asked.append(args)
+            if args[0] == 'ssh-keyscan':
+                return Done('# ftp.example.org:2222 SSH-2.0-OpenSSH_9.6\n' + key + '\n')
+            return Done(fp + '\n')
+
+        lines, fps = W.sftp_scan_host('ftp.example.org', 2222, run=fake_run)
+        self.assertEqual(lines, [key], 'the comment lines were kept or the key was lost')
+        self.assertTrue(any('SHA256:' in f for f in fps), fps)
+        self.assertIn('-p', asked[0]); self.assertIn('2222', asked[0])
+
+        path = os.path.join(tempfile.mkdtemp(prefix='wc-parity-'), 'ssh', 'known_hosts')
+        W.sftp_learn_host(lines, path=path)
+        with open(path, encoding='utf-8') as fh:
+            self.assertEqual(fh.read().strip(), key)
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        self.assertEqual(W.sftp_host_alias('h', 22), 'h')
+        self.assertEqual(W.sftp_host_alias('h', 2222), '[h]:2222')
+
+    def test_choosing_sftp_in_the_dialog_uploads_instead_of_apologising(self):
+        """The whole of JAN-678 in one case, and the inverse of the one it
+        replaces. Until this change the combo's third entry painted a red note
+        and stopped at a message box; `TheInertCensus` carried a case asserting
+        that it did. Here the same stand-in for ``QDialog.exec`` picks
+        **SFTP (SSH)**, and what it reads back has no refusal in it -- and the
+        upload the dialog then starts is the real one, carrying the host, port,
+        user, password and remote folder that were typed."""
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QComboBox, QDialog, QLabel, QLineEdit, QSpinBox
+
+        win = window()
+        seen = {}
+        real_exec = QDialog.exec
+
+        def fake_exec(dlg):
+            combo = next(c for c in dlg.findChildren(QComboBox)
+                         if 'SFTP (SSH)' in [c.itemText(i) for i in range(c.count())])
+            # A QSpinBox owns a QLineEdit of its own, so the form's boxes are the
+            # ones whose parent is the dialog. Found before the combo moves,
+            # because the host box's placeholder moves with the protocol.
+            edits = [w for w in dlg.findChildren(QLineEdit) if w.parent() is dlg]
+            host = next(w for w in edits if w.placeholderText() == 'ftp.example.com')
+            combo.setCurrentIndex(combo.findText('SFTP (SSH)'))
+            seen['note'] = ' '.join(l.text() for l in dlg.findChildren(QLabel) if l.text())
+            seen['port'] = next(s for s in dlg.findChildren(QSpinBox)).value()
+            seen['host_hint'] = host.placeholderText()
+            host.setText('ssh.example.org')
+            for w in edits:
+                if w is host:
+                    continue
+                if w.placeholderText():
+                    w.setText('public_html')
+                else:
+                    w.setText('hunter2' if w.echoMode() == QLineEdit.Password else 'web')
+            return QDialog.Accepted
+
+        calls, told = [], []
+        real_sftp, real_ftp = win._do_sftp_upload, win._do_ftp_upload
+        real_info, real_settings = W.QMessageBox.information, win.settings
+        QDialog.exec = fake_exec
+        win._do_sftp_upload = lambda *a, **k: calls.append(a)
+        win._do_ftp_upload = lambda *a, **k: calls.append(('FTP!',) + a)
+        W.QMessageBox.information = staticmethod(lambda *a, **k: told.append(a[2] if len(a) > 2 else ''))
+        # The dialog saves what was typed, and these are not Jan's real host
+        # details -- so it saves them into a throwaway file.
+        win.settings = QSettings(os.path.join(tempfile.mkdtemp(prefix='wc-parity-'), 's.ini'),
+                                 QSettings.IniFormat)
+        try:
+            win.publish_ftp(tempfile.mkdtemp(prefix='wc-parity-'))
+            saved = {k: win.settings.value(k) for k in ('ftp/host', 'ftp/port', 'ftp/user', 'ftp/dir')}
+        finally:
+            QDialog.exec = real_exec
+            win._do_sftp_upload = real_sftp
+            win._do_ftp_upload = real_ftp
+            W.QMessageBox.information = real_info
+            win.settings = real_settings
+
+        self.assertNotIn('not supported', seen['note'].lower(),
+                         f'the dialog still refuses SFTP: {seen["note"]}')
+        self.assertEqual(told, [], f'SFTP was picked and the dialog still apologised: {told}')
+        self.assertEqual(len(calls), 1, f'SFTP did not reach the SFTP upload: {calls}')
+        self.assertEqual(calls[0][1:], ('ssh.example.org', 22, 'web', 'hunter2', 'public_html'),
+                         f'the typed details did not reach the upload: {calls[0]}')
+        self.assertEqual(seen['port'], 22, 'the port did not follow the protocol to 22')
+        self.assertEqual(seen['host_hint'], 'sftp.example.com',
+                         'the host box still suggests an FTP host name')
+        # §4b asks twice for "saved credentials that stick", and the SFTP details
+        # persist in the same QSettings keys the FTP ones do.
+        self.assertEqual(saved, {'ftp/host': 'ssh.example.org', 'ftp/port': 22,
+                                 'ftp/user': 'web', 'ftp/dir': 'public_html'})
+
+    @unittest.skipUnless(shutil.which('ssh-keygen'),
+                         'needs OpenSSH, which is what the SFTP route drives')
+    def test_the_sftp_upload_puts_the_whole_published_tree_on_the_far_side(self):
+        """End to end down the real code path, against a stand-in ``sftp``
+        binary rather than a server -- the same bargain the FTP walker's
+        recorder makes, and for the same reason: what breaks is the batch
+        script, the argument order and the password hand-off, and none of those
+        need a network to check.
+
+        The stand-in is OpenSSH's side of the contract: it asks ``$SSH_ASKPASS``
+        for the password exactly as ``sftp`` does, parses the quoted ``-mkdir``
+        and ``put`` lines off stdin, echoes each one back as ``sftp> …`` so the
+        progress bar has something to count, and materialises the files. The
+        case then compares the two trees byte for byte."""
+        root = tempfile.mkdtemp(prefix='wc-parity-')
+        site = W.tpl_blank('SFTP end to end')
+        k = W.add_asset(site, _PIXEL)
+        site['pages'][0]['objects'] = [W.mk('picture', 10, 10, src=k)]
+        W.add_page(site, 'Second')
+        W.publish_site(site, root)
+
+        work = tempfile.mkdtemp(prefix='wc-parity-sftp-')
+        dest, argv_log = os.path.join(work, 'server'), os.path.join(work, 'argv.txt')
+        stub = os.path.join(work, 'sftp-stub')
+        with open(stub, 'w', encoding='utf-8') as fh:
+            fh.write(_SFTP_STUB)
+        os.chmod(stub, 0o700)
+
+        # A known_hosts the host is already in, so the first-connect dialog is
+        # not what this case is about -- that one is covered above.
+        kh = os.path.join(work, 'known_hosts')
+        with open(kh, 'w', encoding='utf-8') as fh:
+            fh.write('[127.0.0.1]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJjX'
+                     'rctwIUB0A8XJPMU6kzp0/CQ8aCJuPa5RCslFm1/p\n')
+
+        win = window()
+        told, real_info = [], W.QMessageBox.information
+        W.QMessageBox.information = staticmethod(lambda *a, **k: told.append(a[2] if len(a) > 2 else ''))
+        warned, real_warn = [], W.QMessageBox.warning
+        W.QMessageBox.warning = staticmethod(lambda *a, **k: warned.append(a[2] if len(a) > 2 else ''))
+        # The host is already in known_hosts, so nothing should ask. If that ever
+        # stops being true this says so instead of blocking on a modal dialog.
+        asked, real_q = [], W.QMessageBox.question
+        W.QMessageBox.question = staticmethod(
+            lambda *a, **k: (asked.append(a[2] if len(a) > 2 else ''), W.QMessageBox.No)[1])
+        os.environ['WC_SFTP_STUB_DEST'] = dest
+        os.environ['WC_SFTP_STUB_ARGV'] = argv_log
+        try:
+            win._do_sftp_upload(root, '127.0.0.1', 2222, 'web', 'hunter2', 'public_html',
+                                sftp_bin=stub, known_hosts=kh)
+        finally:
+            W.QMessageBox.information = real_info
+            W.QMessageBox.warning = real_warn
+            W.QMessageBox.question = real_q
+            os.environ.pop('WC_SFTP_STUB_DEST', None)
+            os.environ.pop('WC_SFTP_STUB_ARGV', None)
+
+        self.assertEqual(asked, [], f'a known host was asked about anyway: {asked}')
+        self.assertEqual(warned, [], f'the upload reported a failure: {warned}')
+        want = {}
+        for r, _d, names in os.walk(root):
+            for nm in names:
+                full = os.path.join(r, nm)
+                with open(full, 'rb') as fh:
+                    want[os.path.relpath(full, root).replace(os.sep, '/')] = fh.read()
+        got = {}
+        up = os.path.join(dest, 'public_html')
+        for r, _d, names in os.walk(up):
+            for nm in names:
+                full = os.path.join(r, nm)
+                with open(full, 'rb') as fh:
+                    got[os.path.relpath(full, up).replace(os.sep, '/')] = fh.read()
+        self.assertEqual(sorted(got), sorted(want), 'the far side is not the published tree')
+        self.assertEqual(got, want, 'a file arrived with different bytes')
+        self.assertTrue(any(f'{len(want)} file(s) sent' in t for t in told),
+                        f'the upload finished without saying so: {told}')
+
+        with open(argv_log, encoding='utf-8') as fh:
+            log = fh.read().splitlines()
+        self.assertEqual(log[0], 'hunter2', 'the password never reached ssh through SSH_ASKPASS')
+        self.assertIn('-P 2222', ' '.join(log[1:]), f'the non-default port was dropped: {log[1:]}')
+
     def test_the_device_preview_offers_website_phone_and_tablet(self):
         """p. 155, and the half of X8's mobile story that survives: not a
         second site, a second width."""
@@ -1213,57 +1582,6 @@ class TheInertCensus(unittest.TestCase):
                 inert.add(a.text().replace('&', '').strip())
         self.assertEqual(inert, self.KNOWN_INERT,
                          f'extra: {inert - self.KNOWN_INERT}; gone: {self.KNOWN_INERT - inert}')
-
-    def test_the_sftp_option_refuses_at_the_point_of_use_rather_than_silently(self):
-        """JAN-677's opening question. The FTP dialog's protocol combo offers
-        **SFTP (SSH)** and this build does not speak SSH -- so is that a sixth
-        inert control? The census above walks ``QAction``s and a combo entry is
-        outside its reach, so prose would have been the only answer. It is not
-        a stub, and this case is why: picking it paints a red note naming the
-        cause *before* the user commits, and pressing Upload with it still
-        picked stops at a message box without opening a connection. A stub is
-        a control that looks live and says nothing; this one says both.
-
-        Driven by standing in for ``QDialog.exec``: the stand-in reaches into
-        the dialog the real ``publish_ftp`` just built, sets the combo to SFTP,
-        reads what the dialog said back, and then accepts -- so the refusal is
-        exercised on the live widgets, not read off the source."""
-        from PySide6.QtWidgets import QComboBox, QDialog, QLabel
-
-        win = window()
-        seen = {}
-        real_exec = QDialog.exec
-
-        def fake_exec(dlg):
-            combo = next(c for c in dlg.findChildren(QComboBox)
-                         if 'SFTP (SSH)' in [c.itemText(i) for i in range(c.count())])
-            seen['offered'] = [combo.itemText(i) for i in range(combo.count())]
-            combo.setCurrentIndex(combo.findText('SFTP (SSH)'))
-            seen['note'] = ' '.join(l.text() for l in dlg.findChildren(QLabel) if l.text())
-            host = next(w for w in dlg.findChildren(object)
-                        if type(w).__name__ == 'QLineEdit' and w.placeholderText() == 'ftp.example.com')
-            host.setText('ftp.example.org')
-            return QDialog.Accepted
-
-        uploads, told = [], []
-        real_upload = win._do_ftp_upload
-        real_info = W.QMessageBox.information
-        QDialog.exec = fake_exec
-        win._do_ftp_upload = lambda *a, **k: uploads.append(a)
-        W.QMessageBox.information = staticmethod(lambda *a, **k: told.append(a[2] if len(a) > 2 else ''))
-        try:
-            win.publish_ftp(tempfile.mkdtemp(prefix='wc-parity-'))
-        finally:
-            QDialog.exec = real_exec
-            win._do_ftp_upload = real_upload
-            W.QMessageBox.information = real_info
-
-        self.assertEqual(seen['offered'], ['FTP (plain)', 'FTPS (TLS/SSL)', 'SFTP (SSH)'])
-        self.assertIn('SFTP (SSH) is not supported', seen['note'],
-                      'the dialog offered SFTP and said nothing about it')
-        self.assertEqual(uploads, [], 'SFTP was picked and a connection was opened anyway')
-        self.assertTrue(any('not supported' in t for t in told),
-                        f'Upload with SFTP picked refused silently: {told}')
 
     def test_every_other_action_on_the_window_is_connected_to_something(self):
         """A QAction with no receiver is a menu item that does nothing at all,
