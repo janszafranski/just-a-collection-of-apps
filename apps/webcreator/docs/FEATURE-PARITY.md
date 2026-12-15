@@ -25,11 +25,11 @@ the first did not: the videos' **captions** (JAN-674), the **forum corpus**
 It did not confirm the first pass. It moved eight of section **N**'s lines,
 because a title is not a demonstration: `3vH4ytouYco` is a feature advert and
 not the window tour **A** claimed, `2CG_d6bOx30` turns out to be ten minutes of
-the two controls section **M** lists as stubs, and `TW2IXucNY2M` — X8's own
-new-features reel — names a watermarker, a magnifier, an animation set and a
-smooth scroll that **no line of this register mentioned**, and three of those
-four were already built in this app and ticked nowhere in it. A register
-assembled from titles says
+the two controls section **M** then listed as stubs (JAN-689 built both), and
+`TW2IXucNY2M` — X8's own new-features reel — names a watermarker, a magnifier,
+an animation set and a smooth scroll that **no line of this register
+mentioned**, and three of those four were already built in this app and ticked
+nowhere in it. A register assembled from titles says
 what somebody skimmed. That is the mistake this pass exists to undo, and it is
 the same mistake, one level up, that `grep` is to the suite.
 
@@ -226,18 +226,50 @@ Serif's own paid service is declined in section **N** rather than left blank.
 
 - [x] Text frames (p. 34), published as their text
       <br>Evidence: `LayoutItems.test_a_text_frame_publishes_its_text`.
-- [x] Pictures (p. 36) in each of the three fits — cover, contain, stretch
+- [x] Pictures (p. 36) in each of the four fits — cover, contain, stretch, none
       <br>Video `QYcBElNSjqc` (*Pictures 1: The Basics*) is the insert, and the
       fit has to survive publishing, so the case reads `object-fit` out of the
-      written file for each of the three. Evidence:
-      `LayoutItems.test_a_picture_frame_publishes_an_img_in_each_of_the_three_fits`.
+      written file for each of them. Three until JAN-689 added `none` — X8's
+      *original size, no scaling* — which is why the case renamed. Evidence:
+      `LayoutItems.test_a_picture_frame_publishes_an_img_in_each_of_the_four_fits`.
       <br>**The video this line used to cite was the wrong one.** JAN-619 named
       `2CG_d6bOx30` (*Pictures 2: Positioning*) here on the strength of its
       title. Watched, that video is ten minutes of **Position Image** and
-      **Edit Properties** — the two photo-bar controls section **M** lists as
-      inert — and the three fits are half a sentence at the end of it. The next
-      box is where it belongs.
-- [ ] **Panning and zooming a picture inside its frame, and the fourth scaling mode (p. 38)** — video `2CG_d6bOx30`, in full. X8 gave a framed picture an on-page control bar: *Position Image* (pan the photo inside the frame), zoom in and out, rotate inside the frame, and *Edit Properties ▸ Picture Frame* with **four** scaling modes — maximum fit, minimum fit, stretch, and the original size with no scaling — plus vertical and horizontal alignment. Here there are three fits and no alignment, and the two controls that did the rest are the two `serif_stub` entries in section **M**. **This is the one box in the register where the stub census and a parity gap are the same gap**, and the video is the reason it is written down rather than left at "two buttons do nothing": `object-fit:none` and `object-position` are two CSS properties, so the shortfall is the editor — dragging a photo around inside its frame — and not the output.
+      **Edit Properties** — which were then section **M**'s two inert controls —
+      and the fits are half a sentence at the end of it. The box below is where
+      that video belongs and it is where the fourth mode was built.
+- [x] **Panning and zooming a picture inside its frame, and the fourth scaling mode (p. 38)** — video `2CG_d6bOx30`, in full
+      <br>X8 gave a framed picture an on-page control bar: *Position Image*
+      (pan the photo inside the frame), zoom in and out, rotate inside the
+      frame, and *Edit Properties ▸ Picture Frame* with **four** scaling modes —
+      maximum fit, minimum fit, stretch, and the original size with no scaling —
+      plus vertical and horizontal alignment. **This was the one box in the
+      register where the stub census and a parity gap were the same gap**: the
+      two controls that did the rest were section **M**'s two `serif_stub`
+      entries. JAN-689 built all of it and the census is three.
+      <br>**Position Image is a tool on the canvas**, not a dialog: it arms a
+      pan on a selected frame and the drag moves the photo inside it while the
+      frame's own x/y do not change. The pan, the frame alignment and X8's two
+      alignment drop-downs are **one pair of numbers** (`posx` / `posy`,
+      published as `object-position`) — the dialog is where you type them and
+      the drag is where you feel them, and `framed_image_rect` is the one
+      function the canvas and the browser both get their arithmetic from, so the
+      page shows what the editor showed. Zoom is a scale factor over the fit and
+      rotation turns the image inside the frame, both as a `transform` on the
+      `<img>` whose origin is the point being panned to — so zooming in does not
+      undo the pan. None of the four is emitted at its default, so a picture
+      nobody has positioned publishes the bytes it always published.
+      <br>Evidence, four cases:
+      `LayoutItems.test_a_picture_frame_publishes_an_img_in_each_of_the_four_fits`
+      (the fourth mode, `object-fit:none`, read out of the file beside the other
+      three), `…test_a_positioned_photo_publishes_object_position_and_a_frame_transform`
+      (both CSS properties out of the file, **and** the negative — an untouched
+      frame's inline style matched exactly, so nothing extra is emitted),
+      `…test_the_position_image_tool_drags_the_photo_inside_a_frame_that_stays_put`
+      (the real canvas, real mouse events, the percentages *and* the frame
+      staying put), and
+      `…test_the_picture_frame_dialog_and_the_in_frame_zoom_and_rotate_are_live`
+      (the real dialog, found by object name, read and written back).
 - [x] **Watermarking the published photos**
       <br>Named in X8's own new-features video `TW2IXucNY2M` (*"the new
       watermarking feature lets you imprint your own digital mark onto all of
@@ -333,8 +365,8 @@ Serif's own paid service is declined in section **N** rather than left blank.
       for. Evidence:
       `LayoutItems.test_the_resource_manager_lists_every_resource_and_relinks_and_embeds`.
       <br>And the choice is **where the picture is**: an Embedded/Linked box on
-      the picture's own context bar, beside the three fits, read and switched
-      through the real bar. Evidence:
+      the picture's own context bar, at the end of the photo bar JAN-689 filled
+      out, read and switched through the real bar. Evidence:
       `LayoutItems.test_the_choice_of_embedded_or_linked_is_on_the_picture_itself`.
       <br>**One defect fell out of building it.** The Resource Manager needs a
       *Used* column, and the rule it would count by turned out to be the
@@ -373,7 +405,7 @@ Serif's own paid service is declined in section **N** rather than left blank.
       <br>Per page and not per image, which is what stops ten thumbnails
       shipping ten copies of the same dialog. Evidence:
       `NavigationItems.test_a_lightbox_image_publishes_the_overlay_and_its_script_once`.
-- [ ] **Hotspots / image maps** — the Hotspot tool is on the rail, says "not available in this clone yet" when clicked, and is one of the five in section **M**. X8 used hotspots for two things: several links on one picture, and an irregular clickable region. The first has a better answer already — put the buttons on a panel over the picture — and the second does not, so the box is open. What it is waiting on is not markup (`<map><area>` is older than any of this) but the editor: a hotspot is drawn by dragging a polygon over an image, and there is no polygon editor on this canvas, which is the same thing the Pen / Curve and Node Edit stubs are waiting on.
+- [ ] **Hotspots / image maps** — the Hotspot tool is on the rail, says "not available in this clone yet" when clicked, and is one of the three in section **M**. X8 used hotspots for two things: several links on one picture, and an irregular clickable region. The first has a better answer already — put the buttons on a panel over the picture — and the second does not, so the box is open. What it is waiting on is not markup (`<map><area>` is older than any of this) but the editor: a hotspot is drawn by dragging a polygon over an image, and there is no polygon editor on this canvas, which is the same thing the Pen / Curve and Node Edit stubs are waiting on.
 
 ## E. Interactive objects  (guide ch. 5, p. 65)
 
@@ -825,19 +857,24 @@ that catches the failure a parity list cannot: a command that is present,
 enabled, documented — and wired to a hint that says it is not built. Those are
 not gaps in the register; they are gaps *behind* it.
 
-- [x] **Five controls are shipped inert, and the register names all five**
+- [x] **Three controls are shipped inert, and the register names all three**
       <br>**Node Edit**, **Pen / Curve** and **Hotspot** on the tool rail, each
-      of which says so in a hint when clicked; **Edit Properties** and
-      **Position Image** on the photo bar, which go to `serif_stub` and say
-      "part of the Serif suite, not available in this clone". The case walks the
-      real menus and toolbars for that wording and asserts the set is **exactly**
-      those five — so a sixth stub, or one of these five quietly going live
-      without the register moving, fails. Evidence:
-      `TheInertCensus.test_the_inert_controls_are_exactly_the_five_the_register_names`.
+      of which says so in a hint when clicked. The case walks the real menus and
+      toolbars for that wording and asserts the set is **exactly** those three —
+      so a fourth stub, or one of these three quietly going live without the
+      register moving, fails. Evidence:
+      `TheInertCensus.test_the_inert_controls_are_exactly_the_three_the_register_names`.
+      <br>**It was five until JAN-689, and the two that went were the photo
+      bar's.** **Edit Properties** and **Position Image** said "part of the
+      Serif suite, not available in this clone"; they are now the Picture Frame
+      properties dialog and a pan tool on the canvas (section **C**). This case
+      is designed to fail on exactly that — the label set changed and the number
+      in this heading had to change with it, in the same commit, which is the
+      whole reason the census is a case and not a list.
 - [x] **Every other action on the window is connected to something**
       <br>A `QAction` with no receiver is a menu item that does nothing at all,
       which is a worse failure than an honest stub because nothing on screen
-      says so. Every action on every menu and every toolbar, less the five
+      says so. Every action on every menu and every toolbar, less the three
       above, the submenus, the disabled and the `QWidgetAction`s that are
       widgets parked on a bar rather than commands. Evidence:
       `TheInertCensus.test_every_other_action_on_the_window_is_connected_to_something`.
@@ -849,9 +886,10 @@ not gaps in the register; they are gaps *behind* it.
 - [x] **Every Insert-menu entry has a tool or a command behind it** (30+ rows)
       <br>Evidence: `TheInertCensus.test_every_insert_menu_entry_has_a_tool_or_a_command_behind_it`.
 
-The three rail stubs are one gap and not three: **Node Edit**, **Pen / Curve**
-and **Hotspot** all want a polygon editor on the canvas that does not exist.
-Section **D**'s hotspot line is where that is written down.
+The three that are left are one gap and not three: **Node Edit**, **Pen /
+Curve** and **Hotspot** all want a polygon editor on the canvas that does not
+exist. Section **D**'s hotspot line is where that is written down. **They are
+the whole census now**, so that one piece of work is what would empty it.
 
 ### The FTP dialog's SFTP option was the sixth question, and it is answered
 
@@ -909,7 +947,7 @@ transcripts are at `~/.local/share/paperclip-tools/serif-transcripts/raw/`
 | `Q4RiUElH8nw` | X8 Tutorial — Discover WebPlus | **confirmed, and this is the real window tour**, 748 words of it, menu bar → context toolbar → tool rail → tabs → Task Monitor → hint line → zoom, matching **A** panel for panel. It also names **PhotoLab** (→ **C**'s adjustments line) and X8's saved *workspaces* with a Reset to Default, which nothing here has and which is not worth a box |
 | `xW3Kro_gUqE` | X8 Tutorial — Quick Start | **widened** from *"Startup Assistant + templates"*: also template page selection, add/delete/rename page, the navbar **overflow warning**, *Edit on master page* (**B**), the asset browser's **search box** (**K**), Slider Studio's autoplay/dwell/transition (**E**), and **map markers** (**E**) |
 | `QYcBElNSjqc` | X7/X8 — Pictures 1: The Basics | **confirmed → C**, and the **C** fit line now cites this instead. Also shows picture-from-remote-link, TWAIN scanner acquire, **empty placeholder frames**, ctrl-drag duplicate, **dynamic guides**, and a picture outline set from the Line tab. (Read from `en-orig`; see the de-dup note above) |
-| `2CG_d6bOx30` | X7/X8 — Pictures 2: Positioning | **moved, and it is the finding that mattered.** Cited by **C** for *the three fits*; watched, it is almost entirely **Position Image** and **Edit Properties ▸ Picture Frame** — the two controls section **M** lists as inert — with **four** scaling modes and vertical/horizontal alignment. Now **C**'s new open box |
+| `2CG_d6bOx30` | X7/X8 — Pictures 2: Positioning | **moved, and it is the finding that mattered.** Cited by **C** for *the three fits*; watched, it is almost entirely **Position Image** and **Edit Properties ▸ Picture Frame** — which were then section **M**'s two inert controls — with **four** scaling modes and vertical/horizontal alignment. It became **C**'s own box and **JAN-689 built it**, which is how a mis-cited video ended up closing two census lines |
 | `_Fjpc1A7SCQ` | X7/X8 — Pictures 3: Cutout Studio | **confirmed → C**, control for control: discard brush, keep brush, erase, grow tolerance, zoom slider — all present here. Serif additionally has *show tinted* and a preview whose background colour changes; the **C** line says why ours does not need them |
 | `9x4WTj519Mc` | X7/X8 — Cookie Control Scripts | **confirmed → L**, exactly: a Civic UK script pasted into *View ▸ Page HTML Source* with a second file added through *Site Manager ▸ File Manager*. Ours is emitted, which is the **L** line. Also shows that every X8 template ships a privacy-policy page |
 | `hhrhh9802Tk` | X7/X8 — Setting up third party hosting | **confirmed → L**, and the source of two small gaps now named on that line: a *list* of named FTP accounts, and a **Test** button that checks the login before publishing. Also: publish selected pages vs all pages |
@@ -922,7 +960,7 @@ transcripts are at `~/.local/share/paperclip-tools/serif-transcripts/raw/`
 | `afk-vV-4NIw` | Mobile Sites are Easy with WebPlus X6 | **confirmed → L**, and it confirms the difference the line claims: X8 inserted *separate mobile pages* and set up *"smart browser detection so mobile devices are automatically redirected"* |
 | `t-_lrAm6PKA` | WebPlus X6 Makes E-commerce Easy | **widened → F.** Not a PayPal tour — PayPal is never named. It is *stores*: product photos through the cutout studio, step-by-step wizards, *"as many products and pages as you want"*, **product options and shipping details**, and plugging in other providers. **F**'s new open box is this row |
 | `Iw1zpiRg8Ec` | X5 Tutorial — Creating a Site From Scratch | **confirmed → B.** Also: attach-to-bottom again, the colour **Scheme Designer** re-applied to a finished site, and the Styles tab's *modify Normal* cascading to every style built on it |
-| `gEKxFr40Vsk` | X5 Tutorial — Getting Started | **confirmed → B.** Adds the **page locator** in the preview window, and the picture control bar's replace/zoom/rotate/pan — `2CG_d6bOx30`'s subject again |
+| `gEKxFr40Vsk` | X5 Tutorial — Getting Started | **confirmed → B.** Adds the **page locator** in the preview window, and the picture control bar's replace/zoom/rotate/pan — `2CG_d6bOx30`'s subject again, so it is four versions old and not an X8 flourish (built, **C**) |
 | `VNk5KHv1ziI` | X5 — Create a Website Now! | **confirmed → B** as an overview. Names street view (**E**), Flickr-linked slideshows, online booking with email confirmations, and *"tooltips and handy status bar hints"* — which is **A**'s hint row |
 | `BeKEqa6roXA` | X4 Tutorial — Hyperlinks & Anchors | **confirmed → D**, all five link kinds, and the case keeps citing it. Source of **D**'s new open box: a **target window** per link, and **anchors listed on the navigation bar**. Also: a ready-made *top* anchor (our back-to-top object) and linking a thumbnail to its full-size picture |
 | `9GiepfMPAhM` | X4 Tutorial — Quick Start | **confirmed → B.** Also *make a child* on the site tab (our indent, **B**) and the page locator |
@@ -1200,24 +1238,27 @@ to ship it.
 
 ## What is open, in one place
 
-**Sixteen boxes**, every one with a reason written above. Six are from
-JAN-619's guide pass; ten were found by JAN-677 watching the captions and
-reading the forum; three of the original nineteen are ticks now. Two of those
+**Fifteen boxes**, every one with a reason written above. Six are from
+JAN-619's guide pass; nine were found by JAN-677 watching the captions and
+reading the forum; four of the original nineteen are ticks now. Two of those
 were **L**'s tablet band and **J**'s headings, which were the two this list
 called the ones that mattered, closed by JAN-684 and JAN-688 — and **neither of
 them turned out to be the box this register had described**, which is the
 standing argument for closing a box by publishing a page rather than by reading
 the line again. The third is **C**'s linked pictures and Resource Manager —
 JAN-619's own *"the shortfall is real and it is the one X8 users will notice"* —
-closed by JAN-652 with six cases behind it. The numbering below is unchanged so
-that the cards that cite a number still point at the same box; numbers **1**,
-**2** and **5** are where they were and say so.
+closed by JAN-652 with six cases behind it. The fourth is **C**'s picture
+positioning, closed by JAN-689, which also took two of the five controls off
+section **M**'s census. The numbering below is unchanged so that the cards that
+cite a number still point at the same box; numbers **1**, **2**, **5** and
+**10** are where they were and say so.
 
 **Closed since this list was written:**
 
 1. ~~**J** — no text frame publishes an `<h1>`–`<h6>`.~~ **Closed by JAN-688.** There is a `Format ▸ Heading` control now — Normal and levels 1–6 — and a level publishes as the tag, carries the frame's own type scale as its look, is kept by both importers, and gives `seo_head` a page headline to use as the search title. **Two of the three sentences this line used to make its case were wrong**, both measured before anything was built: the publisher had always passed an `<h1>` through (nothing could *make* one), and the "dead `<h1>` lookup" was in `parse_article`, which reads other people's pages — `seo_head` never had one to revive. (Forum §4f, t1172.)
 2. ~~**L** — nothing happens between 761px and the design width.~~ **Closed by JAN-684**, which measured the band rather than reasoning about it: the page was not unscaled there as this line said, it was *scaled*, which took 16px body text to 13.08px on an 800px window and left a 15px-wide band where neither the script nor a media query was laying the page out at all. There is a fluid tablet band now, the breakpoint is settable, and responsive is the default. The forum's loudest single theme (§4a, 7 topics), and its own standard for it was *"95% of web traffic is on mobiles"*.
 5. ~~**C** — Linked pictures and the Resource Manager.~~ **Closed by JAN-652.** Additive, as the open entry asked: embedded stays the default, a linked asset is the same content-addressed entry holding a path, and no existing document converts. Six cases, listed on the box.
+10. ~~**C** — Position Image, Edit Properties, the fourth scaling mode and frame alignment.~~ **Closed by JAN-689**, and it closed section **M**'s two photo-bar stubs with it, which is what being the one box where the stub census and a parity gap were the same gap meant. The output side was the two CSS properties this line predicted — `object-fit:none` and `object-position` — and the work was the editor it predicted too: a pan tool on the canvas, in-frame zoom and rotate, and the Picture Frame properties dialog. The census is three and they are all the polygon editor's (item 6).
 
 **From JAN-619's pass, unchanged:**
 
@@ -1230,7 +1271,6 @@ that the cards that cite a number still point at the same box; numbers **1**,
 
 **New, from the captions:**
 
-10. **C** — Position Image, Edit Properties, the fourth scaling mode and frame alignment. *Open*: the video the fit line used to cite is about these; the gap is the editor, not the output. **This is also section M's two photo-bar stubs**, which makes it the one box where the stub census and a parity gap are the same gap.
 11. **B** — a favicon in Site Properties. *Open, smallest in the document.*
 12. **D** — a target window per link, and anchors on the navigation bar. *Open, both small.*
 13. **E** — street view on the map object. *Open, small*: three separate Serif videos name it.
