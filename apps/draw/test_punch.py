@@ -1,6 +1,6 @@
 """Tests for the punch well — CraftArtist's PNG-to-vector punch (JAN-686).
 
-    cd ~/.local/share/draw && python3 -m unittest -v test_punch
+    cd apps/draw && python3 -m unittest -v test_punch
 
 The feature these cover is one sentence from forum topic t93, and the whole of it
 matters: *drop a transparent PNG into the punch well and it becomes a vector shape,
