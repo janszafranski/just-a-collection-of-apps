@@ -2449,8 +2449,12 @@ def build_index_html(site, target_page_id=None):
     return ''.join(lines), n
 
 def base_site(name, **kw):
+    # `responsive` is on for every site made from here on (JAN-684). A site saved before
+    # that carries its own flag, or none at all, and publishes the way it always did:
+    # upgrading the app does not change what an existing document puts on a server.
     m = dict(id=uid(), name='Master A', bg='#ffffff', objects=[])
-    s = dict(name=name, width=960, height=1100, bg='#ffffff', palette=[], masters=[m], pages=[], assets={})
+    s = dict(name=name, width=960, height=1100, bg='#ffffff', palette=[], masters=[m], pages=[],
+             assets={}, responsive=True, breakpoint=760)
     s.update(kw)
     add_page(s, 'Home', file='index.html')
     return s
@@ -7144,15 +7148,23 @@ def page_html(site, page, img):
         flink = f'<link rel="preconnect" href="https://fonts.googleapis.com">\n<link rel="stylesheet" href="https://fonts.googleapis.com/css2?{q}&display=swap">\n'
     bg = page.get('bg') or m.get('bg') or site.get('bg') or '#fff'
     Hh = page.get('height') or site['height']
-    # A run of 2+ small icon/button objects that sit side-by-side on one horizontal
-    # band (e.g. a row of Facebook/X/LinkedIn icons) gets wrapped in <div class="obj-row">.
-    # On desktop that wrapper is display:contents (zero effect — absolute positioning is
-    # unchanged); on a phone the reflow lays the wrapper's children out as ONE shrinking
-    # row instead of stacking them vertically. Only CONTIGUOUS objects are grouped, so the
-    # 1:1 #oN ↔ objs mapping the mobile CSS relies on is preserved.
-    def _rowable(o):
+    # A run of 2+ objects that sit side-by-side on one horizontal band gets wrapped in
+    # <div class="obj-row">. On desktop that wrapper is display:contents (zero effect —
+    # absolute positioning is unchanged); the reflows below use it to keep a design row
+    # a row. Only CONTIGUOUS objects are grouped, so the 1:1 #oN ↔ objs mapping the
+    # reflow CSS relies on is preserved.
+    #
+    # Two kinds of row, because the two bands want different things from them:
+    #   .obj-row            — any design row. The TABLET band lays it out as a flex row
+    #                         at the members' design proportions; the phone band ignores
+    #                         it (display:contents) and stacks the members, as before.
+    #   .obj-row.row-tight  — the small icon/button run (e.g. Facebook/X/LinkedIn).
+    #                         The PHONE band keeps this one on a single shrinking line.
+    # A static publish only ever groups the tight kind, so its markup is unchanged.
+    def _tight(o):
         return o.get('type') in ('picture', 'button') and o.get('w', 0) <= 220 and o.get('h', 0) <= 140
-    # Same (y,x) ranking the mobile reflow uses for flex `order`; a row wrapper is given the
+    rowy = bool(site.get('responsive'))          # general rows only earn their keep in a reflow
+    # Same (y,x) ranking the reflows use for flex `order`; a row wrapper is given the
     # min rank of its members so the whole row sits where the icons were, not at the top.
     rank_of = {idx: rank for rank, idx in enumerate(sorted(range(len(objs)), key=lambda i: (objs[i]['y'], objs[i]['x'])))}
     inrun = {}
@@ -7163,7 +7175,7 @@ def page_html(site, page, img):
             a, b = objs[j], objs[j + 1]
             same_band = abs((a['y'] + a.get('h', 0) / 2) - (b['y'] + b.get('h', 0) / 2)) <= max(28, 0.6 * max(a.get('h', 1), b.get('h', 1)))
             side_by_side = b['x'] >= a['x'] + a.get('w', 0) - 10          # b starts at/after a's right edge
-            if _rowable(a) and _rowable(b) and same_band and side_by_side:
+            if (rowy or (_tight(a) and _tight(b))) and same_band and side_by_side:
                 j += 1
             else:
                 break
@@ -7172,12 +7184,30 @@ def page_html(site, page, img):
             i = j + 1
         else:
             i += 1
+    # Top-level items in reading order — a standalone object, or a whole design row —
+    # and the design's own vertical gap from each to the next. The tablet reflow below
+    # carries those gaps over as margin-bottom, which is how a fluid page keeps the
+    # rhythm the page was drawn with.
+    items = sorted(([k] if inrun.get(k) is None else list(range(k, inrun[k][1] + 1))
+                    for k in range(len(objs)) if inrun.get(k) is None or k == inrun[k][0]),
+                   key=lambda g: min(rank_of[t] for t in g))
+    gap_of = {}
+    for pos, grp in enumerate(items):
+        bottom = max(objs[k]['y'] + objs[k].get('h', 0) for k in grp)
+        nxt = items[pos + 1] if pos + 1 < len(items) else None
+        gap_of[grp[0]] = 0 if nxt is None else max(0, min(200, min(objs[k]['y'] for k in nxt) - bottom))
     pieces = []
     for k, o in enumerate(objs):
         r = inrun.get(k)
         if r and k == r[0]:
             ordr = min(rank_of[t] for t in range(r[0], r[1] + 1))
-            pieces.append(f'<div class="obj-row" style="order:{ordr}">')
+            tight = ' row-tight' if all(_tight(objs[t]) for t in range(r[0], r[1] + 1)) else ''
+            # The wrapper carries its own bottom gap inline because it has no id to hang a
+            # rule on. Inert everywhere but the tablet band: a display:contents box has no
+            # margins, and the phone band's .row-tight margin is !important. Omitted from a
+            # static publish, whose markup is unchanged.
+            mb = f';margin-bottom:{gap_of[k]}px' if rowy else ''
+            pieces.append(f'<div class="obj-row{tight}" style="order:{ordr}{mb}">')
         pieces.append(obj_html(o, site, page, img))
         if r and k == r[1]: pieces.append('</div>')
     body = '\n'.join(pieces)
@@ -7320,27 +7350,46 @@ def page_html(site, page, img):
     # snapping. Disabled automatically for visitors who ask for reduced motion.
     smooth_css = ('\nhtml{scroll-behavior:smooth}\n@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}'
                   if site.get('smooth') else '')
-    # --- Responsive publish (opt-in via site['responsive']) ---------------
-    # The design stays a fixed-width, absolutely-positioned page; responsive
-    # mode makes that whole page SCALE to fit any screen (so phones show the
-    # full design shrunk-to-fit instead of a zoomed-in slice needing side-
-    # scroll). Static mode is unchanged, byte-for-byte, when the flag is off.
+    # --- Responsive publish (site['responsive'], on by default since JAN-684) ---
+    # Three bands, and each one is a real breakpoint rather than a rescaling of
+    # the one above it. Static mode is unchanged, byte-for-byte, when the flag
+    # is off.
+    #
+    #   ≥ design width   SCALE. .pf-page is the fixed design, grown by JS to fill
+    #                    the window up to MX (150%) and then centred, so it never
+    #                    gets absurdly large on a big monitor. Centring is done by
+    #                    setting left, since the scale transforms from the top-left.
+    #   BRK+1 … W-1      TABLET REFLOW. Scaling *down* here is what put 16px body text
+    #                    on screen at 13.08px in an 800px window, which is the opposite
+    #                    of what §4a asks for. Instead the design goes FLUID: the page
+    #                    becomes a flow column at 100% width, every object's width
+    #                    and left inset become percentages of the design width, and
+    #                    heights go auto so a text frame grows to fit instead of
+    #                    overlapping its neighbour. Design rows stay rows.
+    #   ≤ BRK            PHONE REFLOW. Below BRK even the design's proportions stop
+    #                    helping, so every object goes full width in ONE column,
+    #                    re-sequenced top-to-bottom by design y via flex `order`,
+    #                    and the nav becomes a slide-in burger sidebar.
+    #
+    # The JS decides off window.innerWidth — the same width a CSS media query
+    # matches — and not off the wrapper's clientWidth, which excludes the
+    # scrollbar. Keying it off clientWidth left a 15px-wide band (761-775px of
+    # viewport) in which the JS had already given up and no media query had yet
+    # taken over, so the full-width design sat unscaled inside an
+    # overflow:hidden wrapper of zero height: the right of every page silently
+    # cut off, and nothing below the fold reachable.
     responsive = bool(site.get('responsive'))
     if responsive:
         viewport = 'width=device-width, initial-scale=1'
-        # .pf-wrap is a full-width band; .pf-page is the fixed design, scaled by JS to
-        # fill the window width — shrinking on narrow screens and growing on wide ones up
-        # to MX (150%), after which it stays that size and is centred (so it never gets
-        # absurdly large on big monitors). Centring is done by setting left, since the
-        # scale transforms from the top-left corner.
-        #
-        # Below BRK the scale-to-fit model breaks down (a phone would shrink the whole
-        # 970px design to thumbnail size), so instead the fixed canvas REFLOWS into a
-        # single vertical column: .pf-page becomes a flexbox, every object goes full
-        # width + auto height, and objects are re-sequenced top-to-bottom by their design
-        # y-position via flex `order` (so the DOM is left untouched). The scale JS bails
-        # out under BRK and clears its inline transform so the media query can take over.
-        BRK = 760
+        # The phone breakpoint is the user's, from Publish ▸ Responsive; 760 is what
+        # every site published before it was settable used, so an untouched site is
+        # unchanged.
+        try:
+            BRK = max(320, min(1600, int(site.get('breakpoint') or 760)))
+        except (TypeError, ValueError):
+            BRK = 760
+        W_ = int(site['width'])
+        TAB = max(BRK + 1, W_ - 1)       # top of the tablet band; empty if W ≤ BRK+1
 
         def _lum(c):
             """Relative luminance 0..1 of a #rgb/#rrggbb colour (0 if unparseable)."""
@@ -7351,25 +7400,64 @@ def page_html(site, page, img):
             r, g, b = (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
             return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
-        # #oN maps 1:1 to objs in order (lift() numbers them in emission order), so we can
-        # emit per-object mobile overrides keyed by the same ids.
-        mob = []
-        for rank, idx in enumerate(sorted(range(len(objs)), key=lambda i: (objs[i]['y'], objs[i]['x']))):
-            o = objs[idx]; N = idx + 1; t = o['type']
-            # Cap each object at its design width so narrow text and small icons don't
-            # balloon to full screen; wide objects still fill the viewport.
-            r = f'order:{rank};max-width:{o["w"]:g}px;'
+        def _shape_of(o, t):
+            """The overrides a reflowed object needs whichever band it is in, now that
+            its drawn height has gone to `auto`."""
             if t == 'shape':
-                r += 'display:none;'                                   # decorative framing — drop on mobile
-            elif t in ('gallery', 'slider'):
-                r += f'aspect-ratio:{o["w"]:g}/{o["h"]:g};'            # keep a box for the absolute-positioned slides
-            elif t == 'youtube':
-                r += 'aspect-ratio:16/9;'
-            elif t in ('text', 'artistic', 'button') and not o.get('fill') and _lum(o.get('color', '#222')) > 0.62:
+                return 'display:none;'                                 # decorative framing — drop on reflow
+            if t in ('gallery', 'slider'):
+                return f'aspect-ratio:{o["w"]:g}/{o["h"]:g};'          # keep a box for the absolute-positioned slides
+            if t == 'youtube':
+                return 'aspect-ratio:16/9;'
+            r = ''
+            if t in ('button', 'nav'):
+                # Chrome, not text flow: height:auto collapses a 44px button onto its own
+                # line box. Keep the height it was drawn at as a floor; it still grows if
+                # the label wraps.
+                r += f'min-height:{o["h"]:g}px;'
+            if t == 'artistic':
+                # A headline is one unwrappable line clipped at the frame edge, which at
+                # 375px threw away most of it — the §4a complaint, in our own output. In a
+                # reflow it wraps and the frame grows to hold it.
+                r += 'white-space:normal;overflow:visible;'
+            if t in ('text', 'artistic', 'button') and not o.get('fill') and _lum(o.get('color', '#222')) > 0.62:
                 # Light text that relied on a now-hidden backing shape for contrast —
                 # give it its own dark chip so it stays legible.
                 r += 'background:rgba(0,0,0,.55);padding:12px;border-radius:6px;'
-            mob.append(f'#{idmap.get(N, "o" + str(N))}{{{r}}}')
+            return r
+
+        # #oN maps 1:1 to objs in order (lift() numbers them in emission order), so we can
+        # emit per-object overrides for both reflow bands keyed by the same ids, and both
+        # bands re-sequence by the same design (y, x) rank the row grouping used.
+        order_of = rank_of
+        oid = lambda idx: idmap.get(idx + 1, 'o' + str(idx + 1))
+        mob = []
+        for idx in sorted(order_of, key=order_of.get):
+            o = objs[idx]; t = o['type']
+            # Cap each object at its design width so narrow text and small icons don't
+            # balloon to full screen; wide objects still fill the viewport.
+            mob.append(f'#{oid(idx)}{{order:{order_of[idx]};max-width:{o["w"]:g}px;{_shape_of(o, t)}}}')
+
+        # --- the tablet band's per-object fluid geometry ---------------------
+        # Every horizontal measurement becomes a percentage of the design width, so the
+        # design keeps its proportions as the window narrows while the text stays the
+        # size it was authored at. Vertical goes to flow: `height` is auto (a text frame
+        # grows to fit rather than overlapping what is under it) and the design's own gap
+        # to the next thing down is carried over as margin-bottom.
+        pc = lambda v: f'{max(0.0, v) / W_ * 100:.4f}%'
+        tab = []
+        for grp in items:
+            prev_right = None
+            for k in grp:
+                o = objs[k]; t = o['type']
+                # Indent by the design's own gap: from the page edge for the first thing
+                # in a row, from the previous object's right edge for the rest.
+                inset = o['x'] if prev_right is None else o['x'] - prev_right
+                prev_right = o['x'] + o.get('w', 0)
+                # A row's bottom gap belongs to its wrapper, which carries it inline.
+                mb = 0 if len(grp) > 1 else gap_of[grp[0]]
+                tab.append(f'#{oid(k)}{{order:{order_of[k]};width:{pc(o.get("w", 0))};'
+                           f'margin-left:{pc(inset)};margin-bottom:{mb}px;{_shape_of(o, t)}}}')
         # The slide-in sidebar is tinted with the site's own background colour (so it reads
         # as part of the site, not a white slab); text/divider colours flip with its luminance.
         side_bg = site.get('bg') or bg or '#ffffff'
@@ -7404,29 +7492,59 @@ def page_html(site, page, img):
             f'.obj-nav .nav-links .sub a{{padding:11px 22px 11px 40px;color:{side_sub};border-bottom:1px solid {side_line}}}'
             f'.obj-nav .nav-backdrop{{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:999}}'
             f'.obj-nav .nav-toggle:checked ~ .nav-backdrop{{display:block}}'
-            # A detected icon/button row stays on ONE shrinking line instead of stacking.
-            f'.obj-row{{display:flex!important;flex-flow:row nowrap;justify-content:center;align-items:center;'
-            f'gap:12px;width:100%!important;margin:0 auto 14px!important}}'
+            # A detected icon/button row stays on ONE shrinking line instead of stacking;
+            # any other design row is left to stack, which is what a phone wants.
+            f'.obj-row.row-tight{{display:flex!important;flex-flow:row nowrap;justify-content:center;'
+            f'align-items:center;gap:12px;width:100%!important;margin:0 auto 14px!important}}'
             # width:auto drops the blanket 100%; the per-object #oN max-width (its design
             # width) still caps each icon, and flex-shrink lets them narrow only if the row
             # would otherwise overflow — so they always stay on one line.
-            f'.obj-row>.obj{{position:relative!important;left:auto!important;top:auto!important;'
+            f'.obj-row.row-tight>.obj{{position:relative!important;left:auto!important;top:auto!important;'
             f'width:auto!important;height:auto!important;margin:0!important;'
             f'flex:0 1 auto;min-width:0;transform:none!important}}'
-            f'.obj-row>.obj img{{width:100%!important;height:auto!important}}'
+            f'.obj-row.row-tight>.obj img{{width:100%!important;height:auto!important}}'
             # News feed stays a bounded, self-scrolling box on phones (not a 60-card dump).
             f'.obj-newsfeed{{height:72vh!important;max-height:640px}}'
             + ''.join(mob) + '}')
+
+        # The tablet band: fluid, not scaled. Only emitted when the design is actually
+        # wider than the phone breakpoint — a 600px design has no band to fill.
+        tablet_css = '' if W_ <= BRK + 1 else (
+            f'\n@media (min-width:{BRK + 1}px) and (max-width:{TAB}px){{'
+            f'.pf-wrap{{overflow-x:visible}}'
+            f'.pf-page{{position:static!important;left:auto!important;top:auto!important;width:100%!important;'
+            f'height:auto!important;transform:none!important;overflow:visible!important;'
+            f'display:flex;flex-direction:column;align-items:flex-start}}'
+            # Relative, auto height, and the design's own width/inset as percentages — which
+            # the #oN rules below supply. A frame GROWS to fit its text here rather than
+            # keeping the height it was drawn at and overlapping what is under it.
+            f'.obj{{position:relative!important;left:auto!important;top:auto!important;'
+            f'height:auto!important;transform:none!important;max-width:none}}'
+            f'.obj-picture img,.obj-line svg{{width:100%!important;height:auto!important}}'
+            # A design row stays a row, at the members' own proportions.
+            f'.obj-row{{display:flex!important;flex-flow:row nowrap;align-items:flex-start;'
+            f'width:100%!important}}'
+            f'.obj-row>.obj{{flex:0 1 auto;min-width:0}}'
+            f'.obj-row>.obj img{{max-width:100%;height:auto}}'
+            # The nav still fits across at this width, so it keeps its bar and its burger
+            # stays hidden; it just stops being a fixed 600px of a 960px design.
+            f'.obj-nav{{flex-wrap:wrap!important}}'
+            + ''.join(tab) + '}')
 
         css = (f'html,body{{margin:0}}\nbody{{background:{site.get("bg") or bg}{bgpic}}}\n'
                f'.pf-wrap{{position:relative;width:100%;overflow-x:hidden}}\n'
                f'.pf-page{{position:absolute;top:0;left:0;width:{site["width"]}px;height:{Hh}px;background:{bg};'
                f'transform-origin:top left}}\n'
-               + '\n'.join(rules) + mobile_css + smooth_css + ('\n' + extras_css if extras_css else ''))
+               + '\n'.join(rules) + tablet_css + mobile_css + smooth_css
+               + ('\n' + extras_css if extras_css else ''))
+        # The scale pass now owns ONE band — the design width and up — and decides off
+        # window.innerWidth, the same width the two media queries match. Reading the
+        # wrapper's clientWidth instead (which excludes the scrollbar) is what left a
+        # scrollbar-wide band where neither the JS nor any query was laying the page out.
         scale_js = (f'<script>(function(){{var W={site["width"]},MX=1.5,BRK={BRK},p=document.querySelector(".pf-page"),'
-                    f'w=document.querySelector(".pf-wrap");function fit(){{var vw=w.clientWidth;'
-                    f'if(vw<=BRK){{p.style.transform="";p.style.left="";w.style.height="";return}}'
-                    f'var s=Math.min(vw/W,MX);p.style.transform="scale("+s+")";'
+                    f'w=document.querySelector(".pf-wrap");function fit(){{var iw=window.innerWidth;'
+                    f'if(iw<W||iw<=BRK){{p.style.transform="";p.style.left="";w.style.height="";return}}'
+                    f'var vw=w.clientWidth,s=Math.min(vw/W,MX);p.style.transform="scale("+s+")";'
                     f'p.style.left=Math.max(0,(vw-W*s)/2)+"px";w.style.height=(p.offsetHeight*s)+"px"}}'
                     f'window.addEventListener("resize",fit);fit();}})();</script>')
         return (f'<!doctype html>\n<html lang="en-GB">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="{viewport}">\n'
@@ -10462,8 +10580,11 @@ class StartupAssistant(QDialog):
         self.nlayout.addItem('Three columns', '3col')
         self.nlayout.setToolTip('Lays guide text frames on the first page so you can drop content into columns.')
         nl.addRow('Column layout:', self.nlayout)
-        self.nresp = QCheckBox('Responsive — scales to fit any screen (phones, tablets, desktop)')
-        self.nresp.setToolTip('Off = classic fixed-width static site. On = the whole design shrinks to fit narrow screens.\nYou can also change this at Publish time.')
+        self.nresp = QCheckBox('Responsive — fits phones, tablets and desktop')
+        self.nresp.setChecked(True)
+        self.nresp.setToolTip('On (recommended) = the page reflows to one column on a phone, stays fluid on a '
+                              'tablet, and grows to fill a desktop window.\nOff = classic fixed-width static '
+                              'site, which needs side-scrolling on a phone.\nYou can also change this at Publish time.')
         nl.addRow('Screen:', self.nresp)
         cb = QPushButton(ticon(['document-new'], ''), 'Create Site'); cb.clicked.connect(self.create_new); nl.addRow('', cb)
         self.stack.addWidget(npg)
@@ -17757,15 +17878,28 @@ class MainWindow(QMainWindow):
         dlg.setModal(True)
         dl = QVBoxLayout(dlg)
         dl.addWidget(QLabel('<b>Publish your site</b><br>How should it look on different screens?'))
-        rb_static = QRadioButton('Static — fixed width (classic; best on desktop)')
-        rb_resp = QRadioButton('Responsive — scales to fit any screen (phones, tablets, desktop)')
+        rb_resp = QRadioButton('Responsive — fits phones, tablets and desktop (recommended)')
+        rb_static = QRadioButton('Static — fixed width (classic; needs side-scrolling on a phone)')
+        # A site with no flag at all was made before responsive had a default, so it keeps
+        # publishing the way it always did; everything made since arrives here ticked.
         (rb_resp if self.site.get('responsive') else rb_static).setChecked(True)
-        dl.addWidget(rb_static); dl.addWidget(rb_resp)
-        note = QLabel('Responsive keeps your exact design and shrinks the whole page to fit '
-                      'narrow screens, so visitors see the full layout without side-scrolling.')
+        dl.addWidget(rb_resp); dl.addWidget(rb_static)
+        note = QLabel('Responsive reflows your design to one column on a phone — with the '
+                      'navigation bar as a slide-in menu — keeps its proportions fluid on a '
+                      'tablet, and grows to fill a desktop window.')
         note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); dl.addWidget(note)
         from PySide6.QtWidgets import QCheckBox as _QCheckBox
         from PySide6.QtWidgets import QHBoxLayout as _QHBoxLayout, QPushButton as _QPushButton
+        from PySide6.QtWidgets import QSpinBox as _QSpinBox
+        # Where the single-column phone layout starts. 760 is what every responsive site
+        # published before this was settable used, so leaving it alone changes nothing.
+        brk = _QSpinBox(); brk.setRange(320, 1600); brk.setSingleStep(20); brk.setSuffix(' px wide')
+        brk.setValue(int(self.site.get('breakpoint') or 760))
+        brk.setToolTip('Screens narrower than this get the one-column phone layout and the '
+                       'slide-in menu.\nBetween this and your page width the design stays fluid.')
+        brow = _QHBoxLayout(); brow.addWidget(QLabel('    One column below:')); brow.addWidget(brk)
+        brow.addStretch(1); dl.addLayout(brow)
+        brk.setEnabled(rb_resp.isChecked()); rb_resp.toggled.connect(brk.setEnabled)
         smooth = _QCheckBox('Smooth scrolling — anchor jumps glide instead of snapping')
         smooth.setChecked(bool(self.site.get('smooth'))); dl.addWidget(smooth)
         # v1.25 site-wide publish options: cookie banner, custom head code + GA, each a
@@ -17888,6 +18022,7 @@ class MainWindow(QMainWindow):
         bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); dl.addWidget(bb)
         if dlg.exec() != QDialog.Accepted: return
         self.site['responsive'] = rb_resp.isChecked()
+        self.site['breakpoint'] = brk.value()
         self.site['smooth'] = smooth.isChecked()
         # v1.25 options. Cookie consent keeps its text/link under the enabled flag.
         cc = tmp25['cookie_consent']; cc['enabled'] = cook.isChecked()
