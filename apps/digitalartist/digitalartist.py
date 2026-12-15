@@ -2172,6 +2172,252 @@ def dab_mask(r, h, w, cx, cy, hardness):
 
 
 # ===================================================================== the paint layer
+# ===================================================================== the punch well
+# CraftArtist's "Pure Magic" (JAN-686, forum topic t93): drop a transparent PNG into the
+# punch well and its shape becomes a vector punch, then knock a hole through what is
+# underneath WITHOUT flattening it. CraftArtist was a scrapbooking app, which is why
+# ex-CraftArtist users look for this here rather than in the vector app -- so the well is
+# in both, sharing one implementation.
+#
+# The tracer below is the same block as GRAPHICartist's (`apps/draw/draw.py`), duplicated
+# the way this suite duplicates `theme_*` and `flat_*`: these apps are each a single file
+# a person can read and install on its own, and that is worth more than one shared import.
+# Keep the two copies identical.
+#
+# There is no potrace here and there will not be. potrace thresholds LUMINANCE, so a white
+# silhouette on transparency is a solid white rectangle to it; this thresholds the alpha
+# channel, which is the actual question. It also means no C extension to build.
+#
+# Two things a naive alpha threshold gets wrong and this does not: anti-aliased edges (a
+# threshold near zero traces the partial-coverage band and fringes the outline with
+# one-pixel noise paths, so the threshold sits at the midpoint and the contour is
+# Douglas-Peucker simplified), and holes (the counter of an "O", the gap in a ring -- a
+# transparent region *enclosed* by an opaque one, traced as well and filled odd-even, so a
+# ring punches a ring).
+PUNCH_INK = '#e14d2a'
+
+
+def _punch_label_blobs(mask):
+    """Label the connected foreground blobs of a bool mask (4-connectivity) with an
+    iterative flood fill. Returns (labels int32 (H,W), count) — 0 is background."""
+    h, w = mask.shape
+    labels = np.zeros((h, w), np.int32)
+    cur = 0
+    ys, xs = np.nonzero(mask)
+    for sy, sx in zip(ys.tolist(), xs.tolist()):
+        if labels[sy, sx]:
+            continue
+        cur += 1
+        stack = [(sy, sx)]; labels[sy, sx] = cur
+        while stack:
+            y, x = stack.pop()
+            for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+                if 0 <= ny < h and 0 <= nx < w and mask[ny, nx] and not labels[ny, nx]:
+                    labels[ny, nx] = cur; stack.append((ny, nx))
+    return labels, cur
+
+
+def _punch_trace_boundary(mask):
+    """Moore-neighbour boundary trace of a single solid blob (bool mask). Returns an ordered
+    list of (x, y) pixel corner points walking the outer contour clockwise."""
+    ys, xs = np.nonzero(mask)
+    if len(ys) == 0:
+        return []
+    i0 = int(np.argmin(ys * mask.shape[1] + xs))
+    start = (int(ys[i0]), int(xs[i0]))
+    h, w = mask.shape
+    def fg(y, x):
+        return 0 <= y < h and 0 <= x < w and mask[y, x]
+    nb = [(0, -1), (-1, -1), (-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1)]
+    contour = [start]
+    cur = start
+    b_dir = 0
+    guard = 0; lim = 4 * int(mask.sum()) + 8
+    first_step = None
+    while guard < lim:
+        guard += 1
+        found = False
+        for k in range(8):
+            d = (b_dir + k) % 8
+            dy, dx = nb[d]
+            ny, nx = cur[0] + dy, cur[1] + dx
+            if fg(ny, nx):
+                b_dir = (d + 4 + 1) % 8
+                cur = (ny, nx)
+                found = True
+                break
+        if not found:
+            break
+        step = (cur, b_dir)
+        if first_step is None:
+            first_step = step
+        elif step == first_step:
+            break               # Jacob's criterion: back at the start, repeating the first move
+        contour.append(cur)
+    if len(contour) > 1 and contour[-1] == contour[0]:
+        contour.pop()
+    return [(float(c[1]), float(c[0])) for c in contour]
+
+
+def _punch_perp_dist(p, a, b):
+    """Perpendicular distance of point p from the line segment a→b."""
+    ax, ay = a; bx, by = b; px, py = p
+    dx, dy = bx - ax, by - ay
+    if dx == 0 and dy == 0:
+        return ((px - ax) ** 2 + (py - ay) ** 2) ** 0.5
+    t = ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)
+    cx, cy = ax + t * dx, ay + t * dy
+    return ((px - cx) ** 2 + (py - cy) ** 2) ** 0.5
+
+
+def _punch_douglas_peucker(pts, tol):
+    """Ramer–Douglas–Peucker simplification of an open polyline (iterative)."""
+    n = len(pts)
+    if n < 3:
+        return list(pts)
+    keep = [False] * n
+    keep[0] = keep[-1] = True
+    stack = [(0, n - 1)]
+    while stack:
+        i, j = stack.pop()
+        if j <= i + 1:
+            continue
+        dmax, idx = 0.0, -1
+        a, b = pts[i], pts[j]
+        for k in range(i + 1, j):
+            d = _punch_perp_dist(pts[k], a, b)
+            if d > dmax:
+                dmax, idx = d, k
+        if dmax > tol and idx != -1:
+            keep[idx] = True
+            stack.append((i, idx)); stack.append((idx, j))
+    return [pts[k] for k in range(n) if keep[k]]
+
+
+def _punch_simplify_closed(pts, tol):
+    """Douglas–Peucker for a CLOSED contour: simplify the open chain, then drop the
+    wrap-around vertices DP pinned that turn out to be near-collinear."""
+    if len(pts) < 4:
+        return pts
+    out = _punch_douglas_peucker(pts, tol)
+    if len(out) > 1 and abs(out[0][0] - out[-1][0]) < 1e-6 and abs(out[0][1] - out[-1][1]) < 1e-6:
+        out = out[:-1]
+    changed = True
+    while changed and len(out) > 3:
+        changed = False
+        for i in range(len(out)):
+            a = out[i - 1]; b = out[i]; c = out[(i + 1) % len(out)]
+            if _punch_perp_dist(b, a, c) <= tol:
+                out.pop(i); changed = True; break
+    return out
+
+
+def trace_alpha(rgba, thr=128, tol=1.5, min_area=24, work_max=900):
+    """Trace the alpha channel of an (H,W,4) uint8 image into closed contours. PURE (no GUI).
+
+    Returns ``(subs, (w, h))`` — contour point-lists in SOURCE-pixel coordinates (outer
+    outlines and enclosed holes alike, filled odd-even by the caller) and the size they are
+    in. ``subs`` is empty when there is no transparency to trace: a fully opaque picture
+    has no silhouette, only a rectangle."""
+    arr = np.asarray(rgba)
+    if arr.ndim != 3 or arr.shape[2] < 4:
+        return [], (int(arr.shape[1]) if arr.ndim >= 2 else 0,
+                    int(arr.shape[0]) if arr.ndim >= 2 else 0)
+    h0, w0 = arr.shape[:2]
+    a = arr[:, :, 3].astype(np.uint8)
+    scale = min(1.0, float(work_max) / max(1, max(h0, w0)))
+    if scale < 1.0:
+        im = Image.fromarray(a, 'L').resize((max(1, int(w0 * scale)), max(1, int(h0 * scale))),
+                                            Image.BILINEAR)
+        a = np.asarray(im, np.uint8)
+    inv = (1.0 / scale) if scale else 1.0
+    solid = a >= int(max(1, min(255, thr)))
+    if not solid.any() or solid.all():
+        return [], (w0, h0)
+
+    subs = []
+    def _collect(mask, keep):
+        labels, cnt = _punch_label_blobs(mask)
+        for lab in range(1, cnt + 1):
+            blob = labels == lab
+            if not keep(blob):
+                continue
+            if int(blob.sum()) * inv * inv < min_area:
+                continue
+            contour = _punch_trace_boundary(blob)
+            if len(contour) < 3:
+                continue
+            simp = _punch_simplify_closed(contour, tol)
+            if len(simp) < 3:
+                continue
+            subs.append([(x * inv, y * inv) for (x, y) in simp])
+
+    _collect(solid, lambda blob: True)
+    def _enclosed(blob):
+        return not (blob[0, :].any() or blob[-1, :].any() or blob[:, 0].any() or blob[:, -1].any())
+    _collect(~solid, _enclosed)
+    return subs, (w0, h0)
+
+
+def qimage_to_rgba(qi):
+    """QImage → contiguous (H, W, 4) uint8 RGBA numpy array."""
+    im = qi.convertToFormat(QImage.Format_RGBA8888)
+    buf = np.frombuffer(im.constBits().tobytes(), np.uint8)
+    return buf.reshape(im.height(), im.bytesPerLine() // 4, 4)[:, :im.width(), :].copy()
+
+
+def punch_from_qimage(qi, name='', thr=128, tol=1.5, min_area=24):
+    """A punch dict from a QImage with transparency, or None if it has no silhouette.
+    Contours are NORMALISED into the punch's own 0..1 box, so moving and resizing it is
+    nothing but x/y/w/h — and the hole follows, because the mask is built from the box."""
+    if qi is None or qi.isNull():
+        return None
+    subs, (sw, sh) = trace_alpha(qimage_to_rgba(qi), thr=thr, tol=tol, min_area=min_area)
+    if not subs:
+        return None
+    sw = float(sw or 1); sh = float(sh or 1)
+    return dict(name=name, x=0.0, y=0.0, w=sw, h=sh,
+                subs=[[(x / sw, y / sh) for (x, y) in sub] for sub in subs],
+                target='all')
+
+
+def punch_painter_path(pn):
+    """The punch's contours as a QPainterPath in CANVAS pixels, filled odd-even so a traced
+    ring is a ring."""
+    pp = QPainterPath()
+    pp.setFillRule(Qt.OddEvenFill)
+    x = float(pn.get('x', 0)); y = float(pn.get('y', 0))
+    w = float(pn.get('w', 0)); h = float(pn.get('h', 0))
+    if w <= 0 or h <= 0:
+        return pp
+    for sub in (pn.get('subs') or []):
+        if len(sub) < 3:
+            continue
+        pp.addPolygon(QPolygonF([QPointF(x + u * w, y + v * h) for u, v in sub]))
+        pp.closeSubpath()
+    return pp
+
+
+def punch_coverage(punches, h, w):
+    """Rasterise punch shapes into an HxW float32 coverage mask (0 = keep, 1 = punched
+    away), anti-aliased so the hole's edge is as clean as the traced outline."""
+    out = np.zeros((h, w), np.float32)
+    live = [pn for pn in punches if pn.get('subs')]
+    if not live:
+        return out
+    img = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
+    img.fill(Qt.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen); p.setBrush(QColor(255, 255, 255, 255))
+    for pn in live:
+        p.drawPath(punch_painter_path(pn))
+    p.end()
+    arr = np.frombuffer(img.constBits().tobytes(), np.uint8)
+    arr = arr.reshape(h, img.bytesPerLine() // 4, 4)[:, :w, 3]
+    return (arr.astype(np.float32) / 255.0)
+
+
 class PaintLayer:
     """Four coupled NumPy float32 buffers = ArtRage's physical paint model.
         color  HxWx3  pigment RGB (0..1)      — the visible colour
@@ -2179,7 +2425,7 @@ class PaintLayer:
         wet    HxW    wetness (0..1)          — 1 fresh, 0 dry (Insta-Dry / drying zero it)
         height HxW    impasto depth (0..1+)   — accumulates with thick media, lit at render
     plus a lazily-filled wet_color (the pigment currently in suspension on the wet film)."""
-    def __init__(self, h, w, name='Layer'):
+    def __init__(self, h, w, name='Layer', uid=0):
         self.h = h; self.w = w
         self.color = np.ones((h, w, 3), np.float32)
         self.alpha = np.zeros((h, w), np.float32)
@@ -2189,6 +2435,10 @@ class PaintLayer:
         self.visible = True
         self.opacity = 1.0
         self.blend = 'Normal'
+        # A stable id a punch can point at. The list index cannot be that id: reorder the
+        # stack or delete a layer and every index below it shifts, which would silently
+        # move somebody's hole to a different layer (JAN-686).
+        self.uid = int(uid)
 
     def clear(self):
         self.color[:] = 1.0; self.alpha[:] = 0.0; self.wet[:] = 0.0; self.height[:] = 0.0
@@ -2203,14 +2453,14 @@ class PaintLayer:
         # round-trips the full relief rather than clipping it.
         hmax = float(self.height.max()) or 1.0
         return dict(name=self.name, visible=self.visible, opacity=self.opacity, blend=self.blend,
-                    height_scale=hmax,
+                    uid=self.uid, height_scale=hmax,
                     color=arr_to_b64png(self.color), alpha=arr_to_b64png(self.alpha),
                     wet=arr_to_b64png(self.wet),
                     height=arr_to_b64png(self.height / hmax))
 
     @classmethod
     def from_dict(cls, d, h, w):
-        ly = cls(h, w, d.get('name', 'Layer'))
+        ly = cls(h, w, d.get('name', 'Layer'), uid=d.get('uid', 0))
         ly.visible = bool(d.get('visible', True))
         ly.opacity = float(d.get('opacity', 1.0))
         ly.blend = d.get('blend', 'Normal')
@@ -2241,10 +2491,22 @@ class Document(QObject):
         self.light_angle = 135.0          # compass degrees
         self.light_elev = 45.0
         self.light_intensity = 1.0
-        self.layers = [PaintLayer(self.h, self.w, 'Layer 1')]
+        self._next_uid = 1
+        self.layers = [PaintLayer(self.h, self.w, 'Layer 1', uid=self.next_uid())]
         self.active = 0
         # the running "colour on the brush" (wet-on-wet carry) — reset by Auto Clean
         self.carry = None
+        # The punch well's shapes (JAN-686). Each is a dict from punch_from_qimage with a
+        # `target` of 'all' (punch through every layer, down to the bare paper) or a layer
+        # uid. Nothing is ever erased: the hole is applied at composite time from the
+        # punch's CURRENT box, so moving or resizing the punch moves the hole, deleting it
+        # heals the hole, and the paint underneath was never touched.
+        self.punches = []
+        self._punch_cache = (None, None)
+
+    def next_uid(self):
+        u = self._next_uid; self._next_uid += 1
+        return u
 
     @property
     def layer(self):
@@ -2252,15 +2514,53 @@ class Document(QObject):
 
     def new_layer(self, name=None):
         n = name or ('Layer %d' % (len(self.layers) + 1))
-        ly = PaintLayer(self.h, self.w, n)
+        ly = PaintLayer(self.h, self.w, n, uid=self.next_uid())
         self.layers.insert(self.active + 1, ly)
         self.active += 1
         return ly
 
+    # ---------------------------------------------------------------- the punch well
+    def punch_signature(self):
+        """What the punch masks depend on, so `composite` can cache them. Composite runs on
+        every dab; rasterising the punches each time would make painting feel like glue."""
+        return tuple((pn.get('target'), round(float(pn.get('x', 0)), 3),
+                      round(float(pn.get('y', 0)), 3), round(float(pn.get('w', 0)), 3),
+                      round(float(pn.get('h', 0)), 3),
+                      tuple(tuple(map(tuple, sub)) for sub in (pn.get('subs') or [])))
+                     for pn in self.punches)
+
+    def punch_masks(self):
+        """{layer uid -> HxW coverage} for every layer a punch cuts, plus the 'all' key for
+        punch-through. Cached on the punch signature."""
+        sig = self.punch_signature()
+        if self._punch_cache[0] == sig:
+            return self._punch_cache[1]
+        groups = {}
+        for pn in self.punches:
+            groups.setdefault(pn.get('target', 'all'), []).append(pn)
+        masks = {k: punch_coverage(v, self.h, self.w) for k, v in groups.items()}
+        self._punch_cache = (sig, masks)
+        return masks
+
+    def layer_punch(self, ly, masks=None):
+        """The coverage punched out of one layer: its own punches plus every punch-through.
+        None when nothing cuts it (so `composite` can skip the multiply entirely)."""
+        masks = self.punch_masks() if masks is None else masks
+        parts = [m for k, m in masks.items() if k == 'all' or k == ly.uid]
+        if not parts:
+            return None
+        out = parts[0]
+        for m in parts[1:]:
+            out = np.maximum(out, m)
+        return out
+
     def delete_layer(self, i):
         if len(self.layers) <= 1:
             return
+        gone = self.layers[i].uid
         del self.layers[i]
+        # a punch aimed at a layer that no longer exists has nothing to cut
+        self.punches = [pn for pn in self.punches if pn.get('target') != gone]
         self.active = max(0, min(self.active, len(self.layers) - 1))
 
     def move_layer(self, i, j):
@@ -2459,12 +2759,21 @@ class Document(QObject):
         base_shade = self.shade_field(np.zeros((self.h, self.w), np.float32))
         out = np.ones((self.h, self.w, 3), np.float32) * base_shade[..., None]
         out = np.clip(out, 0, 1)
+        masks = self.punch_masks() if self.punches else {}
         for ly in self.layers:
             if not ly.visible or ly.opacity <= 0:
                 continue
             shade = self.shade_field(ly.height)
             lit = np.clip(ly.color * shade[..., None], 0.0, 1.0)
-            a = (ly.alpha * ly.opacity)[..., None]
+            cover = ly.alpha * ly.opacity
+            if masks:
+                # The punch, non-destructively: the layer's coverage is reduced where a
+                # punch shape says so, and ly.alpha itself is never written to. Take the
+                # punch away and the paint is still all there (JAN-686).
+                hole = self.layer_punch(ly, masks)
+                if hole is not None:
+                    cover = cover * (1.0 - hole)
+            a = cover[..., None]
             blended = blend_arrays(out, lit, ly.blend)
             out = out * (1 - a) + blended * a
         return (np.clip(out, 0, 1) * 255 + 0.5).astype('uint8')
@@ -2482,6 +2791,8 @@ class Document(QObject):
                     light_angle=self.light_angle, light_elev=self.light_elev,
                     light_intensity=self.light_intensity, grain_depth=self.grain_depth,
                     grain=arr_to_b64png(self.grain), active=self.active,
+                    punches=[dict(pn, subs=[list(sub) for sub in (pn.get('subs') or [])])
+                             for pn in self.punches],
                     layers=[ly.to_dict() for ly in self.layers])
 
     @classmethod
@@ -2498,7 +2809,18 @@ class Document(QObject):
         doc.layers = [PaintLayer.from_dict(ld, doc.h, doc.w) for ld in d.get('layers', [])]
         if not doc.layers:
             doc.layers = [PaintLayer(doc.h, doc.w, 'Layer 1')]
+        # Hand a uid to any layer that came from a file written before punches existed, and
+        # restart the counter above every uid in use.
+        doc._next_uid = max([ly.uid for ly in doc.layers] + [0]) + 1
+        for ly in doc.layers:
+            if not ly.uid:
+                ly.uid = doc.next_uid()
         doc.active = min(d.get('active', 0), len(doc.layers) - 1)
+        # Deep-copied, because to_project() is the undo snapshot as well as the file: a
+        # snapshot that shared a punch dict with the live document would be edited by the
+        # next nudge of that punch and would no longer be a snapshot.
+        doc.punches = [dict(pn, subs=[[tuple(pt) for pt in sub] for sub in (pn.get('subs') or [])])
+                       for pn in (d.get('punches') or [])]
         return doc
 
 
@@ -2640,6 +2962,79 @@ class Pod(QFrame):
         lay.addWidget(hdr)
         self.body = QVBoxLayout(); self.body.setSpacing(4)
         lay.addLayout(self.body)
+
+
+class PunchWell(QWidget):
+    """The punch well (JAN-686). Drop a transparent PNG on it — or click it to pick one —
+    and the picture's transparency is traced into a punch that knocks its shape through the
+    painting. CraftArtist's name for it, because that is the word the people asking for it
+    are looking for."""
+
+    EXTS = ('.png', '.webp', '.gif', '.tif', '.tiff')
+
+    def __init__(self, main):
+        super().__init__()
+        self.main = main
+        self._hot = False
+        self.setAcceptDrops(True)
+        self.setMinimumHeight(102)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip('Drop a transparent PNG here to punch its shape through the '
+                        'painting — or click to pick one.')
+
+    def _dropped_path(self, md):
+        if md.hasUrls():
+            for u in md.urls():
+                p = u.toLocalFile()
+                if p and os.path.splitext(p)[1].lower() in self.EXTS:
+                    return p
+        return None
+
+    def dragEnterEvent(self, ev):
+        if self._dropped_path(ev.mimeData()) or ev.mimeData().hasImage():
+            self._hot = True; self.update(); ev.acceptProposedAction()
+        else:
+            ev.ignore()
+
+    def dragLeaveEvent(self, _ev):
+        self._hot = False; self.update()
+
+    def dropEvent(self, ev):
+        self._hot = False; self.update()
+        md = ev.mimeData()
+        path = self._dropped_path(md)
+        if path:
+            ev.acceptProposedAction(); self.main.punch_from_file(path); return
+        if md.hasImage():
+            img = md.imageData()
+            if isinstance(img, QImage) and not img.isNull():
+                ev.acceptProposedAction(); self.main.punch_from_image(img, 'dropped picture'); return
+        ev.ignore()
+
+    def mouseReleaseEvent(self, ev):
+        if ev.button() == Qt.LeftButton and self.rect().contains(ev.position().toPoint()):
+            self.main.punch_open_file()
+
+    def paintEvent(self, _ev):
+        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        ink = QColor(PUNCH_INK)
+        p.setPen(QPen(ink, 2 if self._hot else 1, Qt.DashLine))
+        p.setBrush(QColor(ink.red(), ink.green(), ink.blue(), 36 if self._hot else 14))
+        p.drawRoundedRect(r, 6, 6)
+        cx, cy = r.center().x(), r.center().y() - 8
+        d = min(r.width(), r.height()) * 0.34
+        ring = QPainterPath(); ring.setFillRule(Qt.OddEvenFill)
+        ring.addEllipse(QPointF(cx, cy), d, d * 0.72)
+        ring.addEllipse(QPointF(cx, cy), d * 0.42, d * 0.30)
+        p.setPen(Qt.NoPen); p.setBrush(QColor(ink.red(), ink.green(), ink.blue(), 110))
+        p.drawPath(ring)
+        f = QFont(self.font()); f.setPointSizeF(max(7.0, f.pointSizeF() - 0.5))
+        p.setFont(f); p.setPen(QPen(ink))
+        p.drawText(QRectF(r.x(), r.bottom() - 32, r.width(), 30),
+                   int(Qt.AlignHCenter | Qt.AlignVCenter),
+                   'Drop a transparent PNG\nor click to choose')
+        p.end()
 
 
 class LabeledSlider(QWidget):
@@ -2963,6 +3358,7 @@ class Main(QMainWindow):
         self._build_tools_pod()
         self._build_colour_pod()
         self._build_layers_pod()
+        self._build_punch_pod()
         self._reposition_pods()
         self.select_tool('oil')
 
@@ -2996,6 +3392,16 @@ class Main(QMainWindow):
         vm.addMenu(theme_menu(vm))
         cm = m.addMenu('&Canvas')
         cm.addAction('&Lighting…', self.edit_lighting)
+        # The punch, in CraftArtist's words (JAN-686). Punch through is the default here
+        # because a painting's layers are a single picture to the person looking at it:
+        # punching one layer and leaving the one underneath showing is the special case.
+        km = m.addMenu('Punc&h')
+        km.addAction('Punch from a &PNG…', self.punch_open_file)
+        km.addAction('Punch &Through (all layers)',
+                     lambda: self.punch_set_target('all'))
+        km.addAction('Punch This &Layer Only', lambda: self.punch_set_target('layer'))
+        km.addSeparator()
+        km.addAction('&Release Punch', self.release_punch)
         hm = m.addMenu('&Help')
         hm.addAction('&About', lambda: QMessageBox.about(self, APP,
             '%s %s\nA natural-media painting studio modelled on ArtRage 6.\n'
@@ -3189,6 +3595,183 @@ class Main(QMainWindow):
         self.layers_pod.body.addWidget(self.op_sld)
         self._refresh_layers()
 
+    # ---------------------------------------------------------------- punch well pod
+    def _build_punch_pod(self):
+        """The punch well (JAN-686), in CraftArtist's words: a well you drop a transparent
+        PNG into and a Punch that knocks its shape through the paint without erasing it."""
+        self.punch_pod = Pod('Punch Well', self)
+        self.punch_pod.setFixedWidth(200)
+        body = self.punch_pod.body
+        self.punch_well = PunchWell(self)
+        body.addWidget(self.punch_well)
+        self.punch_list = QListWidget()
+        flat_list(self.punch_list)
+        self.punch_list.setFixedHeight(76)
+        self.punch_list.currentRowChanged.connect(lambda _r: self._refresh_punch_fields())
+        body.addWidget(self.punch_list)
+        row = QHBoxLayout()
+        self.punch_target = QComboBox()
+        self.punch_target.addItem('Punch Through (all layers)', 'all')
+        self.punch_target.addItem('Punch This Layer Only', 'layer')
+        self.punch_target.setToolTip('Punch Through knocks the hole down to the bare canvas; '
+                                     'the other cuts only the layer you picked it on.')
+        self.punch_target.activated.connect(self._punch_target_changed)
+        row.addWidget(self.punch_target)
+        body.addLayout(row)
+        grid = QGridLayout(); grid.setSpacing(4)
+        self.punch_spin = {}
+        for col, (key, lbl, lo, hi) in enumerate((('x', 'X', -9999, 9999), ('y', 'Y', -9999, 9999))):
+            sp = QSpinBox(); sp.setRange(lo, hi)
+            sp.valueChanged.connect(lambda _v, k=key: self._punch_moved(k))
+            grid.addWidget(QLabel(lbl), 0, col * 2); grid.addWidget(sp, 0, col * 2 + 1)
+            self.punch_spin[key] = sp
+        self.punch_scale = QSpinBox(); self.punch_scale.setRange(5, 800); self.punch_scale.setSuffix(' %')
+        self.punch_scale.setValue(100)
+        self.punch_scale.valueChanged.connect(lambda _v: self._punch_moved('scale'))
+        grid.addWidget(QLabel('Size'), 1, 0); grid.addWidget(self.punch_scale, 1, 1, 1, 3)
+        body.addLayout(grid)
+        btns = QHBoxLayout()
+        b = QToolButton(); b.setText('Release'); b.setToolTip('Take this hole back out. The paint under it was never erased.')
+        b.clicked.connect(self.release_punch); btns.addWidget(b)
+        b = QToolButton(); b.setText('Centre'); b.setToolTip('Put the punch back in the middle of the canvas')
+        b.clicked.connect(self.centre_punch); btns.addWidget(b)
+        body.addLayout(btns)
+        self._refresh_punches()
+
+    def _refresh_punches(self):
+        self.punch_list.blockSignals(True)
+        self.punch_list.clear()
+        for i, pn in enumerate(self.doc.punches):
+            mark = '⦿' if pn.get('target') == 'all' else '○'
+            self.punch_list.addItem(QListWidgetItem(f'{mark} {pn.get("name") or "punch"}'))
+        if self.doc.punches:
+            self.punch_list.setCurrentRow(min(self._punch_row(), len(self.doc.punches) - 1))
+        self.punch_list.blockSignals(False)
+        self._refresh_punch_fields()
+
+    def _punch_row(self):
+        r = self.punch_list.currentRow()
+        return r if 0 <= r < len(self.doc.punches) else 0
+
+    def current_punch(self):
+        if not self.doc.punches:
+            return None
+        return self.doc.punches[self._punch_row()]
+
+    def _refresh_punch_fields(self):
+        pn = self.current_punch()
+        on = pn is not None
+        for w in (self.punch_target, self.punch_scale, *self.punch_spin.values()):
+            w.setEnabled(on)
+        if not on:
+            return
+        for w in (self.punch_target, self.punch_scale, *self.punch_spin.values()):
+            w.blockSignals(True)
+        self.punch_spin['x'].setValue(int(round(pn.get('x', 0))))
+        self.punch_spin['y'].setValue(int(round(pn.get('y', 0))))
+        base = float(pn.get('base_w') or pn.get('w') or 1)
+        self.punch_scale.setValue(max(5, min(800, int(round(100.0 * float(pn.get('w', 1)) / base)))))
+        self.punch_target.setCurrentIndex(0 if pn.get('target') == 'all' else 1)
+        for w in (self.punch_target, self.punch_scale, *self.punch_spin.values()):
+            w.blockSignals(False)
+
+    def _punch_moved(self, key):
+        """Move or resize the selected punch — and the hole moves with it, because the hole
+        is rasterised from the punch's box at composite time and was never painted in."""
+        pn = self.current_punch()
+        if pn is None:
+            return
+        if key in ('x', 'y'):
+            pn[key] = float(self.punch_spin[key].value())
+        else:
+            base_w = float(pn.get('base_w') or pn.get('w') or 1)
+            base_h = float(pn.get('base_h') or pn.get('h') or 1)
+            s = self.punch_scale.value() / 100.0
+            cx = pn['x'] + pn['w'] / 2.0; cy = pn['y'] + pn['h'] / 2.0
+            pn['w'] = base_w * s; pn['h'] = base_h * s
+            pn['x'] = cx - pn['w'] / 2.0; pn['y'] = cy - pn['h'] / 2.0
+            self.punch_spin['x'].blockSignals(True); self.punch_spin['x'].setValue(int(round(pn['x'])))
+            self.punch_spin['x'].blockSignals(False)
+            self.punch_spin['y'].blockSignals(True); self.punch_spin['y'].setValue(int(round(pn['y'])))
+            self.punch_spin['y'].blockSignals(False)
+        self.canvas.refresh_cache()
+
+    def _punch_target_changed(self, _i):
+        self.punch_set_target(self.punch_target.currentData())
+
+    def punch_set_target(self, kind):
+        """Punch through every layer, or only the one you are working on."""
+        pn = self.current_punch()
+        if pn is None:
+            QMessageBox.information(self, APP, 'Drop a transparent PNG into the punch well '
+                                    'first — then choose what it punches through.')
+            return
+        self.push_undo()
+        pn['target'] = 'all' if kind == 'all' else self.doc.layer.uid
+        self._refresh_punches(); self.canvas.refresh_cache()
+
+    def punch_open_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, 'Choose a picture to punch with', _just_dir('pics'),
+            'Pictures with transparency (*.png *.webp *.gif *.tif *.tiff);;All files (*)')
+        if path:
+            self.punch_from_file(path)
+
+    def punch_from_file(self, path):
+        qi = QImage()
+        if not qi.load(path) or qi.isNull():
+            QMessageBox.warning(self, APP, 'Could not read that picture.')
+            return
+        self.punch_from_image(qi, os.path.basename(path))
+
+    def punch_from_image(self, qi, name='', through=True):
+        """Trace a picture's transparency into a punch and knock its hole in the painting."""
+        if qi.format() != QImage.Format_ARGB32:
+            qi = qi.convertToFormat(QImage.Format_ARGB32)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            pn = punch_from_qimage(qi, name=name)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if pn is None:
+            QMessageBox.information(
+                self, APP,
+                'That picture has nothing to punch with.\n\nThe punch well traces a '
+                'picture’s transparency, so it needs a PNG (or WebP/GIF) with a '
+                'transparent background — a photograph with no transparency is just a '
+                'rectangle.')
+            return None
+        self.push_undo()
+        # fit it comfortably on the canvas and centre it, keeping the traced size as the
+        # 100% the Size box is a percentage of
+        fit = min(1.0, (self.doc.w * 0.5) / pn['w'], (self.doc.h * 0.5) / pn['h'])
+        pn['w'] *= fit; pn['h'] *= fit
+        pn['base_w'] = pn['w']; pn['base_h'] = pn['h']
+        pn['x'] = (self.doc.w - pn['w']) / 2.0
+        pn['y'] = (self.doc.h - pn['h']) / 2.0
+        pn['target'] = 'all' if through else self.doc.layer.uid
+        self.doc.punches.append(pn)
+        self.punch_list.setCurrentRow(len(self.doc.punches) - 1)
+        self._refresh_punches(); self.canvas.refresh_cache()
+        return pn
+
+    def release_punch(self):
+        pn = self.current_punch()
+        if pn is None:
+            QMessageBox.information(self, APP, 'There is no punch to release.')
+            return
+        self.push_undo()
+        self.doc.punches.remove(pn)
+        self._refresh_punches(); self.canvas.refresh_cache()
+
+    def centre_punch(self):
+        pn = self.current_punch()
+        if pn is None:
+            return
+        pn['x'] = (self.doc.w - float(pn.get('w', 0))) / 2.0
+        pn['y'] = (self.doc.h - float(pn.get('h', 0))) / 2.0
+        self._refresh_punch_fields(); self.canvas.refresh_cache()
+
     def _refresh_layers(self):
         self.layer_list.blockSignals(True)
         self.layer_list.clear()
@@ -3251,6 +3834,10 @@ class Main(QMainWindow):
         self.colour_pod.move(self.width() - cw - margin, self.height() - ch - margin)
         self.layers_pod.adjustSize()
         self.layers_pod.move(self.width() - self.layers_pod.width() - margin, 40)
+        pp = getattr(self, 'punch_pod', None)
+        if pp is not None:
+            pp.adjustSize()
+            pp.move(margin, 40)
 
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
@@ -3299,7 +3886,7 @@ class Main(QMainWindow):
         act = self.doc.active
         self.doc = Document.from_project(snap)
         self.canvas.doc = self.doc
-        self._refresh_layers(); self.canvas.refresh_cache()
+        self._refresh_layers(); self._refresh_punches(); self.canvas.refresh_cache()
 
     def undo(self):
         if self.undo_stack:
@@ -3325,7 +3912,7 @@ class Main(QMainWindow):
             self.doc = Document(wsp.value(), hsp.value())
             self.canvas.doc = self.doc; self.path = None
             self.undo_stack.clear(); self.redo_stack.clear()
-            self._refresh_layers(); self.zoom_fit(); self.canvas.refresh_cache()
+            self._refresh_layers(); self._refresh_punches(); self.zoom_fit(); self.canvas.refresh_cache()
             self.setWindowTitle(APP)
 
     def save_file(self, save_as=False):
@@ -3358,7 +3945,7 @@ class Main(QMainWindow):
             self.doc = Document.from_project(data)
             self.canvas.doc = self.doc; self.path = p
             self.undo_stack.clear(); self.redo_stack.clear()
-            self._refresh_layers(); self.zoom_fit(); self.canvas.refresh_cache()
+            self._refresh_layers(); self._refresh_punches(); self.zoom_fit(); self.canvas.refresh_cache()
             _justapps_recent('digitalartist', p)
             self.setWindowTitle('%s — %s' % (APP, os.path.basename(p)))
         except Exception as e:
