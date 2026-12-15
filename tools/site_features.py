@@ -442,11 +442,25 @@ FEATURES = {
             "Project settings and startup Welcome screen",
             "Save frame as image",
         ],
+        "Import & formats": [
+            "<b>Every format works out of the box &mdash; no key, no unlock, no activation, "
+            "ever.</b> MoviePlus put H.264, AAC, MP4, MTS, MOV and AVI behind a feature-unlock "
+            "server that has since been switched off, which is why people holding a paid "
+            "licence for it cannot import footage from their own phones. Nothing here is "
+            "gated, there is no server to ask, and the app never looks for one",
+            "Video: MP4, MOV, AVI, MKV, WebM, WMV, M4V, MPG, MPEG, FLV, 3GP",
+            "Camcorder AVCHD: MTS, M2TS and TS &mdash; what every Sony, Panasonic and Canon "
+            "camcorder writes, straight off the card",
+            "Audio: MP3, WAV, AAC, M4A, OGG, FLAC, WMA",
+            "Pictures: PNG, JPEG, BMP, GIF, WebP, TIFF",
+        ],
         "Export & formats": [
             "MP4 / H.264 (default)",
             "WebM / VP9",
             "QuickTime MOV",
             "Matroska MKV",
+            "AVI / MPEG-4 (MPEG-4 part 2 + MP3)",
+            "MPEG-2 MPG (MPEG-2 video + MP2, in a program stream)",
             "YouTube 1080p preset",
             "Instagram square 1080 preset",
             "Resolution and quality presets",
