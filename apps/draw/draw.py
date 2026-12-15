@@ -3034,7 +3034,7 @@ def obj_silhouette(o):
     t = o['type']; pp = QPainterPath()
     if t == 'rect': pp.addRect(QRectF(0, 0, o['w'], o['h']))
     elif t == 'ellipse': pp.addEllipse(QRectF(0, 0, o['w'], o['h']))
-    elif t in ('image', 'ftext'): pp.addRect(QRectF(0, 0, o['w'], o['h']))
+    elif t in ('image', 'ftext', 'punch'): pp.addRect(QRectF(0, 0, o['w'], o['h']))
     elif t == 'quick': pp = quickshape_path(o['shape'], o['w'], o['h'], o.get('qp'))
     elif t == 'nodes':
         from PySide6.QtGui import QPainterPathStroker
@@ -4099,7 +4099,7 @@ def draw_connector(p, o, objs=None):
 
 def obj_rect(o):
     t = o['type']
-    if t in ('rect', 'ellipse', 'quick', 'image', 'ftext'):
+    if t in ('rect', 'ellipse', 'quick', 'image', 'ftext', 'punch'):
         return QRectF(o['x'], o['y'], o['w'], o['h']).normalized()
     if t == 'text':
         if o.get('pathpts'):
@@ -4367,11 +4367,12 @@ def svg_image_el(o):
             f'{_rot_transform(o)}{_opacity_attr(o)}/>')
 
 
-def svg_shape_el(o, idx=0):
-    """(defs, element) for a basic shape (rect/ellipse/quick/poly) that carries a texture
-    fill — spliced explicitly so the <pattern> fill renders in a browser (QSvgGenerator
-    can't express a texture). Returns ('', '') for anything without a texfill."""
-    if not o.get('texfill'):
+def svg_shape_el(o, idx=0, force=False):
+    """(defs, element) for a basic shape (rect/ellipse/quick/poly/line) that carries a
+    texture fill — spliced explicitly so the <pattern> fill renders in a browser
+    (QSvgGenerator can't express a texture). Returns ('', '') for anything without a
+    texfill unless `force` (a punched shape is spliced for its <mask>, JAN-686)."""
+    if not o.get('texfill') and not force:
         return '', ''
     t = o.get('type')
     defs, fill = svg_fill_value(o, idx)
@@ -4386,7 +4387,7 @@ def svg_shape_el(o, idx=0):
     elif t == 'quick':
         pp = quickshape_path(o['shape'], o['w'], o['h'], o.get('qp')).translated(o['x'], o['y'])
         el = f'<path d="{_painterpath_svg_d(pp)}" {common}/>'
-    elif t in ('poly', 'path'):
+    elif t in ('poly', 'path', 'line'):
         pts = ' '.join(f'{x:.2f},{y:.2f}' for x, y in o.get('pts', []))
         tag = 'polygon' if o.get('closed') else 'polyline'
         el = f'<{tag} points="{pts}" {common}/>'
@@ -4395,14 +4396,46 @@ def svg_shape_el(o, idx=0):
     return defs, el
 
 
+#: Object types export_svg can splice as explicit SVG elements. A punched object has to be
+#: spliceable, because its hole is an SVG <mask> on the element and QSvgGenerator renders
+#: no mask. Anything outside this list (a natural-media 'brush' stroke) still exports, just
+#: without its hole — the canvas, PNG and PDF are unaffected either way.
+SVG_SPLICEABLE = ('text', 'ftext', 'image', 'nodes', 'dim', 'conn',
+                  'rect', 'ellipse', 'quick', 'poly', 'path', 'line')
+
+
+def svg_punch_mask(o, objs, idx):
+    """(def, mask attribute) putting object `o`'s punch holes into the SVG as a real
+    <mask> — white where the object shows, black where the punch took it away. So a
+    drawing exported after a punch has the hole in it in any browser, and GRAPHICartist
+    re-opens the same file with the punch still live and still movable (the editable model
+    in <desc> carries `punchedby`, which is the thing that actually round-trips)."""
+    holes = punch_holes(o, objs)
+    if holes is None or holes.isEmpty():
+        return '', ''
+    r = obj_fx_bounds(o).united(holes.boundingRect()).adjusted(-4, -4, 4, 4)
+    mid = f'punch{idx}'
+    box = (f'x="{r.x():.2f}" y="{r.y():.2f}" '
+           f'width="{r.width():.2f}" height="{r.height():.2f}"')
+    d = (f'<mask id="{mid}" maskUnits="userSpaceOnUse" {box}>'
+         f'<rect {box} fill="#ffffff"/>'
+         f'<path d="{_painterpath_svg_d(holes)}" fill="#000000" fill-rule="evenodd"/>'
+         f'</mask>')
+    return d, f' mask="url(#{mid})"'
+
+
 def _painterpath_svg_d(pp):
     """A best-effort SVG 'd' string from a QPainterPath (lines + cubics), for splicing a
-    QuickShape with a texture fill as a real <path>."""
+    QuickShape with a texture fill as a real <path>. Every subpath is closed, so a shape
+    made of several contours (a gear, a traced punch shape with holes) fills correctly
+    under either fill rule rather than running one contour into the next."""
     d = []
     i = 0; n = pp.elementCount()
     while i < n:
         el = pp.elementAt(i)
         if el.type == QPainterPath.MoveToElement:
+            if d:
+                d.append('Z')
             d.append(f'M {el.x:.2f} {el.y:.2f}'); i += 1
         elif el.type == QPainterPath.LineToElement:
             d.append(f'L {el.x:.2f} {el.y:.2f}'); i += 1
@@ -4522,13 +4555,235 @@ def obj_opacity(o):
     return max(0.0, min(1.0, v))
 
 
-def paint_object(p, o, selected=False, skip_text=False):
+# ---------------------------------------------------------------- the punch (JAN-686)
+# CraftArtist's punch, and the one clause of it that matters: the hole goes through the
+# target WITHOUT converting the target to curves. A placed photograph stays
+# `type: 'image'`, a QuickShape stays a QuickShape, frame text keeps word-wrapping --
+# nothing is flattened, nothing is destroyed.
+#
+# How: the hole is not geometry on the target at all, it is a *relationship*. The cutter
+# stays a live object in the drawing and the target records which cutters cut it:
+#
+#     cutter   o['punch'] = True            -- "this object is a punch shape"
+#     target   o['punchedby'] = [cid, ...]  -- stable ids of the cutters cutting it
+#
+# `cid` is the document's existing stable-object-id counter, the one connectors already use
+# to point at the objects they join; it survives save/reopen and `Canvas.snapshot`'s deep
+# copy. So every one of the acceptance conditions falls out of that one choice: the hole is
+# re-editable because the cutter is still an ordinary object you can drag, reshape with the
+# Node tool or resize; it is undoable because the relationship is plain data inside
+# `Canvas.objs` and undo deep-copies that list; and it follows the cutter because the hole
+# is resolved from the cutter's CURRENT geometry at paint time, never baked.
+#
+# At paint time a punched object is rendered into its own transparent layer and the cutter
+# paths are composited out of it with DestinationOut. The layer is world-aligned, so a
+# rotated target rotates inside the layer while the hole stays where the cutter is on the
+# page -- a punch is a hole in the page, not a hole in the object's local frame.
+#
+# A cutter is a guide, not ink: it draws as a dashed outline on screen and appears in no
+# export. `_SHOW_CUTTERS` is off by default and only the live canvas turns it on, so an
+# export path nobody thought about still gets this right.
+PUNCH_INK = '#e14d2a'        # the punch outline colour, shared with the Knife
+_SHOW_CUTTERS = False        # screen-only: see Canvas.paintEvent
+
+
+def is_cutter(o):
+    """True if this object is a punch shape (a cutter) rather than ink."""
+    return bool(o.get('punch'))
+
+
+def punch_path(o):
+    """A filled QPainterPath in WORLD coordinates for an object used as a punch shape.
+    `type: 'punch'` shapes (traced from a PNG's alpha) carry normalised contours and are
+    filled odd-even so enclosed holes stay holes; any ordinary shape can be a cutter too,
+    in which case its own outline is the cutter. Returns None if there is nothing to cut
+    with."""
+    t = o.get('type')
+    pp = QPainterPath()
+    if t == 'punch':
+        x, y = float(o.get('x', 0)), float(o.get('y', 0))
+        w, h = float(o.get('w', 0)), float(o.get('h', 0))
+        if w <= 0 or h <= 0:
+            return None
+        pp.setFillRule(Qt.OddEvenFill)
+        for sub in (o.get('subs') or []):
+            if len(sub) < 3:
+                continue
+            pp.addPolygon(QPolygonF([QPointF(x + u * w, y + v * h) for u, v in sub]))
+            pp.closeSubpath()
+    elif t == 'rect':
+        pp.addRect(QRectF(o['x'], o['y'], o['w'], o['h']))
+    elif t in ('ellipse', 'image', 'ftext'):
+        if t == 'ellipse':
+            pp.addEllipse(QRectF(o['x'], o['y'], o['w'], o['h']))
+        else:
+            pp.addRect(QRectF(o['x'], o['y'], o['w'], o['h']))
+    elif t == 'quick':
+        pp = quickshape_path(o['shape'], o['w'], o['h'], o.get('qp')).translated(o['x'], o['y'])
+    elif t == 'nodes':
+        pp = node_painter_path(o)
+        pp.closeSubpath()
+    elif t == 'text' and not o.get('pathpts'):
+        fm = QFontMetricsF(text_font(o))
+        pp.addText(o['x'], o['y'] + fm.ascent(), text_font(o), o.get('text', ''))
+    elif t in ('poly', 'path'):
+        pts = o.get('pts') or []
+        if len(pts) < 3:
+            return None
+        pp.addPolygon(QPolygonF([QPointF(x, y) for x, y in pts]))
+        pp.closeSubpath()
+    else:
+        return None
+    if pp.isEmpty():
+        return None
+    a = obj_rot(o)
+    if a:
+        from PySide6.QtGui import QTransform
+        cx, cy = obj_center(o)
+        pp = QTransform().translate(cx, cy).rotate(a).translate(-cx, -cy).map(pp)
+    return pp
+
+
+def punch_is_live(o, objs=None):
+    """True if anything in the drawing is currently punched by this cutter."""
+    cid = o.get('cid')
+    if cid is None:
+        return False
+    objs = objs if objs is not None else _PAINT_OBJS
+    return any(cid in (x.get('punchedby') or []) for x in objs)
+
+
+def punch_holes(o, objs=None):
+    """The combined hole path cut out of object `o` right now, or None if it is unpunched
+    (or every cutter that punched it has since been deleted -- a deleted punch shape simply
+    stops cutting, which is what "the hole follows the shape" means at the limit).
+
+    Cutters cut whatever their own layer's visibility is: hiding the layer you keep your
+    punch shapes on is how you get them out of the way without losing the holes."""
+    cids = o.get('punchedby')
+    if not cids:
+        return None
+    objs = objs if objs is not None else _PAINT_OBJS
+    by_cid = {x.get('cid'): x for x in objs if x.get('cid') is not None}
+    out = None
+    for cid in cids:
+        c = by_cid.get(cid)
+        if c is None or c is o:
+            continue
+        pp = punch_path(c)
+        if pp is None:
+            continue
+        out = pp if out is None else out.united(pp)
+    return out
+
+
+def _painter_is_vector(p):
+    """True when this painter is writing a PDF, where a punched object has to be cut with
+    a clip path rather than a composited layer: rasterising it would drop a bitmap into a
+    vector PDF, and "vector PDF, scales to any paper size without a hint of blur" is a
+    promise this app makes on its own website.
+
+    QSvgGenerator is deliberately NOT in here even though it is just as much a vector
+    engine. It drops clip paths on the floor — a clipped rect comes out of it whole, with
+    no hole and no warning (measured) — so SVG takes the pixel route, which it can at
+    least express as an <image>. The SVG export proper never gets this far anyway:
+    `export_svg` splices a punched object as an element with a real <mask> and skips it
+    here. This is the fallback for the handful of object types that cannot be spliced."""
+    try:
+        from PySide6.QtGui import QPaintEngine
+        return p.paintEngine().type() == QPaintEngine.Pdf
+    except Exception:
+        return False
+
+
+def _paint_object_punched(p, o, holes, selected=False, skip_text=False):
+    """Draw a punched object. Opacity and blend mode are applied OUT HERE (the inner paint
+    skips them, `_punched=True`) so a punched object composes with what is behind it
+    exactly as an unpunched one does."""
+    op = obj_opacity(o)
+    blend = o.get('blend')
+    blended = bool(blend) and blend != 'SourceOver'
+    faded = op < 1.0 or blended
+    if faded:
+        p.save(); p.setOpacity(p.opacity() * op)
+        if blended:
+            p.setCompositionMode(_blend_mode(blend))
+    try:
+        if _painter_is_vector(p):
+            _punch_by_clip(p, o, holes, selected, skip_text)
+        else:
+            _punch_by_layer(p, o, holes, selected, skip_text)
+    finally:
+        if faded:
+            p.restore()
+
+
+def _punch_by_clip(p, o, holes, selected=False, skip_text=False):
+    """Vector route: clip to (everything the object could reach) minus (the holes) and draw
+    the object normally, so a punched headline stays real text in the PDF."""
+    area = QPainterPath()
+    area.addRect(obj_fx_bounds(o).adjusted(-8, -8, 8, 8))
+    p.save()
+    p.setClipPath(area.subtracted(holes), Qt.IntersectClip)
+    paint_object(p, o, selected, skip_text, _punched=True)
+    p.restore()
+
+
+def _punch_by_layer(p, o, holes, selected=False, skip_text=False):
+    """Pixel route: render the object whole into a transparent world-aligned layer, then
+    composite the holes out of it with DestinationOut. The layer is world-aligned, so a
+    rotated object rotates inside it while the hole stays where the cutter is on the page
+    — a punch is a hole in the page, not a hole in the object's local frame."""
+    r = obj_fx_bounds(o).united(holes.boundingRect())
+    try:
+        sx = math.hypot(p.worldTransform().m11(), p.worldTransform().m12()) or 1
+    except Exception:
+        sx = 1
+    sx = max(0.5, min(sx, 8))
+    pad = 2
+    ox, oy = r.x() - pad, r.y() - pad
+    w = max(1.0, r.width() + 2 * pad); h = max(1.0, r.height() + 2 * pad)
+    W = max(1, int(math.ceil(w * sx))); H = max(1, int(math.ceil(h * sx)))
+    if W * H > 64_000_000:          # a punched object the size of a wall: clip instead
+        _punch_by_clip(p, o, holes, selected, skip_text); return
+    layer = QImage(W, H, QImage.Format_ARGB32_Premultiplied)
+    layer.fill(Qt.transparent)
+    lp = QPainter(layer)
+    lp.setRenderHint(QPainter.Antialiasing); lp.setRenderHint(QPainter.SmoothPixmapTransform)
+    lp.scale(sx, sx); lp.translate(-ox, -oy)
+    paint_object(lp, o, selected, skip_text, _punched=True)
+    lp.setCompositionMode(QPainter.CompositionMode_DestinationOut)
+    lp.setPen(Qt.NoPen); lp.setBrush(QColor(0, 0, 0, 255))
+    lp.drawPath(holes)
+    lp.end()
+    p.drawImage(QRectF(ox, oy, w, h), layer)
+
+
+def _paint_object_shape(p, o, selected=False, skip_text=False):
+    """The object's own body, through whichever of the three render routes it needs."""
+    if o.get('perspective') or o.get('envelope'):
+        draw_object_warped(p, o, selected, skip_text)   # render-time Perspective / Envelope warp
+    elif o.get('agrad'):
+        _paint_object_agrad(p, o, selected, skip_text)
+    else:
+        _paint_object_body(p, o, selected, skip_text)
+
+
+def paint_object(p, o, selected=False, skip_text=False, _punched=False):
+    if not _punched:
+        if is_cutter(o) and not _SHOW_CUTTERS:
+            return                      # a punch shape is a guide; it is in no export
+        holes = punch_holes(o)
+        if holes is not None and not holes.isEmpty():
+            _paint_object_punched(p, o, holes, selected, skip_text)
+            return
     a = obj_rot(o)
     rotated = bool(a)
     op = obj_opacity(o)
     blend = o.get('blend')
     blended = bool(blend) and blend != 'SourceOver'
-    faded = op < 1.0 or blended
+    # inside a punch layer the opacity/blend are the outer painter's business
+    faded = (op < 1.0 or blended) and not _punched
     if faded:
         p.save(); p.setOpacity(p.opacity() * op)
         if blended:
@@ -4539,12 +4794,7 @@ def paint_object(p, o, selected=False, skip_text=False):
         # for shapes (text is spliced separately with its own rotate()).
         cx, cy = obj_center(o)
         p.save(); p.translate(cx, cy); p.rotate(a); p.translate(-cx, -cy)
-    if o.get('perspective') or o.get('envelope'):
-        draw_object_warped(p, o, selected, skip_text)   # render-time Perspective / Envelope warp
-    elif o.get('agrad'):
-        _paint_object_agrad(p, o, selected, skip_text)
-    else:
-        _paint_object_body(p, o, selected, skip_text)
+    _paint_object_shape(p, o, selected, skip_text)
     if rotated:
         p.restore()
     if faded:
@@ -4610,6 +4860,17 @@ def _paint_object_body(p, o, selected=False, skip_text=False):
             p.drawImage(QRectF(o['x'], o['y'], o['w'], o['h']), img)
         if o.get('stroke'):
             p.setBrush(Qt.NoBrush); p.drawRect(QRectF(o['x'], o['y'], o['w'], o['h']))
+    elif t == 'punch':
+        # The punch shape itself: a dashed cutter outline, screen only (paint_object has
+        # already refused to draw it anywhere else). An unused punch gets a faint wash so
+        # you can see the shape you are about to cut; once it is actually cutting
+        # something the hole IS the preview, and a wash over it would only muddy it.
+        pp = punch_path(o)
+        if pp is not None:
+            cp = QPen(QColor(o.get('stroke') or PUNCH_INK), 1, Qt.DashLine); cp.setCosmetic(True)
+            p.save(); p.setPen(cp)
+            p.setBrush(Qt.NoBrush if punch_is_live(o) else QColor(225, 77, 42, 28))
+            p.drawPath(pp); p.restore()
     elif t == 'quick':
         p.save(); p.translate(o['x'], o['y']); p.drawPath(quickshape_path(o['shape'], o['w'], o['h'], o.get('qp'))); p.restore()
     elif t == 'nodes':
@@ -5056,7 +5317,7 @@ class Canvas(QWidget):
         t = o['type']
         if t == 'text' and o.get('pathpts'):
             o['pathpts'] = [(x + dx, y + dy) for x, y in o['pathpts']]
-        elif t in ('rect', 'ellipse', 'quick', 'text', 'image'):
+        elif t in ('rect', 'ellipse', 'quick', 'text', 'image', 'ftext', 'punch'):
             o['x'] += dx; o['y'] += dy
         elif t == 'nodes':
             for nd in o.get('nodes', []):
@@ -5125,8 +5386,14 @@ class Canvas(QWidget):
         if self.show_grid:
             self._draw_grid(p)
         sel_set = set(id(o) for o in self._selection())
-        for o in self.ordered_objs():
-            paint_object(p, o, id(o) in sel_set)
+        # Punch shapes are guides: visible here and in no export (JAN-686).
+        global _SHOW_CUTTERS
+        _SHOW_CUTTERS = True
+        try:
+            for o in self.ordered_objs():
+                paint_object(p, o, id(o) in sel_set)
+        finally:
+            _SHOW_CUTTERS = False
         if self.start and self.cur and self.tool in ('rect', 'ellipse', 'line', 'quick', 'dim', 'conn'):
             tmp = self._shape_from(self.start, self.cur)
             if tmp: paint_object(p, tmp)
@@ -5623,7 +5890,8 @@ class Canvas(QWidget):
 
     def combine_selection(self, op):
         """Boolean combine 2+ selected shapes into one node path via QPainterPath
-        united / subtracted / intersected."""
+        united / subtracted / intersected / difference (XOR: keep what exactly one shape
+        covers, so the overlap becomes a hole)."""
         sel = self._selection()
         shapes = [o for o in sel if o.get('type') in ('rect', 'ellipse', 'quick', 'poly', 'nodes', 'path')]
         if len(shapes) < 2:
@@ -5638,6 +5906,8 @@ class Canvas(QWidget):
                 result = result.subtracted(pp)
             elif op == 'intersect':
                 result = result.intersected(pp)
+            elif op == 'difference':
+                result = result.united(pp).subtracted(result.intersected(pp))
         result = result.simplified()
         nodes, closed = _nodes_from_painterpath(result)
         if not nodes:
@@ -5651,6 +5921,119 @@ class Canvas(QWidget):
                 self.objs.remove(o)
         self.objs.append(new); self.set_selection([new]); self.update()
         return new
+
+    # ---------------------------------------------------------------- the punch (JAN-686)
+    def add_punch_shape(self, shape, at=None):
+        """Drop a traced punch shape (from punch_shape_from_image) onto the drawing, sized to
+        fit comfortably on the page and centred on `at` (or on the page). Returns the object."""
+        o = dict(shape)
+        o['layer'] = self.active_layer
+        w = float(o.get('w') or 1); h = float(o.get('h') or 1)
+        fit = min(1.0, (self.W * 0.45) / w, (self.H * 0.45) / h)
+        if fit < 1.0:
+            w *= fit; h *= fit
+        cx, cy = (at if at else (self.W / 2.0, self.H / 2.0))
+        o['x'] = cx - w / 2.0; o['y'] = cy - h / 2.0; o['w'] = w; o['h'] = h
+        self.snapshot()
+        self.objs.append(o)
+        self._cid_for(o)
+        self.set_selection([o]); self.update()
+        return o
+
+    def make_punch_shape(self):
+        """Turn the selected ordinary shapes into punch shapes, so anything you can draw --
+        a QuickShape, a pen path, a word of text -- can be the thing you punch with."""
+        sel = [o for o in self._selection()
+               if not is_cutter(o) and punch_path(o) is not None]
+        if not sel:
+            return None
+        self.snapshot()
+        for o in sel:
+            o['punch'] = True
+            o['stroke'] = PUNCH_INK
+            self._cid_for(o)
+        self.set_selection(sel); self.update()
+        return sel
+
+    def punch_candidates(self, cutter, through=False):
+        """What `cutter` would punch: the objects BELOW it in paint order whose bounds it
+        overlaps -- the top-most one for a punch, all of them for a punch-through (every
+        layer beneath, which is what CraftArtist's two commands mean). Cutters, and objects
+        this cutter already punches, are not candidates."""
+        order = self.ordered_objs()
+        if cutter not in order:
+            return []
+        box = obj_bounds(cutter)
+        below = order[:order.index(cutter)]
+        cid = cutter.get('cid')
+        hits = [o for o in reversed(below)
+                if not is_cutter(o) and obj_bounds(o).intersects(box)
+                and cid not in (o.get('punchedby') or [])]
+        return hits if through else hits[:1]
+
+    def punch(self, through=False):
+        """Punch: knock the selected punch shape's hole through its target(s). Returns the
+        list of objects punched, or None when there is nothing to punch with.
+
+        Nothing is converted and nothing is destroyed -- each target gains the cutter's id
+        in its own `punchedby` list and keeps its type, so a placed picture stays a placed
+        picture. Explicitly selecting the targets alongside the cutter punches exactly
+        those; selecting the cutter alone punches what lies beneath it."""
+        sel = self._selection()
+        cutters = [o for o in sel if is_cutter(o)]
+        if not cutters:
+            return None
+        chosen = [o for o in sel if not is_cutter(o)]
+        plan = []
+        for c in cutters:
+            targets = chosen or self.punch_candidates(c, through)
+            for t in targets:
+                if not is_cutter(t):
+                    plan.append((c, t))
+        if not plan:
+            return []
+        self.snapshot()
+        done = []
+        for c, t in plan:
+            cid = self._cid_for(c)
+            lst = t.setdefault('punchedby', [])
+            if cid not in lst:
+                lst.append(cid)
+            if t not in done:
+                done.append(t)
+        self.update()
+        return done
+
+    def release_punch(self):
+        """Release: take the selected punch shapes' holes back out again (and, if a punched
+        object is selected, take every hole out of that object). The punch shapes stay."""
+        sel = self._selection()
+        cids = {o['cid'] for o in sel if is_cutter(o) and o.get('cid') is not None}
+        targets = [o for o in sel if not is_cutter(o) and o.get('punchedby')]
+        if not cids and not targets:
+            return 0
+        self.snapshot()
+        n = 0
+        for o in self.objs:
+            lst = o.get('punchedby')
+            if not lst:
+                continue
+            if o in targets:
+                o.pop('punchedby', None); n += 1
+                continue
+            keep = [c for c in lst if c not in cids]
+            if len(keep) != len(lst):
+                n += 1
+                if keep:
+                    o['punchedby'] = keep
+                else:
+                    o.pop('punchedby', None)
+        self.update()
+        return n
+
+    def punched_objects(self):
+        """Every object currently carrying a hole (for the panel's count line)."""
+        return [o for o in self.objs if o.get('punchedby')]
 
     def _as_node_obj(self, o):
         """Return o as a 'nodes' object, converting non-node shapes to Bézier nodes (used by
@@ -6092,7 +6475,9 @@ class Canvas(QWidget):
     def _apply_resize(self, o, orig, nx, ny, nw, nh):
         """Scale/reposition an object to the new local box (nx, ny, nw, nh)."""
         t = o['type']
-        if t in ('rect', 'ellipse', 'quick', 'image', 'ftext'):
+        if t in ('rect', 'ellipse', 'quick', 'image', 'ftext', 'punch'):
+            # 'punch' keeps its contours normalised into this box, so resizing a punch shape
+            # is the same two lines as resizing a rectangle -- and the hole follows.
             o['x'], o['y'], o['w'], o['h'] = nx, ny, nw, nh   # ftext re-wraps on next paint
         elif t == 'text':
             # scale the pixel size by the height change; keep the top-left anchor
@@ -6279,6 +6664,11 @@ class Canvas(QWidget):
         for o in self.ordered_objs():
             if skip_special and (o.get('type') in ('image', 'nodes', 'dim', 'conn', 'ftext') or o.get('texfill')):
                 continue
+            # A punched object's hole is an SVG <mask>, which QSvgGenerator cannot emit, so
+            # it is spliced instead — rendering it here too would put the unpunched object
+            # underneath the masked one (JAN-686).
+            if skip_special and o.get('punchedby') and o.get('type') in SVG_SPLICEABLE:
+                continue
             paint_object(painter, o, False, skip_text=skip_text)
 
     def export_svg(self, path):
@@ -6302,6 +6692,9 @@ class Canvas(QWidget):
         # the embedded JSON model always carries the exact z-order for re-opening.)
         defs, els = [], []
         for i, o in enumerate(self.ordered_objs()):
+            if is_cutter(o):
+                continue                      # a punch shape is a guide, never ink
+            punched = bool(o.get('punchedby')) and o.get('type') in SVG_SPLICEABLE
             t = o.get('type')
             if t == 'text' and o.get('pathpts'):
                 d, e = svg_textpath_el(o, i)
@@ -6317,10 +6710,14 @@ class Canvas(QWidget):
                 d, e = svg_dim_el(o, i)
             elif t == 'conn':
                 d, e = svg_conn_el(o, i, self.objs)
-            elif o.get('texfill'):
-                d, e = svg_shape_el(o, i)
+            elif o.get('texfill') or punched:
+                d, e = svg_shape_el(o, i, force=punched)
             else:
                 continue
+            if punched and e:
+                md, attr = svg_punch_mask(o, self.objs, i)
+                if md:
+                    defs.append(md); e = f'<g{attr}>{e}</g>'
             if d: defs.append(d)
             if e: els.append(e)
         if els:
@@ -6693,6 +7090,96 @@ def flood_fill_region(rgba, sx, sy, tol=36, min_area=12, simplify_tol=1.5):
     if len(simp) < 3:
         return None
     return simp
+
+
+# ---------------------------------------------------------------- the punch well (JAN-686)
+# CraftArtist's "Pure Magic": drop a transparent PNG into the punch well and it becomes a
+# vector shape you can punch a hole through a picture with. The tracing engine is the one
+# already above -- blob label, Moore-neighbour boundary walk, Douglas-Peucker simplify --
+# pointed at the ALPHA channel instead of colour. No potrace: potrace (and pypotrace, which
+# needs a C build) would be a new dependency for a job the app's own tracer already does,
+# and it would answer a different question -- potrace thresholds luminance, and a white
+# silhouette on transparency is a solid white rectangle to a luminance tracer.
+#
+# Two things a naive alpha threshold gets wrong and this does not:
+#
+#   * anti-aliased edges. A PNG's edge pixels run 0..255 over two or three pixels, so a
+#     threshold near zero smears the outline outward and a per-pixel trace of the partial
+#     band produces a fringe of one-pixel noise paths around the real shape. Thresholding
+#     at the MIDPOINT puts the contour on the visual edge, `min_area` drops the specks that
+#     survive, and the Douglas-Peucker tolerance is deliberately looser than AutoTrace's.
+#   * holes. The counter of an "O", the gap in a ring: those are transparent regions
+#     *enclosed* by opaque ones, and an outer-contour-only trace fills them in. They are
+#     traced too (any transparent blob not touching the image border is a hole) and the
+#     cutter path is built odd-even, so a ring punches a ring.
+
+def trace_alpha(rgba, thr=128, tol=1.5, min_area=24, work_max=900):
+    """Trace the alpha channel of an (H,W,4) uint8 image into closed contours. PURE (no GUI).
+
+    Returns ``(subs, (w, h))`` -- ``subs`` is a list of contour point-lists in SOURCE-pixel
+    coordinates (outer outlines and enclosed holes alike, in no particular nesting order; a
+    caller fills them odd-even so holes come out as holes), and ``(w, h)`` is the source
+    size those coordinates are in. ``subs`` is empty when the image has no transparency to
+    trace -- a fully opaque picture has no silhouette, only a rectangle."""
+    import numpy as np
+    from PIL import Image
+    arr = np.asarray(rgba)
+    if arr.ndim != 3 or arr.shape[2] < 4:
+        return [], (int(arr.shape[1]) if arr.ndim >= 2 else 0,
+                    int(arr.shape[0]) if arr.ndim >= 2 else 0)
+    h0, w0 = arr.shape[:2]
+    a = arr[:, :, 3].astype(np.uint8)
+    # cap the working resolution like trace_image does, and record the way back to source px
+    scale = min(1.0, float(work_max) / max(1, max(h0, w0)))
+    if scale < 1.0:
+        im = Image.fromarray(a, 'L').resize((max(1, int(w0 * scale)), max(1, int(h0 * scale))),
+                                            Image.BILINEAR)
+        a = np.asarray(im, np.uint8)
+    inv = (1.0 / scale) if scale else 1.0
+    h, w = a.shape[:2]
+    solid = a >= int(max(1, min(255, thr)))
+    if not solid.any() or solid.all():
+        return [], (w0, h0)   # nothing transparent to cut around
+
+    subs = []
+    def _collect(mask, keep):
+        labels, cnt = _label_blobs(mask)
+        for lab in range(1, cnt + 1):
+            blob = labels == lab
+            if not keep(blob):
+                continue
+            if int(blob.sum()) * inv * inv < min_area:
+                continue
+            contour = _trace_boundary(blob)
+            if len(contour) < 3:
+                continue
+            simp = _simplify_closed(contour, tol)
+            if len(simp) < 3:
+                continue
+            subs.append([(x * inv, y * inv) for (x, y) in simp])
+
+    _collect(solid, lambda blob: True)
+    # holes: transparent blobs that do not reach the edge of the image are enclosed
+    def _enclosed(blob):
+        return not (blob[0, :].any() or blob[-1, :].any() or blob[:, 0].any() or blob[:, -1].any())
+    _collect(~solid, _enclosed)
+    return subs, (w0, h0)
+
+
+def punch_shape_from_image(qi, name='', thr=128, tol=1.5, min_area=24):
+    """A punch-shape object dict from a QImage with transparency, or None if it has no
+    silhouette to trace. Geometry is kept NORMALISED into the shape's own 0..1 box, so
+    moving and resizing the punch is just x/y/w/h -- the existing transform handles."""
+    if qi is None or qi.isNull():
+        return None
+    rgba = qimage_to_rgba(qi)
+    subs, (sw, sh) = trace_alpha(rgba, thr=thr, tol=tol, min_area=min_area)
+    if not subs:
+        return None
+    sw = float(sw or 1); sh = float(sh or 1)
+    norm = [[(x / sw, y / sh) for (x, y) in sub] for sub in subs]
+    return dict(type='punch', punch=True, x=0.0, y=0.0, w=sw, h=sh, subs=norm,
+                name=name, stroke=PUNCH_INK, sw=1, fill=None)
 
 
 class _CutoutView(QWidget):
@@ -7472,6 +7959,86 @@ class NavigatorWidget(QWidget):
         self._thumb = None; super().resizeEvent(e)
 
 
+class PunchWell(QFrame):
+    """The punch well (JAN-686). Drop a transparent PNG on it — or click it to pick one —
+    and the picture's alpha channel is traced into a vector punch shape on the drawing.
+
+    It is called a well, and the command is called Punch, because that is what the people
+    asking for it call them: CraftArtist's own names, which is what an ex-CraftArtist user
+    is searching the menus for."""
+
+    EXTS = ('.png', '.webp', '.gif', '.tif', '.tiff', '.svg')
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self._hot = False
+        self.setAcceptDrops(True)
+        self.setMinimumHeight(102)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip('Drop a transparent PNG here to turn its shape into a punch — '
+                        'or click to pick one.')
+
+    # ---- drag & drop -----------------------------------------------------------
+    def _dropped_path(self, md):
+        """The first droppable picture path in a mime payload, or None."""
+        if md.hasUrls():
+            for u in md.urls():
+                p = u.toLocalFile()
+                if p and os.path.splitext(p)[1].lower() in self.EXTS:
+                    return p
+        return None
+
+    def dragEnterEvent(self, e):
+        if self._dropped_path(e.mimeData()) or e.mimeData().hasImage():
+            self._hot = True; self.update(); e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dragLeaveEvent(self, _e):
+        self._hot = False; self.update()
+
+    def dropEvent(self, e):
+        self._hot = False; self.update()
+        md = e.mimeData()
+        path = self._dropped_path(md)
+        if path:
+            e.acceptProposedAction(); self.win.punch_from_file(path); return
+        if md.hasImage():
+            img = md.imageData()
+            if isinstance(img, QImage) and not img.isNull():
+                e.acceptProposedAction(); self.win.punch_from_image(img, 'dropped picture'); return
+        e.ignore()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.win.punch_open_file()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(3, 3, -3, -3)
+        ink = QColor(PUNCH_INK)
+        pen = QPen(ink, 2 if self._hot else 1, Qt.DashLine)
+        p.setPen(pen)
+        p.setBrush(QColor(ink.red(), ink.green(), ink.blue(), 36 if self._hot else 14))
+        p.drawRoundedRect(r, 7, 7)
+        # a punched disc, so the well looks like what it does
+        cx, cy = r.center().x(), r.center().y() - 8
+        d = min(r.width(), r.height()) * 0.34
+        ring = QPainterPath(); ring.setFillRule(Qt.OddEvenFill)
+        ring.addEllipse(QPointF(cx, cy), d, d * 0.72)
+        ring.addEllipse(QPointF(cx, cy), d * 0.42, d * 0.30)
+        p.setPen(Qt.NoPen); p.setBrush(QColor(ink.red(), ink.green(), ink.blue(), 110))
+        p.drawPath(ring)
+        f = QFont(self.font()); f.setPointSizeF(max(7.0, f.pointSizeF() - 0.5))
+        p.setFont(f); p.setPen(QPen(ink))
+        p.drawText(QRectF(r.x(), r.bottom() - 32, r.width(), 30),
+                   int(Qt.AlignHCenter | Qt.AlignVCenter),
+                   'Drop a transparent PNG\nor click to choose')
+        p.end()
+
+
 class Main(QMainWindow):
     TOOLS = [('select', 'Select', '⬚'), ('node', 'Node (edit curves)', '⌇'),
              ('freehand', 'Freehand', '✎'), ('brush', 'Brush (pressure)', '🖌'), ('pen', 'Pen (Bézier curves)', '✐'),
@@ -7683,6 +8250,11 @@ class Main(QMainWindow):
             p.drawPolygon(QPolygonF([QPointF(s / 2, m + s * 0.08), QPointF(s * 0.6, s / 2), QPointF(s * 0.4, s / 2)]))
             p.setBrush(QColor('#9aa0a6'))
             p.drawPolygon(QPolygonF([QPointF(s / 2, s - m - s * 0.08), QPointF(s * 0.6, s / 2), QPointF(s * 0.4, s / 2)]))
+        elif title == 'Punch Well':         # a punched ring — the hole is the point
+            ring = QPainterPath(); ring.setFillRule(Qt.OddEvenFill)
+            ring.addEllipse(QRectF(m, m, s - 2 * m, s - 2 * m))
+            ring.addEllipse(QRectF(s * 0.36, s * 0.36, s * 0.28, s * 0.28))
+            p.setPen(Qt.NoPen); p.setBrush(QColor(fg)); p.drawPath(ring)
         else:
             p.end(); return glyph_icon(title[:1], size)
         p.end(); return QIcon(pm)
@@ -7819,10 +8391,11 @@ class Main(QMainWindow):
         self.d_nav    = self._dock('Navigator', self._navigator_panel()) # A4
         self.d_layers = self._dock('Layers', self._layers_panel())
         self.d_fonts  = self._dock('Text', self._fonts_panel())
+        self.d_punch  = self._dock('Punch Well', self._punch_panel())   # JAN-686
         self.layers_dock = self.d_layers           # kept for the View menu + older refs
         right = [self.d_colour, self.d_swatch, self.d_line, self.d_trans,
                  self.d_xform, self.d_arr, self.d_styles, self.d_brush, self.d_press,
-                 self.d_align, self.d_nav, self.d_layers, self.d_fonts]
+                 self.d_align, self.d_nav, self.d_layers, self.d_fonts, self.d_punch]
         for d in right:
             self.addDockWidget(Qt.RightDockWidgetArea, d)
         # Colour sits on its own above the tabbed group
@@ -8213,6 +8786,143 @@ class Main(QMainWindow):
         self.move_to_cb.activated.connect(self._ui_move_sel_to_layer); mv.addWidget(self.move_to_cb, 1)
         v.addLayout(mv)
         return body
+
+    # ---- Punch Well panel (JAN-686) -----------------------------------------------
+    def _punch_panel(self):
+        sa, v = self._panel()
+        self.punch_well = PunchWell(self)
+        v.addWidget(self.punch_well)
+        self.punch_name = QLabel('No punch shape yet.')
+        self.punch_name.setWordWrap(True)
+        v.addWidget(self.punch_name)
+        row = QHBoxLayout()
+        b = QPushButton('Punch'); b.setToolTip(
+            'Knock the punch shape’s hole through the picture or shape underneath it. '
+            'The target keeps its own type — a picture stays a picture.')
+        b.clicked.connect(lambda: self.do_punch(False)); row.addWidget(b)
+        b = QPushButton('Punch Through'); b.setToolTip(
+            'Knock the hole through every layer underneath the punch shape, not just the '
+            'top one.')
+        b.clicked.connect(lambda: self.do_punch(True)); row.addWidget(b)
+        v.addLayout(row)
+        row = QHBoxLayout()
+        b = QPushButton('Release'); b.setToolTip('Take the hole back out again. The punch shape stays.')
+        b.clicked.connect(self.do_release_punch); row.addWidget(b)
+        b = QPushButton('Shape → Punch'); b.setToolTip(
+            'Use the selected shape, QuickShape, curve or text as a punch shape.')
+        b.clicked.connect(self.do_make_punch_shape); row.addWidget(b)
+        v.addLayout(row)
+        hint = QLabel('Drop a transparent PNG in the well, drag the punch shape over a '
+                      'picture, then Punch. Move or resize the punch shape afterwards and '
+                      'the hole moves with it; Undo puts it back.')
+        hint.setWordWrap(True); flat_hint(hint)
+        v.addWidget(hint)
+        v.addStretch(1)
+        return sa
+
+    def refresh_punch(self):
+        """Keep the Punch Well's status line honest about what is selected and cut."""
+        lbl = getattr(self, 'punch_name', None)
+        if lbl is None:
+            return
+        c = self.canvas
+        cutters = [o for o in c._selection() if is_cutter(o)]
+        holed = len(c.punched_objects())
+        tail = f' · {holed} object(s) punched' if holed else ''
+        if cutters:
+            names = ', '.join(o.get('name') or 'punch shape' for o in cutters[:3])
+            lbl.setText(f'Punch shape selected: {names}{tail}')
+        else:
+            n = sum(1 for o in c.objs if is_cutter(o))
+            lbl.setText((f'{n} punch shape(s) in the drawing — select one to punch with.'
+                         if n else 'No punch shape yet.') + tail)
+
+    def punch_open_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, 'Choose a picture to punch with', _just_dir('pics'),
+            'Pictures with transparency (*.png *.webp *.gif *.tif *.tiff);;All files (*)')
+        if path:
+            self.punch_from_file(path)
+
+    def punch_from_file(self, path):
+        qi = QImage()
+        if not qi.load(path) or qi.isNull():
+            QMessageBox.warning(self, APP, 'Could not read that picture.'); return
+        self.punch_from_image(qi, os.path.basename(path))
+
+    def punch_from_image(self, qi, name=''):
+        """Trace a picture's transparency into a punch shape and drop it on the drawing."""
+        try:
+            import numpy as _np  # noqa: F401
+            from PIL import Image as _Im  # noqa: F401
+        except Exception:
+            QMessageBox.information(self, APP, 'The punch well needs NumPy and Pillow, which '
+                                    'aren’t available.')
+            return
+        if qi.format() != QImage.Format_ARGB32:
+            qi = qi.convertToFormat(QImage.Format_ARGB32)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            shape = punch_shape_from_image(qi, name=name)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if shape is None:
+            QMessageBox.information(
+                self, APP,
+                'That picture has nothing to punch with.\n\nThe punch well traces a '
+                'picture’s transparency, so it needs a PNG (or WebP/GIF) with a '
+                'transparent background. A photograph with no transparency is a solid '
+                'rectangle — use Picture ▸ Cutout Studio to cut one out first, or '
+                'Picture ▸ AutoTrace to trace its colours.')
+            return
+        o = self.canvas.add_punch_shape(shape)
+        self.refresh_layers(); self.refresh_punch(); self.sync_props()
+        self.statusBar().showMessage(
+            f'Punch shape from “{o.get("name") or "picture"}”: {len(o.get("subs") or [])} '
+            'contour(s). Drag it over a picture, then Punch.', 6000)
+
+    def do_punch(self, through=False):
+        done = self.canvas.punch(through)
+        if done is None:
+            QMessageBox.information(
+                self, APP, 'Select a punch shape first.\n\nDrop a transparent PNG into the '
+                'punch well, or select a shape and use “Shape → Punch”.')
+            return
+        if not done:
+            QMessageBox.information(
+                self, APP, 'Nothing underneath the punch shape to punch.\n\nMove the punch '
+                'shape over a picture or shape — or select the target as well as the punch '
+                'shape to punch exactly that.')
+            return
+        self.refresh_punch(); self.sync_props()
+        word = 'Punched through' if through else 'Punched'
+        self.statusBar().showMessage(
+            f'{word} {len(done)} object(s) — none of them converted to curves. '
+            'Move the punch shape and the hole follows.', 6000)
+
+    def do_release_punch(self):
+        n = self.canvas.release_punch()
+        if not n:
+            QMessageBox.information(self, APP, 'Select a punch shape (or a punched object) '
+                                    'to release its hole.')
+            return
+        self.refresh_punch(); self.sync_props()
+        self.statusBar().showMessage(f'Released the punch on {n} object(s).', 4000)
+
+    def do_make_punch_shape(self):
+        made = self.canvas.make_punch_shape()
+        if not made:
+            QMessageBox.information(self, APP, 'Select a shape, QuickShape, curve, polygon or '
+                                    'text object to use as a punch shape.')
+            return
+        self.refresh_layers(); self.refresh_punch(); self.sync_props()
+        self.statusBar().showMessage(f'{len(made)} object(s) are now punch shapes.', 4000)
+
+    def show_punch_well(self):
+        d = getattr(self, 'd_punch', None)
+        if d is not None:
+            d.show(); d.raise_()
+        self.refresh_punch()
 
     # ---- Text / Fonts panel -------------------------------------------------------
     def _fonts_panel(self):
@@ -9762,6 +10472,19 @@ class Main(QMainWindow):
         cm.addAction(self.act('&Union (Add)', lambda: self.combine('union')))
         cm.addAction(self.act('&Subtract (Front from Back)', lambda: self.combine('subtract')))
         cm.addAction(self.act('&Intersect', lambda: self.combine('intersect')))
+        cm.addAction(self.act('&Difference (Exclude Overlap)', lambda: self.combine('difference')))
+        # The punch (JAN-686). CraftArtist's words, because they are the words the people
+        # who want this are looking for: a punch *well* you drop a PNG into, and a *punch*
+        # that knocks a hole through a picture — not a "boolean subtract".
+        km = a.addMenu('Punc&h')
+        km.addAction(self.act('Open the Punch &Well', self.show_punch_well))
+        km.addAction(self.act('Punch Shape from a &PNG…', self.punch_open_file))
+        km.addAction(self.act('Shape → Punch S&hape', self.do_make_punch_shape))
+        km.addSeparator()
+        km.addAction(self.act('&Punch', lambda: self.do_punch(False), QKeySequence('Ctrl+Shift+P')))
+        km.addAction(self.act('Punch &Through (all layers below)', lambda: self.do_punch(True),
+                              QKeySequence('Ctrl+Alt+Shift+P')))
+        km.addAction(self.act('&Release Punch', self.do_release_punch))
         a.addAction(self.act('Ble&nd…', self.blend))
         a.addAction(self.act('Rou&ghen…', self.roughen_dialog))
         dm = a.addMenu('Dis&tort (Perspective / Envelope)')
@@ -9891,6 +10614,7 @@ class Main(QMainWindow):
         if hasattr(self, 'col_fill'):
             for btn, col in ((self.col_fill, self.canvas.fill), (self.col_line, self.canvas.stroke)):
                 flat_swatch(btn, col.name(), ink=True, extra='font-weight:600;')
+        self.refresh_punch()
         self._sync_studio()
 
     def show_startup_assistant(self):
