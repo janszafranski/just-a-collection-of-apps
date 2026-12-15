@@ -284,3 +284,56 @@ Ranked by *(users affected) × (nothing else solves it)*, not by effort.
 *Compiled 2026-12-15 by Staff Manager for JAN-674. Corpus and crawler are preserved
 at `~/.local/share/paperclip-tools/serif-forum/` so any claim here can be re-checked
 against the source post.*
+
+---
+
+## Decisions taken — Jan, JAN-674, 2026-12-15
+
+Jan was asked three questions off this register and answered all three. His answers
+overruled two of my three recommendations; both are recorded as he gave them.
+
+| question | my recommendation | **Jan's answer** |
+| --- | --- | --- |
+| when the register becomes cards | open the top 3 now | **open the top 3 now** |
+| legacy file import in scope? | read-only, one format at a time | **yes — full read/write round-trip** |
+| raise DIGITALartist? | keep it where it is | **raise it — the PNG-to-vector punch first** |
+
+### The cards that exist as a result
+
+| card | register | status |
+| --- | --- | --- |
+| **JAN-683** | §1a — PAGEdesigner footnotes, endnotes, Story Editor | `todo`, high |
+| **JAN-684** | §4a — WEBcreator responsive output | `todo`, high |
+| **JAN-678** | §4b — WEBcreator SFTP publish (the transport half of priority 2) | `todo`, high |
+| **JAN-685** | §5 — MOVIEeditor free codecs | `todo`, high |
+| **JAN-686** | §6 — DIGITALartist / DRAW punch, *raised by Jan* | `todo`, high |
+| **JAN-687** | §X-2 — legacy format round-trip, **scope approved, work held** | `backlog` |
+
+Everything else in this register is deliberately unconverted. "Hold the rest" was Jan's
+instruction; ~150 cards would bury JAN-220.
+
+### Corrections found while shaping those cards
+
+The register is evidence about *Serif's* apps. Four of its priority rows turned out to be
+partly or wholly answered in **ours** already, which changes the work from *build* to
+*measure and prove*. Measured 2026-12-15:
+
+- **§5 free codecs — largely already won.** `apps/movie/movie.py` is ffmpeg-backed
+  (58 references, `libx264`, `aac`, 9 × `ffprobe`) and imports mp4/mov/avi/mkv/webm/wmv/
+  m4v/mpg/mpeg/flv/3gp with **no gate, unlock or licence check anywhere**. One real gap
+  remains and it is the camcorder complaint exactly: `VIDEO_EXT` (`:2093`) has no `.mts`,
+  `.m2ts` or `.ts`, so an AVCHD folder shows as empty.
+- **§4a responsive — the machinery exists and is opt-in.** `site['responsive']`
+  (`webcreator.py:7328`, set at `:10494`/`:17713`), a mobile override pass at `:7323`, a
+  per-object flag at `:6708`, and a real collapsing burger nav at `:5330`. What has never
+  been done is *measuring what a responsive publish actually produces*.
+- **§14.5 Story Editor — specified, zero lines.** PAGEdesigner's `spec/ui-spec.json` §14.5
+  carries the whole window (phase P3, Edit ▸ Edit Story) and `app/src/` contains no
+  implementation. The same class of finding as Smart Sizing (JAN-621). Footnotes, by
+  contrast, are absent from both spec and source.
+- **§X-2 legacy import — the read side is ~8,000 lines old.**
+  `assets/serif-reader/serif/` already reads `.ppp`/`.ppb`/`.ppx` (1,420 lines),
+  `.wpp` (857 + 1,147 of web objects), `.spp` (922), `.mvp` (831), the OLE2 container
+  (747) and `.smf` metafiles (328); `identify.py:325` already *recognises* `.dpp`/`.dpa`
+  without parsing them. So "full round-trip" is a smaller ask than it sounded: the gaps
+  are `.dpp`, CraftArtist `.pack`, and the write direction.
