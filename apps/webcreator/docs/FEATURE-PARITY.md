@@ -64,10 +64,14 @@ every other case in the file is built on), section **L**'s Task Monitor line
 four are listed here rather than left to be noticed.
 
 **The open count went from 7 to 19 and that is the pass working, not the app
-getting worse.** Twelve of the nineteen are new and every one of them was found
+getting worse.** Twelve of the nineteen were new and every one of them was found
 by watching a video or re-reading a forum post; nothing regressed and nothing
 was lost. Seven of the twelve are small, one is declined outright, and the two
-that matter are named first in the summary at the foot of this document.
+that mattered were named first in the summary at the foot of this document.
+**JAN-684 then closed the larger of those two** — §4a's tablet band — so the
+count is eighteen. It did it by publishing a page and measuring what came back,
+which is a third source again: the band turned out not to be the one this
+register had described, and two defects nothing had reported were sitting in it.
 
 **And `offscreen` cannot refuse anything.** With no compositor, `move()` and
 `setGeometry()` on a top-level always appear to work, so no line below claims
@@ -596,17 +600,53 @@ that cannot.
       the phone column must follow the design's top-to-bottom reading order and
       not the DOM.
       Evidence: `PreviewingAndPublishing.test_the_responsive_publish_reflows_every_object_by_its_design_order`.
-- [x] **One phone breakpoint, and the hamburger is a real sidebar**
+- [x] **Two breakpoints, and the hamburger is a real sidebar**
       <br>The measured answer to the loudest thing in the WebPlus forum (§4a,
       7 topics: *"there is no responsive layout"*, people hand-building a second
-      site at 375px and uploading `m.index.html`). There is one, it is opt-in via
-      `site['responsive']`, and this box says exactly how much of one: a single
-      `@media (max-width:760px)` block that makes every object full-width in one
-      column, and a burger that is a real `:checked`-driven slide-in sidebar
+      site at 375px and uploading `m.index.html`). There are two layout
+      breakpoints and this box says exactly where: `@media (max-width:760px)`
+      makes every object full-width in one column, and
+      `@media (min-width:761px) and (max-width:<design width − 1>px)` is the
+      tablet band below. The burger is a real `:checked`-driven slide-in sidebar
       rather than three decorative lines. Both sides are asserted, because a
-      non-responsive publish growing a media query is the same bug backwards.
-      Evidence: `PreviewingAndPublishing.test_the_responsive_publish_has_one_phone_breakpoint_and_a_real_burger`.
-- [ ] **Nothing happens between 761px and the design width** — the honest other half of the line above, and the one thing §4a asks for that is still missing: *breakpoints* plural and *fluid frames*. One breakpoint means a 960px design on an 800px tablet is the desktop layout, slightly too wide, with a horizontal scrollbar — and then at 760px it snaps to a single column. There is no tablet band and no object whose width is a percentage of anything. **Open**, and the most-wanted of the open boxes: the forum's own standard for it is a user being told *"95% of web traffic is on mobiles"*.
+      static publish growing a media query is the same bug backwards.
+      Evidence: `PreviewingAndPublishing.test_the_responsive_publish_has_both_breakpoints_and_a_real_burger`.
+- [x] **The tablet band is fluid, not scaled** — *was this register's largest open box; closed by JAN-684*
+      <br>§4a asks for *breakpoints* plural and *fluid frames*, and this is the
+      half that was missing. Between the phone column and the design width the
+      page used to be **scaled**, which is why a 960px design in an 800px window
+      put 16px body text on screen at **13.08px** — measured in Chromium, before
+      the change. It is fluid instead now: `.pf-page` becomes a flow column at
+      100%, every object's `width` and `margin-left` become percentages of the
+      design width, heights go to `auto`, and the design's own vertical gaps are
+      carried over as margins. Remeasured across 761–959px: the text stays at
+      **16px** at every width, the frames narrow with the window, and nothing
+      scrolls sideways. Scaling now owns one band, the design width and up.
+      Evidence: `PreviewingAndPublishing.test_the_tablet_band_goes_fluid_rather_than_shrinking_the_text`.
+- [x] **The phone breakpoint is the author's**
+      <br>The other half of *breakpoints* plural is being able to say where one
+      is. Publish ▸ Responsive carries **One column below**, stored as
+      `site['breakpoint']`, and moving it moves the tablet band's floor with it
+      so the two can neither overlap nor leave a gap. 760px by default, which is
+      what every responsive site published before it was settable used.
+      Evidence: `PreviewingAndPublishing.test_the_phone_breakpoint_is_the_users_and_moves_both_bands`.
+- [x] **Responsive is the default, and an existing site is left alone**
+      <br>§4a is in a register of *our* app partly because the machinery was here
+      and nobody found it: the New Site checkbox started clear and the Publish
+      dialog pre-selected Static. Both start on Responsive now, and `base_site`
+      writes the flag. A document saved before that carries no flag and publishes
+      exactly as it always did — upgrading the app does not change what an
+      existing site puts on a server.
+      Evidence: `PreviewingAndPublishing.test_a_new_site_is_responsive_and_one_saved_without_the_flag_is_not`.
+- [x] **A reflowed headline wraps instead of being cut off**
+      <br>§4a's *"text overflows and gets clipped on phones"* was true of our own
+      output, and only measuring found it: artistic text is one unwrappable line
+      under `overflow:hidden`, so a headline whose `scrollWidth` was **739px**
+      lost half of itself in a 360px phone column. Both reflow bands let it wrap
+      and let the frame grow. A button was the same bug inverted — `height:auto`
+      collapsed a 44px button onto its own 18px line box — so a button and a nav
+      keep their drawn height as a floor.
+      Evidence: `PreviewingAndPublishing.test_a_reflowed_headline_wraps_instead_of_being_cut_off`.
 - [x] **A meta description on every page, configured or not**
       <br>The forum's §4c (t1017, t823, t837, t878, t1173, t713, t239) reports
       that WebPlus's Page Properties *Description* box **emits no
@@ -821,8 +861,10 @@ exactly why the corpus is kept.
 
 | § | the forum's claim | verdict | evidence |
 | --- | --- | --- | --- |
-| **4a** | *"There is no responsive layout"* — no breakpoints, no fluid frames, no hamburger (t849, t445, t1128, t391, t695, t1141, t387) | **already satisfied, in part** | Opt-in via `site['responsive']`: one `@media (max-width:760px)` block, single-column reflow in design reading order, and a real `:checked`-driven slide-in burger. **L**, two lines. `PreviewingAndPublishing.test_the_responsive_publish_has_one_phone_breakpoint_and_a_real_burger` |
-| **4a** | …*breakpoints* plural and *fluid frames* | **real gap — large** | Nothing between 761px and the design width. Open box in **L**; the most-wanted of them |
+| **4a** | *"There is no responsive layout"* — no breakpoints, no fluid frames, no hamburger (t849, t445, t1128, t391, t695, t1141, t387) | **satisfied — the hamburger and the phone column were already here, the rest by JAN-684** | Single-column reflow in design reading order and a real `:checked`-driven slide-in burger were here and opt-in. **L**, five lines. `PreviewingAndPublishing.test_the_responsive_publish_has_both_breakpoints_and_a_real_burger` |
+| **4a** | …*breakpoints* plural and *fluid frames* | **was the largest gap; closed by JAN-684** | A second breakpoint — the tablet band, 761px to one under the design width — where the design goes fluid (percentage widths and insets, `height:auto`) instead of being scaled down. Breakpoint settable. The band it replaced put 16px text on screen at 13.08px. **L**. `…test_the_tablet_band_goes_fluid_rather_than_shrinking_the_text` |
+| **4a** | *text overflows and gets clipped on phones* | **was true here too; closed by JAN-684** | Found by measuring, not by reading: artistic text is `white-space:nowrap` under `overflow:hidden`, so a 739px headline kept 360px of itself in a phone column. Both reflow bands wrap it. **L**. `…test_a_reflowed_headline_wraps_instead_of_being_cut_off` |
+| **4a** | *page size is fixed and cannot be made fluid* | **satisfied** | The design width is still what you draw against, and it is no longer what a visitor gets: below it the page is fluid, above it it grows to fill the window to 150% and then centres |
 | **4b** | `FTP has been disabled, use SFTP`; TLS required on the control channel (t892, t1014, t882, t866, t727 …) | **satisfied — the second half by JAN-678** | FTPS/TLS was already here (`ftplib.FTP_TLS`). SFTP/SSH is now here too, over OpenSSH's own `sftp`, so the Bitvise bridge of t727 has nothing left to bridge. Two boxes in **L**; the sixth-control question in **M** is answered by deletion. `PreviewingAndPublishing.test_the_sftp_upload_puts_the_whole_published_tree_on_the_far_side` |
 | **4b** | *"the remote folder public_html does not exist"* (t882) | **already satisfied** | `ftp_upload_tree` creates every folder on the way down rather than assuming it. `PreviewingAndPublishing.test_the_ftp_walker_sends_every_file_and_makes_every_folder` |
 | **4b** | *the saved password is silently discarded every session* | **already satisfied** | A "Remember password" tick, persisted in `QSettings`. **One honesty note**: it is stored in plain text there, which is what WebPlus did too and what a desktop keyring exists to stop. A small card, not an open box |
@@ -870,28 +912,37 @@ exactly why the corpus is kept.
 | **4h** | target a specific PHP version — hosts are forcing 8.2 (t396) | **declined** | Nothing published here is PHP. A static site has no server-side version to target, which is the point of publishing static |
 | **4h** | HTTPS/SSL as a first-class concern — visitors warned the site is unsafe (t252, t366, t428) | **already satisfied** | Certificates are the host's, and all three hosting routes the app guides you to (GitHub Pages, Netlify, the guided hosts) are HTTPS by default. What the app owns is not emitting anything that breaks the padlock: no `http://` asset, no outside script, no third-party widget. **G** and **L** |
 
-**Count.** Forty-eight items, forty-eight verdicts: **32 satisfied** (of which
-four are satisfied *differently* from the way WebPlus did it and say how, and
-one — §4b's SFTP — was a gap when this table was written and was closed by
-JAN-678 before it had been read twice), **9 real gaps**, **5 declined with a
-reason**, and **2 that are none of those** — one true of the posting half of a
-blog and false of the reading half, and one (the slow editor) that this
-architecture cannot reproduce because nothing on the canvas fetches anything.
+**Count.** Fifty items, fifty verdicts: **35 satisfied** (of which four are
+satisfied *differently* from the way WebPlus did it and say how, and three were
+gaps when this table was written and were closed before it had been read twice
+— §4b's SFTP by JAN-678, §4a's tablet band and §4a's clipped headline by
+JAN-684), **7 real gaps**, **5 declined with a reason**, and **3 that are none
+of those** — one true of the posting half of a blog and false of the reading
+half, one (the slow editor) that this architecture cannot reproduce because
+nothing on the canvas fetches anything, and §4a's fixed page size, which the
+tablet band answered on its way past.
 
-Of the nine gaps: **seven became an open box above** — one large (§4a's tablet
-band), two medium (§4e's store, §4h's server-side delete) and four small
-(§4e's field types, §4e's event expiry, §4f's headings, §4h's clean URLs).
-The eighth is cross-cutting item **X-5**, crash recovery on next launch, which
-belongs to the suite and not to this app. The ninth — the drop-down running off
-the right edge — is a CSS fix on the last nav item that `offscreen` cannot
-witness, so it is in the build list and *not* ticked or boxed here, for the same
-reason no line in this document claims anything about where a window lands.
+Of the seven gaps: **five became an open box above** — two medium (§4e's store,
+§4h's server-side delete) and three small (§4e's field types, §4e's event
+expiry, §4f's headings, §4h's clean URLs). The sixth is cross-cutting item
+**X-5**, crash recovery on next launch, which belongs to the suite and not to
+this app. The seventh — the drop-down running off the right edge — is a CSS fix
+on the last nav item that `offscreen` cannot witness, so it is in the build list
+and *not* ticked or boxed here, for the same reason no line in this document
+claims anything about where a window lands.
 
 **Three of the forum's loudest claims were already false here before this pass
 started**, and they are the reason the corpus is kept rather than the summary:
 there *is* a responsive publish, the description meta *is* emitted, and FTP over
 TLS *does* work. Had this pass trusted the wishlist, three build cards would
 have been opened to rebuild things that already exist.
+
+**And one of its claims was true here, which is the reason the corpus is not
+enough on its own.** §4a's *"text overflows and gets clipped"* was reported of
+WebPlus and reproduced in our own output — a headline keeping 360px of its 739px
+— and no amount of re-reading the forum would have found it. JAN-684 found it by
+publishing a real multi-object page both ways and measuring what came back, which
+is the method §4a's row above now rests on rather than a read-through.
 
 ## Chapters 13 and 14
 
@@ -1032,14 +1083,18 @@ to ship it.
 
 ## What is open, in one place
 
-**Nineteen boxes**, every one with a reason written above. Seven are from
+**Eighteen boxes**, every one with a reason written above. Seven are from
 JAN-619's guide pass; twelve were found by JAN-677 watching the captions and
-reading the forum.
+reading the forum; one — **L**'s tablet band, which was the largest of them —
+was closed by JAN-684 and is a tick now.
 
-**The two that matter:**
+**The one that matters:**
 
 1. **J** — **no text frame publishes an `<h1>`–`<h6>`.** *Open, measured.* A heading here is a styled paragraph, so a screen reader hears a paragraph and a search engine finds no outline. Small fix, large consequence. (Forum §4f, t1172.)
-2. **L** — **nothing happens between 761px and the design width.** *Open.* One breakpoint means a tablet gets the desktop layout, slightly too wide. The forum's loudest single theme (§4a, 7 topics), and its own standard for it is *"95% of web traffic is on mobiles"*.
+
+**Closed since this list was written:**
+
+2. ~~**L** — nothing happens between 761px and the design width.~~ **Closed by JAN-684**, which measured the band rather than reasoning about it: the page was not unscaled there as this line said, it was *scaled*, which took 16px body text to 13.08px on an 800px window and left a 15px-wide band where neither the script nor a media query was laying the page out at all. There is a fluid tablet band now, the breakpoint is settable, and responsive is the default. The forum's loudest single theme (§4a, 7 topics), and its own standard for it was *"95% of web traffic is on mobiles"*.
 
 **From JAN-619's pass, unchanged:**
 
