@@ -427,6 +427,9 @@ def capture(full=True):
     # Rollover / pop-up editor for a picture (needs a picture selected).
     if hasattr(w2, "rollover_dialog"):
         drive(w2.rollover_dialog, seed(mk("picture", 60, 60, 240, 170, src="_placeholder")))
+    # Edit Properties ▸ Picture Frame — the four scaling modes and the two alignments.
+    if hasattr(w2, "picture_frame_dialog"):
+        drive(w2.picture_frame_dialog, seed(mk("picture", 60, 60, 240, 170, src="_placeholder")))
     drive(w2.youtube_dialog, seed(mk("youtube", 60, 60, 560, 315)))
     drive(w2.map_dialog, seed(mk("map", 60, 60, 480, 320)))
     drive(w2.newsfeed_dialog, seed(mk("newsfeed", 60, 60, 480, 420)))
@@ -1021,8 +1024,24 @@ embedded one, so what visitors get does not depend on your choice.</p>
   'Or click <b>Embed</b> (one) or <b>Embed All Linked</b> (the lot) to read the photos in and stop depending on the files.')}
 {note('WEBcreator tells you about missing linked pictures when you open the site and again before you publish, rather than quietly leaving holes in the page. They also appear in the Site Checker panel.')}"""),
       ("Fitting, cropping and borders", f"""
-<p>A picture either <b>fills</b> its frame (cropping to the edges) or sits <b>inside</b> it. To show only
-part of a photo, use the <b>Crop</b> tool:</p>
+<p>A frame and the photograph in it are two different sizes, and the <b>scaling mode</b> decides what
+happens about that. There are four, on the picture's context toolbar and in <b>Edit Properties</b>:
+<b>fill frame</b> (the photo covers the frame and is cropped at the edges), <b>fit inside frame</b> (all of
+the photo shows, with space left over), <b>stretch</b> (squashed to fit exactly, both ways) and
+<b>original size</b> (the photo's own pixel size, no scaling at all).</p>
+{proc('move a photo around inside its frame',
+  'Select the picture and click <b>Position Image</b> on the photo toolbar.',
+  'Drag the photo. The frame stays exactly where it is — only the picture inside it moves. '
+  'Hold ' + K('Shift') + ' to pan along one axis only.',
+  'Use the <b>−</b> and <b>+</b> buttons on the context toolbar to zoom the photo inside the frame, '
+  'and the two rotate buttons to turn it.',
+  'Switch back to the Pointer when the photo is where you want it.')}
+{tip('This is the answer to a portrait photo landing in a landscape frame and cropping the top of '
+     'someone&rsquo;s head off: drag it down, rather than resizing the frame or re-cropping the photo.')}
+{fig(dlg('Picture Frame Properties'), 'Edit Properties ▸ Picture Frame: the four scaling modes, the horizontal and vertical alignment, and the zoom and rotation inside the frame.')}
+<p>The two alignments in that dialog and the Position Image drag are the same setting &mdash; type the
+percentages, or feel your way to them with the pointer.</p>
+<p>To show only part of a photo <i>permanently</i>, use the <b>Crop</b> tool instead:</p>
 {proc('crop a picture',
   'Select the picture and choose the <b>Crop</b> tool (or double-click to open Crop Picture).',
   'Drag the handles inward to hide the parts you do not want.',
@@ -2216,6 +2235,7 @@ def build_index(numbered):
              "site index", "sitemap", "SEO", "responsive", "device preview", "publish", "Netlify",
              "GitHub Pages", "spell check", "check links", "gradient", "transparency", "swatch",
              "colour scheme", "QuickShape", "drop shadow", "outer glow", "crop", "picture frame",
+             "position image", "scaling mode",
              "artistic text", "text frame", "table", "template", "Startup Assistant", "import",
              "page flip", "flip-book", "360", "image zoom", "accordion", "skills chart", "back to top",
              "before / after", "lightbox gallery", "feature tabs", "news ticker", "video player",
