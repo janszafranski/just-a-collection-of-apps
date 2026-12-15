@@ -337,6 +337,18 @@ def _presets_tbl():
     return _tbl(["Export preset", "File", "Frame size"], rows)
 
 
+def _formats_tbl():
+    """What Import media accepts, read off the app's own extension lists so the manual
+    cannot claim a format the dialog does not offer."""
+    def exts(group):
+        return ", ".join(e[1:].upper() for e in group)
+    return _tbl(["You can import", "Extensions"], [
+        ("Video", f"<code>{exts(ME.VIDEO_EXTS)}</code>"),
+        ("Pictures", f"<code>{exts(ME.IMAGE_EXTS)}</code>"),
+        ("Audio", f"<code>{exts(ME.AUDIO_EXTS)}</code>"),
+    ])
+
+
 def _kf_tbl():
     rows = []
     for p in ("opacity", "pip_x", "pip_y", "pip_scale", "volume", "kb_zoom"):
@@ -430,6 +442,17 @@ to learn its duration and size.</p>
   "Drag a bin item onto a track — a video or image goes on a video track, audio onto the audio track.",
   "Drop it where you want it to start; it snaps to the playhead and to neighbouring clips.")}
 {tip('Images come in at a default length of four seconds — change any clip’s length later with the Trim dialog.')}"""),
+      ("Which formats, and the one thing you will never be asked for", f"""
+<p><b>Every format works out of the box — no key, no unlock, no activation, ever.</b>
+MOVIEeditor reads and writes through <b>ffmpeg</b>, which is installed alongside it, and
+nothing is held back behind a licence check or a download. There is no server to ask and
+the app never looks for one.</p>
+{_formats_tbl()}
+{note('MoviePlus put H.264, AAC, MP4, MTS, MOV and AVI behind a feature-unlock server, and '
+      'that server no longer exists — which is why people holding a valid paid licence for it '
+      'can no longer import footage from their own phones. That cannot happen here.')}
+{tip('Camcorder footage needs no conversion first: point Import media at the AVCHD card and '
+     'the <code>.MTS</code> files in its STREAM folder are listed like anything else.')}"""),
       ("Generated clips — no media needed", f"""
 <p>Not every clip comes from a file. From the <b>Timeline</b> menu you can add:</p>
 <ul>
