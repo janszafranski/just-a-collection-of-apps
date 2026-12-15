@@ -12,8 +12,8 @@ counted rather than remembered. Section **N** is Serif's own 31 WebPlus videos,
 each one either matched to a line above or declined with a reason — **and as of
 JAN-677 each one watched, not read off its title**. Section **O** is the other
 axis: what WEBcreator has that X8 never had, pinned so a refactor cannot drop
-it quietly. Between **N** and **M** is the triage of the 123 WebPlus topics in
-`research/serif-forum-wishlist.md` §4, one verdict per item.
+it quietly. After **N**, and before **O**, is the triage of the 123 WebPlus
+topics in `research/serif-forum-wishlist.md` §4, one verdict per item.
 
 ## Two passes, and what the second one changed
 
