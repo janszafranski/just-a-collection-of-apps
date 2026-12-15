@@ -25,6 +25,7 @@ Unlike ``test_webplus_import.py`` nothing here needs Jan's archive, so the
 whole file runs on any machine with PySide6.
 """
 
+import json
 import os
 import re
 import sys
@@ -475,6 +476,249 @@ class LayoutItems(unittest.TestCase):
         win.adjust_picture(k, ops['Greyscale'])
         self.assertNotEqual(win.site['assets'][k], before, 'Greyscale changed nothing')
 
+    # -- linked pictures and the Resource Manager (p. 38) -------------------
+
+    def test_a_linked_picture_publishes_byte_for_byte_like_an_embedded_one(self):
+        """p. 38: *"When placed, pictures are linked to your project by default
+        and not embedded."* Both routes now exist here, and this is the case the
+        whole feature stands on -- a linked picture has to reach the published
+        folder as a real file, not as an empty frame.
+
+        Driven by publishing the **same** photo twice, once each way, and
+        comparing the bytes that land in ``images/``. The document sizes are
+        compared too, because the size of the ``.webc`` is the point of the
+        feature: a linked site holds a path where an embedded one holds a photo.
+        """
+        src = os.path.join(tempfile.mkdtemp(prefix='wc-link-'), 'harbour.png')
+        big = QImage(300, 200, QImage.Format_ARGB32)
+        big.fill(QColor('#1d5c84'))
+        self.assertTrue(big.save(src, 'PNG'))
+        disk = open(src, 'rb').read()
+
+        out = {}
+        for mode in ('embedded', 'linked'):
+            site = W.tpl_blank('Linked')
+            key = (W.add_asset_link(site, src) if mode == 'linked'
+                   else W.add_asset(site, _data_uri(big)))
+            site.setdefault('assetnames', {})[key] = 'harbour.png'
+            site['pages'][0]['objects'] = [W.mk('picture', 10, 10, 300, 200, src=key, fit='contain')]
+            folder = tempfile.mkdtemp(prefix='wc-parity-')
+            W.publish_site(site, folder)
+            html = open(os.path.join(folder, 'index.html'), encoding='utf-8').read()
+            name = re.search(r'src="(images/[^"]+)"', html).group(1)
+            out[mode] = (html, open(os.path.join(folder, name), 'rb').read(),
+                         len(json.dumps(site)), name, len(site['assets'][key]))
+
+        self.assertEqual(out['linked'][3], out['embedded'][3],
+                         'a linked picture published under a different file name')
+        self.assertEqual(out['linked'][1], out['embedded'][1],
+                         'the linked photo published different bytes from the embedded one')
+        self.assertEqual(out['linked'][1], disk, 'the published file is not the file on disk')
+        # The size of the document is the point of the feature: the embedded one
+        # holds the photo (base64, so larger than the file), the linked one a path.
+        self.assertGreater(out['embedded'][4], len(disk))
+        self.assertLess(out['linked'][4], 200, 'a linked asset is meant to be a path, not a photo')
+        self.assertLess(out['linked'][2], out['embedded'][2])
+        # And the element is the same element -- the published <img> does not know
+        # which way in the picture came.
+        tags = [re.search(r'<img [^>]*src="images/[^>]*>', out[m][0]).group(0) for m in ('linked', 'embedded')]
+        self.assertEqual(tags[0], tags[1])
+
+    def test_a_linked_file_edited_on_disk_reaches_the_published_site(self):
+        """The half of p. 38 an embedded copy cannot do, and the reason the
+        register called the shortfall real: *"re-exporting a photo does not
+        update the site"*. Re-exported here between two publishes of one
+        unchanged document."""
+        src = os.path.join(tempfile.mkdtemp(prefix='wc-link-'), 'photo.png')
+        first = QImage(60, 40, QImage.Format_ARGB32); first.fill(QColor('#a03010'))
+        self.assertTrue(first.save(src, 'PNG'))
+        site = W.tpl_blank('Relinked')
+        key = W.add_asset_link(site, src)
+        site['pages'][0]['objects'] = [W.mk('picture', 10, 10, 60, 40, src=key)]
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(site, folder)
+        name = re.search(r'src="(images/[^"]+)"',
+                         open(os.path.join(folder, 'index.html'), encoding='utf-8').read()).group(1)
+        was = open(os.path.join(folder, name), 'rb').read()
+
+        second = QImage(60, 40, QImage.Format_ARGB32); second.fill(QColor('#107a3a'))
+        os.utime(src, (0, 0))            # make the re-export's mtime unmistakably newer
+        self.assertTrue(second.save(src, 'PNG'))
+        W.publish_site(site, folder)     # same document, untouched
+        now = open(os.path.join(folder, name), 'rb').read()
+        self.assertNotEqual(was, now, 'the re-exported photo did not reach the published site')
+        self.assertEqual(now, open(src, 'rb').read())
+
+    def test_a_linked_picture_whose_file_moved_is_reported_and_not_left_blank(self):
+        """*"Opening a .webc whose linked file has moved reports it rather than
+        silently rendering nothing."* The silent version is the failure this
+        case exists for, so it asserts three things in order: the document knows
+        the file is gone, opening it says so out loud, and publishing it does
+        not take the publisher down with it.
+
+        The report is driven through the real ``report_missing_links``, with
+        ``QMessageBox.exec`` standing in -- a message box nobody can see is the
+        only part offscreen cannot answer for itself."""
+        d = tempfile.mkdtemp(prefix='wc-link-')
+        src = os.path.join(d, 'gone.png')
+        img = QImage(40, 30, QImage.Format_ARGB32); img.fill(QColor('#555599'))
+        self.assertTrue(img.save(src, 'PNG'))
+        win = window()
+        win.set_site(W.tpl_blank('Moved'))
+        key = W.add_asset_link(win.site, src)
+        win.page()['objects'] = [W.mk('picture', 10, 10, 40, 30, src=key)]
+        self.assertFalse(W.asset_missing(win.site, key))
+        self.assertIsNotNone(W.pixmap_for(win.site, key))
+
+        os.rename(src, os.path.join(d, 'moved-away.png'))
+        self.assertTrue(W.asset_missing(win.site, key))
+        self.assertEqual([r['key'] for r in W.missing_links(win.site)], [key])
+        self.assertIsNone(W.pixmap_for(win.site, key), 'a missing link still drew a picture')
+
+        said = []
+        real = QMessageBox.exec
+        QMessageBox.exec = lambda box: (said.append((box.text(), box.detailedText())), 0)[1]
+        try:
+            gone = win.report_missing_links('Moved.webc')
+        finally:
+            QMessageBox.exec = real
+        self.assertEqual([r['key'] for r in gone], [key])
+        self.assertEqual(len(said), 1, 'opening a site with a missing link said nothing')
+        self.assertIn('1 linked picture(s) in Moved.webc', said[0][0])
+        self.assertIn('gone.png', said[0][1])
+
+        # And a publish with the hole in it still writes a site (the warning in
+        # publish_disk is the place that asks; publish_site must not die).
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(win.site, folder)
+        self.assertTrue(os.path.isfile(os.path.join(folder, 'index.html')))
+
+        # A site with nothing linked has nothing to report -- the negative, because
+        # a dialog on every open is how a feature like this becomes a nuisance.
+        win.set_site(W.tpl_blank('Clean'))
+        self.assertEqual(win.report_missing_links(), [])
+
+    def test_the_resource_manager_lists_every_resource_and_relinks_and_embeds(self):
+        """p. 38's Resource Manager: *"Photos can be embedded ... at any time
+        using the Resource Manager"*, and relinking the ones that moved.
+
+        Driven on the live dialog rather than on ``site_resources`` alone:
+        ``QDialog.exec`` stands in, reaches into the table the real
+        ``resource_manager`` just built, and presses its buttons. A table that
+        lists the right rows and whose Relink button is wired to nothing is
+        exactly the failure the register's inert census exists to catch."""
+        from PySide6.QtWidgets import QDialog, QPushButton, QTableWidget
+
+        d = tempfile.mkdtemp(prefix='wc-link-')
+        here, moved = os.path.join(d, 'here.png'), os.path.join(d, 'elsewhere.png')
+        # Two *different* pictures on purpose: assets are content-addressed, so two
+        # files with the same bytes would legitimately embed into one row.
+        for path, shade in ((here, '#2e8b57'), (moved, '#8b2e57')):
+            img = QImage(50, 50, QImage.Format_ARGB32); img.fill(QColor(shade))
+            self.assertTrue(img.save(path, 'PNG'))
+
+        win = window()
+        win.set_site(W.tpl_blank('Resources'))
+        linked = W.add_asset_link(win.site, here)
+        lost = W.add_asset_link(win.site, os.path.join(d, 'never-was.png'))
+        stuck = W.add_asset(win.site, _PIXEL)
+        win.site.setdefault('assetnames', {})[stuck] = 'pixel.png'
+        win.page()['objects'] = [W.mk('picture', 10, 10, src=linked),
+                                 W.mk('picture', 10, 200, src=lost),
+                                 W.mk('picture', 10, 400, src=stuck)]
+
+        rows = {r['name']: r for r in W.site_resources(win.site)}
+        self.assertEqual(sorted(rows), ['here.png', 'never-was.png', 'pixel.png'])
+        self.assertTrue(rows['never-was.png']['missing'])
+        self.assertFalse(rows['here.png']['missing'])
+        self.assertFalse(rows['pixel.png']['linked'])
+        self.assertEqual(rows['here.png']['used'], 1)
+
+        seen, pressed, asked = {}, {}, []
+        real_exec, real_file = QDialog.exec, W.QFileDialog.getOpenFileName
+        real_q = W.QMessageBox.question
+        W.QFileDialog.getOpenFileName = staticmethod(lambda *a, **k: (moved, ''))
+        # Embed All Linked grows the site file, so it asks first; stand in for the
+        # answer, and keep what it asked -- an unprompted bulk embed is a bug.
+        W.QMessageBox.question = staticmethod(
+            lambda *a, **k: (asked.append(a[2] if len(a) > 2 else ''), QMessageBox.Yes)[1])
+
+        def fake_exec(dlg):
+            tw = dlg.findChild(QTableWidget)
+            seen['rows'] = [[tw.item(r, c).text() for c in range(tw.columnCount())]
+                            for r in range(tw.rowCount())]
+            buttons = {b.text(): b for b in dlg.findChildren(QPushButton)}
+            pressed['names'] = sorted(buttons)
+            # Relink the missing one onto the file that is really there...
+            tw.selectRow([r[0] for r in seen['rows']].index('never-was.png'))
+            buttons['Relink…'].click()
+            # ...then embed every link, which is the bulk half of the dialog.
+            buttons['Embed All Linked'].click()
+            seen['after'] = [[tw.item(r, c).text() for c in range(tw.columnCount())]
+                             for r in range(tw.rowCount())]
+            return QDialog.Rejected
+
+        QDialog.exec = fake_exec
+        try:
+            win.resource_manager()
+        finally:
+            QDialog.exec = real_exec
+            W.QFileDialog.getOpenFileName = real_file
+            W.QMessageBox.question = real_q
+
+        self.assertEqual(len(asked), 1, 'Embed All Linked ran without asking')
+        self.assertIn('linked picture(s) into the site file', asked[0])
+        self.assertEqual([r[1] for r in seen['rows']],
+                         ['Linked', 'Linked — MISSING', 'Embedded'],
+                         seen['rows'])
+        self.assertEqual(pressed['names'],
+                         ['Close', 'Embed', 'Embed All Linked', 'Link to File…', 'Relink…'])
+        self.assertEqual([r[1] for r in seen['after']], ['Embedded'] * 3,
+                         f'Embed All Linked left a link behind: {seen["after"]}')
+        self.assertEqual(W.missing_links(win.site), [], 'the relink did not find the file')
+        # Every picture on the page still points at a live asset: embedding moves
+        # a content-addressed key, so a reference it failed to follow would be a
+        # frame that went blank the moment the dialog closed.
+        for o in win.page()['objects']:
+            self.assertIn(o['src'], win.site['assets'], o)
+            self.assertIsNotNone(W.pixmap_for(win.site, o['src']), o)
+
+    def test_the_choice_of_embedded_or_linked_is_on_the_picture_itself(self):
+        """*"The choice is visible where the picture is placed."* The Resource
+        Manager is a dialog somebody has to go and find; this is the box under
+        the selected picture, read off the real context bar the window builds,
+        and switched through it."""
+        from PySide6.QtWidgets import QComboBox
+
+        src = os.path.join(tempfile.mkdtemp(prefix='wc-link-'), 'bar.png')
+        img = QImage(30, 30, QImage.Format_ARGB32); img.fill(QColor('#b5651d'))
+        self.assertTrue(img.save(src, 'PNG'))
+        win = window()
+        win.set_site(W.tpl_blank('Choice'))
+        o = W.mk('picture', 10, 10, 30, 30)
+        win.page()['objects'] = [o]
+        self.assertTrue(win.place_linked_picture(o, src))
+        self.assertTrue(W.asset_is_link(win.site['assets'][o['src']]))
+
+        def box():
+            win.select([o['id']]); win.build_ctx()
+            return next((c for c in win.ctx.findChildren(QComboBox)
+                         if c.objectName() == 'picsource'), None)
+
+        cb = box()
+        self.assertIsNotNone(cb, 'no embedded/linked box on the picture context bar')
+        self.assertEqual([cb.itemText(i) for i in range(cb.count())], ['Embedded', 'Linked'])
+        self.assertEqual(cb.currentIndex(), 1, 'a linked picture did not read as linked')
+
+        win.set_picture_linked(o, False)
+        self.assertFalse(W.asset_is_link(win.site['assets'][o['src']]),
+                         'switching to Embedded left the picture linked')
+        self.assertEqual(box().currentIndex(), 0)
+        # Embedded is still the default everywhere else: a picture placed the
+        # ordinary way carries its bytes, which is the trade the register records.
+        plain = win.insert_picture_from_path(src)
+        self.assertFalse(W.asset_is_link(win.site['assets'][plain['src']]))
+
 
 # --------------------------------------------------------------------------
 # D. Navigation items  (guide ch. 4, p. 47)
@@ -905,6 +1149,35 @@ class Assets(unittest.TestCase):
         site = W.tpl_blank('Assets')
         self.assertEqual(W.add_asset(site, _PIXEL), W.add_asset(site, _PIXEL))
         self.assertEqual(len(site['assets']), 1)
+
+    def test_saving_keeps_every_asset_the_site_still_references(self):
+        """Found while giving the Resource Manager its *Used* column. Saving
+        prunes assets nothing references, and the rule it pruned by was shorter
+        than the renderer's: it knew ``src``, ``images``, file links and
+        ``wcfile:``, and not rollover images, pop-ups, video posters, slider
+        slides, timeline items or the watermark logo. So a picture with a
+        rollover on it saved, reopened -- and had lost its rollover.
+
+        Both halves are driven: everything still referenced survives a real
+        ``write``/``load_path`` round trip, and an asset nothing points at is
+        still dropped, which is what the prune is for."""
+        win = window()
+        win.set_site(W.tpl_blank('Prune'))
+        def asset(shade):
+            img = QImage(8, 8, QImage.Format_ARGB32); img.fill(QColor(shade))
+            return W.add_asset(win.site, _data_uri(img))
+        main, roll, pop, slide, orphan = (asset(c) for c in
+                                          ('#101010', '#202020', '#303030', '#404040', '#505050'))
+        win.page()['objects'] = [
+            W.mk('picture', 10, 10, src=main, rollover=roll, popup=pop),
+            W.mk('slider', 10, 300, slides=[dict(image=slide, heading='One')]),
+        ]
+        path = os.path.join(tempfile.mkdtemp(prefix='wc-parity-'), 'prune' + W.EXT)
+        self.assertTrue(win.write(path))
+        win.load_path(path)
+        for name, k in (('rollover', roll), ('pop-up', pop), ('slide', slide), ('picture', main)):
+            self.assertIn(k, win.site['assets'], f'saving dropped the {name} image')
+        self.assertNotIn(orphan, win.site['assets'], 'an asset nothing uses was written out')
 
     def test_an_asset_dragged_onto_the_page_lands_as_a_picture_there(self):
         """p. 144's asset browsing, and the drop at the end of it (video
