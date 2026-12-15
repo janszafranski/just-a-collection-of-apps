@@ -1122,24 +1122,97 @@ class PreviewingAndPublishing(unittest.TestCase):
             self.assertIn('We use cookies.', html, name)
             self.assertNotIn('cookieconsent.min.js', html, name)
 
-    def test_the_responsive_publish_has_one_phone_breakpoint_and_a_real_burger(self):
+    def test_the_responsive_publish_has_both_breakpoints_and_a_real_burger(self):
         """The measured answer to the forum's §4a (t849, t445, t1128, t391,
-        t695, t1141, t387), whose claim is *'there is no responsive layout'*.
-        There is one, and this case says exactly how much of one: **one**
-        breakpoint at 760px, a hamburger that is a real checkbox-driven sidebar
-        and not a decoration, and -- the part that is the honest shortfall --
-        nothing at all between 761px and the design width, which is why
-        `the tablet band` is an open box in the register rather than a tick."""
+        t695, t1141, t387), whose claim is *'there is no responsive layout'*
+        and whose ask is *breakpoints* plural, *fluid frames* and a built-in
+        collapsing nav. JAN-684 closed the half of that which was open, so this
+        case pins all three: **two** layout breakpoints -- the phone column at
+        760px and the tablet band that runs from 761px to one under the design
+        width -- and a hamburger that is a real checkbox-driven sidebar and not
+        a decoration.
+
+        Only the two LAYOUT queries are counted. The per-object
+        ``max-width:<design width>px`` declarations are not media queries, and
+        ``prefers-reduced-motion`` is one but is about animation, so both are
+        excluded by matching the query text rather than any ``max-width``."""
         objs = [W.mk('text', 10, 100, html='<p>x</p>')]
         html, _ = published(objs, site_kw={'responsive': True})
-        queries = sorted(set(re.findall(r'@media\s*\([^)]*max-width:(\d+)px\)', html)))
-        self.assertEqual(queries, ['760'], f'breakpoints moved: {queries}')
+        bands = re.findall(r'@media \(([^)]*width[^)]*)\)( and \(([^)]*)\))?\{', html)
+        self.assertEqual([''.join((a, c)) for a, _, c in bands],
+                         ['min-width:761pxmax-width:959px', 'max-width:760px'],
+                         f'the bands moved: {bands}')
         self.assertIn('nav-burger', html)
         self.assertIn('class="nav-toggle"', html)
         self.assertIn('.nav-toggle:checked ~ .nav-links', html, 'the burger opens nothing')
-        plain, _ = published(objs)
-        self.assertEqual(re.findall(r'@media\s*\([^)]*max-width', plain), [],
+        plain, _ = published(objs, site_kw={'responsive': False})
+        self.assertEqual(re.findall(r'@media\s*\([^)]*width', plain), [],
                          'a non-responsive publish grew a media query')
+
+    def test_the_tablet_band_goes_fluid_rather_than_shrinking_the_text(self):
+        """Why there are two bands and not one scaling pass. Scaling the whole
+        design to fit a tablet is what took 16px body text down to 12.7px on an
+        800px window -- the opposite of what §4a asks for -- so between the
+        phone column and the design width every horizontal measurement becomes
+        a **percentage of the design width** instead, and heights go to
+        ``auto`` so a frame grows to fit its text rather than keeping the
+        height it was drawn at.
+
+        The scale pass that remains owns one band, the design width and up, and
+        decides off ``window.innerWidth`` -- the width a media query matches.
+        Reading the wrapper's ``clientWidth`` instead left a scrollbar-wide gap
+        (761-775px) in which the JS had given up and no query had taken over."""
+        objs = [W.mk('text', 240, 100, 480, 120, html='<p>x</p>')]
+        html, _ = published(objs, site_kw={'responsive': True})
+        tablet = html.split('@media (min-width:761px)')[1].split('@media')[0]
+        # 480 of 960 wide, inset 240 of 960: half the page, a quarter in.
+        self.assertIn('width:50.0000%', tablet)
+        self.assertIn('margin-left:25.0000%', tablet)
+        self.assertIn('height:auto!important', tablet, 'a frame cannot grow to fit')
+        self.assertIn('transform:none!important', tablet, 'the tablet band is still scaled')
+        self.assertIn('if(iw<W||iw<=BRK)', html, 'the scale pass is not keyed off innerWidth')
+
+    def test_the_phone_breakpoint_is_the_users_and_moves_both_bands(self):
+        """§4a asks for breakpoints the author can set, so the phone column's
+        width is ``site['breakpoint']``. Moving it has to move the tablet
+        band's floor with it, or the two would overlap or leave a gap -- which
+        is the defect this band was added to fix."""
+        objs = [W.mk('text', 10, 100, html='<p>x</p>')]
+        html, _ = published(objs, site_kw={'responsive': True, 'breakpoint': 600})
+        self.assertIn('@media (max-width:600px)', html)
+        self.assertIn('@media (min-width:601px) and (max-width:959px)', html)
+
+    def test_a_new_site_is_responsive_and_one_saved_without_the_flag_is_not(self):
+        """§4a exists because the machinery was there and opt-in, behind a
+        checkbox most people never found. It is on by default since JAN-684.
+        A document saved before that carries no flag and keeps publishing the
+        way it always did: upgrading the app does not change what an existing
+        site puts on a server."""
+        self.assertIs(W.tpl_blank('New')['responsive'], True)
+        fresh, _ = published([W.mk('text', 10, 100, html='<p>x</p>')])
+        self.assertIn('@media (max-width:760px)', fresh)
+        site = W.tpl_blank('Old')
+        del site['responsive']
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(site, folder)
+        with open(os.path.join(folder, 'index.html'), encoding='utf-8') as fh:
+            self.assertNotIn('@media (max-width:760px)', fh.read())
+
+    def test_a_reflowed_headline_wraps_instead_of_being_cut_off(self):
+        """§4a's *'text overflows and gets clipped on phones'*, which was true
+        of our own output: artistic text is one unwrappable line under
+        ``overflow:hidden``, so a 739px headline in a 360px phone column lost
+        most of itself. Both reflow bands let it wrap and let the frame grow.
+        A button is the same bug the other way -- ``height:auto`` collapsed a
+        44px button onto its own line box -- so it keeps its drawn height as a
+        floor."""
+        objs = [W.mk('artistic', 40, 60, 520, 70, html='<p>Harbour Trust of the West Quay</p>'),
+                W.mk('button', 40, 200, 180, 44, html='<p>Join us</p>')]
+        html, _ = published(objs, site_kw={'responsive': True})
+        for band in ('@media (min-width:761px)', '@media (max-width:760px)'):
+            rules = html.split(band)[1].split('@media')[0]
+            self.assertIn('white-space:normal;overflow:visible', rules, band)
+            self.assertIn('min-height:44px', rules, band)
 
     def test_smooth_page_scroll_is_opt_in_and_reaches_the_published_css(self):
         """X8's new-features video `TW2IXucNY2M` names *'a smooth page scroll
