@@ -1,6 +1,6 @@
 """Tests for the punch well in DIGITALartist — CraftArtist's punch (JAN-686).
 
-    cd ~/.local/share/digitalartist && python3 -m unittest -v test_punch
+    cd apps/digitalartist && python3 -m unittest -v test_punch
 
 CraftArtist was a scrapbooking app, so an ex-CraftArtist user looks for the punch well
 *here*, in the craft-flavoured app, rather than in the vector one. The engine is
