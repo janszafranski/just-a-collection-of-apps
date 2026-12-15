@@ -516,18 +516,74 @@ that cannot.
       a recording stand-in rather than a server: the walk and the `mkd` order
       are the part that breaks, and they need no network to check. Evidence:
       `PreviewingAndPublishing.test_the_ftp_walker_sends_every_file_and_makes_every_folder`.
-      <br>**FTPS is the half the forum's largest cluster is about** (§4b, ~12
+      <br>**FTPS is one half of the forum's largest cluster** (§4b, ~12
       topics: `550 SSL/TLS required on the control channel`, *"the remote folder
       public_html does not exist"*, a ten-minute hang at the manifest stage, and
       a user installing Bitvise as an FTP-to-SFTP bridge). `ftplib.FTP_TLS` is
       here, the remote folder is created rather than assumed, the saved password
       sticks when asked to, and Quick Publish is the fast manifest. **SFTP/SSH
-      is not here**, is refused where the user picks it (section **M**), and is
-      JAN-678's, not this register's. Two details of X8's dialog are also not
-      here and are not worth boxes of their own: a *list* of named accounts
+      is the other half and is the box below.** Two details of X8's dialog are
+      not here and are not worth boxes of their own: a *list* of named accounts
       rather than one remembered set, and a **Test** button that checks the
       login before a publish rather than failing into the upload. Both are in
       the build list as one small card.
+- [x] **Publishing over SFTP (SSH) — the other half of §4b, and the thread that closes it**
+      <br>Not an X8 box: X8 could not do this, which is the whole point. The
+      opening quote of the forum's largest cluster is the error itself —
+      `FTP has been disabled, use SFTP instead` — and the community's answer
+      (t727) was to install **Bitvise as an FTP-to-SFTP bridge**, a third-party
+      SSH daemon, to upload a web page. Choosing **SFTP (SSH)** in the publish
+      dialog now uploads the site, so there is nothing to bridge.
+      <br>**It drives OpenSSH's own `sftp -b -`, not paramiko** (JAN-678 chose
+      between the two). The deciding fact is `install.sh`: the app installs
+      either into the system interpreter — where it cannot add a Python
+      package — or into a private venv, so a hard paramiko dependency works on
+      one of the two paths and turns into *"run `sudo pacman -S
+      python-paramiko` first"* on the other. That would have moved the refusal
+      box from the dialog to the terminal. Driving `sftp` also honours the
+      person's `~/.ssh/config`, keys and agent, which is what anybody already
+      publishing over SSH has set up.
+      <br>**The walker is shared, not mirrored.** `ftp_upload_tree` and
+      `sftp_batch_script` both go through one `upload_tree`, so the file set,
+      the parents-first directory order and the relative remote paths are one
+      implementation — and the case *proves* that by running both transports
+      over the same published tree and comparing the transcripts, rather than by
+      saying so. Evidence:
+      `PreviewingAndPublishing.test_the_sftp_script_walks_the_tree_with_the_same_code_as_the_ftp_walker`.
+      <br>**Three things about this route can be got wrong silently, so all
+      three are pinned.** *One:* `sftp -b` appends its own `-obatchmode yes` as
+      it parses `-b`, and the first ssh option on a command line wins — so
+      `-o BatchMode=no`, which is what lets `SSH_ASKPASS` hand over a password
+      at all, only works if it comes **before** `-b`. Put it after and the
+      askpass helper is never called, auth dies as `Permission denied`, and
+      nothing says why. *Two:* `sftp` splits its batch lines on whitespace and
+      glob-expands `put`'s local argument, so `my pics/shot[1].png` is two
+      broken arguments and a file that never arrives while sftp reports
+      success. *Three:* host keys. `StrictHostKeyChecking` is `yes` and never
+      `accept-new`, because an unknown host is scanned and its **fingerprint
+      shown to the person to accept** first, and a key that later changes under
+      a known host must stay a hard stop — no `AutoAddPolicy` and no trust
+      without a line in `known_hosts` afterwards. Evidence:
+      `PreviewingAndPublishing.test_the_sftp_arguments_let_a_password_through_and_never_auto_trust`,
+      `…test_a_path_with_a_space_or_a_glob_in_it_survives_the_sftp_script`,
+      `…test_an_unknown_host_key_is_shown_and_written_down_rather_than_auto_added`.
+      <br>**Key auth, password auth and a non-default port all work**, and the
+      password never lands in a file: `SSH_ASKPASS` points at a throwaway
+      three-line helper that echoes an environment variable, which is no more
+      exposed than the copy QSettings already keeps for FTP. Credentials persist
+      in the same `ftp/*` QSettings keys as the FTP ones — §4b asks twice for
+      *"saved credentials that stick"*. Driven end to end against a stand-in
+      `sftp` binary that keeps OpenSSH's side of the contract (asks
+      `$SSH_ASKPASS`, parses the quoted batch script off stdin, echoes each
+      command back) and then compared tree-to-tree, byte for byte — the same
+      bargain the FTP recorder makes, for the same reason. Evidence:
+      `PreviewingAndPublishing.test_choosing_sftp_in_the_dialog_uploads_instead_of_apologising`,
+      `…test_the_sftp_upload_puts_the_whole_published_tree_on_the_far_side`.
+      <br>**What this box does not claim.** Progress is per file and comes from
+      sftp's own `sftp> put` echo, which is coarser than `ftplib`'s — that is
+      the price of route 2 and it is written down rather than hidden. The rest
+      of §4b — `550 SSL/TLS required` diagnostics and retry/resume on a dropped
+      upload — is not this box and is JAN-677's to triage.
 - [x] Quick Publish (p. 159): a second publish rewrites only the page that changed
       <br>Measured off `publish_site.last_stats` rather than mtimes, because a
       filesystem with second granularity cannot tell. Evidence:
@@ -643,35 +699,25 @@ The three rail stubs are one gap and not three: **Node Edit**, **Pen / Curve**
 and **Hotspot** all want a polygon editor on the canvas that does not exist.
 Section **D**'s hotspot line is where that is written down.
 
-### Is the FTP dialog's SFTP option a sixth?
+### The FTP dialog's SFTP option was the sixth question, and it is answered
 
-It is not, and the rule the census is using is written here so the next reader
-does not have to derive it again:
+It was asked here because the combo is not a `QAction` and the census walks
+`QAction`s, so *"is the protocol combo's third entry a sixth inert control?"*
+could not be answered by the census itself. **JAN-678 answered it by deletion:
+SFTP/SSH uploads now, so there is no inert control and no refusal to judge.**
+The rule that was being derived to judge it is worth keeping, because the next
+control like it will need it:
 
 > **A control that refuses at the point of use, naming the cause, is not a
 > stub. A stub is a control that looks live and says nothing.**
 
-The FTP dialog's protocol combo offers *FTP (plain)*, *FTPS (TLS/SSL)* and
-**SFTP (SSH)**, and this build does not speak SSH. Picking the third paints a
-red note under the form — *"SFTP (SSH) is not supported here — only FTP and
-FTPS (TLS). Pick FTP or FTPS, or use your host's file manager for SFTP"* —
-**before** the user has filled anything in, and pressing Upload with it still
-picked stops at a message box without opening a connection. It fails the
-definition twice over: it is loud, and it is early. The five above are the
-opposite — *Node Edit* looks like a tool until you click it, *Edit Properties*
-looks like a properties dialog — which is exactly why they are counted.
-
-**That is a decision, so it is pinned rather than asserted.** The combo is not a
-`QAction` and the census walks `QAction`s, so this would otherwise have been
-prose with nothing behind it. The case stands in for `QDialog.exec`, reaches
-into the dialog the real `publish_ftp` just built, sets the combo to SFTP, reads
-back what the dialog says, then accepts — and asserts that no connection was
-opened and that the refusal was shown. If somebody drops the red note, or wires
-SFTP to nothing, or quietly lets it fall through to plain FTP, the suite fails.
-Evidence: `TheInertCensus.test_the_sftp_option_refuses_at_the_point_of_use_rather_than_silently`.
-
-The gap itself — actual SFTP/SSH upload — is **JAN-678's**, and is a line in
-chapter **L** rather than a sixth row here.
+Where the behaviour is now asserted is chapter **L**'s secure-publish box, and
+the case that used to pin the refusal is replaced by its inverse —
+`PreviewingAndPublishing.test_choosing_sftp_in_the_dialog_uploads_instead_of_apologising`
+picks SFTP in the real dialog and asserts there is no refusal in what it says
+back and no message box, and that the typed host, port, user, password and
+remote folder reach the upload. Dropping the transport and putting the red note
+back would fail it.
 
 ## N. Serif's 31 WebPlus videos — watched, not listed
 
@@ -777,7 +823,7 @@ exactly why the corpus is kept.
 | --- | --- | --- | --- |
 | **4a** | *"There is no responsive layout"* — no breakpoints, no fluid frames, no hamburger (t849, t445, t1128, t391, t695, t1141, t387) | **already satisfied, in part** | Opt-in via `site['responsive']`: one `@media (max-width:760px)` block, single-column reflow in design reading order, and a real `:checked`-driven slide-in burger. **L**, two lines. `PreviewingAndPublishing.test_the_responsive_publish_has_one_phone_breakpoint_and_a_real_burger` |
 | **4a** | …*breakpoints* plural and *fluid frames* | **real gap — large** | Nothing between 761px and the design width. Open box in **L**; the most-wanted of them |
-| **4b** | `FTP has been disabled, use SFTP`; TLS required on the control channel (t892, t1014, t882, t866, t727 …) | **half satisfied, half JAN-678** | FTPS/TLS is here (`ftplib.FTP_TLS`); SFTP/SSH is not and is refused where it is picked. **L** and **M**. Owned by JAN-678, not re-scoped here |
+| **4b** | `FTP has been disabled, use SFTP`; TLS required on the control channel (t892, t1014, t882, t866, t727 …) | **satisfied — the second half by JAN-678** | FTPS/TLS was already here (`ftplib.FTP_TLS`). SFTP/SSH is now here too, over OpenSSH's own `sftp`, so the Bitvise bridge of t727 has nothing left to bridge. Two boxes in **L**; the sixth-control question in **M** is answered by deletion. `PreviewingAndPublishing.test_the_sftp_upload_puts_the_whole_published_tree_on_the_far_side` |
 | **4b** | *"the remote folder public_html does not exist"* (t882) | **already satisfied** | `ftp_upload_tree` creates every folder on the way down rather than assuming it. `PreviewingAndPublishing.test_the_ftp_walker_sends_every_file_and_makes_every_folder` |
 | **4b** | *the saved password is silently discarded every session* | **already satisfied** | A "Remember password" tick, persisted in `QSettings`. **One honesty note**: it is stored in plain text there, which is what WebPlus did too and what a desktop keyring exists to stop. A small card, not an open box |
 | **4b** | *a ten-minute hang at the "remote manifest update" stage* | **already satisfied** | There is no remote manifest: Quick Publish diffs locally off `publish_site.last_stats`. `PreviewingAndPublishing.test_a_second_publish_rewrites_only_the_page_that_changed` |
@@ -824,12 +870,13 @@ exactly why the corpus is kept.
 | **4h** | target a specific PHP version — hosts are forcing 8.2 (t396) | **declined** | Nothing published here is PHP. A static site has no server-side version to target, which is the point of publishing static |
 | **4h** | HTTPS/SSL as a first-class concern — visitors warned the site is unsafe (t252, t366, t428) | **already satisfied** | Certificates are the host's, and all three hosting routes the app guides you to (GitHub Pages, Netlify, the guided hosts) are HTTPS by default. What the app owns is not emitting anything that breaks the padlock: no `http://` asset, no outside script, no third-party widget. **G** and **L** |
 
-**Count.** Forty-eight items, forty-eight verdicts: **31 already satisfied** (of
-which four are satisfied *differently* from the way WebPlus did it and say how),
-**9 real gaps**, **5 declined with a reason**, and **3 that are none of those** —
-one split with JAN-678, one true of the posting half of a blog and false of the
-reading half, and one (the slow editor) that this architecture cannot reproduce
-because nothing on the canvas fetches anything.
+**Count.** Forty-eight items, forty-eight verdicts: **32 satisfied** (of which
+four are satisfied *differently* from the way WebPlus did it and say how, and
+one — §4b's SFTP — was a gap when this table was written and was closed by
+JAN-678 before it had been read twice), **9 real gaps**, **5 declined with a
+reason**, and **2 that are none of those** — one true of the posting half of a
+blog and false of the reading half, and one (the slow editor) that this
+architecture cannot reproduce because nothing on the canvas fetches anything.
 
 Of the nine gaps: **seven became an open box above** — one large (§4a's tablet
 band), two medium (§4e's store, §4h's server-side delete) and four small
