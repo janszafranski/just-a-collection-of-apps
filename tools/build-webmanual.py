@@ -938,6 +938,25 @@ menu and the text controls:</p>
 <li><b>Line spacing</b>, to open a dense block up or draw a loose one in.</li>
 </ul>
 {note('WEBcreator embeds the fonts it needs when it publishes, so a visitor sees the typeface you chose even if they do not have it installed.')}"""),
+      ("Headings", f"""
+<p>A heading is not just big bold text: it is a <i>level</i>, and the level is what a screen reader uses to
+jump through a long page and what a search engine uses to work out what a page is about. Making a line
+bigger does not do that; <b>Format &#9656; Heading</b> does.</p>
+{proc('make a line a heading',
+  'Double-click into the text frame and put the cursor in the paragraph (or select several paragraphs).',
+  'Choose <b>Format ▸ Heading ▸ Heading 1</b> for the page’s main title, <b>Heading 2</b> for a section, and so '
+  'on down to <b>Heading 6</b> — or press ' + K('Ctrl') + '+' + K('Alt') + '+' + K('1') + ' through ' + K('6') + '.',
+  'The paragraph takes the heading size for that level straight away, and publishes as a real heading.',
+  '<b>Normal Paragraph</b> (' + K('Ctrl') + '+' + K('Alt') + '+' + K('0') + ') turns it back into body text.')}
+{note('A heading’s size comes from the text frame’s own size — Heading 1 is twice it, Heading 2 a little over '
+      'half as much again — so headings stay in proportion with your body text instead of being a fixed number '
+      'of pixels, and they follow when you change the frame’s size. You can still set a heading’s font, colour '
+      'or size by hand afterwards if you want something different.')}
+<p>Use one <b>Heading 1</b> per page, for the page’s own title, and <b>Heading 2</b> for the sections under it.
+That is the outline a visitor using a screen reader will hear — and WEBcreator uses the page’s Heading 1 as its
+search-engine title too, unless you have set one yourself under <b>SEO</b>.</p>
+<p>The <b>Heading</b> entry in the Styles panel sets a level 1 heading as well as a look, so applying it to a
+text frame makes a real heading of it.</p>"""),
       ("Lists", f"""
 {proc('turn paragraphs into a bulleted or numbered list',
   'Select the paragraphs.',
@@ -1759,6 +1778,7 @@ site; your original is never altered.</p>""")]))
       ("Format", f"""<table class="ref"><tr><th>Command</th><th>What it does</th></tr>
 <tr><td>Bold / Italic / Underline</td><td>Character styling for selected text</td></tr>
 <tr><td>Align Left / Centre / Right / Justify</td><td>Paragraph alignment</td></tr>
+<tr><td>Heading ▸ ({K('Ctrl')}+{K('Alt')}+{K('0')}&ndash;{K('6')})</td><td>Heading level 1&ndash;6 on the selected paragraphs, or Normal</td></tr>
 <tr><td>Lists / Bullets ▸</td><td>Bulleted or numbered list styles</td></tr>
 <tr><td>Check Spelling… ({K('F7')})</td><td>Spell-check every page</td></tr>
 <tr><td>Page Properties…</td><td>Name, file, master, background and navigation for this page</td></tr></table>"""),
