@@ -7201,12 +7201,18 @@ def page_html(site, page, img):
         r = inrun.get(k)
         if r and k == r[0]:
             ordr = min(rank_of[t] for t in range(r[0], r[1] + 1))
-            tight = ' row-tight' if all(_tight(objs[t]) for t in range(r[0], r[1] + 1)) else ''
-            # The wrapper carries its own bottom gap inline because it has no id to hang a
-            # rule on. Inert everywhere but the tablet band: a display:contents box has no
-            # margins, and the phone band's .row-tight margin is !important. Omitted from a
-            # static publish, whose markup is unchanged.
-            mb = f';margin-bottom:{gap_of[k]}px' if rowy else ''
+            # Both additions are for the reflow bands and both are omitted from a static
+            # publish, whose markup stays byte-for-byte what it was. `row-tight` carries
+            # no information there anyway — static only ever groups the tight kind — and
+            # the gap is the tablet band's; the wrapper holds it inline because it has no
+            # id to hang a rule on, and it is inert in the other two bands (a
+            # display:contents box has no margins, and the phone band's .row-tight margin
+            # is !important).
+            tight = mb = ''
+            if rowy:
+                mb = f';margin-bottom:{gap_of[k]}px'
+                if all(_tight(objs[t]) for t in range(r[0], r[1] + 1)):
+                    tight = ' row-tight'
             pieces.append(f'<div class="obj-row{tight}" style="order:{ordr}{mb}">')
         pieces.append(obj_html(o, site, page, img))
         if r and k == r[1]: pieces.append('</div>')
