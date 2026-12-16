@@ -46,15 +46,15 @@ make impossible.
 cd ~/.local/share/webcreator && python3 -m unittest -v test_parity
 ```
 
-**103 cases, one skip** (the spell-checker's, on a machine with no system
-dictionary) — 67 from JAN-619, 21 from JAN-677, 4 from JAN-678, 5 from JAN-684
-and 6 from JAN-688. The suite needs nothing
+**109 cases, one skip** (the spell-checker's, on a machine with no system
+dictionary) — 67 from JAN-619, 21 from JAN-677, 5 from JAN-678, 4 from JAN-684,
+6 from JAN-688 and 6 from JAN-652. The suite needs nothing
 installed beyond PySide6 and runs headless under `QT_QPA_PLATFORM=offscreen`.
 Two cases step aside when an optional library is absent and say so
 (`Pillow` for the picture adjustments, `BeautifulSoup` for the folder import);
 on this machine both are present and both ran.
 
-**99 ticked, 17 open or declined.** All 103 cases are cited by name below, so
+**100 ticked, 16 open or declined.** All 109 cases are cited by name below, so
 every case belongs to a box. **Four ticked boxes name no case of their own**
 and each says where its evidence is instead: section **A**'s installer line
 (shell, not Python, and the only tick in this document resting on something
@@ -70,15 +70,17 @@ by watching a video or re-reading a forum post; nothing regressed and nothing
 was lost. Seven of the twelve are small, one is declined outright, and the two
 that mattered were named first in the summary at the foot of this document.
 **JAN-684 then closed the larger of those two** — §4a's tablet band — so the
-count is eighteen. It did it by publishing a page and measuring what came back,
-which is a third source again: the band turned out not to be the one this
+count went to eighteen. It did it by publishing a page and measuring what came
+back, which is a third source again: the band turned out not to be the one this
 register had described, and two defects nothing had reported were sitting in it.
-**JAN-688 closed the other** — §4f's headings — so the count is seventeen, and
-it did the same thing: it published a page and read what came out, and **two of
-the three sentences this register used to argue that box were wrong**. Both
-corrections are written into **J**'s line rather than quietly dropped. The
-pattern is now three for three: every box this register has closed by
-measurement has also corrected the register's description of it.
+**JAN-688 closed the other** — §4f's headings — and it did the same thing: it
+published a page and read what came out, and **two of the three sentences this
+register used to argue that box were wrong**. Both corrections are written into
+**J**'s line rather than quietly dropped. The pattern is now three for three:
+every box this register has closed by measurement has also corrected the
+register's description of it. **JAN-652 closed section C's linked pictures**,
+the box this document called the one an X8 user would notice first, so the
+count is sixteen.
 
 **And `offscreen` cannot refuse anything.** With no compositor, `move()` and
 `setGeometry()` on a top-level always appear to work, so no line below claims
@@ -282,7 +284,66 @@ Serif's own paid service is declined in section **N** rather than left blank.
 - [x] Tables (p. 45): every cell published, with a head row
       <br>Evidence: `LayoutItems.test_a_table_publishes_every_cell_with_a_head_row`.
 - [ ] **WritePlus, and the story overflow model with it (p. 35)** — in X8 a text frame holds a *story*, text that does not fit goes into a hidden overflow area, and WritePlus is the separate editor you write it in. None of that is here: a text frame is edited on the page (p. 139, section **J**) and on a web page it grows rather than overflowing, so there is nothing for an overflow area to hold and no AutoFlow for it to flow to. **The box is open rather than declined** because the editor itself is a real loss for a long page — writing 2,000 words into a box on a canvas is worse than writing them in a window — and "open a bigger editor on the selected frame's text" is a day's work, not a server. What it must not become is X8's model: linked frames and a hidden overflow on a medium that has neither.
-- [ ] **Pictures linked rather than embedded, and the Resource Manager with them (p. 38)** — X8 linked a placed photo to the file on disk by default, embedded it on request, and shipped a Resource Manager to relink the ones that moved. WEBcreator embeds everything, content-addressed (section **K**), so there is nothing to relink and the two commands that managed it have no job. **The shortfall is real and it is the one X8 users will notice**: a `.wcr` with forty photos in it is forty photos big, and re-exporting a photo does not update the site. Kept open rather than declined because the fix — a link mode beside the embed — is a feature and not a refusal, and because `add_asset` being content-addressed is what the size of the file would be traded against.
+- [x] **Pictures linked rather than embedded, and the Resource Manager with them (p. 38)**
+      <br>**Closed by JAN-652**, and the entry it replaces is kept here because
+      the trade it recorded is the reason the fix has the shape it has. It read:
+      *"X8 linked a placed photo to the file on disk by default, embedded it on
+      request, and shipped a Resource Manager to relink the ones that moved.
+      WEBcreator embeds everything, content-addressed (section **K**), so there
+      is nothing to relink and the two commands that managed it have no job. **The
+      shortfall is real and it is the one X8 users will notice**: a `.webc` with
+      forty photos in it is forty photos big, and re-exporting a photo does not
+      update the site."*
+      <br>**Additive, as that entry asked.** Embedded is still the default and
+      nothing converts an existing document: a linked asset is the same
+      content-addressed entry in `site['assets']` with a `wcrlink:` path where
+      the data URI would be, so every `key in assets` test in the renderer, the
+      save-time prune, the Assets panel and delete-asset treat the two alike and
+      only the places that read the *value* know the difference — they all go
+      through `asset_data_uri()`. A `.webc` with no links in it loads, saves and
+      publishes exactly as before.
+      <br>**One place steps outside the content-addressed rule, and says so in
+      the code.** Switching a picture between embedded and linked rewrites the
+      entry *in place* rather than moving it to the key its new value hashes to.
+      Moving it would be tidier and would need every reference to move with it —
+      and the undo stack deliberately does not snapshot `site['assets']`, because
+      a photo per undo step is not a trade worth making, so the store has to stay
+      append-only for undo to be correct. Keeping the key means a relink or an
+      embed cannot strand a reference; the cost is that two entries can hold the
+      same bytes under different keys. The property the **K** line actually
+      claims — the same photo dragged in twice is one entry — is `add_asset`'s
+      and is untouched.
+      <br>**The published file is the whole claim**, so the case publishes one
+      photo twice — once embedded, once linked — and compares the bytes that land
+      in `images/` and the `<img>` that points at them. Evidence:
+      `LayoutItems.test_a_linked_picture_publishes_byte_for_byte_like_an_embedded_one`.
+      <br>*"Re-exporting a photo does not update the site"* was the other half of
+      the complaint, and it is now the half only linking can answer: the file is
+      re-exported between two publishes of one untouched document. Evidence:
+      `LayoutItems.test_a_linked_file_edited_on_disk_reaches_the_published_site`.
+      <br>A link whose file has moved is **reported** — on open, on publish, and
+      in the Site Checker — rather than drawing nothing, which is the failure the
+      case exists for. Evidence:
+      `LayoutItems.test_a_linked_picture_whose_file_moved_is_reported_and_not_left_blank`.
+      <br>**File ▸ Resource Manager…** lists every resource with how it came in,
+      how many places use it, and which are missing, and repairs them two ways:
+      *Relink…* and *Embed* / *Embed All Linked*. Driven on the live dialog, not
+      on the function behind it — a table that lists the right rows over a
+      Relink button wired to nothing is exactly what section **M**'s census is
+      for. Evidence:
+      `LayoutItems.test_the_resource_manager_lists_every_resource_and_relinks_and_embeds`.
+      <br>And the choice is **where the picture is**: an Embedded/Linked box on
+      the picture's own context bar, beside the three fits, read and switched
+      through the real bar. Evidence:
+      `LayoutItems.test_the_choice_of_embedded_or_linked_is_on_the_picture_itself`.
+      <br>**One defect fell out of building it.** The Resource Manager needs a
+      *Used* column, and the rule it would count by turned out to be the
+      renderer's rule, not the one `write()` pruned by — that one knew `src`,
+      `images`, file links and `wcfile:`, and not rollover images, pop-ups, video
+      posters, slider slides, timeline items or the watermark logo. So a picture
+      with a rollover on it saved, reopened, and had lost its rollover. Both now
+      count through one rule (`asset_refs`). Evidence:
+      `Assets.test_saving_keeps_every_asset_the_site_still_references`.
 
 ## D. Navigation items  (guide ch. 4, p. 47)
 
@@ -934,7 +995,7 @@ exactly why the corpus is kept.
 | **4d** | *embedded videos keep disappearing per-browser* (t257, t1018, t874) | **already satisfied** | `<video>` with no plugin and no Flash, asserted by the *absence* of `.swf` and `<embed>`. `Media.test_the_html5_video_player_publishes_a_video_element_not_a_plugin` |
 | **4d** | no autoplay control on embeds (t711) | **already satisfied** | `autoplay` is a field on the video player, off by default |
 | **4d** | **video as a master-page background — 32 posts, the most-discussed single request in the forum** (t716) | **already satisfied** | `bgvideo` is one of section **O**'s fourteen and a master page's objects appear on every page that uses it, so the two compose. `SitesAndPages.test_a_master_pages_objects_appear_on_every_page_that_uses_it` + `BeyondX8.test_the_fourteen_object_types_x8_never_had_are_exactly_these` |
-| **4d** | animated GIFs are referenced, not embedded — delete the file and the page loses the image (t1027) | **already satisfied** | Everything is embedded, content-addressed, and GIFs are exempted from the watermarker so the animation survives. `Assets.test_an_asset_is_stored_once_and_published_once_however_often_used` |
+| **4d** | animated GIFs are referenced, not embedded — delete the file and the page loses the image (t1027) | **already satisfied** | Embedding is the default and is content-addressed, and GIFs are exempted from the watermarker so the animation survives. `Assets.test_an_asset_is_stored_once_and_published_once_however_often_used`. Since JAN-652 a picture *can* be linked instead (chapter **C**) — which is the state this topic complains about, so it is opt-in, visible on the picture itself, and a file that goes missing is reported rather than silently dropped: `LayoutItems.test_a_linked_picture_whose_file_moved_is_reported_and_not_left_blank` |
 | **4d** | Flash galleries are dead with no migration path (t1025) | **declined** | No browser will load Flash. The replacement is the gallery, slider and lightbox-gallery objects; what cannot be done is reading a `.swf` back |
 | **4e** | secure contact form with no first-party gateway left alive (t1053, t605) | **already satisfied** | Netlify, Formspree and `mailto:`, all three driven. `Forms.test_each_of_the_three_submission_routes_publishes_its_own_markup` |
 | **4e** | a styled file-upload button (t724) | **real gap — small** | A form field is a label with no type. New open box in **I** |
@@ -1139,24 +1200,29 @@ to ship it.
 
 ## What is open, in one place
 
-**Seventeen boxes**, every one with a reason written above. Seven are from
-JAN-619's guide pass; twelve were found by JAN-677 watching the captions and
-reading the forum; two — **L**'s tablet band and **J**'s headings, which were
-the two this list called the ones that mattered — were closed by JAN-684 and
-JAN-688 and are ticks now. **Neither of them turned out to be the box this
-register had described**, which is the standing argument for closing a box by
-publishing a page rather than by reading the line again.
+**Sixteen boxes**, every one with a reason written above. Six are from
+JAN-619's guide pass; ten were found by JAN-677 watching the captions and
+reading the forum; three of the original nineteen are ticks now. Two of those
+were **L**'s tablet band and **J**'s headings, which were the two this list
+called the ones that mattered, closed by JAN-684 and JAN-688 — and **neither of
+them turned out to be the box this register had described**, which is the
+standing argument for closing a box by publishing a page rather than by reading
+the line again. The third is **C**'s linked pictures and Resource Manager —
+JAN-619's own *"the shortfall is real and it is the one X8 users will notice"* —
+closed by JAN-652 with six cases behind it. The numbering below is unchanged so
+that the cards that cite a number still point at the same box; numbers **1**,
+**2** and **5** are where they were and say so.
 
 **Closed since this list was written:**
 
 1. ~~**J** — no text frame publishes an `<h1>`–`<h6>`.~~ **Closed by JAN-688.** There is a `Format ▸ Heading` control now — Normal and levels 1–6 — and a level publishes as the tag, carries the frame's own type scale as its look, is kept by both importers, and gives `seo_head` a page headline to use as the search title. **Two of the three sentences this line used to make its case were wrong**, both measured before anything was built: the publisher had always passed an `<h1>` through (nothing could *make* one), and the "dead `<h1>` lookup" was in `parse_article`, which reads other people's pages — `seo_head` never had one to revive. (Forum §4f, t1172.)
 2. ~~**L** — nothing happens between 761px and the design width.~~ **Closed by JAN-684**, which measured the band rather than reasoning about it: the page was not unscaled there as this line said, it was *scaled*, which took 16px body text to 13.08px on an 800px window and left a 15px-wide band where neither the script nor a media query was laying the page out at all. There is a fluid tablet band now, the breakpoint is settable, and responsive is the default. The forum's loudest single theme (§4a, 7 topics), and its own standard for it was *"95% of web traffic is on mobiles"*.
+5. ~~**C** — Linked pictures and the Resource Manager.~~ **Closed by JAN-652.** Additive, as the open entry asked: embedded stays the default, a linked asset is the same content-addressed entry holding a path, and no existing document converts. Six cases, listed on the box.
 
 **From JAN-619's pass, unchanged:**
 
 3. **B** — Backing up your site to web / Maintain Web Site. *Declined*: Serif's FTP account, and a file manager's job.
 4. **C** — WritePlus and the story overflow model. *Open*: the editor is a day's work; the overflow model is not wanted.
-5. **C** — Linked pictures and the Resource Manager. *Open*: a real shortfall, traded against content-addressed assets.
 6. **D** — Hotspots. *Open*: waiting on a polygon editor, which **M**'s three rail stubs all wait on too.
 7. **F** — Blog, forum, login, membership, mailing lists. *Open on three of five*: it is a server; two have an embed answer today.
 8. **G** — Facebook, Twitter and Google +1 widgets. *Declined*: one is shut down, two are visitor profiling, and the purpose is met by the Open Graph line.

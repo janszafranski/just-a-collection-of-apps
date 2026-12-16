@@ -2471,6 +2471,200 @@ def add_asset(site, data_uri):
     site.setdefault('assets', {})[key] = data_uri
     return key
 
+# ---- embedded and linked pictures (guide ch. 3, p. 38) ----------------------
+# A picture comes into a site one of two ways. **Embedded** is the default and
+# is what every version up to here did: the bytes are a data: URI in
+# site['assets'] under a content-addressed key, so the document is the asset
+# store and a site with forty photos in it is forty photos big. **Linked** puts
+# this scheme plus the file's path on disk in that same slot and leaves the
+# bytes where they are, which is what X8 did by default.
+#
+# The two share one dictionary deliberately: every `key in site['assets']` test
+# in the renderer, the save-time prune, the Assets panel, delete-asset and the
+# usage count treat them alike, and only the handful of places that read the
+# *value* have to know the difference. Those all go through asset_data_uri().
+# Nothing converts an existing document -- a `.webc` with no links in it loads,
+# saves and publishes byte for byte as before.
+LINK_SCHEME = 'wcrlink:'
+
+#: Linked files read off disk: abs path -> (mtime, size, data URI).
+_LINK_URI = {}
+
+
+def asset_is_link(src):
+    """True for an asset *value* that names a file rather than carrying it."""
+    return isinstance(src, str) and src.startswith(LINK_SCHEME)
+
+
+def asset_link_path(src):
+    """The path a linked asset value points at ('' for an embedded one)."""
+    return src[len(LINK_SCHEME):] if asset_is_link(src) else ''
+
+
+def add_asset_link(site, path):
+    """Register `path` as a *linked* asset and return its key. Content-addressed
+    on the path, so linking the same file twice is one entry -- the same
+    property add_asset has on the bytes."""
+    return add_asset(site, LINK_SCHEME + os.path.abspath(path))
+
+
+def link_data_uri(path):
+    """Read a linked file off disk as a data: URI, '' if it is not there or is
+    not an image. Re-read whenever the file's mtime or size changes, which is
+    what makes re-exporting a photo update the site -- the thing an embedded
+    copy cannot do."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return ''
+    hit = _LINK_URI.get(path)
+    if hit and hit[0] == st.st_mtime and hit[1] == st.st_size:
+        return hit[2]
+    ext = os.path.splitext(path)[1].lower().lstrip('.')
+    mime = {'jpg': 'jpeg', 'jpeg': 'jpeg', 'png': 'png', 'gif': 'gif', 'webp': 'webp'}.get(ext)
+    try:
+        with open(path, 'rb') as fh: data = fh.read()
+    except OSError:
+        return ''
+    if not mime:
+        # Anything else (SVG, BMP, TIFF…) goes through QImage to PNG, exactly as
+        # the embedding path does, so a linked picture draws and publishes the
+        # same as the same file embedded.
+        img = QImage(path)
+        if img.isNull(): return ''
+        ba = QByteArray(); buf = QBuffer(ba); buf.open(QIODevice.WriteOnly); img.save(buf, 'PNG')
+        data = bytes(ba); mime = 'png'
+    uri = f'data:image/{mime};base64,' + base64.b64encode(data).decode()
+    _LINK_URI[path] = (st.st_mtime, st.st_size, uri)
+    return uri
+
+
+def asset_data_uri(site, key):
+    """The bytes behind an asset key as a data: URI, whichever way the picture
+    came in. '' when a linked file has moved or cannot be read, which every
+    caller already treats as "no picture"."""
+    src = (site.get('assets') or {}).get(key)
+    if not isinstance(src, str): return ''
+    return link_data_uri(asset_link_path(src)) if asset_is_link(src) else src
+
+
+def asset_stamp(site, key):
+    """What a cached pixmap for `key` was built from: '' for an embedded asset
+    -- the two things that rewrite one (a picture adjustment, and switching to
+    embedded) drop its ``_PIX`` entry themselves -- and the linked file's
+    (mtime, size) for a linked one, because nothing in this app is told when a
+    file on disk changes. None when the link is broken."""
+    src = (site.get('assets') or {}).get(key)
+    if not asset_is_link(src): return ''
+    try:
+        st = os.stat(asset_link_path(src))
+    except OSError:
+        return None
+    return (st.st_mtime, st.st_size)
+
+
+def asset_missing(site, key):
+    """True for a linked asset whose file is not where the document says."""
+    src = (site.get('assets') or {}).get(key)
+    return asset_is_link(src) and not os.path.isfile(asset_link_path(src))
+
+
+def asset_refs(site):
+    """asset key -> how many places in the site reference it.
+
+    One rule, two readers: the Resource Manager's *Used* column and the set
+    MainWindow.write() keeps on save. Those were two rules, and the save-time one
+    was the shorter -- it knew ``src``, ``images``, file links and ``wcfile:``,
+    and not rollover/pop-up images, video posters, slider slides, timeline items
+    or the watermark logo -- so saving a site could drop an asset that was still
+    on a page. ``pages`` is counted only on a pageflip, because on a navigation
+    bar the same field holds page ids."""
+    n = {}
+    def bump(k):
+        if isinstance(k, str) and k: n[k] = n.get(k, 0) + 1
+    for layer in ([p.get('objects') or [] for p in site.get('pages') or []] +
+                  [m.get('objects') or [] for m in site.get('masters') or []]):
+        for o in layer:
+            for fld in ('src', 'rollover', 'popup', 'poster', 'before', 'after'):
+                bump(o.get(fld))
+            for fld in ('images', 'frames') + (('pages',) if o.get('type') == 'pageflip' else ()):
+                for k in o.get(fld) or []: bump(k)
+            for it in (o.get('slides') or []) + (o.get('items') or []):
+                if isinstance(it, dict): bump(it.get('image'))
+            L = o.get('link') or {}
+            if L.get('type') == 'file': bump(L.get('target'))
+            for k in re.findall(r'wcfile:([0-9a-f]+)', o.get('html') or ''): bump(k)
+    bump(site.get('bgimage'))
+    bump((site.get('watermark') or {}).get('src'))
+    return n
+
+
+def retarget_asset(site, key, value):
+    """Give the asset `key` a new value -- a data: URI or a ``wcrlink:``. Returns
+    the key (unchanged), '' if `key` is not here.
+
+    **In place, deliberately, and this is the one point where embedding and
+    linking step outside the content-addressed rule.** Moving the entry to the
+    key its new value hashes to would be tidier, but the references would have to
+    move with it, and the undo stack deliberately does not snapshot
+    ``site['assets']`` -- a photo per undo step is not a trade worth making -- so
+    the store has to stay append-only for undo to be correct. Keeping the key
+    means a relink or an embed cannot strand a single reference, and the worst it
+    can do is leave two entries with the same bytes under different keys. Nothing
+    re-derives a key from its value: ``add_asset`` coins them and nothing checks
+    them, so the property that matters -- the same photo dragged in twice is one
+    entry -- is untouched."""
+    assets = site.setdefault('assets', {})
+    if key not in assets: return ''
+    assets[key] = value
+    if asset_is_link(value):
+        site.setdefault('assetnames', {})[key] = os.path.basename(asset_link_path(value))
+    _PIX.pop(key, None)
+    return key
+
+
+def embed_asset(site, key):
+    """Read a linked picture in and keep it: the document stops depending on the
+    file. '' when the file could not be read -- a broken link stays a link,
+    because relinking it is still the thing to do."""
+    src = (site.get('assets') or {}).get(key)
+    if not asset_is_link(src): return key
+    uri = link_data_uri(asset_link_path(src))
+    return retarget_asset(site, key, uri) if uri else ''
+
+
+def link_asset(site, key, path):
+    """Point an asset at a file on disk instead of carrying it -- the *link* half
+    of the embedded/linked choice, and the *relink* button of the Resource
+    Manager, which are the same operation."""
+    return retarget_asset(site, key, LINK_SCHEME + os.path.abspath(path))
+
+
+def site_resources(site):
+    """Every asset the site holds, as the Resource Manager shows them: one row
+    per key with its name, how it came in, where it lives, whether it is still
+    there and how many places use it. Newest-first is meaningless for a dict, so
+    the order is by name, which is the order the dialog lists."""
+    refs = asset_refs(site)
+    names = site.get('assetnames') or {}
+    rows = []
+    for key, src in (site.get('assets') or {}).items():
+        linked = asset_is_link(src)
+        path = asset_link_path(src)
+        rows.append(dict(key=key, linked=linked, path=path,
+                         name=names.get(key) or (os.path.basename(path) if linked else key),
+                         missing=linked and not os.path.isfile(path),
+                         used=refs.get(key, 0),
+                         bytes=0 if linked or not isinstance(src, str)
+                               else (len(src.split(',', 1)[-1]) * 3) // 4))
+    rows.sort(key=lambda r: (r['name'] or '').lower())
+    return rows
+
+
+def missing_links(site):
+    """The linked assets whose files have moved, as Resource Manager rows."""
+    return [r for r in site_resources(site) if r['missing']]
+
 # Dragging a thumbnail OUT of the Assets panel onto the page carries just the asset key
 # under this private MIME type; dragging a picture file IN from another app carries file
 # URLs (handled via picture_uri). These extensions are what we accept from outside drops.
@@ -3336,12 +3530,18 @@ def serif_site(row, scheme=None):
 _PIX = {}
 _YT_THUMBS = {}   # YouTube video id -> QPixmap poster (for the editor canvas; None while in-flight/failed)
 def pixmap_for(site, key):
-    src = site.get('assets', {}).get(key)
-    if not src: return None
-    if key not in _PIX:
-        pm = QPixmap(); pm.loadFromData(QByteArray.fromBase64(src.split(',', 1)[1].encode()))
-        _PIX[key] = pm
-    return _PIX[key]
+    """The picture behind an asset key, embedded or linked alike. Cached under
+    the key *and* what it was built from, so a linked file edited outside the
+    app redraws here instead of showing the copy we first read."""
+    src = asset_data_uri(site, key)
+    if not src or ',' not in src: return None
+    stamp = asset_stamp(site, key)
+    hit = _PIX.get(key)
+    if isinstance(hit, tuple) and hit[0] == stamp:
+        return hit[1]
+    pm = QPixmap(); pm.loadFromData(QByteArray.fromBase64(src.split(',', 1)[1].encode()))
+    _PIX[key] = (stamp, pm)
+    return pm
 
 
 # ---- image watermarking on publish (WebPlus "Watermarking") -----------------
@@ -3361,7 +3561,7 @@ def watermark_applies(img):
 def _wm_logo_image(wm, site):
     """Decode the logo asset (if any) referenced by wm['src'] into a QImage, else None."""
     if not site: return None
-    src = (site.get('assets', {}) or {}).get(wm.get('src'))
+    src = asset_data_uri(site, wm.get('src'))
     if not src or ',' not in src: return None
     im = QImage()
     im.loadFromData(QByteArray.fromBase64(src.split(',', 1)[1].encode()))
@@ -6504,7 +6704,7 @@ def obj_html(o, site, page, img):
         # data-URI when embedded, else guessed from the URL's extension).
         vtype = ''
         if o.get('src') and o['src'] in site.get('assets', {}):
-            _m = re.match(r'data:(video/[a-z0-9+.\-]+);base64,', site['assets'][o['src']])
+            _m = re.match(r'data:(video/[a-z0-9+.\-]+);base64,', asset_data_uri(site, o['src']))
             if _m: vtype = f' type="{_m.group(1)}"'
         elif vsrc:
             _ext = os.path.splitext(vsrc.split('?')[0])[1].lstrip('.').lower()
@@ -6824,7 +7024,7 @@ def obj_html(o, site, page, img):
             return f'<div class="obj {cls}" style="{st}"{anim_attr(o)}></div>'
         vtype = ''
         if o.get('src') and o['src'] in site.get('assets', {}):
-            _m = re.match(r'data:(video/[a-z0-9+.\-]+);base64,', site['assets'][o['src']])
+            _m = re.match(r'data:(video/[a-z0-9+.\-]+);base64,', asset_data_uri(site, o['src']))
             if _m: vtype = f' type="{_m.group(1)}"'
         else:
             _ext = os.path.splitext(vsrc.split('?')[0])[1].lstrip('.').lower()
@@ -7753,9 +7953,17 @@ def publish_site(site, folder):
     written, imgs = [], {}
     def img(key):
         if key in imgs: return imgs[key]
-        src = site['assets'].get(key, '')
+        # Embedded or linked: asset_data_uri reads the linked file off disk, so
+        # everything below this line publishes the two the same way. A link whose
+        # file has moved resolves to '' -- it writes nothing and the page carries
+        # an empty src rather than the publisher dying on a half-decoded URI.
+        # MainWindow.publish_* calls warn_missing_links() before getting here.
+        src = asset_data_uri(site, key)
+        if not src:
+            imgs[key] = ''; return ''
         mt = re.match(r'data:image/([a-z0-9+]+);base64,', src)
-        orig = site.get('assetnames', {}).get(key)
+        orig = (site.get('assetnames', {}).get(key)
+                or os.path.basename(asset_link_path(site.get('assets', {}).get(key, ''))) or None)
         if mt:
             ext = {'jpeg': 'jpg', 'svg+xml': 'svg'}.get(mt.group(1), mt.group(1))
             sub = 'images'; base = re.sub(r'[^A-Za-z0-9._-]+', '-', os.path.splitext(orig)[0]).strip('-') if orig else key
@@ -11572,7 +11780,13 @@ class MainWindow(QMainWindow):
             return m
         self.a['exportpic'] = self.act('&Export As Picture…', self.export_picture, None, ['insert-image', 'image-x-generic', 'document-export'])
         self.a['exportpic'].setToolTip('Save the current page (or selection) as a PNG/JPEG/TIFF/BMP/WebP image')
-        menu('&File', [a['new'], a['open'], self.recent_menu_action(), a['openwpp'], a['import'], None, a['save'], a['saveas'], a['exportpic'], None, a['checklinks'], None,
+        # Resource Manager (guide p. 38) sits beside Check Links, which is the
+        # same question asked of hyperlinks rather than of pictures.
+        self.a['resources'] = self.act('&Resource Manager…', self.resource_manager, None,
+                                      ['folder-pictures', 'view-list-details', 'image-x-generic'])
+        self.a['resources'].setToolTip('Every picture and file the site uses — embedded or linked, which are '
+                                       'missing, and relink or embed them')
+        menu('&File', [a['new'], a['open'], self.recent_menu_action(), a['openwpp'], a['import'], None, a['save'], a['saveas'], a['exportpic'], None, a['checklinks'], a['resources'], None,
                        a['prevwin'], a['prevpage'], a['prevsite'], a['publish'], None, a['quit']])
         menu('&Edit', [a['undo'], a['redo'], None, a['cut'], a['copy'], a['paste'], a['dup'], a['delete'], None, a['selall']])
         self.view_menu = menu('&View', [a['rulers'], a['grid'], a['snap'], a['crosshair'], None, a['zin'], a['zout'], a['z100'], a['zfit'], None])
@@ -12809,7 +13023,10 @@ class MainWindow(QMainWindow):
                     if not (o.get('alt') or '').strip():
                         findings.append(('todo', f"Picture on “{p.get('title') or p['file']}” has no alt text", p['id'], o['id']))
                     asset = self.site.get('assets', {}).get(o.get('src'))
-                    if isinstance(asset, str) and len(asset) > 1_400_000:
+                    if asset_missing(self.site, o.get('src')):
+                        findings.append(('warn', f"Linked picture on “{p.get('title') or p['file']}” is missing: "
+                                                 f"{asset_link_path(asset)}", p['id'], o['id']))
+                    elif isinstance(asset, str) and len(asset) > 1_400_000:
                         findings.append(('warn', f"Large image on “{p.get('title') or p['file']}” (~{len(asset)//1000}KB)", p['id'], o['id']))
                 if o['type'] in ('button', 'nav') and not o.get('link') and o['type'] == 'button':
                     findings.append(('todo', f"Button on “{p.get('title') or p['file']}” has no link", p['id'], o['id']))
@@ -13127,6 +13344,17 @@ class MainWindow(QMainWindow):
                 cb = QComboBox(); cb.addItems(['Fill frame (crop)', 'Fit inside frame', 'Stretch'])
                 cb.setCurrentIndex(['cover', 'contain', 'stretch'].index(o.get('fit', 'cover')))
                 cb.activated.connect(lambda i: self.set_prop('fit', ['cover', 'contain', 'stretch'][i])); add(cb)
+                # Embedded or linked (guide p. 38), where the picture is placed:
+                # a picture that came in by one route can go out by the other, and
+                # a broken link says so here rather than only in the dialog.
+                if o.get('src') in (self.site.get('assets') or {}):
+                    lk = asset_is_link(self.site['assets'][o['src']])
+                    mb_ = QComboBox(); mb_.setObjectName('picsource')
+                    mb_.addItems(['Embedded', 'Linked' + (' — MISSING' if lk and asset_missing(self.site, o['src']) else '')])
+                    mb_.setCurrentIndex(1 if lk else 0)
+                    mb_.setToolTip('Embedded keeps the photo inside the site file; linked keeps only the '
+                                   'path to it on disk, so re-exporting the photo updates the site')
+                    mb_.activated.connect(lambda i, o=o: self.set_picture_linked(o, i == 1)); add(mb_)
             if t == 'line':
                 btn(['object-flip-vertical'], 'Flip line', lambda: self.set_prop('flip', not o.get('flip')), glyph='⇅')
                 acb = QComboBox(); acb.addItems(['No arrows', 'Arrow at end', 'Arrow at start', 'Arrows both ends'])
@@ -13207,7 +13435,15 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, APP, 'In-app picture adjustments need the Pillow library '
                                    '(e.g. sudo pacman -S python-pillow). Or use Edit in PAINTcanvas.')
             return
-        src = self.site.get('assets', {}).get(key)
+        if asset_is_link(self.site.get('assets', {}).get(key)):
+            # An adjustment rewrites the asset's own pixels. For a linked picture
+            # that would mean either editing Jan's file on disk behind his back or
+            # silently turning the link into an embed — so it says which it needs.
+            QMessageBox.information(self, APP, 'That picture is linked to a file on disk, so adjusting it here '
+                                   'would change the original.\n\nEmbed it first (Resource Manager, or the '
+                                   'Embedded/Linked box under the picture), or edit the file itself.')
+            return
+        src = asset_data_uri(self.site, key)
         if not src or not src.startswith('data:image'): return
         try:
             qi = QImage(); qi.loadFromData(QByteArray.fromBase64(src.split(',', 1)[1].encode()))
@@ -13254,7 +13490,18 @@ class MainWindow(QMainWindow):
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.hint('Opened PAINTcanvas. Select a picture first to edit it directly.')
             return
-        src = self.site['assets'][key]
+        if asset_is_link(self.site['assets'][key]):
+            # A linked picture already *is* a file on disk: open that one, so what
+            # PAINTcanvas saves is the original and the link picks it straight up.
+            lp = asset_link_path(self.site['assets'][key])
+            if not os.path.isfile(lp):
+                self.hint('That linked picture is missing — relink it in the Resource Manager first.'); return
+            subprocess.Popen([exe, lp], start_new_session=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.hint(f'Editing the linked file “{os.path.basename(lp)}” in PAINTcanvas — it updates here on save.')
+            self._watch_paint_edit(key, lp)
+            return
+        src = asset_data_uri(self.site, key)
         m = re.match(r'data:image/([a-z0-9+]+);base64,', src)
         ext = {'jpeg': 'jpg', 'svg+xml': 'svg'}.get(m.group(1), m.group(1)) if m else 'png'
         if ext not in ('png', 'jpg', 'jpeg'): ext = 'png'
@@ -13287,6 +13534,11 @@ class MainWindow(QMainWindow):
         if not key or not os.path.exists(path): return
         if path not in self._paint_watcher.files():
             self._paint_watcher.addPath(path)
+        if asset_link_path(self.site.get('assets', {}).get(key, '')) == path:
+            # Linked: the file PAINTcanvas just wrote is the asset. Nothing to
+            # re-import — drop the cached pixmap and the new pixels are on screen.
+            _PIX.pop(key, None); self.dirty = True
+            self.refresh(); self.hint('Linked picture updated from PAINTcanvas.'); return
         try:
             with open(path, 'rb') as fh: data = fh.read()
         except OSError:
@@ -14141,15 +14393,23 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ dialogs for objects
     def pick_picture(self, o):
-        # Offer a file OR an AI-generated image.
+        # Offer a file, a file kept as a *link* (guide p. 38), OR an AI-generated image.
         box = QMessageBox(self); box.setWindowTitle('Add a picture'); box.setIcon(QMessageBox.Question)
         box.setText('Where should the picture come from?')
         bf = box.addButton('From a file…', QMessageBox.AcceptRole)
+        bl = box.addButton('Link to a file…', QMessageBox.AcceptRole)
+        bl.setToolTip('Keep only the path to the file. The site stays small and re-exporting the photo '
+                      'updates it — but the file has to stay where it is.')
         ba_ = box.addButton('Create with AI…', QMessageBox.AcceptRole)
         box.addButton(QMessageBox.Cancel)
         box.exec()
         if box.clickedButton() is ba_:
             self.ai_picture(o); return
+        if box.clickedButton() is bl:
+            path, _ = QFileDialog.getOpenFileName(self, 'Link to a picture', os.path.expanduser('~/Pictures'),
+                                                  'Pictures (*.png *.jpg *.jpeg *.gif *.webp *.svg);;All files (*)')
+            if path: self.place_linked_picture(o, path)
+            return
         if box.clickedButton() is not bf: return
         path, _ = QFileDialog.getOpenFileName(self, 'Choose a picture', os.path.expanduser('~/Pictures'),
                                               'Pictures (*.png *.jpg *.jpeg *.gif *.webp *.svg);;All files (*)')
@@ -14241,6 +14501,21 @@ class MainWindow(QMainWindow):
         if pm and not pm.isNull() and o['w'] == DEF['picture']['w'] and o['h'] == DEF['picture']['h']:
             o['h'] = round(o['w'] * pm.height() / pm.width())
         self.refresh()
+
+    def place_linked_picture(self, o, path):
+        """Put `path` in the picture frame `o` as a *link* — the site keeps the
+        path and not the photo. Returns the asset key, '' if it is not a picture."""
+        if not path or not link_data_uri(path):
+            QMessageBox.warning(self, APP, "That file couldn't be read as a picture."); return ''
+        self.commit()
+        o['src'] = key = add_asset_link(self.site, path)
+        self.site.setdefault('assetnames', {})[key] = os.path.basename(path)
+        pm = pixmap_for(self.site, key)
+        if pm and not pm.isNull() and o['w'] == DEF['picture']['w'] and o['h'] == DEF['picture']['h']:
+            o['h'] = round(o['w'] * pm.height() / pm.width())
+        self.dirty = True; self.refresh(); self.refresh_assets()
+        self.hint(f'Linked to “{os.path.basename(path)}” — the site keeps the path, not the photo.')
+        return key
 
     def _uri_for_path(self, path):
         """Embed an image file as a data: URI, matching pick_picture/_load_image_uri."""
@@ -14401,14 +14676,21 @@ class MainWindow(QMainWindow):
         names = self.site.get('assetnames', {})
         flt = getattr(self, 'asset_filter', 'all')
         for key, uri in self.site.get('assets', {}).items():
-            if not isinstance(uri, str) or not uri.startswith('data:image'): continue
-            is_svg = 'svg' in uri[:20]
+            linked = asset_is_link(uri)
+            if linked:
+                if not re.search(r'\.(png|jpe?g|gif|webp|svg|bmp|tiff?)$', asset_link_path(uri), re.I): continue
+            elif not isinstance(uri, str) or not uri.startswith('data:image'):
+                continue
+            is_svg = asset_link_path(uri).lower().endswith('.svg') if linked else 'svg' in uri[:20]
             if flt == 'graphics' and not is_svg: continue
             if flt == 'pictures' and is_svg: continue
             pm = pixmap_for(self.site, key)
             icon = QIcon(pm.scaled(80, 80, Qt.KeepAspectRatio, Qt.SmoothTransformation)) if pm and not pm.isNull() else QIcon()
             it = QListWidgetItem(icon, '')
-            it.setData(Qt.UserRole, key); it.setToolTip(names.get(key, key))
+            tip = names.get(key, key)
+            if linked:
+                tip += '\nLinked: ' + asset_link_path(uri) + ('  (MISSING)' if asset_missing(self.site, key) else '')
+            it.setData(Qt.UserRole, key); it.setToolTip(tip)
             self.asset_list.addItem(it)
         if hasattr(self.asset_list, 'relayout'): self.asset_list.relayout()
 
@@ -14574,6 +14856,13 @@ class MainWindow(QMainWindow):
         m.addAction(ticon(['insert-image', 'gtk-add'], ''), 'Insert on page', lambda: self.asset_insert(it))
         m.addAction(ticon(['draw-brush', 'krita'], '🖌'), 'Edit in PAINTcanvas', lambda: self.edit_in_paint(key))
         m.addSeparator()
+        if asset_is_link(self.site.get('assets', {}).get(key)):
+            m.addAction(ticon(['document-open'], ''), 'Relink…', lambda: self.link_asset_to_file(key))
+            m.addAction(ticon(['document-save'], ''), 'Embed in the site', lambda: self.embed_assets([key]))
+        else:
+            m.addAction(ticon(['edit-link'], ''), 'Link to a file…', lambda: self.link_asset_to_file(key))
+        m.addAction(ticon(['view-list-details', 'folder-pictures'], ''), 'Resource Manager…', self.resource_manager)
+        m.addSeparator()
         m.addAction(ticon(['edit-delete', 'trash-empty'], ''), 'Delete asset…', lambda: self.delete_asset(key))
         m.exec(self.asset_list.viewport().mapToGlobal(pos))
 
@@ -14604,6 +14893,142 @@ class MainWindow(QMainWindow):
         self.dirty = True
         self.refresh_assets()
         self.hint(f'Deleted “{name}” from assets.')
+
+    # ------------------------------------------------- linked pictures (p. 38)
+    def embed_assets(self, keys):
+        """Read the named linked pictures in and keep them. Returns how many
+        turned, and how many could not be read."""
+        keys = [k for k in keys if asset_is_link(self.site.get('assets', {}).get(k))]
+        if not keys: return 0, 0
+        self.commit()
+        done = bad = 0
+        for k in keys:
+            if embed_asset(self.site, k): done += 1
+            else: bad += 1
+        if done:
+            self.dirty = True; self.refresh(); self.refresh_assets()
+        return done, bad
+
+    def link_asset_to_file(self, key, path=None):
+        """Point one asset at a file on disk. With no path, asks for one -- which
+        is both *Relink* (the file moved) and *Link* (stop carrying the bytes)."""
+        if key not in self.site.get('assets', {}): return ''
+        if path is None:
+            start = asset_link_path(self.site['assets'][key]) or os.path.expanduser('~/Pictures')
+            path, _ = QFileDialog.getOpenFileName(self, 'Link this picture to a file', start,
+                                                  'Pictures (*.png *.jpg *.jpeg *.gif *.webp *.svg *.bmp *.tif *.tiff);;All files (*)')
+            if not path: return ''
+        if not os.path.isfile(path):
+            QMessageBox.warning(self, APP, f'There is no file at:\n{path}'); return ''
+        if not link_data_uri(path):
+            QMessageBox.warning(self, APP, "That file couldn't be read as a picture."); return ''
+        self.commit()
+        new = link_asset(self.site, key, path)
+        self.dirty = True; self.refresh(); self.refresh_assets()
+        return new
+
+    def set_picture_linked(self, o, linked):
+        """The Embedded/Linked box under a selected picture. Embedding always
+        works; linking needs to know *which* file, so the first time it asks."""
+        key = o.get('src')
+        if not key or key not in self.site.get('assets', {}): return
+        if linked == asset_is_link(self.site['assets'][key]): return
+        if linked:
+            new = self.link_asset_to_file(key)
+            if new: self.hint('This picture is now linked to the file on disk — the site keeps the path, not the photo.')
+        else:
+            done, bad = self.embed_assets([key])
+            if bad:
+                QMessageBox.warning(self, APP, 'That linked file is missing, so there is nothing to embed. '
+                                               'Relink it first (Resource Manager).')
+            elif done:
+                self.hint('This picture is now embedded — the site carries the photo and no longer needs the file.')
+        self.select([o['id']]); self.refresh()
+
+    def resource_manager(self):
+        """Resource Manager (guide p. 38): every asset the site references, how
+        each one came in, which are missing, and the two repairs for them —
+        relink, and embed. Everything here is additive: embedded stays the
+        default and nothing converts a document on its own."""
+        dlg = QDialog(self); dlg.setWindowTitle('Resource Manager'); dlg.resize(760, 460)
+        lay = QVBoxLayout(dlg)
+        head = QLabel('Every picture and file this site uses. <b>Embedded</b> ones are carried inside the '
+                      'site file; <b>linked</b> ones stay on disk and the site keeps the path. A linked file '
+                      'that has moved shows as <b>missing</b> — relink it, or embed what is still there.')
+        head.setWordWrap(True); lay.addWidget(head)
+        cols = ['Name', 'How', 'Used', 'Size', 'Where it is']
+        tw = QTableWidget(0, len(cols)); tw.setHorizontalHeaderLabels(cols)
+        tw.setSelectionBehavior(QAbstractItemView.SelectRows)
+        tw.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        tw.verticalHeader().setVisible(False)
+        tw.horizontalHeader().setStretchLastSection(True)
+        lay.addWidget(tw, 1)
+        tally = QLabel(''); tally.setStyleSheet('color:palette(placeholder-text)'); lay.addWidget(tally)
+
+        def fill():
+            rows = site_resources(self.site)
+            tw.setRowCount(len(rows))
+            for i, r in enumerate(rows):
+                how = ('Linked — MISSING' if r['missing'] else 'Linked') if r['linked'] else 'Embedded'
+                size = '—' if r['linked'] else (f"{r['bytes'] // 1024} KB" if r['bytes'] >= 1024 else f"{r['bytes']} B")
+                for j, text in enumerate((r['name'], how, str(r['used']), size, r['path'] or 'in the site file')):
+                    it = QTableWidgetItem(text)
+                    if r['missing']: it.setForeground(QColor('#c0392b'))
+                    if j == 0: it.setData(Qt.UserRole, r['key'])
+                    tw.setItem(i, j, it)
+            tw.resizeColumnsToContents()
+            linked = [r for r in rows if r['linked']]
+            gone = [r for r in linked if r['missing']]
+            embedded_kb = sum(r['bytes'] for r in rows if not r['linked']) // 1024
+            tally.setText(f'{len(rows)} resource(s) — {len(linked)} linked, {len(gone)} missing; '
+                          f'embedded pictures account for about {embedded_kb} KB of the site file.')
+
+        def chosen():
+            keys = []
+            for it in tw.selectedItems():
+                k = it.data(Qt.UserRole)
+                if k and k not in keys: keys.append(k)
+            return keys
+
+        def do_link_to(what):
+            """Relink (the file moved) and Link to File (stop carrying the bytes)
+            are two labels on one operation — point this asset at that file."""
+            keys = chosen()
+            if len(keys) != 1:
+                self.hint(f'Pick one resource to {what}.'); return
+            if self.link_asset_to_file(keys[0]): fill()
+
+        def do_embed():
+            keys = chosen()
+            if not keys:
+                self.hint('Pick the resources to embed.'); return
+            done, bad = self.embed_assets(keys)
+            fill()
+            self.hint(f'Embedded {done} picture(s)' + (f'; {bad} could not be read.' if bad else '.'))
+
+        def do_embed_all():
+            rows = [r for r in site_resources(self.site) if r['linked'] and not r['missing']]
+            if not rows:
+                self.hint('Nothing is linked — every resource is already embedded.'); return
+            if QMessageBox.question(self, 'Embed all linked pictures',
+                                    f'Read all {len(rows)} linked picture(s) into the site file?\n\n'
+                                    'The site stops depending on those files, and gets bigger by about '
+                                    f'{sum(os.path.getsize(r["path"]) for r in rows) // 1024} KB.',
+                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
+            done, bad = self.embed_assets([r['key'] for r in rows])
+            fill(); self.hint(f'Embedded {done} picture(s)' + (f'; {bad} could not be read.' if bad else '.'))
+
+        row = QHBoxLayout(); lay.addLayout(row)
+        for text, icon, fn in (('Relink…', 'document-open', lambda: do_link_to('relink')),
+                               ('Link to File…', 'edit-link', lambda: do_link_to('link to a file')),
+                               ('Embed', 'document-save', do_embed),
+                               ('Embed All Linked', 'document-save-all', do_embed_all)):
+            b = QPushButton(ticon([icon], ''), text); b.clicked.connect(fn); row.addWidget(b)
+        row.addStretch()
+        bb = QDialogButtonBox(QDialogButtonBox.Close); bb.rejected.connect(dlg.reject); row.addWidget(bb)
+        fill()
+        dlg.exec()
 
     def ai_picture(self, o):
         """Generate an image from a text prompt. Provider is set in Site Properties;
@@ -16466,8 +16891,11 @@ class MainWindow(QMainWindow):
         elif t == 'email': open_external('mailto:' + v)
         elif t == 'file' and v in self.site.get('assets', {}):
             name = re.sub(r'[^A-Za-z0-9._-]+', '-', self.site.get('assetnames', {}).get(v, v))
+            src = asset_data_uri(self.site, v)
+            if not src:
+                self.hint('That file is linked and is no longer where the site says — see the Resource Manager.'); return
             path = os.path.join(self.preview_dir, name)
-            with open(path, 'wb') as fh: fh.write(base64.b64decode(self.site['assets'][v].split(',', 1)[1]))
+            with open(path, 'wb') as fh: fh.write(base64.b64decode(src.split(',', 1)[1]))
             open_external(path, is_file=True)
 
     # ------------------------------------------------------------ link checker
@@ -17641,7 +18069,45 @@ class MainWindow(QMainWindow):
         except Exception as ex:
             QMessageBox.warning(self, APP, f"Couldn't open {os.path.basename(path)}.\nIt isn't a {APP} site file, or it is damaged.\n\n{ex}")
             return False
-        self.set_site(site, path); self.add_recent(path); return True
+        self.set_site(site, path); self.add_recent(path)
+        self.report_missing_links(os.path.basename(path)); return True
+
+    def report_missing_links(self, what=''):
+        """Opening a site whose linked pictures have moved says so, and offers
+        the Resource Manager to put them right. Without this the frames simply
+        come up empty and nothing on screen says why — which is the whole reason
+        a linked picture needs a manager at all."""
+        gone = missing_links(self.site)
+        if not gone: return []
+        names = '\n'.join('    • ' + (r['name'] or r['key']) + '  —  ' + (r['path'] or '?') for r in gone[:12])
+        more = f'\n    … and {len(gone) - 12} more' if len(gone) > 12 else ''
+        box = QMessageBox(self); box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle('Missing linked pictures')
+        box.setText(f'{len(gone)} linked picture(s) in {what or "this site"} are not where the site says.')
+        box.setInformativeText('Those frames will be empty until the files are found again. '
+                               'Open the Resource Manager to relink them, or point them at new files.')
+        box.setDetailedText(names + more)
+        fix = box.addButton('Resource Manager…', QMessageBox.AcceptRole)
+        box.addButton('Not now', QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is fix: self.resource_manager()
+        return gone
+
+    def warn_missing_links(self, what='Publish'):
+        """Called before a publish. True to carry on, False if the user stopped
+        to fix the links first."""
+        gone = missing_links(self.site)
+        if not gone: return True
+        names = ', '.join((r['name'] or r['key']) for r in gone[:6])
+        box = QMessageBox(self); box.setIcon(QMessageBox.Warning); box.setWindowTitle(what)
+        box.setText(f'{len(gone)} linked picture(s) are missing: {names}')
+        box.setInformativeText('Publishing now leaves those pictures out of the site. '
+                               'Relink them in the Resource Manager first?')
+        fix = box.addButton('Resource Manager…', QMessageBox.AcceptRole)
+        go = box.addButton('Publish anyway', QMessageBox.DestructiveRole)
+        box.exec()
+        if box.clickedButton() is fix: self.resource_manager(); return False
+        return box.clickedButton() is go
 
     def save(self):
         if self.editor: self.finish_edit()
@@ -17658,13 +18124,9 @@ class MainWindow(QMainWindow):
 
     def write(self, path):
         try:
-            used = set()
-            for o in [o for p in self.site['pages'] for o in p['objects']] + [o for m in self.site['masters'] for o in m['objects']]:
-                if o.get('src'): used.add(o['src'])
-                used.update(o.get('images') or [])
-                if o.get('link') and o['link'].get('type') == 'file': used.add(o['link'].get('target'))
-                used.update(re.findall(r'wcfile:([0-9a-f]+)', o.get('html', '')))
-            if self.site.get('bgimage'): used.add(self.site['bgimage'])
+            # One rule, shared with the Resource Manager's Used column: see
+            # asset_refs(). An asset nothing references is not written out.
+            used = asset_refs(self.site)
             out = dict(self.site); out['assets'] = {k: v for k, v in self.site['assets'].items() if k in used}
             tmp = path + '.tmp'
             with open(tmp, 'w', encoding='utf-8') as fh: json.dump({'app': APP, 'version': VERSION, 'site': out}, fh)
@@ -18068,6 +18530,9 @@ class MainWindow(QMainWindow):
         the user never has to think about folders or file browsers.
         """
         if self.editor: self.finish_edit()
+        # A linked picture publishes exactly like an embedded one — as long as its
+        # file is still there. Say so before writing a site with holes in it.
+        if not self.warn_missing_links('Publish your site'): return
         # Step 1: Static or Responsive. No folder browser, no 'to disk'.
         dlg = QDialog(self); dlg.setWindowTitle('Publish your site')
         dlg.setModal(True)
