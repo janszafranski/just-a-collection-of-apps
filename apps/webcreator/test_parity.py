@@ -1714,15 +1714,19 @@ class Assets(unittest.TestCase):
 class PreviewingAndPublishing(unittest.TestCase):
 
     def test_publishing_writes_a_file_per_page_plus_one_stylesheet(self):
-        """p. 157."""
+        """p. 157. The set is asserted exactly, so a stray artefact fails --
+        which is why ``.webcreator-publish.json`` is named here rather than
+        filtered out. It is the manifest JAN-690's prune diffs against, it is
+        meant to be on the host, and a publisher that quietly grew a sixth file
+        is the thing this case exists to catch."""
         site = W.tpl_blank('Pub')
         W.add_page(site, 'About')
         W.add_page(site, 'Contact')
         folder = tempfile.mkdtemp(prefix='wc-parity-')
         W.publish_site(site, folder)
         names = sorted(n for n in os.listdir(folder) if os.path.isfile(os.path.join(folder, n)))
-        self.assertEqual(names, ['about.html', 'contact.html', 'index.html',
-                                 'robots.txt', 'style.css'])
+        self.assertEqual(names, ['.webcreator-publish.json', 'about.html', 'contact.html',
+                                 'index.html', 'robots.txt', 'style.css'])
 
     def test_a_second_publish_rewrites_only_the_page_that_changed(self):
         """p. 159's Quick Publish, which in X8 meant 'upload only what
@@ -1739,6 +1743,214 @@ class PreviewingAndPublishing(unittest.TestCase):
         W.publish_site(site, folder)
         self.assertEqual(W.publish_site.last_stats['pages_changed'], 1)
 
+    def test_a_renamed_page_leaves_a_stale_file_the_next_publish_names(self):
+        """The forum's §4h (t1179) and the defect JAN-690 was opened on:
+        publishing wrote and overwrote and never deleted, so renaming *About*
+        to *About Us* left ``about.html`` on the host forever -- still
+        reachable, still in anybody's index -- while ``sitemap.xml`` had moved
+        on to ``about-us.html``. The site and its own sitemap disagreed and
+        nothing on screen said so.
+
+        Quick Publish above is why this is a correctness bug and not an
+        untidiness: it is the feature that stops a full rewrite, so the stale
+        file was never even passed over.
+
+        Driven to the host as well as the folder, against the same recording
+        FTP stand-in as
+        ``test_the_ftp_walker_sends_every_file_and_makes_every_folder``, so it
+        needs no network. The upload is asserted to send **no delete at all** --
+        the sweep is a separate, consented act and an upload that quietly
+        pruned would be the bug this card is about, backwards."""
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        site = W.tpl_blank('Rename')
+        W.add_page(site, 'About')
+        site['seo'] = {'base_url': 'https://example.org'}
+        W.publish_site(site, folder)
+        self.assertEqual(W.publish_site.last_stats['orphans'], [],
+                         'a first publish has nothing to be stale')
+        self.assertTrue(os.path.exists(os.path.join(folder, 'about.html')))
+
+        site['pages'][1]['title'] = 'About Us'
+        site['pages'][1]['file'] = 'about-us.html'
+        W.publish_site(site, folder)
+
+        # The whole finding, in one assertion.
+        self.assertEqual(W.publish_site.last_stats['orphans'], ['about.html'])
+        # And still there: publish_site names them and removes nothing.
+        self.assertTrue(os.path.exists(os.path.join(folder, 'about.html')),
+                        'publish_site deleted a file on its own')
+        sitemap = open(os.path.join(folder, 'sitemap.xml'), encoding='utf-8').read()
+        self.assertIn('about-us.html', sitemap)
+        self.assertNotIn('>https://example.org/about.html<', sitemap)
+
+        class Recorder:
+            def __init__(self):
+                self.dirs, self.files, self.deleted, self.rmdirs = [], [], [], []
+
+            def mkd(self, path):
+                self.dirs.append(path)
+
+            def storbinary(self, cmd, fh):
+                self.files.append(cmd.split(' ', 1)[1]); fh.read()
+
+            def delete(self, path):
+                self.deleted.append(path)
+
+            def rmd(self, path):
+                self.rmdirs.append(path)
+
+        rec = Recorder()
+        sent = W.ftp_upload_tree(rec, folder, remote_dir='public_html')
+        self.assertIn('public_html/about-us.html', sent)
+        self.assertEqual(rec.deleted, [], 'the upload deleted something by itself')
+        # The sweep is its own call, and it reaches the host copy under the
+        # remote folder the upload used -- not the bare relative path.
+        gone = W.ftp_delete_tree(rec, W.publish_site.last_stats['orphans'], 'public_html')
+        self.assertEqual(gone, ['public_html/about.html'])
+        self.assertEqual(rec.deleted, ['public_html/about.html'])
+
+    def test_the_orphan_list_is_shown_and_nothing_is_removed_without_consent(self):
+        """The careful half. A wrong sweep deletes somebody's files, so the
+        list is *presented* and acted on only on an explicit yes -- and
+        ``Leave them`` is the default button, so the answer Enter gives is the
+        safe one.
+
+        Driven down the real decision the publish takes, with only the dialog's
+        answer stood in for: ``sweep_orphans`` is what ``publish_disk`` calls
+        and what both uploads call, so a change that started pruning on its own
+        fails here. Both answers are asserted, because a dialog that is shown
+        and then ignored is the same defect as one that was never shown."""
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        site = W.tpl_blank('Consent')
+        W.add_page(site, 'About')
+        W.publish_site(site, folder)
+        site['pages'][1]['file'] = 'about-us.html'
+        W.publish_site(site, folder)
+        stale = os.path.join(folder, 'about.html')
+        self.assertEqual(W.publish_site.last_stats['orphans'], ['about.html'])
+
+        win = window()
+        win._pending_orphans = {'files': list(W.publish_site.last_stats['orphans']),
+                                'dirs': list(W.publish_site.last_stats['orphan_dirs'])}
+        asked, answer = [], [False]
+        win.review_orphans = lambda orphans, where: (asked.append((list(orphans), where)),
+                                                     answer[0])[1]
+        try:
+            # No. Shown -- and nothing touched.
+            self.assertEqual(win.sweep_orphans('the published folder',
+                                               lambda o, d: W.prune_folder(folder, o, d)), [])
+            self.assertEqual([o for o, _w in asked], [['about.html']],
+                             'the list was not put in front of anybody')
+            self.assertTrue(os.path.exists(stale), 'a refused sweep deleted the file anyway')
+            # Yes. Only now.
+            answer[0] = True
+            self.assertEqual(win.sweep_orphans('the published folder',
+                                               lambda o, d: W.prune_folder(folder, o, d)),
+                             ['about.html'])
+            self.assertFalse(os.path.exists(stale), 'a consented sweep left the file')
+            # The surviving pages are untouched by the sweep.
+            self.assertTrue(os.path.exists(os.path.join(folder, 'index.html')))
+            self.assertTrue(os.path.exists(os.path.join(folder, 'about-us.html')))
+        finally:
+            del win.review_orphans
+            win._pending_orphans = {'files': [], 'dirs': []}
+
+    def test_leaving_an_orphan_alone_means_it_is_offered_again_and_not_forgotten(self):
+        """``Leave them`` has to mean *not now* and not *never mention this
+        again*. The manifest records what this site believes is out there, so a
+        file somebody declined to remove is still out there and goes back into
+        it -- otherwise one "not now" turns into a live page that nothing can
+        ever find for them again, which is this card's own defect wearing a
+        consent dialog.
+
+        The cost is being asked twice. The cost of the other way is a page
+        nobody is ever told about."""
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        site = W.tpl_blank('NotNow')
+        W.add_page(site, 'About')
+        W.add_page(site, 'Contact')
+        W.publish_site(site, folder)
+        site['pages'][1]['file'] = 'about-us.html'
+        files = W.publish_site(site, folder)
+        self.assertEqual(W.publish_site.last_stats['orphans'], ['about.html'])
+
+        # Declined: put back, and still named next time -- alongside the new one.
+        W.remember_orphans(folder, files, ['about.html'])
+        site['pages'][2]['file'] = 'contact-us.html'
+        W.publish_site(site, folder)
+        self.assertEqual(W.publish_site.last_stats['orphans'],
+                         ['about.html', 'contact.html'])
+
+    def test_the_orphan_dialog_lists_the_files_and_defaults_to_leaving_them(self):
+        """The dialog itself, so "shown, not swept" is a measured claim about
+        what is on screen and not only about what ``sweep_orphans`` returns.
+
+        ``QDialog.exec`` is stood in for because offscreen has no one to click
+        it; everything the case asks about -- which paths are in the list, which
+        button Enter presses, and what the dialog answers when that button is
+        the one that was pressed -- is built before ``exec`` is reached."""
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QListWidget, QPushButton
+        win = window()
+        seen, real = [], QDialog.exec
+
+        def capture(dlg):
+            seen.append(dlg)
+            return QDialog.Rejected
+
+        QDialog.exec = capture
+        try:
+            answer = win.review_orphans(['about.html', 'images/old-logo.png'],
+                                        'the published folder')
+        finally:
+            QDialog.exec = real
+        self.assertFalse(answer, 'a dialog nobody answered came back as consent')
+        self.assertEqual(len(seen), 1, 'no dialog was built')
+        dlg = seen[0]
+        lst = dlg.findChild(QListWidget)
+        self.assertEqual([lst.item(i).text() for i in range(lst.count())],
+                         ['about.html', 'images/old-logo.png'],
+                         'the files were not put on screen')
+        box = dlg.findChild(QDialogButtonBox)
+        default = [b for b in box.findChildren(QPushButton) if b.isDefault()]
+        self.assertEqual([b.text() for b in default], ['Leave them'],
+                         'the key Enter presses is not the safe answer')
+        self.assertIn('Delete 2 file(s)',
+                      [b.text() for b in box.findChildren(QPushButton)])
+
+    def test_a_folder_the_app_did_not_publish_into_is_never_offered_for_deletion(self):
+        """Why this is a manifest and a diff rather than a sweep of the output
+        folder. A host folder holds things this app did not put there -- a
+        ``.htaccess``, a favicon somebody uploaded by hand, a folder the host
+        installed -- and a publisher that removes whatever it does not
+        recognise removes those.
+
+        Two halves, and the second is the one that would be missed: a folder
+        published *before* the manifest existed has no manifest, and not
+        knowing has to mean offering nothing rather than offering everything."""
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        site = W.tpl_blank('Strangers')
+        W.add_page(site, 'About')
+        W.publish_site(site, folder)
+        for nm in ('.htaccess', 'favicon.ico', 'holiday-snaps.zip'):
+            with open(os.path.join(folder, nm), 'wb') as fh:
+                fh.write(b'not ours')
+        site['pages'][1]['file'] = 'about-us.html'
+        W.publish_site(site, folder)
+        self.assertEqual(W.publish_site.last_stats['orphans'], ['about.html'])
+        for nm in ('.htaccess', 'favicon.ico', 'holiday-snaps.zip'):
+            self.assertTrue(os.path.exists(os.path.join(folder, nm)), nm)
+
+        # A folder with no manifest at all: nothing is known, so nothing is offered.
+        os.remove(os.path.join(folder, W.PUBLISH_MANIFEST))
+        self.assertEqual(W.read_manifest(folder), [])
+        W.publish_site(site, folder)
+        self.assertEqual(W.publish_site.last_stats['orphans'], [])
+        # And a corrupt one reads the same way, because the alternative is a
+        # publisher that prunes off malformed JSON.
+        with open(os.path.join(folder, W.PUBLISH_MANIFEST), 'w', encoding='utf-8') as fh:
+            fh.write('{not json at all')
+        self.assertEqual(W.read_manifest(folder), [])
+
     def test_a_base_url_turns_on_the_sitemap_and_robots_points_at_it(self):
         """The two SEO files X8 had no notion of, and the reason they are
         conditional: a sitemap of relative URLs is worse than none."""
@@ -1752,6 +1964,199 @@ class PreviewingAndPublishing(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(folder, 'sitemap.xml')))
         robots = open(os.path.join(folder, 'robots.txt'), encoding='utf-8').read()
         self.assertIn('https://example.org/sitemap.xml', robots)
+
+    def test_clean_urls_move_every_page_and_every_link_and_address_that_names_it(self):
+        """The forum's §4h (t1219): every page published as ``<name>.html`` and
+        every link pointed at it. A static host serves ``/about/index.html`` at
+        ``/about`` on its own, so the output shape was always available -- what
+        was missing was anything in the app that could be told to use it.
+
+        The reason this is one case and not four is that the failure is always
+        *one* of the places being forgotten. A page moved down a folder and a
+        stylesheet link left at the top is a site with no styling; a nav fixed
+        and a sitemap left behind is a sitemap that disagrees with the site,
+        which is the very complaint the prune above exists for. So the page
+        file, the stylesheet, the pictures, the nav, an object's own link, the
+        sitemap and the canonical tag are all asserted together."""
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        site = W.tpl_blank('Clean')
+        W.add_page(site, 'About')
+        W.add_page(site, 'Contact Us')
+        k = W.add_asset(site, _PIXEL)
+        site['pages'][1]['objects'] = [
+            W.mk('picture', 10, 10, src=k),
+            W.mk('button', 10, 200, html='<p>Get in touch</p>',
+                 link={'type': 'page', 'target': site['pages'][2]['id']})]
+        site['seo'] = {'base_url': 'https://example.org'}
+        site['clean_urls'] = True
+        written = W.publish_site(site, folder)
+
+        # The home page keeps the one address a host already serves clean.
+        self.assertIn('index.html', written)
+        self.assertIn('about/index.html', written)
+        self.assertIn('contact-us/index.html', written)
+        self.assertNotIn('about.html', written)
+        self.assertTrue(os.path.isfile(os.path.join(folder, 'about', 'index.html')))
+
+        home = open(os.path.join(folder, 'index.html'), encoding='utf-8').read()
+        self.assertIn('href="about/"', home, 'the nav still points at a .html file')
+        self.assertIn('href="style.css"', home, 'the home page moved and should not have')
+
+        about = open(os.path.join(folder, 'about', 'index.html'), encoding='utf-8').read()
+        self.assertIn('href="../style.css"', about, 'a page a folder down loads no stylesheet')
+        self.assertIn('src="../images/', about, 'a page a folder down shows no pictures')
+        self.assertIn('href="../contact-us/"', about, "an object's own link was left behind")
+        self.assertIn('href="../"', about, 'the link home is not the site root')
+        self.assertIn('rel="canonical" href="https://example.org/about/"', about)
+        self.assertNotIn('.html"', about.split('</head>')[1],
+                         f'a .html link survived in the body: {about}')
+
+        sitemap = open(os.path.join(folder, 'sitemap.xml'), encoding='utf-8').read()
+        self.assertEqual(re.findall(r'<loc>([^<]*)</loc>', sitemap),
+                         ['https://example.org/', 'https://example.org/about/',
+                          'https://example.org/contact-us/'])
+
+    def test_a_clean_url_page_carries_a_linked_picture_and_a_real_heading(self):
+        """The two features that landed on ``main`` while this branch was open --
+        JAN-652's linked pictures and JAN-688's heading levels -- published onto
+        a page that clean URLs have moved a folder down.
+
+        This case exists because the merge that brought them together was a
+        *textual* one: ``clean_url_html`` rewrites the emitted page rather than
+        threading a parameter through the publisher, so every object type that
+        has ever existed and every one that ever will goes through it by
+        construction, and nothing in either feature's diff touched it. That
+        argument is sound and it is still an argument. A linked picture is the
+        one that would break if it were wrong, because a linked asset is the
+        only picture whose bytes come off the person's disk at publish time
+        rather than out of the document -- so it is the one case where "the file
+        lands in ``images/`` and the moved page can still see it" is two claims
+        rather than one.
+
+        The heading rides along for a cheaper reason: ``seo_head`` prefers the
+        page's own ``<h1>`` to its name in the Site tree, and ``seo_head`` is
+        also where the canonical URL is stamped. Those two want the same page to
+        be both moved and read correctly, which is exactly the overlap worth a
+        line."""
+        src = os.path.join(tempfile.mkdtemp(prefix='wc-link-'), 'staircase.png')
+        big = QImage(120, 80, QImage.Format_ARGB32)
+        big.fill(QColor('#1d5c84'))
+        self.assertTrue(big.save(src, 'PNG'))
+        disk = open(src, 'rb').read()
+
+        win = window()
+        win.set_site(W.tpl_blank('Ladywell'))
+        W.add_page(win.site, 'About')
+        win.site['seo'] = {'base_url': 'https://example.org'}
+        win.site['clean_urls'] = True
+        win.goto_page(win.site['pages'][1]['id'])
+        win.insert_default('text')
+        o = win.page()['objects'][-1]
+        o['html'] = '<p>Bespoke staircases since 1974.</p>'
+        win.start_edit(o)
+        cur = win.editor.textCursor(); cur.setPosition(0); win.editor.setTextCursor(cur)
+        win.text_heading(1)
+        win.finish_edit()
+        key = W.add_asset_link(win.site, src)
+        win.site.setdefault('assetnames', {})[key] = 'staircase.png'
+        win.page()['objects'].append(W.mk('picture', 10, 200, 120, 80, src=key))
+
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(win.site, folder)
+        about = open(os.path.join(folder, 'about', 'index.html'), encoding='utf-8').read()
+
+        # The linked photo reached the folder as a real file, and the page a
+        # folder down addresses it from where it actually is.
+        m = re.search(r'src="(\.\./images/[^"]+)"', about)
+        self.assertIsNotNone(m, f'a linked picture lost its path when the page moved: {about}')
+        on_disk = os.path.join(folder, m.group(1).replace('../', ''))
+        self.assertTrue(os.path.isfile(on_disk), f'{m.group(1)} is addressed but was never written')
+        self.assertEqual(open(on_disk, 'rb').read(), disk,
+                         'the published file is not the linked file on disk')
+
+        # The heading is still a heading, and still the page's search title --
+        # at the clean address, not the .html one.
+        self.assertIsNotNone(re.search(r'<h1[^>]*>.*?Bespoke staircases since 1974\..*?</h1>',
+                                       about, re.S), f'the <h1> did not survive the move: {about}')
+        self.assertIn('rel="canonical" href="https://example.org/about/"', about)
+        self.assertIn('<title>Bespoke staircases since 1974. | Ladywell</title>', about)
+
+    def test_turning_clean_urls_on_orphans_the_old_address_of_every_page_at_once(self):
+        """Why this half rides with the prune and could not ship on its own.
+
+        Switching an indexed site from ``about.html`` to ``about/`` leaves a
+        stale file on the server for **every page at once** -- each one live,
+        each one indexed, each one now contradicting the new sitemap. That is
+        precisely the defect the first half of JAN-690 exists to fix, so doing
+        clean URLs first would have been shipping the bug before the fix. Here
+        the switch produces an orphan list the person is shown, which is the
+        thing that makes it safe to offer at all.
+
+        The home page is asserted *not* to be in the list, because it does not
+        move -- and an off-by-one that swept ``index.html`` would take the
+        site's front page off the server."""
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        site = W.tpl_blank('Switch')
+        W.add_page(site, 'About')
+        W.add_page(site, 'Contact')
+        W.publish_site(site, folder)
+        self.assertEqual(W.publish_site.last_stats['orphans'], [])
+
+        site['clean_urls'] = True
+        W.publish_site(site, folder)
+        self.assertEqual(W.publish_site.last_stats['orphans'],
+                         ['about.html', 'contact.html'])
+        self.assertNotIn('index.html', W.publish_site.last_stats['orphans'])
+
+        # And back again, which orphans the folders the switch created. The
+        # folders go out as directory removals, deepest first, and every
+        # transport here refuses one that still holds something.
+        site['clean_urls'] = False
+        W.publish_site(site, folder)
+        self.assertEqual(W.publish_site.last_stats['orphans'],
+                         ['about/index.html', 'contact/index.html'])
+        self.assertEqual(W.publish_site.last_stats['orphan_dirs'], ['about', 'contact'])
+
+    def test_a_site_that_was_never_told_about_clean_urls_publishes_as_it_always_did(self):
+        """Off unless asked for, and the reason is not caution for its own
+        sake: changing the addresses of an indexed site breaks every inbound
+        link to it, so it has to be a decision somebody takes and never
+        something an upgrade does to them. A document saved before the flag
+        existed carries no flag and publishes exactly what it used to."""
+        self.assertFalse(W.tpl_blank('New').get('clean_urls'))
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        site = W.tpl_blank('Plain')
+        W.add_page(site, 'About')
+        self.assertNotIn('clean_urls', site)
+        written = W.publish_site(site, folder)
+        self.assertIn('about.html', written)
+        home = open(os.path.join(folder, 'index.html'), encoding='utf-8').read()
+        self.assertIn('href="about.html"', home)
+        self.assertIn('href="index.html"', home)
+
+    def test_the_preview_is_always_built_with_clean_urls_off(self):
+        """A preview opens over ``file://``, where ``about/`` is a directory and
+        not a page -- the browser shows a listing or nothing at all, so a
+        clean-URL site would preview as a set of broken links. Only a web server
+        turns ``/about`` into ``about/index.html``. The preview is for the look
+        of the page, which is identical either way; the addresses are what a
+        publish decides. Asserted because the obvious tidy-up -- "publish the
+        preview the way the site is set" -- silently breaks navigation."""
+        win = window()
+        site = W.tpl_blank('Preview')
+        W.add_page(site, 'About')
+        site['clean_urls'] = True
+        old_site, old_dir = win.site, win.preview_dir
+        win.site = site
+        win.preview_dir = tempfile.mkdtemp(prefix='wc-parity-prev-')
+        try:
+            target = win._build_preview('about.html')
+            self.assertTrue(target and os.path.isfile(target),
+                            'the preview did not build a page at about.html')
+            self.assertFalse(os.path.exists(os.path.join(win.preview_dir, 'about')))
+            self.assertIs(site['clean_urls'], True, 'the preview changed the document')
+        finally:
+            win.site, win.preview_dir = old_site, old_dir
 
     def test_the_responsive_publish_reflows_every_object_by_its_design_order(self):
         """Not an X8 feature at all -- X8 published a second, separate mobile
