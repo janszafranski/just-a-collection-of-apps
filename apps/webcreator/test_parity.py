@@ -39,9 +39,9 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from PySide6.QtCore import QEvent, QMetaMethod, QPointF, Qt          # noqa: E402
-from PySide6.QtGui import QColor, QImage, QMouseEvent                # noqa: E402
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QTextCursor   # noqa: E402
 from PySide6.QtWidgets import (QApplication, QDockWidget, QMessageBox,  # noqa: E402
-                               QToolBar, QWidgetAction)
+                               QTextEdit, QToolBar, QWidgetAction)
 
 APP = QApplication.instance() or QApplication([])
 
@@ -449,6 +449,175 @@ class LayoutItems(unittest.TestCase):
         html, _ = published([W.mk('text', 40, 40, html='<p>Frame text</p>')])
         self.assertIsNotNone(element(html, 'text'))
         self.assertIn('Frame text', html)
+
+    # -------------------------------------------------- the writing window (p. 35)
+    # The editor half of WritePlus and no part of X8's story model. `story_window`
+    # returns its dialog instead of blocking on `exec`, which is what lets these
+    # cases press Apply and Cancel for real rather than calling the write-back
+    # directly -- a case that called `apply_story` itself would pass against a
+    # button wired to nothing.
+
+    def _story_frame(self, html, **kw):
+        """A real window, on a real site, with one selected text frame."""
+        win = window()
+        win.set_site(W.tpl_blank('Ladywell'))
+        win.goto_page(win.site['pages'][0]['id'])
+        win.insert_default('text')
+        o = win.page()['objects'][-1]
+        o['html'] = html
+        o.update(kw)
+        win.select([o['id']])
+        return win, o
+
+    def test_the_writing_window_opens_on_the_frame_and_apply_writes_back_to_it(self):
+        """Open ▸ edit ▸ Apply ▸ the frame's text changed. The window is opened the
+        way a person opens it -- select the frame, give the command -- so the case
+        also covers `story_window` finding the selection for itself."""
+        win, o = self._story_frame('<p>Ladywell Joinery</p><p>Bespoke staircases since 1974.</p>')
+        dlg = win.story_window()
+        self.assertIsNotNone(dlg, 'no writing window opened on the selected text frame')
+        ed = dlg.findChild(QTextEdit)
+        self.assertIsNotNone(ed, 'the writing window holds no text editor')
+        # It opened on *this* frame's text, not on an empty box.
+        self.assertEqual('Ladywell Joinery\nBespoke staircases since 1974.', ed.toPlainText())
+        cur = ed.textCursor(); cur.movePosition(QTextCursor.End)
+        cur.insertText('\nSash windows, doors and staircases, made in Ladywell.')
+        ed.setTextCursor(cur)
+        dlg.accept()
+        o = win.page()['objects'][-1]
+        self.assertIn('Sash windows, doors and staircases, made in Ladywell.', o['html'])
+        self.assertIn('Ladywell Joinery', o['html'])
+        # ...and out through the real publisher, which is where the text is read from.
+        html, _ = published([o])
+        self.assertIn('Sash windows, doors and staircases, made in Ladywell.', html)
+        # The paragraph that *used* to be last gets the frame's own gap back. Qt
+        # copies a block format forward on Return, so without the second pass over
+        # the blocks the middle paragraph would keep the zero bottom margin it had
+        # while it was the last one, and the published page would lose the blank
+        # line between it and the new paragraph (the inline margin wins over
+        # `.obj-text p`, which is the only rule that would have put it back).
+        margins = re.findall(r'margin-bottom:(\d+)px', o['html'])
+        self.assertEqual(3, len(margins), o['html'])
+        self.assertNotEqual('0', margins[1], f'the no-longer-last paragraph kept a zero gap: {o["html"]}')
+        self.assertEqual('0', margins[2], 'the last paragraph should carry no gap')
+
+    def test_the_writing_window_cancel_leaves_the_frame_untouched(self):
+        """Open ▸ edit ▸ Cancel ▸ it did not change. Nothing is written and nothing
+        lands on the undo stack, so Cancel costs the author an Undo as well."""
+        win, o = self._story_frame('<p>Bespoke staircases since 1974.</p>')
+        before = o['html']
+        undos = len(win.undo)
+        dlg = win.story_window()
+        ed = dlg.findChild(QTextEdit)
+        cur = ed.textCursor(); cur.movePosition(QTextCursor.End)
+        cur.insertText(' Typed and then abandoned.')
+        ed.setTextCursor(cur)
+        dlg.reject()
+        o = win.page()['objects'][-1]
+        self.assertEqual(before, o['html'])
+        self.assertNotIn('Typed and then abandoned.', o['html'])
+        self.assertEqual(undos, len(win.undo), 'Cancel pushed an undo step')
+
+    def test_the_writing_window_keeps_every_format_the_text_model_carries(self):
+        """The set is not invented here: it is what ``make_doc`` ▸ ``toHtml`` ▸
+        ``clean_html`` can carry, which is what the publisher emits. Each one is
+        put on the text *before* the window opens and read back off the published
+        page after Apply, so a format the window quietly flattened would show up as
+        a missing rule rather than as a passing grep."""
+        win, o = self._story_frame(
+            '<p><span style="font-weight:700">Bold</span> '
+            '<span style="font-style:italic">Italic</span> '
+            '<span style="text-decoration:underline">Underlined</span> '
+            '<span style="color:#b03030">Coloured</span> '
+            '<span style="vertical-align:super">Super</span></p>'
+            '<h2>A heading</h2>'
+            '<ul><li>A bulleted item</li></ul>'
+            '<p><a href="https://example.com/joinery">A hyperlink</a></p>')
+        dlg = win.story_window()
+        ed = dlg.findChild(QTextEdit)
+        cur = ed.textCursor(); cur.movePosition(QTextCursor.End)
+        cur.insertText('\nAnd a paragraph typed in the window.')
+        ed.setTextCursor(cur)
+        dlg.accept()
+        o = win.page()['objects'][-1]
+        html, _ = published([o])
+        for want in ('font-weight:700', 'font-style:italic', 'text-decoration: underline',
+                     '#b03030', 'vertical-align:super', '<h2', '<ul', '<li',
+                     'href="https://example.com/joinery"'):
+            self.assertIn(want, html, f'{want} did not survive the writing window')
+        for word in ('Bold', 'Italic', 'Underlined', 'Coloured', 'Super',
+                     'A heading', 'A bulleted item', 'A hyperlink',
+                     'And a paragraph typed in the window.'):
+            self.assertIn(word, html, word)
+
+    def test_the_writing_window_writes_back_the_drop_capped_letter_not_its_picture(self):
+        """A drop cap is a *look*, not text: ``make_doc`` swaps the first letter for
+        a floated image to draw it on the canvas. The window asks for a document
+        without that swap, so Apply writes the letter back rather than an ``<img>``
+        where the B used to be -- and the published page still gets its cap."""
+        win, o = self._story_frame('<p>Bespoke staircases since 1974.</p>', dropcap=True)
+        dlg = win.story_window()
+        ed = dlg.findChild(QTextEdit)
+        self.assertTrue(ed.toPlainText().startswith('Bespoke'), ed.toPlainText())
+        cur = ed.textCursor(); cur.movePosition(QTextCursor.End)
+        cur.insertText(' Sash windows too.')
+        ed.setTextCursor(cur)
+        dlg.accept()
+        o = win.page()['objects'][-1]
+        self.assertNotIn('dropcap://cap', o['html'])
+        self.assertIn('Bespoke', o['html'])
+        html, _ = published([o])
+        self.assertIn('float:left', html)        # _dropcap_web still finds a letter to cap
+        self.assertIn('Sash windows too.', html)
+
+    def test_the_writing_window_is_a_window_and_not_another_box_on_the_canvas(self):
+        """*'Resizable, keyboard-navigable, not a canvas box.'* Offscreen cannot say
+        where a window lands (see this file's header), but it can say that the thing
+        opened is a top-level dialog with a size grip and no fixed size, that the
+        command is on a menu with a shortcut, and that the canvas editor is not
+        left open behind it."""
+        win, o = self._story_frame('<p>Bespoke staircases since 1974.</p>')
+        win.start_edit(o)                         # the on-page editor, open first
+        dlg = win.story_window(o)
+        self.assertIsNone(win.editor, 'the canvas editor was left open behind the window')
+        self.assertTrue(dlg.isWindow(), 'the writing window is not a top-level window')
+        self.assertTrue(dlg.isSizeGripEnabled())
+        self.assertNotEqual(dlg.minimumSize(), dlg.maximumSize(), 'the window cannot be resized')
+        self.assertGreaterEqual(dlg.width(), 600)
+        ed = dlg.findChild(QTextEdit)
+        self.assertTrue(ed.hasFocus() or ed.focusPolicy() != Qt.NoFocus)
+        dlg.reject()
+        # The command itself: on the Format menu, with a keyboard shortcut.
+        act = next((a for a in menu_named(win, 'F&ormat').actions()
+                    if a.text().replace('&', '') == 'Writing Window…'), None)
+        self.assertIsNotNone(act, labels(menu_named(win, 'F&ormat').actions()))
+        self.assertTrue(connected(act))
+        self.assertFalse(act.shortcut().isEmpty(), 'no shortcut on the writing window')
+
+    def test_the_writing_window_has_no_overflow_area_to_put_anything_in(self):
+        """The half of WritePlus this build does *not* want. X8 kept what did not
+        fit a frame in a hidden overflow area and flowed it on to linked frames;
+        here a long story goes into one frame, every paragraph of it reaches the
+        published page, and nothing is clipped -- there is no second frame and
+        nowhere for text to go but onto the page."""
+        win, o = self._story_frame('<p>One.</p>')
+        o['h'] = 80                               # far too short for what is about to be typed
+        dlg = win.story_window()
+        ed = dlg.findChild(QTextEdit)
+        cur = ed.textCursor(); cur.movePosition(QTextCursor.End)
+        for n in range(2, 121):
+            cur.insertText(f'\nParagraph {n} of a long page, written in the window.')
+        ed.setTextCursor(cur)
+        dlg.accept()
+        o = win.page()['objects'][-1]
+        self.assertEqual(1, len(win.page()['objects']), 'the window made a second frame')
+        html, _ = published([o])
+        for n in (2, 60, 120):
+            self.assertIn(f'Paragraph {n} of a long page', html, n)
+        frame = element(html, 'text')
+        self.assertNotIn('overflow:hidden', frame)
+        # ...and the reflow stack lets the frame grow rather than crop it.
+        self.assertIn('height:auto', html)
 
     def test_a_picture_frame_publishes_an_img_in_each_of_the_four_fits(self):
         """p. 36 and p. 38. X8's Picture Frame tab offers **four** scaling
@@ -1932,6 +2101,32 @@ class Text(unittest.TestCase):
             html, _ = published([W.mk('text', 10, 10,
                                       html=f'<ul style="list-style-type:{key}"><li>One</li></ul>')])
             self.assertIn(key, html, key)
+
+    def test_a_paragraph_typed_on_the_end_on_the_page_keeps_the_frames_gap(self):
+        """The defect JAN-679's writing window found in *this* ticked box. Qt copies
+        a block format forward on Return, so the paragraph that used to be last --
+        the one with no gap under it, because nothing followed it -- handed its zero
+        to the new one and kept it itself. Those margins are written inline and
+        `clean_html` only strips the `-qt-` properties, so the inline zero beats
+        `.obj-text p` and the published page loses the blank line between the last
+        two paragraphs. Driven through the real on-page editor, because the frame on
+        disk is what the publisher reads."""
+        win = window()
+        win.set_site(W.tpl_blank('Gaps'))
+        win.goto_page(win.site['pages'][0]['id'])
+        win.insert_default('text')
+        o = win.page()['objects'][-1]
+        o['html'] = '<p>One.</p><p>Two.</p>'
+        win.start_edit(o)
+        cur = win.editor.textCursor(); cur.movePosition(QTextCursor.End)
+        cur.insertText('\nThree.')
+        win.editor.setTextCursor(cur)
+        win.finish_edit()
+        o = win.page()['objects'][-1]
+        margins = re.findall(r'margin-bottom:(\d+)px', o['html'])
+        self.assertEqual(3, len(margins), o['html'])
+        self.assertNotEqual('0', margins[1], f'the no-longer-last paragraph kept a zero gap: {o["html"]}')
+        self.assertEqual('0', margins[2])
 
     def test_the_spell_checker_finds_a_misspelling_and_leaves_a_word_alone(self):
         """Not in X8's guide chapter 10 -- it is ours, carried from the Python
