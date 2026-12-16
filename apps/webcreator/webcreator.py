@@ -2360,10 +2360,11 @@ DEF = {
     # Audio player — single track via src/url/title (old docs), OR a PLAYLIST via tracks=[{src,title}].
     # When tracks is present it publishes as a playlist (clickable list, auto-advance on ended).
     'audio':    dict(w=320, h=54, font='Noto Sans', size=13, src='', url='', title='', tracks=[], fill='#eef1f4', color='#2b2b2b', accent='#2a7d6b', radius=8),
-    'map':      dict(w=480, h=320, font='Noto Sans', size=13, place='', zoom=14, marker='', radius=0),
+    'map':      dict(w=480, h=320, font='Noto Sans', size=13, place='', zoom=14, marker='', radius=0, street=False),
     'vimeo':    dict(w=560, h=315, font='Noto Sans', size=13, video='', title='', radius=0),
     'newsfeed': dict(w=480, h=560, source=None, accent='#2a7d6b', cardbg='#ffffff', ink='#1f2a30',
-                     font='Noto Sans', size=15, max=0, showdate=True, showimg=True, fill='', stroke='#333333', strokeW=0, radius=0),
+                     font='Noto Sans', size=15, max=0, showdate=True, showimg=True, hidepast=False,
+                     fill='', stroke='#333333', strokeW=0, radius=0),
     # Slider / carousel — several SLIDES, each a heading + caption + image + optional button.
     # Unlike the plain photo gallery (which only cross-fades images), a slide carries text and
     # a call-to-action over the image, with prev/next arrows, dots and optional auto-advance.
@@ -2795,6 +2796,14 @@ def asset_refs(site):
             for k in re.findall(r'wcfile:([0-9a-f]+)', o.get('html') or ''): bump(k)
     bump(site.get('bgimage'))
     bump((site.get('watermark') or {}).get('src'))
+    # Three pictures the *site* points at rather than any object: the favicon and
+    # the social-preview images, per-site and per-page. Without these a save
+    # would prune the picture and leave the field still naming it -- the favicon
+    # because it is new here, the og:image pair because nothing had looked.
+    bump(site.get('favicon'))
+    bump((site.get('seo') or {}).get('og_image'))
+    for p in site.get('pages') or []:
+        bump((p.get('seo') or {}).get('og_image'))
     return n
 
 
@@ -5312,7 +5321,7 @@ def _paint_obj_body(p, o, site, page, hide_text=False, edit=True):
         p.drawPolygon(QPolygonF([QPointF(cx - pin * 0.7, cy + pin * 0.4), QPointF(cx + pin * 0.7, cy + pin * 0.4), QPointF(cx, cy + pin * 1.8)]))
         p.setBrush(QColor('#ffffff')); p.drawEllipse(QPointF(cx, cy), pin * 0.42, pin * 0.42)
         p.setFont(qfont(o)); p.setPen(QColor('#5f6368'))
-        cap = ('Map · ' + o['place']) if o.get('place') else 'Google Map — double-click to set a location'
+        cap = (('Street view · ' if o.get('street') else 'Map · ') + o['place']) if o.get('place') else 'Google Map — double-click to set a location'
         p.drawText(QRectF(6, h - 26, w - 12, 20), Qt.AlignHCenter | Qt.AlignVCenter, cap)
     elif t == 'share':
         f = qfont(dict(o, bold=True)); p.setFont(f); fm = QFontMetrics(f)
@@ -5336,7 +5345,13 @@ def _paint_obj_body(p, o, site, page, hide_text=False, edit=True):
         hub = page
         if o.get('source'):
             hub = next((q for q in site['pages'] if q['id'] == o['source']), page)
-        items = news_items_for(site, hub, with_date=False) if page else []   # fast: no byline scan on repaint
+        # Fast: no byline scan on repaint — unless "hide past entries" is on, in which
+        # case the dates ARE the layout and the canvas would otherwise show cards the
+        # published page drops.
+        hidepast = bool(o.get('hidepast'))
+        items = news_items_for(site, hub, with_date=hidepast) if page else []
+        if hidepast:
+            items = news_drop_past(items)
         acc = QColor(o.get('accent', '#2a7d6b'))
         p.setPen(QPen(QColor('#d4dade'), 1)); p.setBrush(QColor('#f3f6f8'))
         p.drawRoundedRect(r.adjusted(.5, .5, -.5, -.5), 8, 8)
@@ -6563,6 +6578,21 @@ def news_items_for(site, hub, with_date=True):
         return dated + undated
     return items
 
+
+def news_drop_past(items, today=None):
+    """Drop entries dated before today — the *events list* half of the News Feed
+    (forum §4e, t848, whose author's method was "to delete and re-stack by hand").
+
+    Today itself stays: an event is on all day, and a list that drops this
+    morning's talk at 00:01 is the same bug pointing the other way. Undated
+    entries stay too: no date is not a past date, and dropping them would make
+    the flag delete half of an ordinary news hub. Dates are ISO ``YYYY-MM-DD``
+    here, which compares correctly as text, so no parsing is needed."""
+    if today is None:
+        import datetime as _d
+        today = _d.date.today().isoformat()
+    return [it for it in items if not it.get('date') or it['date'] >= today]
+
 # -------------------------------------------- Add News from a Link (Phase 2)
 # Given the raw bytes of an article URL, pull out the pieces a news story page
 # needs: title, published date, a lead paragraph, a hero-image URL and the body
@@ -6910,6 +6940,11 @@ def obj_html(o, site, page, img):
             q = _up.quote_plus(o.get('marker') or place)
             z = int(o.get('zoom', 14) or 14)
             src = f'https://www.google.com/maps?q={q}&z={z}&output=embed'
+            # Street view: `layer=c` is the keyless embed's own panorama mode, so the
+            # one thing that made X8's map need an API key is still not needed here
+            # (three Serif videos name street view: CdhBO4vrkAc, VNk5KHv1ziI, 7IDqx3ra9VQ).
+            if o.get('street'):
+                src += '&layer=c'
             return (f'<div class="obj obj-map" style="{st}">'
                     f'<iframe src="{esc(src)}" title="{esc(place)}" loading="lazy" '
                     f'referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe></div>')
@@ -6944,6 +6979,8 @@ def obj_html(o, site, page, img):
         if o.get('source'):
             hub = next((q for q in site['pages'] if q['id'] == o['source']), page)
         items = news_items_for(site, hub)
+        if o.get('hidepast'):
+            items = news_drop_past(items)
         if o.get('max'):
             items = items[:int(o['max'])]
         st += text_css(o) + box_css(o) + 'overflow:hidden;'
@@ -8141,6 +8178,19 @@ def page_html(site, page, img):
     gate_css, gate = protect_gate(site, page)
     body_cls = ' class="pg-locked"' if gate else ''
     bgpic = f' url({img(site["bgimage"])}) top left repeat' if site.get('bgimage') in site.get('assets', {}) else ''
+    # Favicon — the site's "favourites icon", set in Settings and emitted on every
+    # page (X8 kept it in Site Properties: video rh5tpbqz0is). img() copies the asset
+    # into the published folder like any other picture, so the <link> never points at
+    # a file that was not written. Nothing is emitted when no icon is chosen, which is
+    # what keeps an unconfigured site's head byte-identical to the old one.
+    iconlink = ''
+    if site.get('favicon') in site.get('assets', {}):
+        ipath = img(site['favicon'])
+        itype = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+                 '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml',
+                 '.ico': 'image/x-icon'}.get(os.path.splitext(ipath)[1].lower(), '')
+        ta = f' type="{itype}"' if itype else ''
+        iconlink = f'<link rel="icon"{ta} href="{esc(ipath)}">\n'
     # Feed auto-discovery: one <link rel="alternate"> per News Feed hub so browsers
     # and readers find the RSS without hunting for the icon. Emitted on every page,
     # and only when an absolute base URL is set (same condition as the feed files).
@@ -8361,7 +8411,7 @@ def page_html(site, page, img):
                     f'window.addEventListener("resize",fit);fit();}})();</script>')
         return (f'<!doctype html>\n<html lang="en-GB">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="{viewport}">\n'
                 f'<meta name="color-scheme" content="light">\n'
-                f'<title>{esc(seo_title)}</title>\n{seo}{feedlinks}<meta name="generator" content="{APP} {VERSION}">\n'
+                f'<title>{esc(seo_title)}</title>\n{seo}{feedlinks}{iconlink}<meta name="generator" content="{APP} {VERSION}">\n'
                 f'{flink}<link rel="stylesheet" href="style.css">\n<style>\n{css}\n</style>\n{gate_css}{headx}</head>\n<body{body_cls}>\n'
                 f'<div class="pf-wrap">\n<div class="pf-page">\n{body}\n</div>\n</div>\n{lightbox}\n{anim_js}\n{extras_js}\n{scale_js}\n{cookie}\n{gate}\n</body>\n</html>\n')
     # --- Static publish (default, fixed width) ----------------------------
@@ -8369,7 +8419,7 @@ def page_html(site, page, img):
            + '\n'.join(rules) + smooth_css + ('\n' + extras_css if extras_css else ''))
     return (f'<!doctype html>\n<html lang="en-GB">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width={site["width"]}">\n'
             f'<meta name="color-scheme" content="light">\n'
-            f'<title>{esc(seo_title)}</title>\n{seo}<meta name="generator" content="{APP} {VERSION}">\n'
+            f'<title>{esc(seo_title)}</title>\n{seo}{iconlink}<meta name="generator" content="{APP} {VERSION}">\n'
             f'{flink}<link rel="stylesheet" href="style.css">\n<style>\n{css}\n</style>\n{gate_css}{headx}</head>\n<body{body_cls}>\n'
             f'<div class="pf-page">\n{body}\n</div>\n{lightbox}\n{anim_js}\n{extras_js}\n{cookie}\n{gate}\n</body>\n</html>\n')
 
@@ -8788,20 +8838,31 @@ def publish_site(site, folder):
     # --- news.json: a machine-readable "database" of every news story, one entry
     # per hub page that carries a News Feed. Written whenever a feed exists; this
     # is the file Phase 2 ("Add News from a Link") and any external tool can read.
-    hubs = []
+    hubs, hub_hidepast = [], {}
     for p in site['pages']:
-        if any(o.get('type') == 'newsfeed' for o in page_objects(site, p)):
-            src = next((o.get('source') for o in page_objects(site, p) if o.get('type') == 'newsfeed' and o.get('source')), None)
+        feed_objs = [o for o in page_objects(site, p) if o.get('type') == 'newsfeed']
+        if feed_objs:
+            src = next((o.get('source') for o in feed_objs if o.get('source')), None)
             hub = next((q for q in site['pages'] if q['id'] == src), p) if src else p
             if hub['file'] not in [h['file'] for h in hubs]:
                 hubs.append(hub)
+            # news.json and the RSS are the same list the cards are, so the events
+            # flag has to reach them too — a feed reader showing last month's talk
+            # is the bug this flag exists to fix, one file over.
+            if any(o.get('hidepast') for o in feed_objs):
+                hub_hidepast[hub['file']] = True
+
+    def hub_items(hub):
+        items = news_items_for(site, hub)
+        return news_drop_past(items) if hub_hidepast.get(hub['file']) else items
+
     if hubs:
         feeds = {}
         for hub in hubs:
             feeds[hub['file']] = [
                 {'title': it['title'], 'url': page_url_path(site, it['file']), 'date': it['date'],
                  'excerpt': it['excerpt'], 'image': (img(it['image']) if it['image'] else None)}
-                for it in news_items_for(site, hub)]
+                for it in hub_items(hub)]
         news = json.dumps({'feeds': feeds}, ensure_ascii=True, indent=1)
         if write_if_changed(os.path.join(folder, 'news.json'), news): changed_files.append('news.json')
         written.append('news.json')
@@ -8823,7 +8884,7 @@ def publish_site(site, folder):
                 stem = os.path.splitext(hub['file'])[0]
                 feed_url = f'{base}/{stem}-feed.xml'
                 rows = []
-                for it in news_items_for(site, hub):
+                for it in hub_items(hub):
                     link = f'{base}/{page_url_path(site, it["file"])}'
                     pd = _rfc822(it['date'])
                     rows.append('  <item>\n'
@@ -9063,6 +9124,203 @@ def sftp_askpass_env(password, env=None, tmpdir=None):
     e['SSH_ASKPASS_REQUIRE'] = 'force'
     e['WEBCREATOR_SFTP_PASSWORD'] = password or ''
     return e, helper
+
+
+def sftp_test_script(remote_dir=''):
+    """The batch for a *Test*: change into the remote folder if one is named, say
+    where we landed, and leave. No `put` and no `-mkdir` — a test that writes to
+    the server is not a test."""
+    lines = []
+    if remote_dir:
+        lines.append('cd ' + sftp_quote(remote_dir))
+    lines.append('pwd')
+    return lines
+
+
+def sftp_test_login(host, port=22, user='', pw='', rdir='', sftp_bin=None, known_hosts=None, run=None):
+    """Check an SFTP login without uploading anything. Returns (ok, message).
+
+    Short enough for a plain `subprocess.run` — unlike the upload, which goes
+    through QProcess so the window keeps painting. `run` stands the binary in
+    for the suite."""
+    exe = sftp_bin or shutil.which('sftp')
+    if not exe:
+        return False, 'OpenSSH’s “sftp” command was not found, so SFTP cannot be tested.'
+    run = run or subprocess.run
+    env, helper = dict(os.environ), None
+    try:
+        if pw:
+            env, helper = sftp_askpass_env(pw, env=env)
+        argv = sftp_argv(host, port, user, with_password=bool(pw), sftp_bin=exe, known_hosts=known_hosts)
+        try:
+            r = run(argv, input='\n'.join(sftp_test_script(rdir)) + '\n',
+                    capture_output=True, text=True, timeout=60, env=env)
+        except Exception as ex:
+            return False, str(ex)
+    finally:
+        if helper:
+            shutil.rmtree(os.path.dirname(helper), ignore_errors=True)
+    if r.returncode != 0:
+        why = '\n'.join(l for l in ((r.stderr or '') + '\n' + (r.stdout or '')).splitlines()
+                        if l.strip() and not l.startswith('sftp>'))
+        return False, why.strip() or 'sftp exited with an error.'
+    where = next((l.strip() for l in (r.stdout or '').splitlines()
+                  if l.strip() and not l.startswith('sftp>')), '')
+    return True, f'Signed in to {host} over SFTP.' + (f'\nRemote folder: {where}' if where else '')
+
+
+def ftp_test_login(host, port=21, user='', pw='', rdir='', use_tls=False, passive=True, factory=None):
+    """Check an FTP/FTPS login without uploading anything. Returns (ok, message).
+
+    X8 had this button (video `hhrhh9802Tk`) and what it buys is finding out the
+    password is wrong, or `public_html` is spelt differently here, BEFORE an
+    upload starts writing half a site. `factory` stands the server in for the
+    suite, the same way the walker's cases do."""
+    import ftplib
+    if factory is None:
+        factory = ftplib.FTP_TLS if use_tls else ftplib.FTP
+    ftp = None
+    try:
+        ftp = factory()
+        ftp.connect(host, int(port or 21), timeout=30)
+        ftp.login(user, pw)
+        if use_tls:
+            try: ftp.prot_p()
+            except Exception: pass
+        ftp.set_pasv(bool(passive))
+        if rdir:
+            ftp.cwd(rdir)
+    except Exception as ex:
+        return False, str(ex)
+    finally:
+        if ftp is not None:
+            try: ftp.quit()
+            except Exception:
+                try: ftp.close()
+                except Exception: pass
+    where = f'The folder {rdir} is there.' if rdir else 'Uploads will go to the home folder.'
+    return True, (f'Signed in to {host} as {user or "anonymous"} over '
+                  f'{"FTPS" if use_tls else "FTP"}.\n{where}')
+
+
+# ------------------------------------------------------- saved publish accounts
+#: QSettings key holding the named publish accounts, as JSON. The single `ftp/*`
+#: set stays beside it as "whatever was typed last", so an install that never
+#: names an account behaves exactly as it did before this existed.
+PUBLISH_ACCOUNTS_KEY = 'ftp/accounts'
+
+#: What one named account remembers. The password is deliberately NOT one of
+#: these: it goes to the desktop keyring, or to a QSettings key of its own when
+#: there is no keyring, so the account list itself holds no secret.
+PUBLISH_ACCOUNT_FIELDS = ('name', 'proto', 'host', 'port', 'user', 'dir', 'passive')
+
+
+def publish_accounts_load(settings):
+    """The saved accounts. Anything that is not a list of named dicts reads as
+    "no accounts" rather than raising into the publish dialog — a settings file
+    somebody hand-edited should not be able to stop a publish."""
+    try:
+        raw = json.loads(settings.value(PUBLISH_ACCOUNTS_KEY, '') or '[]')
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(raw, list):
+        return []
+    return [{k: a.get(k) for k in PUBLISH_ACCOUNT_FIELDS}
+            for a in raw if isinstance(a, dict) and str(a.get('name') or '').strip()]
+
+
+def publish_accounts_save(settings, accounts):
+    settings.setValue(PUBLISH_ACCOUNTS_KEY, json.dumps(list(accounts), ensure_ascii=True))
+
+
+def publish_accounts_put(accounts, account):
+    """`accounts` with `account` added, or replacing the one of the same name.
+    Returned rather than mutated so the caller's list is never half-updated when
+    the write that follows fails."""
+    out = [a for a in accounts if (a.get('name') or '') != account['name']]
+    return out + [{k: account.get(k) for k in PUBLISH_ACCOUNT_FIELDS}]
+
+
+# ------------------------------------------------- where the password actually goes
+#: The service name our entries carry in the desktop keyring.
+SECRET_SERVICE = 'just-a-webcreator'
+
+
+def secret_tool_path():
+    """libsecret's CLI, or None. Used rather than a Python `keyring` dependency
+    because WEBcreator is one file whose only import is PySide6, and
+    `secret-tool` is what GNOME Keyring and KWallet both answer to."""
+    return shutil.which('secret-tool')
+
+
+def publish_pw_key(account=''):
+    """The QSettings key a password falls back to when there is no keyring. The
+    unnamed set keeps the original `ftp/pw`, so an existing install's saved
+    password is still found where it was left."""
+    name = str(account or '').strip()
+    return 'ftp/pw' if not name else 'ftp/pw-' + re.sub(r'[^A-Za-z0-9._ -]+', '_', name)
+
+
+def _secret_run(args, run=None, tool=None, text_in=None):
+    """One secret-tool call. Returns the CompletedProcess, or None when there is
+    no secret-tool or it could not be run at all."""
+    tool = tool or secret_tool_path()
+    if not tool:
+        return None
+    run = run or subprocess.run
+    try:
+        return run([tool] + args, input=text_in, capture_output=True, text=True, timeout=20)
+    except Exception:
+        return None
+
+
+def publish_password_store(account, password, run=None, tool=None):
+    """Put the password in the desktop keyring. True when the keyring took it."""
+    r = _secret_run(['store', f'--label={APP} publish password',
+                     'service', SECRET_SERVICE, 'account', str(account or 'default')],
+                    run=run, tool=tool, text_in=(password or '') + '\n')
+    return bool(r) and r.returncode == 0
+
+
+def publish_password_fetch(account, run=None, tool=None):
+    """The keyring's copy, or '' when there is no keyring or no entry."""
+    r = _secret_run(['lookup', 'service', SECRET_SERVICE, 'account', str(account or 'default')],
+                    run=run, tool=tool)
+    return (r.stdout or '').rstrip('\n') if r and r.returncode == 0 else ''
+
+
+def publish_password_forget(account, run=None, tool=None):
+    r = _secret_run(['clear', 'service', SECRET_SERVICE, 'account', str(account or 'default')],
+                    run=run, tool=tool)
+    return bool(r) and r.returncode == 0
+
+
+def publish_password_save(settings, account, password, run=None, tool=None):
+    """Save (or clear) a publish password and say **where it went**: `'keyring'`,
+    `'settings'` or `'cleared'`.
+
+    The old code put it in QSettings as plain text and said nothing about it,
+    which is what WebPlus did and is not a defence. The keyring is tried first;
+    when it takes the password any QSettings copy is removed, so turning a
+    keyring on does not leave yesterday's plaintext behind. When there is no
+    keyring the fallback is the old behaviour **and the dialog says so**, which
+    is the part that was missing."""
+    key = publish_pw_key(account)
+    if not password:
+        settings.remove(key)
+        publish_password_forget(account, run=run, tool=tool)
+        return 'cleared'
+    if publish_password_store(account, password, run=run, tool=tool):
+        settings.remove(key)
+        return 'keyring'
+    settings.setValue(key, password)
+    return 'settings'
+
+
+def publish_password_load(settings, account='', run=None, tool=None):
+    """The saved password: the keyring first, then the QSettings fallback."""
+    return (publish_password_fetch(account, run=run, tool=tool)
+            or (settings.value(publish_pw_key(account), '') or ''))
 
 
 #: sftp echoes every batch command it is about to run as `sftp> put <l> <r>`.
@@ -12761,7 +13019,10 @@ class MainWindow(QMainWindow):
         self.a['seo_site'] = self.act('&Site-wide SEO…', self.site_seo_dialog, None, ['configure', 'preferences-system'])
         self.a['seo_site'].setToolTip('Base web address, default social image, Twitter handle and organisation details')
         self.a['seo_auto'] = self.act('&Auto-generate SEO for all pages…', self.auto_seo, None, ['tools-wizard', 'system-run', 'text-html'])
-        self.a['seo_auto'].setToolTip('Fill in titles, descriptions and keywords for every page automatically, then publish')
+        # "keywords" was wrong and is the one word this tooltip got to overpromise by:
+        # what it fills in is a title, a description and ONE focus keyword, and no
+        # <meta name="keywords"> is emitted (dead tag since 2009 — see FEATURE-PARITY L).
+        self.a['seo_auto'].setToolTip('Fill in the title, description and focus keyword for every page automatically, then publish')
         menu('&SEO', [self.a['seo_auto'], None, self.a['seo_page'], None, self.a['seo_site']])
         self.a['htmlview'] = self.act('View &HTML', self.toggle_html_view, None, ['text-html', 'code-context', 'view-source'], checkable=True)
         self.a['htmlview'].setToolTip('Show the HTML source of this page (toggle)')
@@ -17872,8 +18133,13 @@ class MainWindow(QMainWindow):
         marker.setPlaceholderText('(optional) exact pin label / address if different')
         zoom = QSpinBox(); zoom.setRange(1, 21); zoom.setValue(int(o.get('zoom', 14) or 14))
         zoom.setToolTip('1 = whole world, 14 = town, 18+ = street level')
+        street = QCheckBox('Street view — open at street level, so visitors can look around')
+        street.setChecked(bool(o.get('street')))
+        street.setToolTip('Shows Google’s street-level photography of the address instead of the map '
+                          'from above. Still needs no API key. Not every address has it.')
         dlg = form_dialog(self, 'Google Map',
-                          [('Location / address:', place), ('Pin label (optional):', marker), ('Zoom level:', zoom)],
+                          [('Location / address:', place), ('Pin label (optional):', marker),
+                           ('Zoom level:', zoom), ('', street)],
                           QLabel('Type an address or place name and it appears as an interactive Google Map '
                                  'when you preview or publish — no API key or account needed.'))
         if dlg.exec():
@@ -17881,6 +18147,7 @@ class MainWindow(QMainWindow):
             o['place'] = place.text().strip()
             o['marker'] = marker.text().strip()
             o['zoom'] = zoom.value()
+            o['street'] = street.isChecked()
             self.refresh()
 
     def newsfeed_dialog(self, o):
@@ -17893,16 +18160,21 @@ class MainWindow(QMainWindow):
         mx = QSpinBox(); mx.setRange(0, 999); mx.setSpecialValueText('All'); mx.setValue(int(o.get('max', 0) or 0))
         showdate = QCheckBox('Show each story’s date'); showdate.setChecked(o.get('showdate', True))
         showimg = QCheckBox('Show thumbnails'); showimg.setChecked(o.get('showimg', True))
+        hidepast = QCheckBox('Hide entries dated before today  (turns this into an events list)')
+        hidepast.setChecked(bool(o.get('hidepast')))
+        hidepast.setToolTip('For a “what’s on” list: an event drops off the page by itself the day '
+                            'after it happens, instead of you deleting it. Leave this off for news, '
+                            'where an old story is still worth reading. Stories with no date always stay.')
         acc = [o.get('accent', '#2a7d6b')]
         accb = ColorButton(acc[0], lambda c: acc.__setitem__(0, c or '#2a7d6b'), 'Heading / accent colour')
         dlg = form_dialog(self, 'News Feed', [('Stories from:', src), ('Maximum stories:', mx),
-                          ('', showdate), ('', showimg), ('Accent colour:', accb)],
+                          ('', showdate), ('', showimg), ('', hidepast), ('Accent colour:', accb)],
                           QLabel('Lists the sub-pages of the chosen page as cards, newest first.\n'
                                  'New stories appear automatically whenever you publish.'))
         if dlg.exec():
             self.commit()
             o.update(source=src.currentData(), max=mx.value(), showdate=showdate.isChecked(),
-                     showimg=showimg.isChecked(), accent=acc[0])
+                     showimg=showimg.isChecked(), hidepast=hidepast.isChecked(), accent=acc[0])
             self.refresh()
 
     # ------------------------------------------------------------ hyperlinks
@@ -20209,26 +20481,110 @@ class MainWindow(QMainWindow):
 
     def publish_ftp(self, folder):
         """Collect FTP/FTPS/SFTP connection details, then upload the published
-        `folder` tree to the host. Settings (minus the password unless the user
-        opts to remember it) persist in QSettings, one saved set for all three
-        protocols — the forum's §4b asks twice for credentials that stick."""
+        `folder` tree to the host. Settings persist in QSettings — the forum's
+        §4b asks twice for credentials that stick — as one "last used" set plus
+        any number of **named accounts** (X8 kept a list of them: video
+        `hhrhh9802Tk`), and a **Test** button checks the login before a publish
+        rather than failing into the upload. The password goes to the desktop
+        keyring when there is one, and the dialog says which of the two it is."""
         s = self.settings
-        dlg = QDialog(self); dlg.setWindowTitle('Upload to your web host'); dlg.setMinimumWidth(460)
-        v = QVBoxLayout(dlg); form = QFormLayout(); v.addLayout(form)
+        dlg = QDialog(self); dlg.setWindowTitle('Upload to your web host'); dlg.setMinimumWidth(480)
+        v = QVBoxLayout(dlg)
+
+        # --- the saved-account bar ---
+        accounts = publish_accounts_load(s)
+        acc = QComboBox(); acc.setMinimumWidth(180)
+        savea = QPushButton('Save as…'); savea.setToolTip('Remember these details under a name, so a '
+                                                          'staging host and a live host are two clicks apart')
+        dela = QPushButton('Forget'); dela.setToolTip('Remove the selected saved account')
+        accrow = QHBoxLayout(); accrow.addWidget(QLabel('Account:')); accrow.addWidget(acc, 1)
+        accrow.addWidget(savea); accrow.addWidget(dela); v.addLayout(accrow)
+
+        form = QFormLayout(); v.addLayout(form)
         proto = QComboBox(); proto.addItems(['FTP (plain)', 'FTPS (TLS/SSL)', 'SFTP (SSH)'])
         proto.setCurrentIndex(int(s.value('ftp/proto', 0) or 0))
         host = QLineEdit(s.value('ftp/host', '') or ''); host.setPlaceholderText('ftp.example.com')
         port = QSpinBox(); port.setRange(1, 65535)
         port.setValue(int(s.value('ftp/port', self.PUBLISH_PORTS[proto.currentIndex()]) or 21))
         user = QLineEdit(s.value('ftp/user', '') or '')
-        pw = QLineEdit(s.value('ftp/pw', '') or ''); pw.setEchoMode(QLineEdit.Password)
+        pw = QLineEdit(publish_password_load(s)); pw.setEchoMode(QLineEdit.Password)
         rdir = QLineEdit(s.value('ftp/dir', '') or ''); rdir.setPlaceholderText('/public_html  (blank = home)')
         passive = QCheckBox('Passive mode (recommended)'); passive.setChecked(s.value('ftp/passive', 'true') != 'false')
-        remember = QCheckBox('Remember password'); remember.setChecked(bool(s.value('ftp/pw', '')))
+        remember = QCheckBox('Remember password'); remember.setChecked(bool(pw.text()))
         form.addRow('Protocol:', proto); form.addRow('Host:', host); form.addRow('Port:', port)
         form.addRow('Username:', user); form.addRow('Password:', pw); form.addRow('Remote folder:', rdir)
         v.addWidget(passive); v.addWidget(remember)
+        # Where the password goes, said on the dialog rather than left to be
+        # discovered in a settings file.
+        store = QLabel(); store.setWordWrap(True); store.setStyleSheet('color:palette(placeholder-text)')
+        store.setTextFormat(Qt.RichText)
+        if secret_tool_path():
+            store.setText('Remembered passwords are kept in your <b>desktop keyring</b> '
+                          '(unlocked when you log in), not in this app’s settings file.')
+        else:
+            store.setText('This desktop has no keyring (<code>secret-tool</code> is not installed), so a '
+                          'remembered password is written to this app’s settings file <b>in plain text</b>. '
+                          'Install <code>libsecret-tools</code> for a keyring, or leave this unticked and '
+                          'type the password each time.')
+        v.addWidget(store)
         note = QLabel(''); note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(note)
+
+        def fields():
+            return dict(proto=proto.currentIndex(), host=host.text().strip(), port=port.value(),
+                        user=user.text().strip(), dir=rdir.text().strip(), passive=passive.isChecked())
+
+        def fill_accounts(select=''):
+            acc.blockSignals(True); acc.clear()
+            acc.addItem('(not saved)', '')
+            for a in accounts: acc.addItem(a['name'], a['name'])
+            acc.setCurrentIndex(max(0, acc.findData(select)))
+            acc.blockSignals(False)
+            dela.setEnabled(bool(acc.currentData()))
+
+        def load_account(_i=0):
+            name = acc.currentData() or ''
+            dela.setEnabled(bool(name))
+            if not name: return
+            a = next((x for x in accounts if x['name'] == name), None)
+            if not a: return
+            proto.setCurrentIndex(int(a.get('proto') or 0))
+            host.setText(a.get('host') or ''); port.setValue(int(a.get('port') or 21))
+            user.setText(a.get('user') or ''); rdir.setText(a.get('dir') or '')
+            passive.setChecked(a.get('passive') is not False)
+            saved = publish_password_load(s, name)
+            pw.setText(saved); remember.setChecked(bool(saved))
+
+        def save_account():
+            if not host.text().strip():
+                QMessageBox.warning(self, APP, 'Enter the host name before saving the account.'); return
+            suggest = acc.currentData() or host.text().strip()
+            name, ok = QInputDialog.getText(dlg, 'Save account', 'Name for these details:', text=suggest)
+            name = (name or '').strip()
+            if not ok or not name: return
+            accounts[:] = publish_accounts_put(accounts, dict(fields(), name=name))
+            publish_accounts_save(s, accounts)
+            where = publish_password_save(s, name, pw.text() if remember.isChecked() else '')
+            fill_accounts(name)
+            self.hint(f'Saved the account “{name}”'
+                      + {'keyring': ' — password in the desktop keyring.',
+                         'settings': ' — password in the settings file, in plain text.',
+                         'cleared': ' — no password saved.'}[where])
+
+        def forget_account():
+            name = acc.currentData() or ''
+            if not name: return
+            if QMessageBox.question(dlg, APP, f'Forget the saved account “{name}”?') != QMessageBox.Yes:
+                return
+            accounts[:] = [a for a in accounts if a['name'] != name]
+            publish_accounts_save(s, accounts)
+            publish_password_save(s, name, '')
+            fill_accounts('')
+            self.hint(f'Forgot the account “{name}”.')
+
+        acc.currentIndexChanged.connect(load_account)
+        savea.clicked.connect(save_account); dela.clicked.connect(forget_account)
+        fill_accounts(s.value('ftp/account', '') or '')
+
         # Plain FTP uses 21, FTPS implicit sometimes 990, SSH 22. Move the port with
         # the protocol only while it is still the other protocol's default, so a
         # host that wants 2222 is never overwritten.
@@ -20247,15 +20603,24 @@ class MainWindow(QMainWindow):
                 note.setText('')
         note.setTextFormat(Qt.RichText)
         proto.currentIndexChanged.connect(on_proto); on_proto(proto.currentIndex())
+
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText('Upload')
+        testb = bb.addButton('Test', QDialogButtonBox.ActionRole)
+        testb.setToolTip('Sign in to the host and check the remote folder — uploads nothing')
+        testb.clicked.connect(lambda: self._test_publish_login(
+            proto.currentIndex(), host.text().strip(), port.value(), user.text().strip(),
+            pw.text(), rdir.text().strip(), passive.isChecked(), parent=dlg))
         bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); v.addWidget(bb)
         if dlg.exec() != QDialog.Accepted: return
-        # Persist settings (password only if asked to remember).
+        # Persist the "last used" set (password only if asked to remember).
         s.setValue('ftp/proto', proto.currentIndex()); s.setValue('ftp/host', host.text().strip())
         s.setValue('ftp/port', port.value()); s.setValue('ftp/user', user.text().strip())
         s.setValue('ftp/dir', rdir.text().strip()); s.setValue('ftp/passive', 'true' if passive.isChecked() else 'false')
-        s.setValue('ftp/pw', pw.text() if remember.isChecked() else '')
+        s.setValue('ftp/account', acc.currentData() or '')
+        publish_password_save(s, '', pw.text() if remember.isChecked() else '')
+        if acc.currentData():
+            publish_password_save(s, acc.currentData(), pw.text() if remember.isChecked() else '')
         if not host.text().strip():
             QMessageBox.warning(self, APP, 'Please enter the host name.'); return
         if proto.currentIndex() == 2:
@@ -20264,6 +20629,34 @@ class MainWindow(QMainWindow):
             return
         self._do_ftp_upload(folder, proto.currentIndex() == 1, host.text().strip(), port.value(),
                             user.text().strip(), pw.text(), rdir.text().strip(), passive.isChecked())
+
+    def _test_publish_login(self, proto, host, port, user, pw, rdir, passive,
+                            parent=None, sftp_bin=None, known_hosts=None):
+        """The Test button: sign in, look at the remote folder, sign out. Returns
+        (ok, message) as well as showing it, so a case can read the verdict."""
+        parent = parent or self
+        if not host:
+            QMessageBox.warning(parent, APP, 'Enter the host name first.')
+            return False, 'no host'
+        self.hint(f'Testing the connection to {host}…')
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            if proto == 2:
+                if not self._sftp_accept_host_key(host, port, known_hosts=known_hosts):
+                    return False, 'host key not accepted'
+                ok, msg = sftp_test_login(host, port, user, pw, rdir,
+                                          sftp_bin=sftp_bin, known_hosts=known_hosts)
+            else:
+                ok, msg = ftp_test_login(host, port, user, pw, rdir, use_tls=(proto == 1), passive=passive)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if ok:
+            self.hint('Connection test succeeded.')
+            QMessageBox.information(parent, APP, msg)
+        else:
+            self.hint('Connection test failed.')
+            QMessageBox.warning(parent, APP, f'Could not sign in:\n{msg}')
+        return ok, msg
 
     def _do_ftp_upload(self, folder, use_tls, host, port, user, pw, rdir, passive):
         """Open the connection and upload the tree behind a progress dialog."""
@@ -20609,6 +21002,25 @@ class MainWindow(QMainWindow):
         picm.addAction('Choose picture…', choose_pic)
         picm.addAction('No picture', lambda: (pic.__setitem__(0, None), picb.setText('Choose picture…')))
         picb.setMenu(picm)
+        # --- Favourites icon (favicon) ---
+        # X8 set this in Site Properties (video rh5tpbqz0is). Any picture file does:
+        # picture_uri() hands PNG/JPEG/GIF/WebP straight through and re-encodes
+        # everything else (including a .ico) as PNG, which every browser reads.
+        fav = [s.get('favicon')]
+        favb = QPushButton(s.get('assetnames', {}).get(fav[0], 'Choose icon…') if fav[0] else 'Choose icon…')
+        favm = QMenu(favb)
+        def choose_fav():
+            path, _ = QFileDialog.getOpenFileName(self, 'Favourites icon', os.path.expanduser('~/Pictures'),
+                                                  'Icons and pictures (*.png *.ico *.svg *.jpg *.jpeg *.gif *.webp)')
+            uri = self.picture_uri(path) if path else None
+            if uri:
+                k = add_asset(s, uri); s.setdefault('assetnames', {})[k] = os.path.basename(path)
+                fav[0] = k; favb.setText(os.path.basename(path))
+            elif path:
+                QMessageBox.warning(self, APP, f'{os.path.basename(path)} could not be read as a picture.')
+        favm.addAction('Choose icon…', choose_fav)
+        favm.addAction('No icon', lambda: (fav.__setitem__(0, None), favb.setText('Choose icon…')))
+        favb.setMenu(favm)
         # --- Contact / author details ---
         c = s.get('contact', {})
         c_name = QLineEdit(c.get('name', '')); c_name.setPlaceholderText('Your name / the site author')
@@ -20636,6 +21048,7 @@ class MainWindow(QMainWindow):
         rows = [section('Site', 'Name, size and background of this site'),
                 ('Site name:', name), ('Page width:', w), ('Default page height:', h),
                 ('Browser background:', bgb), ('Background picture:', picb),
+                ('Favourites icon (favicon):', favb),
                 section('Contact details', 'Used by Insert ▸ Contact details'),
                 ('Author / name:', c_name), ('Email:', c_email), ('Phone:', c_phone),
                 ('Address:', c_addr), ('Website:', c_web),
@@ -20653,7 +21066,9 @@ class MainWindow(QMainWindow):
         for lbl, wdg in rows: form.addRow(lbl, wdg)
         area.setWidget(inner); outer.addWidget(area, 1)
         note = QLabel('The browser background (and picture, tiled) fills the window around your pages when '
-                      f'published. App updates are read from the public repository above.\nNow: {self.update_url()}')
+                      'published. The favourites icon is the little picture a browser shows on the tab and '
+                      'in bookmarks — a small square one reads best. '
+                      f'App updates are read from the public repository above.\nNow: {self.update_url()}')
         note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); outer.addWidget(note)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); outer.addWidget(bb)
@@ -20665,7 +21080,8 @@ class MainWindow(QMainWindow):
         for m in s['masters']:
             for o in m['objects']:
                 if o.get('anchor') == 'bottom': o['y'] += dh
-        s.update(name=name.text().strip() or s['name'], width=w.value(), height=h.value(), bg=bgc[0], bgimage=pic[0])
+        s.update(name=name.text().strip() or s['name'], width=w.value(), height=h.value(), bg=bgc[0],
+                 bgimage=pic[0], favicon=fav[0])
         s['contact'] = {'name': c_name.text().strip(), 'email': c_email.text().strip(),
                         'phone': c_phone.text().strip(), 'address': c_addr.text().strip(),
                         'website': c_web.text().strip()}
