@@ -2,9 +2,10 @@
 """Build WEBcreator's illustrated docs — a book-length User Guide and a Quick
 Start — entirely from the running app.
 
-    python3 tools/build-webmanual.py            # both docs (HTML + PDF)
+    python3 tools/build-webmanual.py            # both docs (HTML + PDF) -> build/webcreator/
     python3 tools/build-webmanual.py --quick    # just the Quick Start
     python3 tools/build-webmanual.py --no-pdf   # HTML only (fast; skip printing)
+    python3 tools/build-webmanual.py --publish  # ... into apps/webcreator/, on main only
 
 Every picture is produced by the program itself: workspace and panel screenshots
 are grabbed from a live (offscreen) window, every dialog is captured by driving the
@@ -15,6 +16,20 @@ file is self-contained and installs with no extra assets.
 Modelled on the structure and depth of Serif's WebPlus User Guide — step-by-step
 procedures, callouts, worked projects and a full reference section — but describing
 *this* program's real menus and features throughout (clean-room: original prose).
+
+*A plain run does not write into apps/webcreator/, and that is deliberate.* The
+four guides this writes are 8.4 MB of generated artefact, and two of them are
+PDFs printed by QtWebEngine, which stamps its own timestamps and object ids —
+so two branches that both rebuilt the manual conflict on bytes no human can
+merge, and the conflict is not resolvable by reading. Measured on 16 December
+2026, five of the collection's open pull requests conflicted on these files and
+two of them conflicted on nothing else at all (JAN-715).
+
+So a card rebuilds into `build/webcreator/`, which `.gitignore` covers, reads
+the result, and commits only its change to *this* file — the source the guide is
+made of. The committed guides under `apps/webcreator/` are refreshed on `main`,
+in one commit, by `--publish`, which no branch touches and so nothing conflicts
+with. `tools/check-webmanual-fresh.py` is what says when that refresh is due.
 """
 from __future__ import annotations
 import argparse, base64, html as H, importlib.util, io, os, sys
@@ -22,8 +37,19 @@ from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-APP = ROOT / "apps" / "webcreator" / "webcreator.py"
-OUT = ROOT / "apps" / "webcreator"
+APPDIR = ROOT / "apps" / "webcreator"
+APP = APPDIR / "webcreator.py"
+
+#: Where the guides are *written*. Not APPDIR — see the module docstring: a
+#: branch that commits a rebuilt guide conflicts with every other branch that
+#: did the same, so the default lands in the ignored build tree and `--publish`
+#: is the refresh that happens on main (JAN-715).
+OUT = ROOT / "build" / "webcreator"
+
+#: Where the guides are *read from*: banner.png, which goes on both covers, is
+#: an input and is never written. Keeping reads on APPDIR and writes on OUT is
+#: what lets OUT move without the cover losing its artwork.
+SRC = APPDIR
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 _REAL_ARGS = sys.argv[1:]
 sys.argv = ["build-webmanual", "--no-startup"]   # the app reads this to skip its Startup Assistant
@@ -2326,7 +2352,7 @@ header.mast h1{margin:0;color:#fff}header.mast p{margin:.3em 0 0;color:#d7ece7;m
 
 
 def _banner_uri():
-    p = OUT / "banner.png"
+    p = SRC / "banner.png"
     if Image and p.exists():
         return datauri(Image.open(str(p)).convert("RGB"), 900)
     return ""
@@ -2487,11 +2513,51 @@ def render_pdf(html_path, pdf_path):
     return res.get('ok', False)
 
 
+def _publish_branch() -> str:
+    """The branch a --publish run is standing on, or "" if that is unknowable.
+
+    Unknowable is not an error: a tarball or a detached checkout has no branch
+    to object to, and a refresh step that cannot run outside a git clone would
+    be a worse tool than one that asks a question it cannot always answer.
+    """
+    import subprocess
+    try:
+        done = subprocess.run(["git", "-C", str(ROOT), "symbolic-ref",
+                               "--short", "HEAD"],
+                              capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
 def main():
+    global OUT
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--no-pdf", action="store_true")
+    ap.add_argument("--publish", action="store_true",
+                    help="write into apps/webcreator/ instead of build/webcreator/, "
+                         "which is the refresh that happens on main (JAN-715)")
+    ap.add_argument("--force", action="store_true",
+                    help="allow --publish off main; say on the commit why")
     args = ap.parse_args(_REAL_ARGS)
+    if args.publish:
+        branch = _publish_branch()
+        if branch and branch != "main" and not args.force:
+            sys.exit(
+                "refusing to --publish on branch '%s'.\n"
+                "The committed guides are refreshed on main, in one commit, so\n"
+                "that no branch carries them and no two branches conflict on\n"
+                "8.4 MB of artefact nobody can merge by reading (JAN-715).\n"
+                "Rebuild for yourself with a plain run -- it writes to\n"
+                "build/webcreator/ -- or pass --force and say why." % branch)
+        OUT = SRC
+    OUT.mkdir(parents=True, exist_ok=True)
+    # Relative while OUT is in the tree, absolute when it is not:
+    # check-webmanual-fresh.py points it at a scratch directory outside the
+    # repository altogether, and a progress line is not worth an exception.
+    print("writing to", OUT.relative_to(ROOT)
+          if OUT.is_relative_to(ROOT) else OUT)
     if Image is None:
         sys.exit("Pillow required")
     IM = capture(full=not args.quick)
