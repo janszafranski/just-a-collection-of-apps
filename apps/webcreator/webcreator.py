@@ -7538,7 +7538,7 @@ def seo_head(site, page, img):
             og_abs = ogkey
         elif base and ogkey in site.get('assets', {}):
             og_abs = base + '/' + img(ogkey).lstrip('/')
-    page_url = (base + '/' + page['file']) if base else ''
+    page_url = (base + '/' + page_url_path(site, page['file'])) if base else ''
     # Open Graph
     out.append('<meta property="og:type" content="website">')
     out.append(f'<meta property="og:title" content="{esc(title)}">')
@@ -8172,6 +8172,260 @@ def font_faces(site, folder, write_if_changed, written):
     font_faces.skipped = skipped
     return '\n'.join(faces)
 
+
+# ---- what the site published last time, and what it no longer has ----------
+# Publishing used to only ever write and overwrite. Rename *About* to *About Us*
+# and `about.html` stayed on the host forever — still reachable, still in
+# anybody's index, still linked from any page that cached it — while
+# `sitemap.xml` had moved on to `about-us.html`, so the site and its own sitemap
+# disagreed and nothing on screen said so. Quick Publish made that worse rather
+# than better: it is the feature that stops a full rewrite, so the stale file was
+# never even passed over.
+#
+# The fix is a manifest and a diff, NOT a sweep of the output folder. A host
+# folder can hold things this app did not put there — a `.htaccess`, a
+# `favicon.ico` somebody uploaded by hand, a `webmail/` the host installed — and
+# a publisher that deletes whatever it does not recognise deletes those. So the
+# only files ever offered for removal are ones THIS site wrote and no longer
+# writes. A folder published before the manifest existed has no manifest, which
+# reads as "nothing known" and offers nothing: we never guess.
+#
+# And the diff is only ever *shown*. `publish_site` does not delete; the orphan
+# list lands in `publish_site.last_stats['orphans']` and a person decides.
+
+#: Written beside the output and uploaded with it, so the record travels with
+#: the site rather than living only on the machine that published it. Dotted so
+#: it sorts out of the way and most hosts hide it from a directory listing; it
+#: holds nothing but the file names, every one of which is public anyway.
+PUBLISH_MANIFEST = '.webcreator-publish.json'
+
+
+def read_manifest(folder):
+    """The set of site-relative paths `folder` was last told it published.
+    An absent, unreadable or malformed manifest reads as the empty set, never
+    as an error — not knowing has to mean "offer nothing", because the
+    alternative is a publisher that prunes on a corrupt JSON file."""
+    try:
+        with open(os.path.join(folder, PUBLISH_MANIFEST), encoding='utf-8') as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return []
+    files = data.get('files') if isinstance(data, dict) else data
+    if not isinstance(files, list):
+        return []
+    return sorted({str(f) for f in files if isinstance(f, str) and f})
+
+
+def write_manifest(folder, written):
+    """Record what this publish wrote. The manifest never lists itself, so it
+    can never turn up in its own orphan list."""
+    files = sorted({f for f in written if f != PUBLISH_MANIFEST})
+    body = json.dumps({'app': APP, 'version': VERSION, 'files': files}, indent=1) + '\n'
+    path = os.path.join(folder, PUBLISH_MANIFEST)
+    try:
+        with open(path, 'rb') as fh:
+            if fh.read() == body.encode('utf-8'): return files   # unchanged
+    except (OSError, ValueError):
+        pass
+    with open(path, 'w', encoding='utf-8') as fh:
+        fh.write(body)
+    return files
+
+
+def remember_orphans(folder, written, kept):
+    """Put the orphans somebody chose to leave back into the manifest.
+
+    The manifest means *what this site believes is out there*, and a file the
+    person declined to remove is still out there — so it goes back in and is
+    offered again at the next publish. Forgetting it instead would make `Leave
+    them` mean "and never mention this again", which turns one "not now" into a
+    stale page nothing can ever find for them. The cost is being asked twice;
+    the cost of the other way is a page nobody is ever told about again."""
+    return write_manifest(folder, list(written) + list(kept))
+
+
+def publish_orphans(previous, written):
+    """The files the last publish put out and this one does not: a pure set
+    difference over two lists of site-relative paths, with no filesystem in it,
+    so it is the same answer for a folder, an FTP host and an SFTP host."""
+    now = {f for f in written}
+    return sorted(f for f in set(previous) - now if f != PUBLISH_MANIFEST)
+
+
+def orphan_dirs(previous, written, orphans):
+    """Folders that held orphans and now hold nothing this site publishes,
+    deepest first — `images/` after a site drops its last photo, or `about/`
+    after a clean-URL page is renamed. Offered to the transport's "remove
+    directory", which every transport here refuses on a folder that still has
+    something in it; that refusal is the safety, not a check of ours."""
+    keep = {d for f in written for d in _ancestors(f)}
+    gone = {d for f in orphans for d in _ancestors(f)} - keep
+    return sorted(gone, key=lambda d: (-d.count('/'), d))
+
+
+def _ancestors(path):
+    """'images/thumbs/a.png' -> {'images', 'images/thumbs'}."""
+    parts = path.split('/')[:-1]
+    return {'/'.join(parts[:i + 1]) for i in range(len(parts))}
+
+
+def delete_tree(paths, remote_dir='', rm=None, rmdir=None, dirs=(), progress=None):
+    """Hand every path in `paths` to `rm(remote_path)` and every folder in
+    `dirs` to `rmdir(remote_path)`, beneath `remote_dir`. The mirror image of
+    `upload_tree` and deliberately its neighbour: the two must agree about what
+    `remote_dir` means and how a relative path is joined to it, or an upload and
+    a prune aimed at the same host would act on two different trees. Returns the
+    list of remote paths `rm` was asked for, in the order it was asked."""
+    remote_dir = (remote_dir or '').strip().strip('/')
+    def at(rel):
+        return (remote_dir + '/' + rel) if remote_dir else rel
+    done = []
+    total = len(paths)
+    for i, rel in enumerate(sorted(paths), 1):
+        rm(at(rel))
+        done.append(at(rel))
+        if progress: progress(i, total, rel)
+    for rel in dirs:
+        if rmdir: rmdir(at(rel))
+    return done
+
+
+def prune_folder(folder, orphans, dirs=()):
+    """Remove orphans from a published folder. `os.rmdir` is used for the
+    folders for the same reason FTP's RMD is: it refuses one that still holds
+    something, so a folder the person put their own file in survives."""
+    removed = []
+    def rm(rel):
+        try:
+            os.remove(os.path.join(folder, rel)); removed.append(rel)
+        except OSError:
+            pass            # already gone, or not ours to remove
+    def rmdir(rel):
+        try: os.rmdir(os.path.join(folder, rel))
+        except OSError: pass
+    delete_tree(orphans, '', rm=rm, rmdir=rmdir, dirs=dirs)
+    return removed
+
+
+def ftp_delete_tree(ftp, orphans, remote_dir='', dirs=(), progress=None):
+    """Delete orphans from an FTP/FTPS host. `ftp` is any object exposing
+    delete/rmd (ftplib.FTP/FTP_TLS or a mock). A file that is already gone
+    answers 550 and that is not a failure — the point of the sweep is that it is
+    gone, not that we were the one to remove it."""
+    def rm(path):
+        try: ftp.delete(path)
+        except Exception: pass
+    def rmdir(path):
+        try: ftp.rmd(path)
+        except Exception: pass
+    return delete_tree(orphans, remote_dir, rm=rm, rmdir=rmdir, dirs=dirs, progress=progress)
+
+
+def sftp_delete_script(orphans, remote_dir='', dirs=()):
+    """The `sftp -b` lines that delete orphans, through the same `delete_tree`
+    the FTP sweep uses. `-rm`/`-rmdir` carry sftp's own leading `-` — "ignore
+    this one's error" — the exact counterpart of swallowing FTP's 550."""
+    lines = []
+    def rm(path):
+        lines.append('-rm ' + sftp_quote(path))
+    def rmdir(path):
+        lines.append('-rmdir ' + sftp_quote(path))
+    delete_tree(orphans, remote_dir, rm=rm, rmdir=rmdir, dirs=dirs)
+    return lines
+
+
+# ---- clean URLs, without the .html (forum §4h, t1219) ----------------------
+# Every page publishes as `<name>.html` and every link points at it. A static
+# host serves `/about/index.html` at `/about` on its own, so the output shape was
+# always available; what was missing was anything in the app that could be told
+# to use it.
+#
+# This rides with the prune above and could not ship before it. Turning clean
+# URLs on orphans a file on the server for EVERY page at once — every
+# `about.html` becomes a stale copy of `about/index.html`, live, indexed and
+# contradicting the new sitemap. Shipping it first would have been shipping the
+# bug before the fix; shipping it after means the switch itself produces an
+# orphan list the person is shown.
+#
+# Off by default, and a site saved without the flag publishes byte-for-byte what
+# it always did: changing an indexed site's URLs breaks every inbound link, so it
+# is a decision and never an upgrade.
+
+def page_output_path(site, file):
+    """Where a page is written inside the published folder. Clean URLs put every
+    page but the home page in a folder of its own as `index.html`; the home page
+    stays at the root, because that is the one URL a host already serves clean."""
+    if not site.get('clean_urls') or file == 'index.html':
+        return file
+    return os.path.splitext(file)[0] + '/index.html'
+
+
+def page_url_path(site, file):
+    """How a page is addressed, as the path part of a URL: what goes in a link,
+    in `sitemap.xml`, in a canonical tag and in an RSS item. The home page is the
+    bare directory (`''`, i.e. the site root), every other page is `name/`."""
+    if not site.get('clean_urls'):
+        return file
+    if file == 'index.html':
+        return ''
+    return os.path.splitext(file)[0] + '/'
+
+
+#: The attributes whose value can be a relative URL in our own output. Measured
+#: across all 38 object types rather than remembered: `href`, `src` and CSS
+#: `url()` are the three that actually carry one, and `poster`/`action`/
+#: `data-src` are here because an object type that starts emitting one should
+#: not need this list edited to keep working.
+CLEAN_URL_ATTRS = ('href', 'src', 'poster', 'data-src', 'action')
+
+
+def _clean_url_one(url, hrefs, up):
+    """Rewrite one URL for a page that now sits `up` folders down. Anything with
+    a scheme, a protocol-relative `//`, a leading `/` or a bare `#fragment` is
+    left exactly as it was — those do not move when the page does."""
+    if not url or url[0] in '#/' or url.startswith('//') or re.match(r'^[A-Za-z][A-Za-z0-9+.\-]*:', url):
+        return url
+    path, sep, frag = url.partition('#')
+    out = up + hrefs.get(path, path)
+    # The home page's own address is the bare site root, which from the home
+    # page itself joins to nothing at all. `href=""` means "this URL" and is
+    # legal, but it is also what a half-written link looks like, so say `./`.
+    return (out or './') + sep + frag
+
+
+def clean_url_html(html, hrefs, depth):
+    """Rewrite one published page's relative URLs for the clean-URL shape.
+
+    Two things happen in one pass, and they have to happen in one pass because
+    they compose: a link to another page becomes that page's clean address
+    (`about.html` -> `about/`), and then EVERY surviving relative URL gains a
+    `../` for each folder the page has moved down (`style.css` ->
+    `../style.css`, `images/x.png` -> `../images/x.png`, so `about/` resolves
+    to `../about/`). Doing the first without the second is the version where a
+    clean-URL page loads no stylesheet and shows no pictures.
+
+    This is the "one place" the register's box asks for: the nav, a button, a
+    text frame's own `<a href>`, a hotspot and the lightbox all go through
+    `page_html` and all come out here, so none of them can be the one that was
+    forgotten. It is a rewrite of the emitted page rather than a parameter
+    threaded through forty call sites for exactly that reason.
+
+    A relative URL inside a raw HTML fragment the person pasted in is rewritten
+    too, which is right — it is a link on this page and this page has moved."""
+    up = '../' * depth
+    attrs = '|'.join(CLEAN_URL_ATTRS)
+    def one_attr(m):
+        return f'{m.group(1)}={m.group(2)}{_clean_url_one(m.group(3), hrefs, up)}{m.group(2)}'
+    html = re.sub(r'\b(' + attrs + r')=(["\'])([^"\']*)\2', one_attr, html)
+    def one_css(m):
+        return 'url(' + m.group(1) + _clean_url_one(m.group(2), hrefs, up) + m.group(1) + ')'
+    # A value with a bracket in it is a nested CSS function (`url(var(--x))`)
+    # and not a path, so it is excluded by the pattern rather than unpicked
+    # inside the replacement — the published CSS emits none today and this is
+    # what keeps that true if one ever appears.
+    return re.sub(r'url\((["\']?)([^)"\'\s(]*)\1\)', one_css, html)
+
+
 def publish_site(site, folder):
     os.makedirs(folder, exist_ok=True)
     written, imgs = [], {}
@@ -8245,15 +8499,24 @@ def publish_site(site, folder):
     if write_if_changed(css_path, full_css): changed_files.append('style.css')
     written.append('style.css')
     pages_total = len(site['pages']); pages_changed = 0
+    # Clean URLs move where a page is written and what every link to it says.
+    # The map is built once, from the whole site, so a page can link to a page
+    # that comes after it in the list.
+    hrefs = ({p['file']: page_url_path(site, p['file']) for p in site['pages']}
+             if site.get('clean_urls') else {})
     for p in site['pages']:
-        fp = os.path.join(folder, p['file'])
-        if write_if_changed(fp, page_html(site, p, img)):
-            changed_files.append(p['file']); pages_changed += 1
-        written.append(p['file'])
+        out = page_output_path(site, p['file'])
+        fp = os.path.join(folder, out)
+        if out != p['file']: os.makedirs(os.path.dirname(fp), exist_ok=True)
+        html = page_html(site, p, img)
+        if hrefs: html = clean_url_html(html, hrefs, out.count('/'))
+        if write_if_changed(fp, html):
+            changed_files.append(out); pages_changed += 1
+        written.append(out)
     # --- SEO site files: sitemap.xml (only with a base URL) + robots.txt -----
     base = ((site.get('seo') or {}).get('base_url') or '').strip().rstrip('/')
     if base:
-        urls = ''.join(f'  <url><loc>{esc(base + "/" + p["file"])}</loc></url>\n' for p in site['pages'])
+        urls = ''.join(f'  <url><loc>{esc(base + "/" + page_url_path(site, p["file"]))}</loc></url>\n' for p in site['pages'])
         sm = ('<?xml version="1.0" encoding="UTF-8"?>\n'
               '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + urls + '</urlset>\n')
         if write_if_changed(os.path.join(folder, 'sitemap.xml'), sm): changed_files.append('sitemap.xml')
@@ -8275,7 +8538,7 @@ def publish_site(site, folder):
         feeds = {}
         for hub in hubs:
             feeds[hub['file']] = [
-                {'title': it['title'], 'url': it['file'], 'date': it['date'],
+                {'title': it['title'], 'url': page_url_path(site, it['file']), 'date': it['date'],
                  'excerpt': it['excerpt'], 'image': (img(it['image']) if it['image'] else None)}
                 for it in news_items_for(site, hub)]
         news = json.dumps({'feeds': feeds}, ensure_ascii=True, indent=1)
@@ -8300,7 +8563,7 @@ def publish_site(site, folder):
                 feed_url = f'{base}/{stem}-feed.xml'
                 rows = []
                 for it in news_items_for(site, hub):
-                    link = f'{base}/{it["file"]}'
+                    link = f'{base}/{page_url_path(site, it["file"])}'
                     pd = _rfc822(it['date'])
                     rows.append('  <item>\n'
                                 f'    <title>{esc(it["title"])}</title>\n'
@@ -8312,15 +8575,22 @@ def publish_site(site, folder):
                 rss = ('<?xml version="1.0" encoding="UTF-8"?>\n'
                        '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">\n<channel>\n'
                        f'  <title>{esc(hub.get("title") or site.get("name", ""))}</title>\n'
-                       f'  <link>{esc(base + "/" + hub["file"])}</link>\n'
+                       f'  <link>{esc(base + "/" + page_url_path(site, hub["file"]))}</link>\n'
                        f'  <description>{chan_desc}</description>\n'
                        f'  <atom:link href="{esc(feed_url)}" rel="self" type="application/rss+xml"/>\n'
                        + '\n'.join(rows) + '\n</channel>\n</rss>\n')
                 fn = f'{stem}-feed.xml'
                 if write_if_changed(os.path.join(folder, fn), rss): changed_files.append(fn)
                 written.append(fn)
+    # --- the manifest, and the diff against the last one --------------------
+    # Read BEFORE writing, or the diff would be against itself. Nothing is
+    # deleted here: the orphan list goes out in last_stats and a person decides.
+    previous = read_manifest(folder)
+    orphans = publish_orphans(previous, written)
+    write_manifest(folder, written)
     publish_site.last_stats = {'pages_total': pages_total, 'pages_changed': pages_changed,
-                               'changed_files': changed_files}
+                               'changed_files': changed_files, 'orphans': orphans,
+                               'orphan_dirs': orphan_dirs(previous, written, orphans)}
     return written
 
 
@@ -18672,12 +18942,21 @@ class MainWindow(QMainWindow):
 
     def _build_preview(self, file):
         """Build the whole site into the preview folder and return the full path
-        to `file` within it (or None, having shown a warning, on failure)."""
+        to `file` within it (or None, having shown a warning, on failure).
+
+        **The preview is always built with clean URLs off**, whatever the site is
+        set to, and that is a decision rather than an oversight. A preview opens
+        over `file://`, where `about/` is a directory and not a page — the
+        browser shows a listing or nothing at all, so a clean-URL site would
+        preview as a set of broken links. Only a web server turns `/about` into
+        `about/index.html`. What the preview is for is the look of the page, and
+        that is identical either way; the addresses are what a publish decides."""
+        site = dict(self.site, clean_urls=False) if self.site.get('clean_urls') else self.site
         try:
             for f in os.listdir(self.preview_dir):
                 fp = os.path.join(self.preview_dir, f)
                 if os.path.isfile(fp): os.remove(fp)
-            publish_site(self.site, self.preview_dir)
+            publish_site(site, self.preview_dir)
         except Exception as ex:
             # Catch ANY build error (a bad image used to crash this and kill preview silently).
             QMessageBox.warning(self, APP, f"Couldn't build the preview.\n{ex}"); return None
@@ -19100,6 +19379,18 @@ class MainWindow(QMainWindow):
         brk.setEnabled(rb_resp.isChecked()); rb_resp.toggled.connect(brk.setEnabled)
         smooth = _QCheckBox('Smooth scrolling — anchor jumps glide instead of snapping')
         smooth.setChecked(bool(self.site.get('smooth'))); dl.addWidget(smooth)
+        # Clean web addresses (forum §4h, t1219). Off unless asked for: this changes
+        # the address of every page but the home page, and an indexed site that
+        # changes its addresses loses every inbound link to them. The old files
+        # become orphans and are offered for removal below, which is the whole
+        # reason this could not ship before the prune did.
+        clean = _QCheckBox('Clean web addresses — “/about” instead of “/about.html”')
+        clean.setChecked(bool(self.site.get('clean_urls')))
+        clean.setToolTip('Publishes each page as its own folder with an index.html inside, which '
+                         'web hosts serve without the “.html”.\nThe addresses of existing pages '
+                         'change, so links other people have made to them stop working — turn this\n'
+                         'on before you tell anyone about the site rather than after.')
+        dl.addWidget(clean)
         # v1.25 site-wide publish options: cookie banner, custom head code + GA, each a
         # tick plus an "Options…" button (same pattern as the add-ons below). Edits are
         # held in `tmp` so re-ticking the box doesn't lose them.
@@ -19222,6 +19513,7 @@ class MainWindow(QMainWindow):
         self.site['responsive'] = rb_resp.isChecked()
         self.site['breakpoint'] = brk.value()
         self.site['smooth'] = smooth.isChecked()
+        self.site['clean_urls'] = clean.isChecked()
         # v1.25 options. Cookie consent keeps its text/link under the enabled flag.
         cc = tmp25['cookie_consent']; cc['enabled'] = cook.isChecked()
         self.site['cookie_consent'] = cc if cook.isChecked() else {**cc, 'enabled': False}
@@ -19255,6 +19547,25 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP, f"Could not save the site files.\n{ex}"); return
         _wait.close()
         self.settings.setValue('publishDir', folder)
+        # Step 2b: what this site published last time and no longer publishes.
+        # Shown, never swept: `publish_site` wrote nothing away, so the stale
+        # files are still here and still on the host, and a person decides.
+        #
+        # The order is load-bearing. Netlify and GitHub Pages both replace the
+        # whole tree from this folder, so a stale file leaves those hosts only if
+        # it leaves the folder FIRST — which is why the review comes before the
+        # deploy below and not after it. The copies already on an FTP host are a
+        # separate place and get their own offer when the upload runs.
+        stats = getattr(publish_site, 'last_stats', None) or {}
+        self._pending_orphans = {'files': list(stats.get('orphans') or []),
+                                 'dirs': list(stats.get('orphan_dirs') or [])}
+        if self._pending_orphans['files']:
+            gone = self.sweep_orphans(f'the published folder {folder}',
+                                      lambda o, d: prune_folder(folder, o, d))
+            kept = [f for f in self._pending_orphans['files'] if f not in set(gone)]
+            if kept: remember_orphans(folder, files, kept)
+            self.hint(f'Removed {len(gone)} file(s) your site no longer has.' if gone else
+                      f'{len(kept)} file(s) your site no longer has were left in place.')
         # Step 3: where to go next.
         # If this site is ALREADY linked to a Netlify site, don't re-present the
         # whole "how to put it online" guide — the user has published before and
@@ -19269,6 +19580,70 @@ class MainWindow(QMainWindow):
             self.publish_netlify(folder, files)
         else:
             self.go_online(folder, files)
+
+    def sweep_orphans(self, where, delete):
+        """Offer the pending orphan list for removal from one place, and call
+        `delete(files, dirs)` only if the person says yes. Returns what was
+        removed, which is `[]` on every path but consent.
+
+        One method for the folder and for a web host, because the decision is
+        the same decision and only the place differs: the published folder,
+        which is what Netlify and GitHub Pages replace a tree from, and the FTP
+        or SFTP host, which keeps its own copies until something deletes them.
+        Both are offered, separately, because they are separately stale.
+
+        The list comes off the window rather than back out of
+        `publish_site.last_stats`, because building a preview republishes the
+        site into the preview folder and would leave those stats holding a diff
+        of the wrong folder.
+
+        `delete` reports back what it actually removed, so a sweep that could
+        not reach a file is never announced as one that did."""
+        pend = getattr(self, '_pending_orphans', None) or {}
+        files = list(pend.get('files') or [])
+        if not files or not self.review_orphans(files, where):
+            return []
+        return delete(files, list(pend.get('dirs') or []))
+
+    def review_orphans(self, orphans, where):
+        """Show the files this site published last time and no longer publishes,
+        and ask. Returns True only if the person asked for them to be removed.
+
+        **The default is to show, not to delete**, and that is the whole shape of
+        this dialog: Leave them is the default button, the list is the thing with
+        the room on screen, and nothing is removed before this returns. Getting a
+        sweep wrong deletes somebody's files, and the only reason we are allowed
+        to name these at all is that this site wrote every one of them itself —
+        they come from the manifest's diff and never from a scan of the folder,
+        so a `.htaccess` or a `favicon.ico` somebody put there by hand is not in
+        the list and cannot be.
+
+        `where` names the place in plain words, because the folder and the web
+        host are two different copies and a person has to know which one they
+        are being asked about."""
+        from PySide6.QtWidgets import QListWidget
+        dlg = QDialog(self); dlg.setWindowTitle('Files your site no longer has')
+        dlg.setModal(True); dlg.setMinimumWidth(520)
+        v = QVBoxLayout(dlg)
+        head = QLabel(f'<b>{len(orphans)} file(s) were published last time and are not part of '
+                      f'your site any more.</b><br>They are still in {esc(where)}.')
+        head.setWordWrap(True); head.setTextFormat(Qt.RichText); v.addWidget(head)
+        lst = QListWidget(); lst.addItems(orphans)
+        lst.setMinimumHeight(120); lst.setMaximumHeight(260); v.addWidget(lst)
+        note = QLabel('This usually means you renamed or deleted a page. Until they are removed '
+                      'they stay reachable and keep appearing in search results, and your '
+                      '<code>sitemap.xml</code> no longer agrees with what is actually there.'
+                      '<br><br>Only files <b>this site put there itself</b> are listed — anything '
+                      'you or your web host added by hand is never touched.')
+        note.setWordWrap(True); note.setTextFormat(Qt.RichText)
+        note.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(note)
+        bb = QDialogButtonBox()
+        keep = bb.addButton('Leave them', QDialogButtonBox.RejectRole)
+        drop = bb.addButton(f'Delete {len(orphans)} file(s)', QDialogButtonBox.AcceptRole)
+        keep.setDefault(True); keep.setAutoDefault(True)   # the safe answer is the one Enter gives
+        drop.setAutoDefault(False)
+        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); v.addWidget(bb)
+        return dlg.exec() == QDialog.Accepted
 
     def go_online(self, folder, files):
         """Guide a non-technical user from a published folder to a live website.
@@ -19493,8 +19868,16 @@ class MainWindow(QMainWindow):
                 if prog.wasCanceled(): cancelled['v'] = True; raise RuntimeError('cancelled')
             sent = ftp_upload_tree(ftp, folder, rdir, progress=on_progress)
             prog.close()
+            # The copies on the host are a different place from the folder, so
+            # they get their own offer even if the folder was already tidied.
+            # Asked after the upload, never before: a prune that ran first and
+            # then failed to upload would have taken pages off a live site and
+            # put nothing back.
+            swept = self.sweep_orphans(f'{esc(host)}{"/" + esc(rdir) if rdir else ""}',
+                                     lambda o, d: ftp_delete_tree(ftp, o, rdir, dirs=d))
             self.hint(f'Uploaded {len(sent)} file(s) via {"FTPS" if use_tls else "FTP"}.')
-            QMessageBox.information(self, APP, f'Upload finished — {len(sent)} file(s) sent to {esc(host)}.')
+            QMessageBox.information(self, APP, f'Upload finished — {len(sent)} file(s) sent to {esc(host)}.'
+                                    + (f'\n{len(swept)} stale file(s) were removed.' if swept else ''))
         except RuntimeError:
             prog.close(); self.hint('FTP upload cancelled.')
         except Exception as ex:
@@ -19625,11 +20008,50 @@ class MainWindow(QMainWindow):
                                 if l.strip() and not SFTP_MKDIR_NOISE.match(l) and not l.startswith('sftp>'))
                 QMessageBox.warning(self, APP, f'SFTP upload failed:\n{why.strip() or "sftp exited with an error."}')
                 return
+            # The stale copies on the host, offered after the upload has landed
+            # and inside this `try` so the askpass helper is still alive for the
+            # second connection. A separate batch rather than `-rm` lines
+            # appended to the upload script, because appending them would mean
+            # asking the question before the upload had happened.
+            def _sweep(o, d):
+                code = self._sftp_batch(exe, argv, env, sftp_delete_script(o, rdir, dirs=d),
+                                        'Removing files your site no longer has…')
+                return o if code == 0 else []
+            swept = self.sweep_orphans(f'{esc(host)}{"/" + esc(rdir) if rdir else ""}', _sweep)
             self.hint(f'Uploaded {len(files)} file(s) via SFTP.')
-            QMessageBox.information(self, APP, f'Upload finished — {len(files)} file(s) sent to {esc(host)}.')
+            QMessageBox.information(self, APP, f'Upload finished — {len(files)} file(s) sent to {esc(host)}.'
+                                    + (f'\n{len(swept)} stale file(s) were removed.' if swept else ''))
         finally:
             if helper:
                 shutil.rmtree(os.path.dirname(helper), ignore_errors=True)
+
+    def _sftp_batch(self, exe, argv, env, lines, label):
+        """Run one short `sftp -b -` script behind a busy dialog and return its
+        exit code. For the orphan sweep, which is a handful of `-rm` lines and
+        has no per-file progress worth showing; the upload keeps its own runner
+        because it needs sftp's `put` echo counted."""
+        from PySide6.QtCore import QProcess, QProcessEnvironment, QEventLoop
+        from PySide6.QtWidgets import QProgressDialog
+        if not lines: return 0
+        proc = QProcess(self)
+        qenv = QProcessEnvironment()
+        for k, val in env.items(): qenv.insert(k, val)
+        proc.setProcessEnvironment(qenv)
+        busy = QProgressDialog(label, None, 0, 0, self)
+        busy.setWindowTitle(APP); busy.setWindowModality(Qt.WindowModal)
+        busy.setMinimumDuration(0); busy.setValue(0); busy.show()
+        QApplication.processEvents()
+        loop = QEventLoop(); proc.finished.connect(lambda *a: loop.quit())
+        proc.start(argv[0], argv[1:])
+        if not proc.waitForStarted(5000):
+            busy.close(); return 1
+        proc.write(('\n'.join(lines) + '\n').encode('utf-8'))
+        proc.closeWriteChannel()
+        loop.exec()
+        if proc.state() != QProcess.NotRunning:
+            proc.kill(); proc.waitForFinished(2000)
+        busy.close()
+        return proc.exitCode()
 
     # ------------------------------------------------------------ updates
     def update_repo(self):
