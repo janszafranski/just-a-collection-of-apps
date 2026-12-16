@@ -80,7 +80,12 @@ register used to argue that box were wrong**. Both corrections are written into
 every box this register has closed by measurement has also corrected the
 register's description of it. **JAN-652 closed section C's linked pictures**,
 the box this document called the one an X8 user would notice first, so the
-count is sixteen.
+count is sixteen. **JAN-689 closed C's picture positioning** and took two of
+section **M**'s stubs with it — fifteen — and **JAN-691 closed §4e's untyped
+form field**, so the count is fourteen. That last one is the first close in the
+run that did *not* correct the register's description of its box: this line had
+said the output was standard and the work was the field editor, and that is
+exactly how it went.
 
 **And `offscreen` cannot refuse anything.** With no compositor, `move()` and
 `setGeometry()` on a top-level always appear to work, so no line below claims
@@ -536,7 +541,35 @@ that cannot.
       X8's new-features video `TW2IXucNY2M` names *"pre-made forms including
       feedback, contact us and signup"*, so the pop-up form is parity here and
       not an extra — which is why it is **not** in section **O**'s fourteen.
-- [ ] **A form field is a label and nothing else — no types, no file upload** — a field in this app is a string, and the publisher guesses its control from the words in it (`message`/`comment`/`enquiry` become a `<textarea>`, everything else an `<input>`). There is no way to say *this one is a date*, *this one is a dropdown with these five options*, *this one is required*, or — the forum's §4e, t724 — *this one takes a file*. X8 had a field type per field. **Open**, and it is the cheapest of the real gaps: the markup is `<select>`, `<input type="file">` and a `required` attribute, and the work is the field editor, not the output. A styled upload button, t724's actual ask, is CSS over `input[type=file]` once the type exists at all.
+- [x] **A form field has a type** — eleven of them, plus **Required**, plus the file upload §4e/t724 asked for
+      <br>A field used to be a string and nothing else, and the publisher guessed
+      its control from the words in it. It still does, for a field left on
+      **Automatic** — which is every field in every site built before this, so
+      no existing site changes shape and an untyped field is still stored as the
+      plain string it always was. On top of that each field now carries a type
+      (single line, paragraph, email, telephone, number, date, time, web
+      address, drop-down with its choices, tick box, file upload) and a
+      `required` tick. **The work was the field editor and not the output**, so
+      the case that matters drives the real editor widget rather than reading
+      markup: it takes a type and a tick and hands back a typed field, and
+      leaves the field nobody touched a string. Evidence:
+      `Forms.test_one_of_every_field_type_publishes_its_own_control`,
+      `Forms.test_the_field_editor_sets_a_type_and_leaves_an_untyped_field_a_string`.
+- [x] **A file field says what each of the three submission routes does with it**
+      <br>t724 asked for a styled upload button, which is CSS over
+      `input[type=file]` and was the last ten minutes of the work. The half that
+      could go wrong is that **only two of the three routes can carry a file**:
+      Netlify stores it, Formspree takes it on its paid plans, and `mailto:`
+      cannot carry an attachment at all. So a file field gets
+      `enctype="multipart/form-data"` on the two that can honour it — without
+      which the browser posts the file's *name* and none of its bytes — and on
+      `mailto:` it is published **switched off with a line saying why**, in the
+      shape section **M**'s SFTP case established: a route that cannot do the
+      thing says so at the point of use rather than accepting the field and
+      dropping it. Said twice, in fact: in the published page where the visitor
+      is standing, and in the editor's note where the type was chosen, which the
+      case reads back off all three routes. Evidence:
+      `Forms.test_a_file_field_says_what_each_of_the_three_routes_does_with_it`.
 
 ## J. Text  (guide ch. 10, p. 135)
 
@@ -1036,7 +1069,7 @@ exactly why the corpus is kept.
 | **4d** | animated GIFs are referenced, not embedded — delete the file and the page loses the image (t1027) | **already satisfied** | Embedding is the default and is content-addressed, and GIFs are exempted from the watermarker so the animation survives. `Assets.test_an_asset_is_stored_once_and_published_once_however_often_used`. Since JAN-652 a picture *can* be linked instead (chapter **C**) — which is the state this topic complains about, so it is opt-in, visible on the picture itself, and a file that goes missing is reported rather than silently dropped: `LayoutItems.test_a_linked_picture_whose_file_moved_is_reported_and_not_left_blank` |
 | **4d** | Flash galleries are dead with no migration path (t1025) | **declined** | No browser will load Flash. The replacement is the gallery, slider and lightbox-gallery objects; what cannot be done is reading a `.swf` back |
 | **4e** | secure contact form with no first-party gateway left alive (t1053, t605) | **already satisfied** | Netlify, Formspree and `mailto:`, all three driven. `Forms.test_each_of_the_three_submission_routes_publishes_its_own_markup` |
-| **4e** | a styled file-upload button (t724) | **real gap — small** | A form field is a label with no type. New open box in **I** |
+| **4e** | a styled file-upload button (t724) | **was a real gap; closed by JAN-691** | A field has a type now — eleven of them plus `required`, set in a field editor — and the upload button is CSS over `input[type=file]` in the form's accent colour. The care went on the routes: Netlify and Formspree get `enctype="multipart/form-data"`, `mailto:` cannot carry an attachment and says so instead of dropping the field. **I**. `Forms.test_one_of_every_field_type_publishes_its_own_control`, `…test_a_file_field_says_what_each_of_the_three_routes_does_with_it` |
 | **4e** | a store: PayPal / Stripe / Square, downloadable goods, and a handling charge that **cannot be changed** (t1127, t473) | **real gap — medium** | One item, one price, one currency, PayPal only. New open box in **F** |
 | **4e** | date-aware event lists that auto-expire past events (t848) | **real gap — small** | The News Feed sorts by date, newest first, and nothing drops a past one. The sort is the hard half and it is done; "hide entries older than today" is a filter on it. Open, in **O** |
 | **4e** | auto-updating index/link page (t274) | **already satisfied** | Insert ▸ Index Page, grouped and linked, updatable in place. `BeyondX8.test_the_index_page_links_to_every_other_page_in_the_site` |
@@ -1238,9 +1271,9 @@ to ship it.
 
 ## What is open, in one place
 
-**Fifteen boxes**, every one with a reason written above. Six are from
-JAN-619's guide pass; nine were found by JAN-677 watching the captions and
-reading the forum; four of the original nineteen are ticks now. Two of those
+**Fourteen boxes**, every one with a reason written above. Six are from
+JAN-619's guide pass; eight were found by JAN-677 watching the captions and
+reading the forum; five of the original nineteen are ticks now. Two of those
 were **L**'s tablet band and **J**'s headings, which were the two this list
 called the ones that mattered, closed by JAN-684 and JAN-688 — and **neither of
 them turned out to be the box this register had described**, which is the
@@ -1249,9 +1282,12 @@ the line again. The third is **C**'s linked pictures and Resource Manager —
 JAN-619's own *"the shortfall is real and it is the one X8 users will notice"* —
 closed by JAN-652 with six cases behind it. The fourth is **C**'s picture
 positioning, closed by JAN-689, which also took two of the five controls off
-section **M**'s census. The numbering below is unchanged so that the cards that
-cite a number still point at the same box; numbers **1**, **2**, **5** and
-**10** are where they were and say so.
+section **M**'s census. The fifth is **I**'s untyped form field, closed by
+JAN-691, where the work was the field editor this line had predicted it would
+be, and the care went on the one submission route of the three that cannot
+carry a file. The numbering below is unchanged so that the cards that cite a
+number still point at the same box; numbers **1**, **2**, **5**, **10** and
+**15** are where they were and say so.
 
 **Closed since this list was written:**
 
@@ -1278,7 +1314,7 @@ cite a number still point at the same box; numbers **1**, **2**, **5** and
 
 **New, from the forum:**
 
-15. **I** — a form field is a label with no type: no dropdown, no date, no required, no file upload. *Open, small* (§4e, t724).
+15. ~~**I** — a form field is a label with no type: no dropdown, no date, no required, no file upload.~~ **Closed by JAN-691.** Eleven types and a `required` tick, set in a real field editor — which was the work, as this line said it would be. The output was the easy half; the half worth the care was that **only two of the three submission routes can carry a file**, so `mailto:` now publishes an upload field switched off with a line saying why, rather than taking the field and dropping it. t724's styled upload button was the last ten minutes. A field left on **Automatic** is still stored as a plain string and still guessed from its label, so no site built before this changes shape (§4e, t724).
 16. **L** — clean URLs without the `.html`. *Open, small* (§4h, t1219).
 17. **L** — deleting a page on the server, and pruning what the site no longer has. *Open, medium* (§4h, t1179) — and the one with a correctness argument rather than a convenience one.
 18. **L** — `<meta name="keywords">`. *Declined*: dead since 2009, and the focus keyword that does exist is a different thing. One tooltip overpromises by a word and is in the build list.
