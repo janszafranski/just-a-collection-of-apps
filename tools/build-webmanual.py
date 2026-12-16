@@ -439,8 +439,13 @@ def capture(full=True):
         drive(w2.slider_dialog, seed(mk("slider", 60, 60, 720, 380,
               slides=[dict(image=None, heading="Welcome", caption="A headline over the picture",
                            btn="Learn more", link="")])))
-    if hasattr(w2, "paypal_dialog"):
-        drive(w2.paypal_dialog, seed(mk("paypal", 60, 60, 220, 60)))
+    # The product/payment button. Seeded with an option pair and postage so the figure
+    # shows the boxes a product has rather than an editor full of blanks.
+    if hasattr(w2, "product_dialog"):
+        drive(w2.product_dialog, seed(mk("paypal", 60, 60, 220, 60, business="you@example.com",
+              item="Hand-thrown mug", amount="18.00", shipping="3.95", shipping2="1.50",
+              handling="1.00", options=[dict(name="Size", choices=["Small", "Large"]),
+                                        dict(name="Colour", choices=["Slate", "Oatmeal"])])))
     # Interactive add-ons (v1.18) — each takes the object it edits.
     if hasattr(w2, "rotator_dialog"):
         drive(w2.rotator_dialog, seed(mk("rotator", 60, 60, 460, 70,
@@ -1325,23 +1330,29 @@ carries <i>text and a call to action</i> laid over the picture.</p>
 {fig(dlg('Slider / Carousel'), 'The Slider editor: a list of slides on the left, the selected slide’s picture, heading, caption and button on the right, and the carousel’s global options below.')}
 {note('The published slider is entirely self-contained — the prev/next arrows, the dots, the auto-advance and even finger-swipe on a touchscreen all work with no external library and no server. It respects the darkening and colours you set so the text stays readable over any photo. You can also set it to span the <b>full width</b> of the browser and choose a <b>blind (cross-fade)</b> transition instead of the sliding default.')}
 {tip('Keep slide headings short and the pictures wide and uncluttered — a slider is a headline act, not a paragraph. Three or four strong slides beat a dozen weak ones.')}"""),
-      ("PayPal buy and donate buttons", f"""
-<p>A <b>PayPal Button</b> lets visitors pay you or donate to you directly &mdash; and because it publishes as
-PayPal&rsquo;s <i>own</i> hosted-button form, the money goes straight to PayPal with <b>no server of your own
-and no plugin</b> to maintain. It is the quickest way to take a payment on a static site.</p>
-{proc('add a PayPal button',
-  'Choose the <b>PayPal Button</b> tool and drag out a button-sized box.',
-  'In the editor, pick the <b>button type</b> — <b>Buy Now</b>, <b>Add to Cart</b> or <b>Donate</b>.',
-  'Enter either your <b>PayPal account email</b> together with an <b>item name</b>, <b>price</b> and <b>currency</b>, <i>or</i> a PayPal <b>hosted-button ID</b> (PayPal stores the item details for you).',
-  'Click <b>OK</b>. The button shows on the canvas; clicking it on the published page opens PayPal&rsquo;s secure checkout.')}
-{fig(dlg('PayPal Button'), 'The PayPal button editor: button type, your PayPal email or hosted-button ID, and the item name, price and currency.')}
+      ("Selling something: the product button", f"""
+<p>A <b>Product / Payment Button</b> is how you sell one thing from a page. It is a product rather than
+just a button: it carries a name, a price and a currency, up to two <b>option</b> dropdowns (size, colour,
+model), <b>postage</b> on the first item and on each extra one, a <b>handling charge</b>, a <b>quantity</b>,
+and a flag for <b>digital goods</b> that have nowhere to be posted. It publishes as PayPal&rsquo;s
+<i>own</i> hosted-button form, or as a <b>Stripe Payment Link</b> or <b>Square checkout link</b> &mdash; so
+the money goes straight to the processor with <b>no server of your own and no plugin</b> to maintain.</p>
+{proc('add a product',
+  'Choose the <b>Product / Payment Button</b> tool and drag out a button-sized box.',
+  'Pick who you are being <b>paid through</b> — <b>PayPal</b>, <b>Stripe</b> or <b>Square</b>.',
+  'For PayPal, pick the <b>button type</b> — <b>Buy Now</b>, <b>Add to Cart</b> or <b>Donate</b> — and enter either your <b>PayPal account email</b> with an <b>item name</b>, <b>price</b> and <b>currency</b>, <i>or</i> a PayPal <b>hosted-button ID</b> (PayPal then stores the item details for you).',
+  'For Stripe or Square, create the product in that dashboard and paste its <b>checkout link</b> here.',
+  'Fill in whichever of the remaining boxes apply: <b>Option 1</b> and <b>Option 2</b>, each written as <code>Size: Small, Medium, Large</code>; <b>postage</b> on the first item and on each extra; a <b>handling charge</b>; a <b>quantity</b>, or tick to let the buyer choose.',
+  'Click <b>OK</b>. The button shows on the canvas in its processor&rsquo;s colour; clicking it on the published page opens that processor&rsquo;s secure checkout.')}
+{fig(dlg('Product / Payment Button', 'PayPal Button'), 'The product editor: who you are paid through, the button type, the item, price and currency, the two option boxes, postage, the handling charge and the quantity. Two options and not a list, because two is PayPal&rsquo;s own limit.')}
 <ul>
 <li><b>Buy Now</b> &mdash; a single-item purchase; the visitor goes straight to PayPal checkout for that item.</li>
 <li><b>Add to Cart</b> &mdash; adds the item to a PayPal cart, so a visitor can buy several things together.</li>
-<li><b>Donate</b> &mdash; a donation button. Leave the amount blank to let the donor choose how much to give.</li>
+<li><b>Donate</b> &mdash; a donation button. Leave the amount blank to let the donor choose how much to give. Postage, handling and quantity do not apply to a donation and are switched off.</li>
 </ul>
-{note('Either route works on a plain static host. A <b>hosted-button ID</b> is the most robust — you create the button once in your PayPal dashboard and PayPal keeps the price server-side, so it cannot be tampered with in the page. The email route is quicker to set up and fine for a simple item or donation.')}
-{caution('Double-check the PayPal email and the price before you publish — a typo in the email sends the money to the wrong account.')}""")]))
+{note('Either PayPal route works on a plain static host. A <b>hosted-button ID</b> is the most robust — you create the button once in your PayPal dashboard and PayPal keeps the price, options and postage server-side, so none of it can be tampered with in the page. The email route is quicker to set up and fine for a simple item or donation.')}
+{note('<b>Why some boxes grey out on Stripe and Square.</b> A Payment Link or a Square checkout link already carries its own price, postage and variants — they were set in that dashboard when you made the link. There is no way to send different ones from a web page, so WEBcreator does not pretend there is: those boxes are switched off rather than offered and then quietly ignored. On Stripe the item name is still used — it travels with the payment as its reference, so you can tell which product sold.')}
+{caution('Double-check the PayPal email, the checkout link and the price before you publish — a typo in the email sends the money to the wrong account, and a link pasted from the wrong product sells the wrong thing at the wrong price.')}""")]))
 
     ch.append(("Interactive Extras",
       "<p class='lede'>Beyond the everyday web objects, WEBcreator ships a set of <b>interactive add-ons</b> "
