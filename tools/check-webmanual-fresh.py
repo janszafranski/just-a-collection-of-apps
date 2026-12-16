@@ -3,6 +3,7 @@
 
     python3 tools/check-webmanual-fresh.py            # ~15s, exits 1 when stale
     python3 tools/check-webmanual-fresh.py --verbose  # show the generator's output
+    python3 tools/check-webmanual-fresh.py --branch   # ~40ms, before a pull request
 
 The point is the same one tools/check-site-fresh.py makes about docs/: a
 generator change that sits on main with stale artefacts beside it publishes
@@ -45,19 +46,26 @@ Three things to know about the comparison:
    So the rebuild runs --no-pdf, which is also what makes this check take 15s
    rather than several minutes.
 
-3. *The generator is run over a copy, into a scratch directory.* OUT is a
-   module-level constant, so it is reassigned after import, exactly as
-   check-site-fresh.py does with DOCS. banner.png is read from OUT and never
-   written, so the scratch directory is seeded with it. Nothing under the
-   repository is written by a run of this check; `git status` is as clean after
-   one as before it.
+3. *The generator is run into a scratch directory.* OUT is a module-level
+   constant, so it is reassigned after import, exactly as check-site-fresh.py
+   does with DOCS. Nothing under the repository is written by a run of this
+   check; `git status` is as clean after one as before it.
+
+*Who this check is now speaking to.* As of JAN-715 a plain
+`python3 tools/build-webmanual.py` writes into `build/webcreator/`, not into
+the app, and the committed guides are refreshed on main by `--publish`. That
+makes the window this check reports a real and expected one rather than a fault:
+after a card that changed the guide's source lands, main's committed guides are
+behind main's source until the refresh commit, and *this file is what says the
+refresh is due*. So read a failure here as "run the refresh", not as "somebody
+forgot" -- and read a failure on a **branch** as "that branch committed a guide
+it should not have".
 """
 import argparse
 import contextlib
 import importlib.util
 import io
 import re
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -70,9 +78,6 @@ GENERATOR = ROOT / "tools" / "build-webmanual.py"
 # and are not reproducible byte for byte, so they are only required to exist.
 COMPARED = ("manual.html", "quickstart.html")
 REQUIRED = ("manual.pdf", "quickstart.pdf")
-
-# Read by _banner_uri() out of OUT, never written, so the scratch OUT needs it.
-SEEDED = ("banner.png",)
 
 _ISO = r"\d{4}-\d{2}-\d{2}"
 _MONTH = (r"January|February|March|April|May|June|July|August|September|"
@@ -105,10 +110,6 @@ def load_generator():
 def regenerate(into: Path, verbose: bool):
     """Rebuild the manual and the quick start into `into`."""
     into.mkdir(parents=True, exist_ok=True)
-    for name in SEEDED:
-        src = OUT / name
-        if src.exists():
-            shutil.copy2(src, into / name)
 
     generator = load_generator()
     generator.OUT = into
@@ -178,6 +179,45 @@ def describe(name: str, committed: bytes, built: bytes, counts: dict):
            [f"    {line}" for line in excerpt(left, right)]
 
 
+#: Everything under apps/webcreator/ that build-webmanual.py writes. A branch
+#: that changes any of them is the JAN-715 fault happening again.
+GUIDES = COMPARED + REQUIRED
+
+
+def branch_problems(base: str) -> list:
+    """Guides this branch changes relative to `base`, as problems.
+
+    This is the half of JAN-715 that stops it recurring. Making a plain
+    generator run write to build/ keeps a card from committing a guide by
+    accident; this keeps it from doing so on purpose, and it is the cheap check
+    to run before opening a pull request. It is a `git diff --name-only` and
+    nothing else -- 40 ms, no QApplication, no rebuild.
+    """
+    import subprocess
+    paths = [f"apps/webcreator/{n}" for n in GUIDES]
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(ROOT), "diff", "--name-only", f"{base}...HEAD",
+             "--"] + paths,
+            capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return [f"could not ask git what this branch changes: {exc}"]
+    if done.returncode != 0:
+        # An unknown base is a bad invocation, not a clean branch; saying
+        # nothing here is how a check stops checking without anyone noticing.
+        return [f"git could not compare against '{base}': "
+                f"{done.stderr.strip() or 'no such revision'}"]
+    changed = [p for p in done.stdout.split() if p]
+    if not changed:
+        return []
+    return [f"this branch changes {len(changed)} committed guide(s), which is "
+            f"what makes branches conflict on bytes nobody can merge:"] + \
+           [f"    {p}" for p in changed] + \
+           ["    drop them from the branch (`git checkout %s -- apps/webcreator/`) "
+            "and rebuild for yourself with a plain `python3 "
+            "tools/build-webmanual.py`, which writes to build/webcreator/" % base]
+
+
 def check(verbose: bool):
     problems = []
     counts = {}
@@ -223,13 +263,33 @@ def main() -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--verbose", action="store_true",
                     help="let build-webmanual.py print its own progress")
+    ap.add_argument("--branch", nargs="?", const="origin/main", metavar="BASE",
+                    help="instead of rebuilding, check that this branch changes "
+                         "none of the committed guides (default base origin/main). "
+                         "Fast; run it before opening a pull request")
     args = ap.parse_args()
+
+    if args.branch:
+        problems = branch_problems(args.branch)
+        if problems:
+            print("webmanual-fresh: this branch carries committed guides "
+                  "(JAN-715)", file=sys.stderr)
+            for p in problems:
+                print(f"  {p}", file=sys.stderr)
+            return 1
+        print("webmanual-fresh: OK -- this branch changes none of %s, so it "
+              "cannot conflict with another branch over them"
+              % ", ".join(GUIDES))
+        return 0
 
     problems, counts = check(args.verbose)
     if problems:
-        print("webmanual-fresh: %d problem(s) -- regenerate with "
-              "`python3 tools/build-webmanual.py` and commit "
-              "apps/webcreator/" % len(problems), file=sys.stderr)
+        print("webmanual-fresh: %d problem(s) -- on main, refresh with "
+              "`python3 tools/build-webmanual.py --publish` and commit "
+              "apps/webcreator/ on its own. On a branch, this means the branch "
+              "is carrying a guide it should not: drop those files from it and "
+              "rebuild for yourself with a plain run, which writes to "
+              "build/webcreator/ (JAN-715)" % len(problems), file=sys.stderr)
         for p in problems:
             print(f"  {p}", file=sys.stderr)
         return 1
