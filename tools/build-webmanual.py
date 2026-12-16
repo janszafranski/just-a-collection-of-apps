@@ -427,6 +427,9 @@ def capture(full=True):
     # Rollover / pop-up editor for a picture (needs a picture selected).
     if hasattr(w2, "rollover_dialog"):
         drive(w2.rollover_dialog, seed(mk("picture", 60, 60, 240, 170, src="_placeholder")))
+    # Edit Properties ▸ Picture Frame — the four scaling modes and the two alignments.
+    if hasattr(w2, "picture_frame_dialog"):
+        drive(w2.picture_frame_dialog, seed(mk("picture", 60, 60, 240, 170, src="_placeholder")))
     drive(w2.youtube_dialog, seed(mk("youtube", 60, 60, 560, 315)))
     drive(w2.map_dialog, seed(mk("map", 60, 60, 480, 320)))
     drive(w2.newsfeed_dialog, seed(mk("newsfeed", 60, 60, 480, 420)))
@@ -938,6 +941,25 @@ menu and the text controls:</p>
 <li><b>Line spacing</b>, to open a dense block up or draw a loose one in.</li>
 </ul>
 {note('WEBcreator embeds the fonts it needs when it publishes, so a visitor sees the typeface you chose even if they do not have it installed.')}"""),
+      ("Headings", f"""
+<p>A heading is not just big bold text: it is a <i>level</i>, and the level is what a screen reader uses to
+jump through a long page and what a search engine uses to work out what a page is about. Making a line
+bigger does not do that; <b>Format &#9656; Heading</b> does.</p>
+{proc('make a line a heading',
+  'Double-click into the text frame and put the cursor in the paragraph (or select several paragraphs).',
+  'Choose <b>Format ▸ Heading ▸ Heading 1</b> for the page’s main title, <b>Heading 2</b> for a section, and so '
+  'on down to <b>Heading 6</b> — or press ' + K('Ctrl') + '+' + K('Alt') + '+' + K('1') + ' through ' + K('6') + '.',
+  'The paragraph takes the heading size for that level straight away, and publishes as a real heading.',
+  '<b>Normal Paragraph</b> (' + K('Ctrl') + '+' + K('Alt') + '+' + K('0') + ') turns it back into body text.')}
+{note('A heading’s size comes from the text frame’s own size — Heading 1 is twice it, Heading 2 a little over '
+      'half as much again — so headings stay in proportion with your body text instead of being a fixed number '
+      'of pixels, and they follow when you change the frame’s size. You can still set a heading’s font, colour '
+      'or size by hand afterwards if you want something different.')}
+<p>Use one <b>Heading 1</b> per page, for the page’s own title, and <b>Heading 2</b> for the sections under it.
+That is the outline a visitor using a screen reader will hear — and WEBcreator uses the page’s Heading 1 as its
+search-engine title too, unless you have set one yourself under <b>SEO</b>.</p>
+<p>The <b>Heading</b> entry in the Styles panel sets a level 1 heading as well as a look, so applying it to a
+text frame makes a real heading of it.</p>"""),
       ("Lists", f"""
 {proc('turn paragraphs into a bulleted or numbered list',
   'Select the paragraphs.',
@@ -982,9 +1004,44 @@ category and drop a photo straight onto the page — no hunting through folders.
 {fig(dlg('Picture from Library'), 'The Image Library picker: browse your stock-photo collections by category and click a thumbnail to drop it in.')}
 {note('Thumbnails are decoded small and fast, so even a library of thousands of high-resolution photos scrolls smoothly. The library is read straight from disk and never copied wholesale — only the photo you pick is embedded into the site.')}
 {tip('No library yet? The same dialog has a <b>Browse for an image…</b> button to pick any image file on your computer.')}"""),
+      ("Embedded or linked, and the Resource Manager", f"""
+<p>A picture comes into a site one of two ways, and you can change your mind at any time.</p>
+<ul>
+<li><b>Embedded</b> (the normal way) &mdash; the photo itself is kept inside the <code>.webc</code> file.
+The site is self-contained: move it to another computer, or delete the original photo, and everything
+still works. The file is as big as the photos in it.</li>
+<li><b>Linked</b> &mdash; the site keeps only the <i>path</i> to the file on your disk. The
+<code>.webc</code> stays tiny, and re-exporting the photo from your photo editor updates the site with no
+work at all. The catch is that the file has to stay where it is.</li>
+</ul>
+<p>The box under a selected picture says which it is and switches between them. Publishing is identical
+either way: a linked photo is written into the published <code>images/</code> folder exactly like an
+embedded one, so what visitors get does not depend on your choice.</p>
+{proc('see and repair every picture the site uses',
+  'Choose <b>File ▸ Resource Manager…</b>.',
+  'Every resource is listed with how it came in, how many places use it, how big it is, and where it lives.',
+  'A linked file that has moved shows as <b>missing</b> in red. Select it and click <b>Relink…</b> to point it at the file’s new home.',
+  'Or click <b>Embed</b> (one) or <b>Embed All Linked</b> (the lot) to read the photos in and stop depending on the files.')}
+{note('WEBcreator tells you about missing linked pictures when you open the site and again before you publish, rather than quietly leaving holes in the page. They also appear in the Site Checker panel.')}"""),
       ("Fitting, cropping and borders", f"""
-<p>A picture either <b>fills</b> its frame (cropping to the edges) or sits <b>inside</b> it. To show only
-part of a photo, use the <b>Crop</b> tool:</p>
+<p>A frame and the photograph in it are two different sizes, and the <b>scaling mode</b> decides what
+happens about that. There are four, on the picture's context toolbar and in <b>Edit Properties</b>:
+<b>fill frame</b> (the photo covers the frame and is cropped at the edges), <b>fit inside frame</b> (all of
+the photo shows, with space left over), <b>stretch</b> (squashed to fit exactly, both ways) and
+<b>original size</b> (the photo's own pixel size, no scaling at all).</p>
+{proc('move a photo around inside its frame',
+  'Select the picture and click <b>Position Image</b> on the photo toolbar.',
+  'Drag the photo. The frame stays exactly where it is — only the picture inside it moves. '
+  'Hold ' + K('Shift') + ' to pan along one axis only.',
+  'Use the <b>−</b> and <b>+</b> buttons on the context toolbar to zoom the photo inside the frame, '
+  'and the two rotate buttons to turn it.',
+  'Switch back to the Pointer when the photo is where you want it.')}
+{tip('This is the answer to a portrait photo landing in a landscape frame and cropping the top of '
+     'someone&rsquo;s head off: drag it down, rather than resizing the frame or re-cropping the photo.')}
+{fig(dlg('Picture Frame Properties'), 'Edit Properties ▸ Picture Frame: the four scaling modes, the horizontal and vertical alignment, and the zoom and rotation inside the frame.')}
+<p>The two alignments in that dialog and the Position Image drag are the same setting &mdash; type the
+percentages, or feel your way to them with the pointer.</p>
+<p>To show only part of a photo <i>permanently</i>, use the <b>Crop</b> tool instead:</p>
 {proc('crop a picture',
   'Select the picture and choose the <b>Crop</b> tool (or double-click to open Crop Picture).',
   'Drag the handles inward to hide the parts you do not want.',
@@ -1232,10 +1289,27 @@ sub-pages beneath.</p>
 <p>A <b>Form</b> lets visitors send you an enquiry without revealing your email address to spammers.</p>
 {proc('add a contact form',
   'Choose the <b>Form</b> tool and drag out its size.',
-  'In the <b>Edit Form</b> editor, list the fields you want (one per line) — for example Name, Email, Message.',
+  'In the <b>Edit Form</b> editor, click <b>Add field</b> for each thing you want to ask — for example Name, Email, Message.',
+  'Give each field a <b>label</b>, and a <b>type</b> if it is anything other than plain text (see below).',
   'Set the <b>submit button</b> text.',
   'Choose <b>When submitted</b> — how the form actually sends (see below) — then click <b>OK</b>.')}
-{fig(dlg('Edit Form', 'Form'), 'The form editor: list the fields, name the submit button and choose how the form sends.')}
+{fig(dlg('Edit Form', 'Form'), 'The form editor: one row per field, with its type and whether it is required, then how the form sends.')}
+<h3>Field types</h3>
+<p>Each field has a <b>type</b>, which decides the control a visitor sees. Leave it on
+<b>Automatic</b> and WEBcreator picks from the label &mdash; a field called “Message”,
+“Comment”, “Enquiry”, “Help” or “Details” gets a multi-line box, one with “email” in it gets an
+email box, and anything else gets a single line. Set it yourself for anything else:</p>
+<ul>
+<li><b>Single line</b>, <b>Paragraph</b>, <b>Email address</b>, <b>Telephone number</b>,
+<b>Number</b>, <b>Date</b>, <b>Time</b> and <b>Web address</b> &mdash; the visitor's browser
+offers the right keyboard and the right picker, and checks the answer looks like one.</li>
+<li><b>Drop-down list</b> &mdash; type the choices in the <b>Choices</b> column, separated by
+commas.</li>
+<li><b>Tick box</b> &mdash; a yes/no, with its words beside the box.</li>
+<li><b>File upload</b> &mdash; a styled <b>Choose file</b> button in your accent colour. Read
+the next section before you use one.</li>
+</ul>
+<p>Tick <b>Required</b> and the browser will not let the form be sent with that field empty.</p>
 <h3>Making the form actually send</h3>
 <p>A published form needs somewhere to deliver its answers. WEBcreator writes the correct code for whichever
 of these three you pick in <b>When submitted</b> &mdash; all three work on a plain static host, with no server
@@ -1251,7 +1325,18 @@ publish somewhere other than Netlify.</li>
 <li><b>Email (mailto)</b> &mdash; opens the <i>visitor's own</i> email program with the answers filled in.
 It works anywhere and needs no account, but relies on the visitor having email set up on their device.</li>
 </ul>
-{note('Each field is published with a proper <code>name</code> so the service knows which answer is which. If you leave the handler unconfigured, the form stays inert (it shows a reminder) rather than silently losing messages.')}"""),
+{note('Each field is published with a proper <code>name</code> so the service knows which answer is which. If you leave the handler unconfigured, the form stays inert (it shows a reminder) rather than silently losing messages.')}
+<h3>File uploads and the three routes</h3>
+<p>Only two of the three routes can carry a file, so the editor tells you what the one you have
+chosen will do with a <b>File upload</b> field the moment you add one:</p>
+<ul>
+<li><b>Netlify Forms</b> &mdash; stores the uploaded file with the submission. Nothing else to set up.</li>
+<li><b>Formspree</b> &mdash; accepts uploads on its <b>paid plans only</b>; on a free form the
+submission arrives without the file.</li>
+<li><b>Email (mailto)</b> &mdash; <b>cannot carry an attachment at all.</b> The field is still
+published, but switched off and with a line asking the visitor to attach the file to the email
+that opens, so nobody chooses a file and watches it vanish.</li>
+</ul>"""),
       ("Search box", f"""
 <p>A <b>Search Box</b> lets a visitor find anything on your site.</p>
 {proc('add a search box',
@@ -1763,6 +1848,34 @@ search engines expect. These are ordinary web files that any host in the world c
   'Click <b>Publish</b>. WEBcreator writes the whole site to a folder for you — you do not have to pick folders or file names.',
   'It then offers to put the site online (see below).')}
 {fig(dlg('Publish your site'), 'Publishing: responsive or static, where the phone column starts, and WEBcreator writes the files automatically.')}"""),
+      ("Clean web addresses", f"""
+<p>Normally each page is published as its own <code>.html</code> file, so your About page lives at
+<code>your-site.com/about.html</code>. Tick <b>Clean web addresses</b> in the Publish dialog and it is
+published at <code>your-site.com/about</code> instead &mdash; the same page, with a tidier address. Behind
+the scenes WEBcreator gives each page a folder of its own, which every web host serves without the
+<code>.html</code>. Your home page does not change: it is already the plain address of the site.</p>
+{caution('Turn this on before you tell anyone about the site rather than after. It changes the address of '
+         'every page but the home page, so any link somebody has already made &mdash; a bookmark, a post, '
+         'a search result &mdash; stops working. WEBcreator lists the old files afterwards so you can '
+         'remove them (see below), but it cannot repair a link somebody else made.')}
+{note('A browser preview always uses the ordinary <code>.html</code> addresses, whatever this is set to. A clean address needs a real web host to resolve it; opening the folder from your own disk, a browser has no server to ask. The page itself looks identical either way.')}"""),
+      ("Files your site no longer has", f"""
+<p>Publishing writes and overwrites &mdash; it does not delete. If you rename a page from <i>About</i> to
+<i>About Us</i>, the new <code>about-us.html</code> is written and the old <code>about.html</code> is still
+sitting there: still a real page, still turning up in search results, and no longer listed in your own
+<code>sitemap.xml</code>. The same happens when you delete a page, or remove the last photo that used an
+image.</p>
+<p>So after each publish WEBcreator compares what it has just written against what it wrote last time, and
+if anything has dropped off the list it shows you:</p>
+<ul>
+<li><b>Leave them</b> &mdash; the safe answer, and the one <kbd>Enter</kbd> gives. Nothing is removed,
+and you are reminded about the same files the next time you publish: leaving them means <i>not now</i>, not
+<i>never mention this again</i>.</li>
+<li><b>Delete</b> &mdash; removes those files from the published folder. When you next upload over FTP or
+SFTP you are asked again about the copies on the web host, because those are a separate place.</li>
+</ul>
+{note('Only files WEBcreator itself published are ever listed. Anything you or your web host put in the folder by hand &mdash; a <code>.htaccess</code>, a favicon, a folder of downloads &mdash; is never touched, because WEBcreator keeps a record of what it wrote rather than guessing from what is there.')}
+{caution('Publishing to Netlify or GitHub Pages? Remove the old files <b>before</b> the upload runs. Both of those replace the live site with whatever is in the folder, so a stale file still in the folder is still on the web.')}"""),
       ("Putting it online", f"""
 <p>Once the files are written, WEBcreator helps you get them onto the web. It cannot host the site for you
 &mdash; that needs your own account somewhere &mdash; but it explains each option in plain English and opens
@@ -1796,7 +1909,9 @@ site; your original is never altered.</p>""")]))
 <tr><td>Open WebPlus Site…</td><td>Import a Serif WebPlus <code>.wpp</code> publication</td></tr>
 <tr><td>Import…</td><td>Import a website folder, or a page from its URL</td></tr>
 <tr><td>Save / Save As…</td><td>Save the site, or save a copy under a new name</td></tr>
+<tr><td>Export As Picture…</td><td>Save the current page (or selection) as an image</td></tr>
 <tr><td>Check Links…</td><td>List every link on the site and flag broken ones</td></tr>
+<tr><td>Resource Manager…</td><td>Every picture the site uses — embedded or linked, which are missing, relink or embed them</td></tr>
 <tr><td>Preview (window / page / site)</td><td>Preview in the app, or in your browser</td></tr>
 <tr><td>Publish</td><td>Write the site files and help you put it online</td></tr>
 <tr><td>Quit</td><td>Close the program (prompts to save)</td></tr></table>"""),
@@ -1825,6 +1940,7 @@ site; your original is never altered.</p>""")]))
       ("Format", f"""<table class="ref"><tr><th>Command</th><th>What it does</th></tr>
 <tr><td>Bold / Italic / Underline</td><td>Character styling for selected text</td></tr>
 <tr><td>Align Left / Centre / Right / Justify</td><td>Paragraph alignment</td></tr>
+<tr><td>Heading ▸ ({K('Ctrl')}+{K('Alt')}+{K('0')}&ndash;{K('6')})</td><td>Heading level 1&ndash;6 on the selected paragraphs, or Normal</td></tr>
 <tr><td>Lists / Bullets ▸</td><td>Bulleted or numbered list styles</td></tr>
 <tr><td>Check Spelling… ({K('F7')})</td><td>Spell-check every page</td></tr>
 <tr><td>Page Properties…</td><td>Name, file, master, background and navigation for this page</td></tr></table>"""),
@@ -2242,6 +2358,7 @@ def build_index(numbered):
              "site index", "sitemap", "SEO", "responsive", "device preview", "publish", "Netlify",
              "GitHub Pages", "spell check", "check links", "gradient", "transparency", "swatch",
              "colour scheme", "QuickShape", "drop shadow", "outer glow", "crop", "picture frame",
+             "position image", "scaling mode",
              "artistic text", "text frame", "table", "template", "Startup Assistant", "import",
              "page flip", "flip-book", "360", "image zoom", "accordion", "skills chart", "back to top",
              "before / after", "lightbox gallery", "feature tabs", "news ticker", "video player",

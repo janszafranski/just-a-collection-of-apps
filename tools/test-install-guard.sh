@@ -53,17 +53,20 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/isg-test.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 # `git` without a committer identity refuses to commit, and a test suite must
-# not care what the person running it has configured. The identity goes in the
-# environment rather than in `-c user.name`, because an agent run exports
-# GIT_AUTHOR_NAME= and GIT_COMMITTER_NAME= empty and the environment beats
-# config: under `-c` alone every commit below failed with "empty ident name",
-# the fixture was never built, and the suite reported 23 failures that were all
-# the same one.
-g() {
-    GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid \
-    GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid \
-    git -c commit.gpgsign=false "$@"
-}
+# not care what the person running it has configured.
+#
+# Putting the identity in the environment was not enough, which is what the
+# comment here used to claim: an agent run's git wrapper *deletes* every
+# inherited GIT_AUTHOR_*/GIT_COMMITTER_* variable before setting its own four to
+# the empty string, so exporting them and passing `-c user.name` both die with
+# "empty ident name". Until 14 December this suite built no fixture at all under
+# an agent and reported 48 failures that were one cause. fixture-git.sh resolves
+# a git that is not the wrapper; see JAN-591 for the measurement.
+# shellcheck source=tools/fixture-git.sh
+. "$REPO/tools/fixture-git.sh"
+fixture_git_require || exit 2
+
+g() { fgit "$@"; }
 
 # ---------------------------------------------------------------------------
 # One fixture repository, with every topology the guard has an opinion about:
