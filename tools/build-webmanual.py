@@ -751,12 +751,12 @@ Site</b>.</p>
 {tip('Prefer to start straight on a blank page? Untick <b>Show the Startup Assistant when the app opens</b> at the bottom. You can always begin a new site from <b>File ▸ New Site</b>.')}"""),
       ("Starting a blank site", f"""
 <p>Choose <b>Start New Site</b> to begin with an empty page.</p>
-{fig(IM.get('startup_new'), 'Start New Site — name the site, set a page width, choose a column layout, and decide whether it should be responsive.')}
+{fig(IM.get('startup_new'), 'Start New Site — name the site, set a page width, choose a column layout, and leave Responsive ticked.')}
 {proc('start a blank site',
   'In <b>Start New Site</b>, give the site a <b>name</b>.',
   'Choose a <b>page width</b> in pixels (960 suits most sites; 1000 or 1200 give a wider canvas).',
   'Pick a <b>column layout</b> — full width, two columns or three — to lay guide frames you can drop content into.',
-  'Decide on <b>Responsive</b> (see below), then click <b>Create Site</b>.')}
+  'Leave <b>Responsive</b> ticked (see below) unless you want a fixed-width site, then click <b>Create Site</b>.')}
 {note('A website page has a fixed width but grows as tall as its content — you drag the page’s bottom edge to make it longer, so there is no fixed “paper size” as there would be in a print program.')}"""),
       ("Fixed-width or responsive", f"""
 <p>A website can be laid out two ways, and you choose which at the start (and again when you publish):</p>
@@ -764,11 +764,15 @@ Site</b>.</p>
 <li><b>Static (fixed width)</b> &mdash; the classic approach. The page is exactly as wide as you designed it;
 on a narrow phone the visitor pinches and scrolls. Simple and predictable, and best when most of your
 visitors are on a desktop.</li>
-<li><b>Responsive</b> &mdash; the whole design scales down to fit any screen, so a visitor on a phone sees the
-full layout shrunk to fit without side-scrolling. This is the modern default for a site that will be read
-on phones and tablets.</li>
+<li><b>Responsive</b> &mdash; the design adapts to the screen, in three bands. On a <b>phone</b> it reflows
+into a single column in the order you drew it down the page, and the navigation bar becomes a slide-in menu
+behind a <b>&#9776;</b> button. On a <b>tablet</b> &mdash; anything between the phone width and your page
+width &mdash; it stays fluid: frames keep their proportions and shrink with the window while the text stays
+the size you set, and a frame grows taller rather than letting its text spill. On a <b>desktop</b> window
+wider than your page it grows to fill the window, up to 150%, then centres. This is the default.</li>
 </ul>
-{tip('Not sure? Leave it static while you design, then turn Responsive on at Publish time and preview it on a phone — you can switch back and forth freely.')}"""),
+{note('Responsive is on for new sites. A site you saved before this keeps whatever it had, so upgrading never changes what an existing site puts on a server — switch it on at Publish time.')}
+{tip('The phone column starts at 760px wide by default, and you can move it at Publish time. Preview on the Phone and Tablet devices before you publish — you can switch between Static and Responsive freely.')}"""),
       ("Opening and saving", f"""
 <p>WEBcreator sites are saved with a <code>.webc</code> extension.</p>
 {proc('save your work',
@@ -1707,10 +1711,11 @@ search engines expect. These are ordinary web files that any host in the world c
       ("Publishing", f"""
 {proc('publish your site',
   'Choose <b>Publish</b> on the menu bar.',
-  'Choose whether the site should be <b>Static</b> (fixed width) or <b>Responsive</b> (scales to fit any screen).',
+  'Choose whether the site should be <b>Responsive</b> (fits phones, tablets and desktop — the default) or <b>Static</b> (fixed width).',
+  'For a responsive site, set <b>One column below</b> if you want the phone layout to start at some width other than 760px.',
   'Click <b>Publish</b>. WEBcreator writes the whole site to a folder for you — you do not have to pick folders or file names.',
   'It then offers to put the site online (see below).')}
-{fig(dlg('Publish your site'), 'Publishing: choose static or responsive, and WEBcreator writes the files automatically.')}"""),
+{fig(dlg('Publish your site'), 'Publishing: responsive or static, where the phone column starts, and WEBcreator writes the files automatically.')}"""),
       ("Putting it online", f"""
 <p>Once the files are written, WEBcreator helps you get them onto the web. It cannot host the site for you
 &mdash; that needs your own account somewhere &mdash; but it explains each option in plain English and opens
@@ -1866,7 +1871,7 @@ site; your original is never altered.</p>""")]))
 <dt>Object</dt><dd>Anything you place on a page — text, picture, shape, button, form…</dd>
 <dt>Open Graph</dt><dd>The tags that control how a page looks when shared on social media.</dd>
 <dt>QuickShape</dt><dd>A ready-made shape outline (star, arrow, speech bubble…).</dd>
-<dt>Responsive</dt><dd>A layout that scales to fit any screen, from phone to desktop.</dd>
+<dt>Responsive</dt><dd>A layout that adapts to the screen: one column on a phone, fluid on a tablet, and grown to fill a desktop window.</dd>
 <dt>SEO</dt><dd>Search-engine optimisation — the details that help a site be found.</dd>
 <dt>Sitemap</dt><dd>A list of a site's pages, for search engines (and sometimes visitors).</dd>
 <dt>Sub-page</dt><dd>A page nested under another in the Site panel.</dd>
@@ -1879,7 +1884,7 @@ site; your original is never altered.</p>""")]))
 <dt>My contact form does not send anything.</dt><dd>A form needs a server-side handler to deliver its messages. Publish the site, then point the form at a free form service (the published HTML is ready for one); a purely local preview cannot send mail.</dd>
 <dt>My site-search finds nothing.</dt><dd>Site-only search needs your site's web address set in SEO ▸ Site-wide SEO, so the search engine knows which site to look within. Set it, then re-publish.</dd>
 <dt>A picture looks fuzzy on the live site.</dt><dd>The image is smaller than the frame you stretched it into. Use a larger original, or make the frame smaller.</dd>
-<dt>The page looks fine on my screen but cramped on a phone.</dt><dd>Publish as Responsive, and preview on the Phone device. For a fixed-width site, the phone shows the full width and the visitor scrolls.</dd>
+<dt>The page looks fine on my screen but cramped on a phone.</dt><dd>Publish as Responsive, and preview on the Phone device — the page reflows to one column and the navigation becomes a slide-in menu. For a fixed-width site, the phone shows the full width and the visitor scrolls.</dd>
 <dt>I can't select an object.</dt><dd>It may be locked (Arrange ▸ Lock / Unlock), on a master page (edit the master), or behind another object (bring it forward, or use the Layers panel).</dd>
 <dt>My YouTube video shows a blank box in the editor.</dt><dd>The editor fetches the poster image in the background; it appears once fetched, and the real player always shows on the published page.</dd>
 <dt>The app won't start on Linux.</dt><dd>Run the installer again from a terminal; it sets up its own private Python environment automatically if the system one is missing.</dd>
@@ -1975,8 +1980,8 @@ reference &mdash; every feature, worked projects and a full menu guide &mdash; o
 See <b>What&#8217;s New &mdash; November 2026</b> in the User Guide for the full tour.''')}"""))
     S.append(("Start a site", f"""
 <p>When WEBcreator opens it shows the <b>Startup Assistant</b>. Choose <b>Use Design Template</b> to build on
-a ready-made design, or <b>Start New Site</b> for a blank page &mdash; name it, pick a width, and decide
-whether it should be <b>responsive</b> (scale to fit phones and tablets).</p>
+a ready-made design, or <b>Start New Site</b> for a blank page &mdash; name it, pick a width, and leave
+<b>Responsive</b> ticked so the page fits phones and tablets as well as a desktop.</p>
 {f('startup_templates', 'The Startup Assistant: start from a design, a blank page, or recent work.')}"""))
     S.append(("The workspace", f"""
 <p>Your page sits in the middle, the <b>tools</b> down the left, the <b>menus and toolbars</b> across the top,

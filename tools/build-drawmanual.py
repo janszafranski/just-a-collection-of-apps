@@ -112,8 +112,11 @@ def _win():
 # ------------------------------------------------------------------- drawing render
 # A "drawing" here is a list of plain object dicts — exactly the shape GRAPHICartist's
 # own Canvas.objs holds — so the app's paint_object() renders them to a crisp image.
-def render_drawing(objs, w, h, px=900, bg="#ffffff"):
-    """Render a list of GRAPHICartist objects to a PIL image at the given pixel width."""
+def render_drawing(objs, w, h, px=900, bg="#ffffff", cutters=False):
+    """Render a list of GRAPHICartist objects to a PIL image at the given pixel width.
+
+    `cutters` shows punch shapes, which the app draws on the canvas and in no export —
+    a figure about the punch has to show the thing doing the punching."""
     scale = px / w
     W, Hh = int(round(w * scale)), int(round(h * scale))
     img = QImage(W, Hh, QImage.Format_ARGB32)
@@ -121,8 +124,15 @@ def render_drawing(objs, w, h, px=900, bg="#ffffff"):
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing)
     p.scale(scale, scale)
-    for o in objs:
-        DM.paint_object(p, o, False)
+    # objects that point at other objects — connectors at their anchors, a punched object
+    # at its cutters — resolve them through this list
+    DM._PAINT_OBJS = objs
+    DM._SHOW_CUTTERS = bool(cutters)
+    try:
+        for o in objs:
+            DM.paint_object(p, o, False)
+    finally:
+        DM._SHOW_CUTTERS = False
     p.end()
     return _pil(img).convert("RGB")
 
@@ -711,6 +721,44 @@ def capture(full=True):
         IM["combine_intersect"] = _combine_img("intersect")
     except Exception as e:
         print("combine render failed:", e)
+
+    # The punch well: a real transparent PNG traced into a real punch shape, punched into a
+    # real placed picture. Rendered three times -- before, punched, and with the punch shape
+    # dragged -- because "the hole follows the shape" is the whole point and a still picture
+    # of one hole does not show it (JAN-686).
+    try:
+        import copy as _copy
+        pic = QImage(240, 180, QImage.Format_ARGB32)
+        qp = QPainter(pic)
+        for _y in range(180):
+            qp.fillRect(0, _y, 240, 1, QColor.fromHsv(198, 150, 95 + int(_y * 0.55)))
+        qp.end()
+        _pp = str(ROOT / "tools" / "_tmp_punchpic.png")
+        pic.save(_pp)
+        pic_obj = dict(type="image", x=20, y=20, w=240, h=180, src=DM.image_data_uri(_pp),
+                       stroke=None, sw=0, fill=None, layer=1)
+        os.remove(_pp)
+
+        png = QImage(200, 200, QImage.Format_ARGB32)
+        png.fill(Qt.transparent)
+        sp = QPainter(png)
+        sp.setRenderHint(QPainter.Antialiasing)
+        sp.setPen(Qt.NoPen); sp.setBrush(QColor("#000000"))
+        sp.drawPath(DM.quickshape_path("heart", 200, 200))
+        sp.end()
+        shape = DM.punch_shape_from_image(png, name="heart.png")
+        cut = dict(shape, x=80, y=50, w=110, h=110, layer=1, cid=1)
+
+        IM["punch_before"] = render_drawing(
+            [_copy.deepcopy(pic_obj), _copy.deepcopy(cut)], 280, 220, px=470, cutters=True)
+        holed = _copy.deepcopy(pic_obj); holed["punchedby"] = [1]
+        IM["punch_after"] = render_drawing(
+            [holed, _copy.deepcopy(cut)], 280, 220, px=470, cutters=True)
+        moved = _copy.deepcopy(cut); moved["x"] = 140; moved["y"] = 80
+        IM["punch_moved"] = render_drawing(
+            [_copy.deepcopy(holed), moved], 280, 220, px=470, cutters=True)
+    except Exception as e:
+        print("punch render failed:", e)
 
     # A placed image: build a tiny generated picture, embed it, render the image object.
     try:
@@ -1640,7 +1688,40 @@ the three classic boolean operations.</p>
 <div class="cat-card">{fig(IM.get('combine_subtract'), 'Subtract — the upper shape cut away.')}</div>
 <div class="cat-card">{fig(IM.get('combine_intersect'), 'Intersect — only the shared area.')}</div>
 </div>
-{note('The result is a single <b>node path</b>, so you can keep reshaping it with the Node tool, give it a gradient or an effect, or combine it again. It is the quick way to build a custom shape no single QuickShape provides.')}""")]))
+{note('The result is a single <b>node path</b>, so you can keep reshaping it with the Node tool, give it a gradient or an effect, or combine it again. It is the quick way to build a custom shape no single QuickShape provides.')}
+
+<p>There is a fourth: <b>Difference</b> keeps everything the shapes cover <i>except</i> where they
+overlap, so the overlap becomes a hole in the result.</p>"""),
+      ("The Punch Well", f"""
+<p class='lede'>Combine welds shapes together. The <b>punch</b> does something Combine cannot:
+it knocks a hole through a <b>picture</b> — and the picture stays a picture.</p>
+<p>Drop a transparent PNG into the <b>Punch Well</b> panel and GRAPHICartist traces the picture's
+transparency into a vector <b>punch shape</b>. Drag that shape over a photograph, a QuickShape or a
+block of frame text, choose <b>Punch</b>, and its outline is cut out of whatever is underneath.</p>
+{proc('punch a shape out of a picture',
+  'Open the <b>Punch Well</b> panel on the right of the window (or <b>Arrange ▸ Punch ▸ Open the Punch Well</b>).',
+  'Drop a transparent PNG onto the well — or click the well and choose one.',
+  'Drag the punch shape over the picture you want a hole in, and resize it with its handles.',
+  'Choose <b>Punch</b> (' + K('Ctrl') + '+' + K('Shift') + '+' + K('P') + ') for the object underneath, '
+  'or <b>Punch Through</b> for every layer beneath it.')}
+<div class="catgrid">
+<div class="cat-card">{fig(IM.get('punch_before'), 'A placed photograph with a heart-shaped punch sitting on it. The dashed outline is the punch shape — a screen guide that appears in no export.')}</div>
+<div class="cat-card">{fig(IM.get('punch_after'), 'After Punch: the heart is a hole right through the photograph.')}</div>
+<div class="cat-card">{fig(IM.get('punch_moved'), 'Drag the punch shape and the hole goes with it. Nothing was flattened, so there is nothing to undo first.')}</div>
+</div>
+{note('The target is never converted to curves. A placed picture stays a placed picture — you can still '
+      'replace it, run PhotoLab on it or send it to PAINTcanvas with the hole still in place. The hole is '
+      'a live relationship between two objects, not a change to either of them.')}
+{tip('The punch shape is an ordinary object. Reshape it with the <b>Node</b> tool, rotate it, resize it — '
+     'the hole follows every time. <b>Release</b> takes the hole back out and keeps the shape; deleting '
+     'the shape heals the hole.')}
+<p>Any shape can do the punching, not just a traced PNG: select a QuickShape, a pen curve, a polygon or a
+piece of text and choose <b>Shape → Punch Shape</b>. A traced PNG with a hole in it — a ring, a letter
+“O”, a doughnut — punches a ring and not a disc, because the enclosed transparent part is traced too.</p>
+{note('Punched drawings export as SVG with a real <b>&lt;mask&gt;</b>, so the hole is in the file and renders '
+      'in any browser — and GRAPHICartist re-opens that same SVG with the punch still live and still movable.')}
+{tip('The same punch well is in <b>just a… DIGITALartist</b>, where it punches through painted layers to '
+     'the bare canvas. It is the CraftArtist feature, under the CraftArtist name.')}""")]))
 
     ch.append(("Dimension Lines and Connectors",
       "<p class='lede'>Two tools serve technical drawing — plans, diagrams and flow charts. A "
@@ -1971,7 +2052,13 @@ GRAPHICartist writes it as <i>vector</i>) stays razor-sharp however far it is zo
 <tr><td>Lock / Unlock (Ctrl+L)</td><td>Pin the selection so it can’t be clicked or dragged, or release it</td></tr>
 <tr><td>Group (Ctrl+G)</td><td>Bind the selected objects into one group</td></tr>
 <tr><td>Ungroup (Ctrl+Shift+G)</td><td>Break the selected group back into its objects</td></tr>
-<tr><td>Combine ▸ Union / Subtract / Intersect</td><td>Weld two or more shapes into one node path (boolean)</td></tr>
+<tr><td>Combine ▸ Union / Subtract / Intersect / Difference</td><td>Weld two or more shapes into one node path (boolean)</td></tr>
+<tr><td>Punch ▸ Open the Punch Well</td><td>Show the Punch Well panel</td></tr>
+<tr><td>Punch ▸ Punch Shape from a PNG…</td><td>Trace a transparent picture into a punch shape</td></tr>
+<tr><td>Punch ▸ Shape → Punch Shape</td><td>Use the selected shape, curve or text as a punch shape</td></tr>
+<tr><td>Punch ▸ Punch</td><td>Knock the punch shape's hole through the object underneath</td></tr>
+<tr><td>Punch ▸ Punch Through</td><td>Knock it through every layer underneath</td></tr>
+<tr><td>Punch ▸ Release Punch</td><td>Take the hole back out; the punch shape stays</td></tr>
 <tr><td>Align ▸ Left / Centre / Right</td><td>Line the selection up horizontally</td></tr>
 <tr><td>Align ▸ Top / Middle / Bottom</td><td>Line the selection up vertically</td></tr>
 <tr><td>Distribute ▸ Horizontally / Vertically</td><td>Space three or more objects evenly</td></tr>
@@ -2053,7 +2140,10 @@ from the menus and the tool palette rather than the Style toolbar.</p>""")]))
 <dt>Arrowhead</dt><dd>A filled triangle placed at the start or end of a line or path, for pointers and connectors.</dd>
 <dt>Bézier curve</dt><dd>A smooth curve defined by nodes and their control handles — the mathematics behind every vector curve.</dd>
 <dt>Bitmap (raster)</dt><dd>A picture made of a grid of coloured dots, such as a PNG or a photo; it blurs when enlarged.</dd>
-<dt>Combine (boolean)</dt><dd>Weld two or more shapes into one with Union, Subtract or Intersect.</dd>
+<dt>Combine (boolean)</dt><dd>Weld two or more shapes into one with Union, Subtract, Intersect or Difference.</dd>
+<dt>Punch</dt><dd>Knock a punch shape's outline through the object underneath, without converting that object to curves. <b>Punch Through</b> does it to every layer beneath.</dd>
+<dt>Punch shape</dt><dd>The shape doing the punching — usually traced from a transparent PNG dropped into the Punch Well. It stays a live, movable object: move it and the hole moves.</dd>
+<dt>Punch well</dt><dd>The panel you drop a transparent PNG onto to turn its shape into a punch shape.</dd>
 <dt>Connector</dt><dd>A line anchored to two objects that stays attached as they move or resize.</dd>
 <dt>Dimension line</dt><dd>A measured line with end ticks and an automatic length label, for plans and diagrams.</dd>
 <dt>Duplicate (clone)</dt><dd>An offset copy of the selection, made with Ctrl+D.</dd>
