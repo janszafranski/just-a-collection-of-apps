@@ -2018,10 +2018,14 @@ tracking scripts, extra meta tags, or a site-verification tag &mdash; and insert
 at least 200&nbsp;px on its shorter side) as it is written out. The watermark can be a line of text in a colour you
 choose, or a logo image, and is applied only to the <i>published</i> copy &mdash; your originals inside the site
 are never changed.</p>
-<p><b>FTP / FTPS publishing.</b> Alongside the no-account Netlify route and GitHub Pages, you can now upload a
-published site straight to your own web host over <b>FTP or secure FTPS</b>. The <b>Upload via FTP</b> dialog takes
-the host, port, username, password and a remote folder, remembers them for next time, and shows a progress bar as
-it uploads the whole tree.</p>"""),
+<p><b>FTP / FTPS / SFTP publishing.</b> Alongside the no-account Netlify route and GitHub Pages, you can now upload a
+published site straight to your own web host over <b>plain FTP</b>, <b>FTPS (TLS)</b> or <b>SFTP (SSH)</b> &mdash; the
+last for the hosts that have turned plain FTP off. The <b>Upload via FTP / SFTP&hellip;</b> button opens the
+<b>Upload to your web host</b> dialog, which takes the protocol, host, port, username, password and a remote folder,
+moves the port to match the protocol you pick, remembers them for next time, and shows a progress bar as it uploads
+the whole tree. SFTP goes through OpenSSH, so your <code>&#126;/.ssh/config</code>, keys and ssh-agent are all used
+&mdash; leave the password blank to log in with a key or the agent &mdash; and the first time you connect to a host
+its fingerprint is shown for you to accept.</p>"""),
       ("Gadgets", f"""
 <p>Four new drop-in gadgets join the interactive add-ons, each self-contained and each with its own editor.</p>
 <p><b>Pinterest share.</b> Pinterest is now one of the networks offered by the <b>Share Buttons</b> object, so a
@@ -2078,7 +2082,7 @@ reference &mdash; every feature, worked projects and a full menu guide &mdash; o
 {f('home', 'A finished one-page business site, built entirely in WEBcreator.')}
 {tip('''<b>New in this release.</b> The biggest update yet adds, at a glance:
 <ul>
-<li><b>Publishing &amp; hosting</b> — a cookie-consent banner, Google Analytics / custom head code, FTP &amp; FTPS upload to your own host, and photo watermarking on publish;</li>
+<li><b>Publishing &amp; hosting</b> — a cookie-consent banner, Google Analytics / custom head code, FTP, FTPS &amp; SFTP upload to your own host, and photo watermarking on publish;</li>
 <li><b>Gadgets</b> — an audio playlist player, a visitor counter and a Pinterest share button;</li>
 <li><b>Graphics</b> — multi-stop &amp; transparency gradients, reflection / feather / bevel filter effects, an in-app Cutout Studio and Export as Picture;</li>
 <li><b>Workspace</b> — object anchors (named jump targets) and pinnable auto-hide side panels.</li>
