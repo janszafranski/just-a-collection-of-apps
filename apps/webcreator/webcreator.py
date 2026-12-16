@@ -4266,11 +4266,34 @@ def obj_brush(o):
         return QBrush(lg)
     return QBrush(QColor(o['fill'])) if o.get('fill') else QBrush(Qt.NoBrush)
 
+def nav_anchor_items(page):
+    """The anchors on `page` that asked to be listed in the navigation bar, as
+    nav child entries — X8's *"include anchor in navigation"* checkbox, which is
+    how one long page appears in the menu as its own sections.
+
+    Each is a stand-in for a page: the same ``id``/``title``/``file`` keys the
+    real child pages carry, so the submenu builder and the canvas do not need to
+    know the difference. ``file`` is the page's own file with ``#anchor`` on it,
+    which is exactly where a link to that anchor would have gone.
+
+    Objects on the page itself, not on its master: a master's objects are on
+    every page, so an anchor there would list itself under every nav button."""
+    out = []
+    for o in page.get('objects', []):
+        if not o.get('nav_anchor'): continue
+        a = sanitise_anchor(o.get('anchor_name') or '')
+        if not a: continue
+        out.append({'id': o['id'], 'anchor': a, 'file': f"{page['file']}#{a}",
+                    'title': (o.get('nav_anchor_title') or '').strip() or a})
+    return out
+
 def nav_items(site, o=None):
-    # Returns a list of (top_level_page, [child_pages]) tuples. A page with level>0
+    # Returns a list of (top_level_page, [children]) tuples. A page with level>0
     # nests as a drop-down child of the most recent level-0 page before it, in BOTH
     # automatic mode and the hand-picked (o['pages']) mode — so sub-pages always show
-    # as a submenu rather than another top-level link.
+    # as a submenu rather than another top-level link. A top-level page's navigation
+    # anchors join its children after its sub-pages (see nav_anchor_items); they hang
+    # off the top level only, because the submenu CSS is one level deep.
     if o and o.get('pages'):
         byid = {q['id']: q for q in site['pages']}
         out = []
@@ -4281,7 +4304,7 @@ def nav_items(site, o=None):
                 out[-1][1].append(q)
             else:
                 out.append((q, []))
-        return out
+        return _with_nav_anchors(out)
     out = []
     for q in site['pages']:
         if not q.get('nav', True): continue
@@ -4289,6 +4312,11 @@ def nav_items(site, o=None):
             if out: out[-1][1].append(q)
         else:
             out.append((q, []))
+    return _with_nav_anchors(out)
+
+def _with_nav_anchors(out):
+    """Append each top-level page's navigation anchors to its children, in place."""
+    for q, kids in out: kids.extend(nav_anchor_items(q))
     return out
 
 def nav_label(o, q):
@@ -6042,6 +6070,12 @@ font:14px/1.4 Arial,sans-serif;text-align:center;opacity:0;visibility:hidden;tra
 .obj-nav .sub a:hover,.obj-nav .sub a:focus{background:rgba(0,0,0,.06)}
 /* Open the drop-down on hover AND on keyboard focus (so Tab reaches the sub-pages). */
 .obj-nav .nv:hover>.sub,.obj-nav .nv:focus-within>.sub{display:block}
+/* The LAST item's drop-down hangs from its right edge instead of its left, so a
+   submenu wider than the button it belongs to cannot run off the right edge of a
+   narrow window (forum §4g, t858). Horizontal bars only: a vertical bar's items
+   are already the full width of the bar, and in the phone sidebar .sub is
+   position:static, so neither of those can overflow sideways. */
+.obj-nav:not(.v) .nv:last-child>.sub{left:auto;right:0}
 .nav-pills a.on{background:var(--na);color:var(--nai);border-radius:999px}
 .nav-underline a.on{box-shadow:inset 0 -2px 0 var(--na)}
 .nav-tabs>.nv>a{background:rgba(0,0,0,.06);border-radius:6px}
@@ -6813,6 +6847,51 @@ def parse_article(raw, url=''):
     return {'title': title or 'Untitled', 'date': date_iso, 'excerpt': excerpt.strip(),
             'image': image, 'body_html': '\n'.join(parts), 'n_paras': len(body)}
 
+#: X8's hyperlink dialog let every link choose its *target window* — same window,
+#: new window, or a named one (video `BeKEqa6roXA`, where it opens a terms page in
+#: its own window). Stored on the link as ``window``: the literal value that lands
+#: in ``target=``. Absent means "whatever this kind of link does by default",
+#: which is what every link made before this existed says.
+LINK_WINDOWS = (('', 'The usual window for this kind of link'),
+                ('_self', 'This same window'),
+                ('_blank', 'A new window'))
+
+#: Link types that open a new window unless the link says otherwise: an outbound
+#: website, and a document (PDF, Word…) the visitor is meant to keep reading past.
+LINK_BLANK_BY_DEFAULT = ('url', 'file')
+
+def sanitise_window(name):
+    """A browsing-context name safe to put in ``target=``: letters, numbers, dash
+    and underscore, and never one of the reserved ``_`` names — a window the user
+    called ``_top`` would quietly mean something else entirely."""
+    return re.sub(r'[^A-Za-z0-9_-]+', '-', (name or '')).strip('-_')
+
+def link_window_attrs(L, blank_by_default):
+    """The ``target``/``rel`` attributes for a link, honouring its target window.
+
+    The defaults are the ones WEBcreator has always had and they do not move:
+    `blank_by_default` says whether this kind of link opens a new window, and
+    ``L['window']`` overrides it with ``_self``, ``_blank`` or a window name.
+
+    ``rel="noopener"`` goes on every ``_blank`` — and deliberately NOT on a named
+    window. A browser ignores the window name when the link also says noopener
+    and opens a fresh window instead, which would break the one thing naming a
+    window is for: a second link landing in the window the first one opened."""
+    want = (L.get('window') or '').strip() or ('_blank' if blank_by_default else '')
+    if want == '_blank': return ' target="_blank" rel="noopener"'
+    if not want: return ''
+    return f' target="{esc(want)}"'
+
+def link_window_words(L):
+    """The ``, in a new window`` tail for a link that overrides its target window,
+    and '' for one that leaves its type's default alone. Shown in the hint row so
+    the choice is confirmed where it was made."""
+    w = ((L or {}).get('window') or '').strip()
+    if not w: return ''
+    if w == '_self': return ', in this same window'
+    if w == '_blank': return ', in a new window'
+    return f', in the window “{w}”'
+
 def link_href(L, site, page, img):
     """What a stored link publishes as: ``(href, extra_attributes)``.
 
@@ -6820,14 +6899,13 @@ def link_href(L, site, page, img):
     exactly the same arithmetic as the object wrapper does — a hotspot that
     pointed at ``about.html`` while the picture under it pointed somewhere else
     would be a very quiet bug."""
-    attrs = ''
-    if not L: return '#', attrs
+    if not L: return '#', ''
     href = '#'
     if L['type'] == 'page':
         pg = next((q for q in site['pages'] if q['id'] == L.get('target')), None); href = pg['file'] if pg else '#'
-    elif L['type'] == 'url': href = L['target']; attrs += ' target="_blank" rel="noopener"'
+    elif L['type'] == 'url': href = L['target']
     elif L['type'] == 'email': href = 'mailto:' + L['target']
-    elif L['type'] == 'file': href = img(L['target']) if L['target'] in site.get('assets', {}) else '#'; attrs += ' target="_blank"'
+    elif L['type'] == 'file': href = img(L['target']) if L['target'] in site.get('assets', {}) else '#'
     elif L['type'] == 'anchor':
         nm = sanitise_anchor(L.get('name') or '')
         tgt = L.get('page')
@@ -6836,7 +6914,7 @@ def link_href(L, site, page, img):
             href = (pg['file'] if pg else '') + ('#' + nm if nm else '')
         else:
             href = '#' + nm if nm else '#'
-    return href, attrs
+    return href, link_window_attrs(L, L['type'] in LINK_BLANK_BY_DEFAULT)
 
 #: Keeps an image map honest when the picture it belongs to is not the size it
 #: was drawn at. `<area coords>` are rendered-pixel coordinates and browsers do
@@ -15682,7 +15760,7 @@ class MainWindow(QMainWindow):
         if link and not (spot.get('alt') or '').strip():
             spot['alt'] = self.describe_link(link)[0]
         self.dirty = True; self.refresh()
-        self.hint(('Hotspot linked: ' + self.describe_link(link)[0]) if link
+        self.hint(('Hotspot linked: ' + self.describe_link(link)[0] + link_window_words(link)) if link
                   else 'Hotspot has no link.')
 
     def hotspot_edit_link(self, pic, i=0):
@@ -18834,8 +18912,12 @@ class MainWindow(QMainWindow):
         an = self.site.get('assetnames', {})
         return [(k, an.get(k, 'document')) for k, v in self.site.get('assets', {}).items() if not v.startswith('data:image/')]
 
-    def ask_link(self, L, title='Hyperlink'):
-        """Returns a link, None for 'no link', or False if cancelled."""
+    def ask_link(self, L, title='Hyperlink', window=True):
+        """Returns a link, None for 'no link', or False if cancelled.
+
+        `window` offers X8's target-window row. It is off for a link on a run of
+        text, because a text link is stored as the href on the character format
+        and there is nowhere on it for the choice to live."""
         L = L or {}
         dlg = QDialog(self); dlg.setWindowTitle(title); dlg.setMinimumWidth(560); lay = QVBoxLayout(dlg)
         grp = QButtonGroup(dlg); rbs = {}; form = QGridLayout(); lay.addLayout(form)
@@ -18888,16 +18970,42 @@ class MainWindow(QMainWindow):
         if L.get('type') == 'url':
             tb = QPushButton(ticon(['internet-web-browser'], ''), 'Open in Browser')
             tb.clicked.connect(lambda: open_external(url.text().strip())); form.addWidget(tb, 2, 2)
+        # X8's target window, on every link type and not per type. The first entry keeps
+        # whatever this kind of link has always done, so an untouched link is untouched.
+        wcombo = QComboBox(); wname = QLineEdit()
+        if window:
+            for v, lbl in LINK_WINDOWS: wcombo.addItem(lbl, v)
+            wcombo.addItem('A window I name…', 'named')
+            wname.setPlaceholderText('terms'); wname.setMaximumWidth(170)
+            cur_w = (L.get('window') or '').strip()
+            if cur_w not in ('', '_self', '_blank'): cur_w = sanitise_window(cur_w)
+            wcombo.setCurrentIndex(max(0, wcombo.findData(cur_w if cur_w in ('', '_self', '_blank') else 'named')))
+            if cur_w not in ('', '_self', '_blank'): wname.setText(cur_w)
+            wname.setEnabled(wcombo.currentData() == 'named')
+            wcombo.currentIndexChanged.connect(lambda *_: wname.setEnabled(wcombo.currentData() == 'named'))
+            wrow = QWidget(); wl = QHBoxLayout(wrow); wl.setContentsMargins(0, 0, 0, 0)
+            wl.addWidget(wcombo); wl.addWidget(wname); wl.addStretch(1)
+            form.addWidget(QLabel('Open it in:'), len(rows), 0); form.addWidget(wrow, len(rows), 1)
+        def chosen():
+            """The link's target window, '' for 'leave the default alone'."""
+            if not window: return (L.get('window') or '').strip()
+            v = wcombo.currentData()
+            return sanitise_window(wname.text()) if v == 'named' else v
+        def made(d):
+            w = chosen()
+            if w: d['window'] = w
+            return d
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel); bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); lay.addWidget(bb)
         if not dlg.exec(): return False
-        if rbs['page'].isChecked(): return {'type': 'page', 'target': pages.currentData()}
+        if rbs['page'].isChecked(): return made({'type': 'page', 'target': pages.currentData()})
         if rbs['anchor'].isChecked():
             pid, nm = anchors.currentData() or (None, '')
-            if nm: return {'type': 'anchor', 'page': ('this' if pid == (self.page() or {}).get('id') else pid), 'name': nm}
+            if nm: return made({'type': 'anchor', 'page': ('this' if pid == (self.page() or {}).get('id') else pid), 'name': nm})
         if rbs['url'].isChecked() and url.text().strip():
-            u = url.text().strip(); return {'type': 'url', 'target': u if re.match(r'^[a-z]+:', u, re.I) else 'https://' + u}
-        if rbs['file'].isChecked() and docs.currentData(): return {'type': 'file', 'target': docs.currentData()}
-        if rbs['email'].isChecked() and mail.text().strip(): return {'type': 'email', 'target': mail.text().strip()}
+            u = url.text().strip()
+            return made({'type': 'url', 'target': u if re.match(r'^[a-z]+:', u, re.I) else 'https://' + u})
+        if rbs['file'].isChecked() and docs.currentData(): return made({'type': 'file', 'target': docs.currentData()})
+        if rbs['email'].isChecked() and mail.text().strip(): return made({'type': 'email', 'target': mail.text().strip()})
         return None
 
     def hyperlink_dialog(self):
@@ -18910,32 +19018,52 @@ class MainWindow(QMainWindow):
         self.commit()
         for o in objs: o['link'] = link
         self.refresh()
-        self.hint(('Link set: ' + self.describe_link(link)[0]) if link else 'Link removed.')
+        self.hint(('Link set: ' + self.describe_link(link)[0] + link_window_words(link)) if link else 'Link removed.')
 
     def anchor_dialog(self):
         """Set/clear an object's named anchor — a jump target. The published object's
-        wrapper div gets id="{name}", so a link to #{name} (or {page}#{name}) scrolls to it."""
-        from PySide6.QtWidgets import QInputDialog
+        wrapper div gets id="{name}", so a link to #{name} (or {page}#{name}) scrolls to it.
+
+        The anchor can also ask to be listed in the navigation bar, X8's *"include
+        anchor in navigation"* checkbox: the page's nav button then grows a drop-down
+        of its sections, with the title typed here as the menu entry."""
         objs = self.sel_objs()
         if not objs: return
         o = objs[0]
-        cur = o.get('anchor_name') or ''
-        txt, ok = QInputDialog.getText(self, 'Anchor name',
-                                       'A short name for this jump target (letters, numbers, dashes).\n'
-                                       'Leave blank to remove. Link to it with the Hyperlink dialog.',
-                                       text=cur)
-        if not ok: return
+        nm = QLineEdit(o.get('anchor_name') or '')
+        nm.setPlaceholderText('contact')
+        innav = QCheckBox('Include this anchor in the navigation bar')
+        innav.setChecked(bool(o.get('nav_anchor')))
+        navttl = QLineEdit(o.get('nav_anchor_title') or '')
+        navttl.setPlaceholderText('…the title to display (defaults to the anchor name)')
+        navttl.setEnabled(innav.isChecked())
+        innav.toggled.connect(navttl.setEnabled)
+        dlg = form_dialog(self, 'Anchor name', [('Anchor name:', nm), ('', innav), ('Shown in the menu as:', navttl)],
+                          QLabel('A short name for this jump target (letters, numbers, dashes). Leave it blank to '
+                                 'remove the anchor. Link to it with the Hyperlink dialog.\n\n'
+                                 'Listed in the navigation bar, it appears as a drop-down item under its own '
+                                 'page’s button — so one long page shows in the menu as its sections.'))
+        if not dlg.exec(): return
         self.commit()
         # Unique the new id against every OTHER object's anchor across the whole site.
         taken = {sanitise_anchor(x.get('anchor_name') or '')
                  for lay in [p['objects'] for p in self.site['pages']] + [mm['objects'] for mm in self.site['masters']]
                  for x in lay if x is not o}
         taken.discard('')
-        name = sanitise_anchor(txt, taken)
+        name = sanitise_anchor(nm.text(), taken)
         if name: o['anchor_name'] = name
         else: o.pop('anchor_name', None)
+        # No anchor, nothing to list: the nav flag goes with it rather than lying in wait.
+        if name and innav.isChecked():
+            o['nav_anchor'] = True
+            if navttl.text().strip(): o['nav_anchor_title'] = navttl.text().strip()
+            else: o.pop('nav_anchor_title', None)
+        else:
+            o.pop('nav_anchor', None); o.pop('nav_anchor_title', None)
         self.refresh()
-        self.hint(f'Anchor set: #{name}' if name else 'Anchor removed.')
+        if not name: self.hint('Anchor removed.')
+        elif o.get('nav_anchor'): self.hint(f'Anchor set: #{name} — and listed in the navigation bar.')
+        else: self.hint(f'Anchor set: #{name}')
 
     def link_action(self):
         """The Hyperlink toolbar button / Ctrl+K. Links the highlighted words while
@@ -18965,7 +19093,7 @@ class MainWindow(QMainWindow):
                     c.setPosition(f.position()); c.setPosition(f.position() + f.length(), QTextCursor.KeepAnchor); break
                 it += 1
         cur = self.href_to_link(c.charFormat().anchorHref() if c.charFormat().isAnchor() else '')
-        link = self.ask_link(cur, 'Link selected text')
+        link = self.ask_link(cur, 'Link selected text', window=False)
         ed.setFocus()
         if link is False: ed.setTextCursor(c); return
         o = self.find(self.edit_id)

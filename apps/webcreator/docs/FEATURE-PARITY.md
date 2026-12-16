@@ -524,7 +524,28 @@ Serif's own paid service is declined in section **N** rather than left blank.
       `#contact` lands on the thing you named and the hoisted CSS rule follows
       it. That is the same `lift()` rewrite the Visitor Counter was falling out
       of (section **L**). Evidence: `NavigationItems.test_an_anchor_on_an_object_publishes_as_the_elements_own_id`.
-- [ ] **Two details of X8's hyperlink dialog that are not here** — both from video `BeKEqa6roXA`, watched for JAN-677, and both small. (1) **Target window**: X8 offered *same window / new window / named frame* on every link type, and it is used twice in that video to open a terms page in its own window. Here a link to a page in the site always opens in the same tab and an outbound URL always opens in a new one — sensible defaults, but not a choice, and "open this PDF in a new tab" has no answer. (2) **Anchors on the navigation bar**: X8 could list a page's anchors as a drop-down under its nav button (*"include anchor in navigation"*), so one long page could appear in the menu as its sections. Here the drop-down is pages only. Both are **open and small**; neither is a server or a studio, which is what separates them from the other open boxes. (Until JAN-653 this line also said "nor a polygon editor". The polygon editor exists now — see the two boxes below.)
+- [x] **A target window on every link** (p. 56, video `BeKEqa6roXA`): same window, a new one, or one you name
+      <br>**JAN-693**, the first of the two details this line was open for. X8
+      offered the choice on every link type and uses it twice in that video to
+      put a terms page in its own window; here it was fixed *per type* — a page
+      always in this tab, a URL or a document always in a new one — so *"open
+      this PDF in the same tab"* had no answer. The defaults did not move, which
+      is half of what the case asserts: two of its five links say nothing and
+      must publish exactly as they always did. `rel="noopener"` rides with every
+      `target="_blank"` and deliberately **not** with a named window, where the
+      browser ignores a name the link also calls noopener and opens a fresh
+      window instead — which would break the one thing naming a window is for.
+      Evidence: `NavigationItems.test_a_link_opens_in_the_window_it_was_told_to`.
+- [x] **Anchors on the navigation bar** (video `BeKEqa6roXA`): *"include anchor in navigation"*, so one long page appears in the menu as its sections
+      <br>**JAN-693**, the second. The drop-down was pages only; an anchor can
+      now ask to be listed under its own page's nav button, with the title typed
+      for it, and lands on `page.html#anchor` — the same address a link to that
+      anchor would have used. It is the existing submenu and so it inherits what
+      that submenu already had: it opens on `:hover` **and** `:focus-within`, so
+      the sections are reachable from the keyboard, which X8's Java applet never
+      was. Evidence: `NavigationItems.test_an_anchor_can_be_listed_in_the_navigation_bar`.
+      (Until JAN-653 the line these two replace also said "nor a polygon editor".
+      The polygon editor exists now — see the two boxes below.)
 - [x] Lightboxes (p. 62), with the overlay emitted once per page
       <br>Per page and not per image, which is what stops ten thumbnails
       shipping ten copies of the same dialog. Evidence:
@@ -1628,7 +1649,7 @@ exactly why the corpus is kept.
 | **4g** | corrupt project files with no repair path (t129, t412) | **real gap — small** | A `.wcr` is JSON, so a broken one is readable and often hand-fixable, which is most of the answer. What is missing is the *recovery on next launch* of cross-cutting item **X-5**. Noted as suite-wide, not boxed here |
 | **4g** | Site Checker takes *"an eternity"* on 5,000 pages and reports nothing (t403) | **already satisfied** | Check Links walks the object list, names the cause for each, and reports website links as untested rather than guessing. New **L** line |
 | **4g** | nav submenu reordering previews correctly but does not change on incremental upload (t721) | **already satisfied** | The nav is generated from the site tree on every publish, and Quick Publish rewrites any page whose HTML changed — which reordering does. `NavigationItems.test_the_navigation_bar_builds_itself_from_the_site_tree` |
-| **4g** | dropdown children run off the right edge (t858) | **real gap — small** | Our submenu is CSS and opens left-aligned under its parent with no edge detection, so a drop-down under the last nav item can overflow a narrow window. Not seen in the suite because `offscreen` has no window width to overflow — which is exactly the class of claim section **A** warns cannot be tested here. Named in the build list as a CSS fix (`right:0` on the last item), not as a box this register can tick |
+| **4g** | dropdown children run off the right edge (t858) | **fixed — JAN-693, and still not a box** | Our submenu opened left-aligned under its parent with no edge detection, so a drop-down under the last nav item could overflow a narrow window. One rule fixes it: `.obj-nav:not(.v) .nv:last-child>.sub{left:auto;right:0}` — the last item's menu hangs from its right edge instead. Horizontal bars only; a vertical bar's items are already the full width of the bar, and in the phone sidebar `.sub` is `position:static`. **Deliberately no case**: `offscreen` has no window width to overflow, so a case for this would pass whether or not the bug was live, which is the one thing this document will not do. The evidence is a before/after in real Chromium at an 860px window, attached to JAN-693 — the drop-down's text is clipped at x=859 before and the panel ends at x=834 after |
 | **4g** | *"there was an error generating the navbar"* appears as the Google search result text (t495) | **already satisfied** | The nav cannot fail into a string: it is built from the page list, and if there are no pages there are no items. And the search result text is now the meta description, which is the **4c** line above |
 | **4h** | **download a live site back into the editor** (t465, t425) | **already satisfied, approximately** | File ▸ Import Website Folder reads a folder of HTML into pages and objects — the thing WebPlus support said *"cannot be converted back into design elements"*. Approximate by nature, and the import dialog says so. `BeyondX8.test_an_existing_website_folder_is_imported_back_into_pages` |
 | **4h** | publish clean URLs without the `.html` (t1219) | **was a real gap — small; closed by JAN-690** | `site['clean_urls']`; a tick in **L** |
@@ -1658,11 +1679,13 @@ which is the only medium one left after JAN-690's. **The fifth and last is
 column above no longer says *real gap* for any of them. The sixth is cross-cutting item
 **X-5**, crash recovery on next launch, which belongs to the suite and not to
 this app. One more — the drop-down running off the right edge — is a CSS fix
-on the last nav item that `offscreen` cannot witness, so it is in the build list
-and *not* ticked or boxed here, for the same reason no line in this document
-claims anything about where a window lands. (This paragraph's arithmetic did not
-add up before JAN-688 either: it said *five* open boxes and then named six, and
-said *three small* and then named four. It names what it counts now.)
+on the last nav item that `offscreen` cannot witness, so it is *not* ticked or
+boxed here, for the same reason no line in this document claims anything about
+where a window lands. **It is fixed, on JAN-693**, and its evidence is a browser
+screenshot on that card rather than a case in the suite. (This paragraph's
+arithmetic did not add up before JAN-688 either: it said *five* open boxes and
+then named six, and said *three small* and then named four. It names what it
+counts now.)
 
 **Three of the forum's loudest claims were already false here before this pass
 started**, and they are the reason the corpus is kept rather than the summary:
@@ -1873,7 +1896,7 @@ the box in its own section, and touch nothing else in this file.
 
 **New, from the captions:**
 
-12. **D** — a target window per link, and anchors on the navigation bar. *Open, both small.*
+12. ~~**D** — a target window per link, and anchors on the navigation bar.~~ **Closed by JAN-693**, which was both of them plus §4g's drop-down running off the right edge, because all three are the nav-and-links corner of the app. Two boxes and two cases in section **D**; the third is a one-rule CSS fix with a browser screenshot and deliberately no case, for the reason the §4g row gives.
 
 **New, from the forum:**
 
@@ -1884,4 +1907,5 @@ persist) and **X-5** (crash recovery on next launch) are suite-wide mechanisms
 reported in all five Serif apps, not WEBcreator features; and §4g's drop-down
 running off the right edge is a CSS fix on the last nav item that `offscreen`
 cannot witness, for the same reason no line in this document claims anything
-about where a window lands.
+about where a window lands — **done on JAN-693**, evidenced by a browser
+screenshot on that card and by no case at all.
