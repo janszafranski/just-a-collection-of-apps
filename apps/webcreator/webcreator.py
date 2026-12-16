@@ -5049,12 +5049,38 @@ def _paint_obj_body(p, o, site, page, hide_text=False, edit=True):
     elif t == 'form':
         f = qfont(o); p.setFont(f); fm = QFontMetrics(f)
         y, col = 0, QColor(o.get('color', '#222'))
-        for fld in o.get('fields', []):
-            p.setPen(col); p.drawText(QRectF(0, y, w, fm.height()), Qt.AlignLeft, fld); y += fm.height() + 4
-            big = any(k in fld.lower() for k in ('message', 'help', 'comment', 'enquiry', 'details'))
-            fh = 84 if big else fm.height() + 16
+        for i, fld in enumerate(o.get('fields', [])):
+            f = form_field(fld, i)
+            lbl = f['label'] + (' *' if f['required'] else '')
+            if f['type'] == 'checkbox':
+                # Box first, words beside it, exactly as it publishes.
+                bx = QRectF(.5, y + .5, fm.height(), fm.height())
+                p.setPen(QPen(QColor('#c9d1d6'), 1)); p.setBrush(QColor('#ffffff'))
+                p.drawRoundedRect(bx, 3, 3)
+                p.setPen(col); p.setBrush(Qt.NoBrush)
+                p.drawText(QRectF(bx.right() + 8, y, w - bx.right() - 8, fm.height()), Qt.AlignLeft, lbl)
+                y += fm.height() + 10
+                continue
+            p.setPen(col); p.drawText(QRectF(0, y, w, fm.height()), Qt.AlignLeft, lbl); y += fm.height() + 4
+            fh = 84 if f['type'] == 'textarea' else fm.height() + 16
+            box = QRectF(.5, y + .5, w - 1, fh)
             p.setPen(QPen(QColor('#c9d1d6'), 1)); p.setBrush(QColor('#ffffff'))
-            p.drawRoundedRect(QRectF(.5, y + .5, w - 1, fh), 6, 6); y += fh + 10
+            p.drawRoundedRect(box, 6, 6)
+            if f['type'] == 'select':
+                # The drop-down's first choice, and the caret that says it is one.
+                p.setPen(QColor('#9aa0a6')); p.setBrush(Qt.NoBrush)
+                p.drawText(QRectF(10, y, w - 40, fh), Qt.AlignVCenter | Qt.AlignLeft,
+                           f['options'][0] if f['options'] else 'Please choose…')
+                cx, cy = w - 18, y + fh / 2 - 2
+                p.setPen(QPen(QColor('#6b7378'), 1.6))
+                p.drawLine(QPointF(cx - 4, cy), QPointF(cx, cy + 4)); p.drawLine(QPointF(cx, cy + 4), QPointF(cx + 4, cy))
+            elif f['type'] == 'file':
+                bw2 = fm.horizontalAdvance('Choose file') + 32
+                p.setPen(Qt.NoPen); p.setBrush(QColor(o.get('accent', '#2a7d6b')))
+                p.drawRoundedRect(QRectF(5, y + 5, min(bw2, w - 10), fh - 10), 5, 5)
+                p.setPen(QColor('#ffffff')); p.setBrush(Qt.NoBrush)
+                p.drawText(QRectF(5, y + 5, min(bw2, w - 10), fh - 10), Qt.AlignCenter, 'Choose file')
+            y += fh + 10
         bw = fm.horizontalAdvance(o.get('submit', 'Send')) + 40
         p.setPen(Qt.NoPen); p.setBrush(QColor(o.get('accent', '#2a7d6b')))
         br = QRectF(0, y, bw, fm.height() + 20); p.drawRoundedRect(br, 6, 6)
@@ -5828,7 +5854,7 @@ background:rgba(0,0,0,.4);color:#fff;font-size:26px;line-height:1;cursor:pointer
 .pf-overlay .pf-close{position:absolute;top:10px;right:14px;border:0;background:transparent;font-size:28px;line-height:1;cursor:pointer;color:#888}
 .pf-overlay .pf-close:hover{color:#222}
 .pf-overlay label{display:block;margin-bottom:4px}
-.pf-overlay input,.pf-overlay textarea{display:block;width:100%;font:inherit;padding:9px 11px;margin:4px 0 12px;border:1px solid #c9d1d6;border-radius:6px}
+.pf-overlay input,.pf-overlay textarea,.pf-overlay select{display:block;width:100%;font:inherit;padding:9px 11px;margin:4px 0 12px;border:1px solid #c9d1d6;border-radius:6px}
 .pf-overlay textarea{height:96px;resize:vertical}
 .pf-overlay button[type=submit]{font:inherit;font-weight:700;padding:11px 24px;border:0;border-radius:6px;background:var(--pfacc,#2a7d6b);color:#fff;cursor:pointer}
 /* --- Back to top floating button --- */
@@ -5963,8 +5989,16 @@ font:inherit;font-weight:700;font-size:16px;padding:11px 22px;line-height:1;widt
 .obj-table tr:first-child td{background:var(--th);font-weight:700}
 .obj-form{display:flex;flex-direction:column;gap:4px}
 .obj-form label{display:block}
-.obj-form input,.obj-form textarea{display:block;width:100%;font:inherit;padding:8px 10px;margin:4px 0 10px;border:1px solid #c9d1d6;border-radius:6px;background:#fff;color:#222}
+.obj-form input,.obj-form textarea,.obj-form select{display:block;width:100%;font:inherit;padding:8px 10px;margin:4px 0 10px;border:1px solid #c9d1d6;border-radius:6px;background:#fff;color:#222}
 .obj-form textarea{height:84px;resize:vertical}
+/* The styled upload button: the real input[type=file] keeps the click and the
+   keyboard, and ::file-selector-button is the part browsers let us paint. */
+.obj-form input[type=file],.pf-overlay input[type=file]{padding:6px;cursor:pointer}
+.obj-form input[type=file]::file-selector-button,.pf-overlay input[type=file]::file-selector-button{font:inherit;font-weight:700;margin-right:10px;padding:7px 16px;border:0;border-radius:5px;background:var(--na,var(--pfacc,#2a7d6b));color:#fff;cursor:pointer}
+.obj-form input[type=file]:disabled,.pf-overlay input[type=file]:disabled{opacity:.6;cursor:not-allowed}
+.obj-form .fm-note,.pf-overlay .fm-note{display:block;margin:-6px 0 10px;font-size:.82em;opacity:.75}
+.obj-form label.fm-check,.pf-overlay label.fm-check{display:flex;align-items:center;gap:8px;margin:4px 0 10px}
+.obj-form label.fm-check input,.pf-overlay label.fm-check input{display:inline-block;width:auto;margin:0;flex:none}
 .obj-form button{align-self:flex-start;font:inherit;font-weight:700;padding:10px 20px;border:0;border-radius:6px;background:var(--na);color:#fff;cursor:pointer}
 .obj-search{display:flex;gap:8px;align-items:stretch}
 .obj-search input{flex:1;min-width:0;font:inherit;padding:8px 12px;border:1px solid #c9d1d6;border-radius:6px;background:#fff;color:#222}
@@ -6055,6 +6089,107 @@ def box_css(o):
     if o.get('strokeW', 0) > 0 and o.get('stroke'): s += f"border:{o['strokeW']}px {o.get('dash', 'solid')} {o['stroke']};"
     if o.get('radius'): s += f"border-radius:{o['radius']}px;"
     return s
+
+#: What a form field can be. The first entry is the default and it is the old
+#: behaviour kept verbatim: with no type set the control is guessed from the
+#: words in the label, which is what every site built before field types has in
+#: it. The rest are the types X8 had, in the order the field editor lists them.
+FORM_FIELD_TYPES = [
+    ('',         'Automatic (guess from the label)'),
+    ('text',     'Single line of text'),
+    ('textarea', 'Paragraph of text'),
+    ('email',    'Email address'),
+    ('tel',      'Telephone number'),
+    ('number',   'Number'),
+    ('date',     'Date'),
+    ('time',     'Time'),
+    ('url',      'Web address'),
+    ('select',   'Drop-down list'),
+    ('checkbox', 'Tick box'),
+    ('file',     'File upload'),
+]
+
+#: The words that made a field a <textarea> before there were field types, and
+#: still do for a field whose type is Automatic.
+FORM_BIG_WORDS = ('message', 'help', 'comment', 'enquiry', 'details')
+
+#: What each submission route does with a file. Netlify takes multipart uploads
+#: as part of Forms; Formspree takes them on its paid plans; `mailto:` cannot
+#: carry an attachment at all, which is the one that has to say so rather than
+#: publishing a control that swallows the file.
+FORM_FILE_ROUTES = {
+    'netlify': 'Netlify Forms stores the uploaded file with the submission — nothing else to set up.',
+    'formspree': 'Formspree accepts file uploads on its paid plans only; on a free form the '
+                 'submission arrives without the file.',
+    'email': 'A mailto: form cannot carry an attachment, so an upload field is published '
+             'switched off, with a line asking the visitor to attach the file to the email '
+             'that opens. Choose Netlify or Formspree to take files properly.',
+}
+
+
+def form_field(fld, i=0):
+    """One form field, normalised to label/type/name/options/required.
+
+    A field is a plain string in every document written before field types --
+    and still is whenever the author left the type on Automatic -- so the
+    string shape stays first-class here and the control is guessed from the
+    words in the label exactly as it always was. A field with a type is a dict.
+    """
+    if isinstance(fld, dict):
+        d, label = fld, str(fld.get('label') or '')
+    else:
+        d, label = {}, str(fld or '')
+    t = (d.get('type') or '').strip().lower()
+    if t not in dict(FORM_FIELD_TYPES):
+        t = ''
+    if not t:
+        low = label.lower()
+        t = ('textarea' if any(k in low for k in FORM_BIG_WORDS)
+             else 'email' if 'email' in low else 'text')
+    return dict(label=label, type=t,
+                name=re.sub(r'[^a-z0-9]+', '_', label.lower()).strip('_') or f'field{i}',
+                options=[str(x) for x in (d.get('options') or []) if str(x).strip()],
+                required=bool(d.get('required')))
+
+
+def form_controls_html(o, send):
+    """The <label>+control markup for a form's fields, shared by the Form object
+    and the pop-up form.
+
+    Returns ``(html, multipart)``. ``multipart`` is True once a file field has
+    reached a route that can carry one, and the caller must then put
+    ``enctype="multipart/form-data"`` on the <form> or the bytes never leave
+    the browser. On the `mailto:` route a file field is published switched off
+    with a line saying why -- a route that cannot take a file says so where the
+    visitor is standing, rather than accepting the field and dropping it.
+    """
+    out, multipart = '', False
+    for i, fld in enumerate(o.get('fields', [])):
+        f = form_field(fld, i)
+        req = ' required' if f['required'] else ''
+        nm, t = esc(f['name']), f['type']
+        if t == 'textarea':
+            ctl = f'<textarea name="{nm}"{req}></textarea>'
+        elif t == 'select':
+            opts = ''.join(f'<option>{esc(x)}</option>' for x in f['options'])
+            ctl = f'<select name="{nm}"{req}><option value="">Please choose…</option>{opts}</select>'
+        elif t == 'checkbox':
+            # The box goes before its words, which is the only control here that reads that way.
+            out += (f'<label class="fm-check"><input name="{nm}" type="checkbox" value="yes"{req}>'
+                    f'<span>{esc(f["label"])}</span></label>')
+            continue
+        elif t == 'file' and send == 'email':
+            ctl = (f'<input name="{nm}" type="file" disabled>'
+                   f'<small class="fm-note">Files can’t be sent this way — please attach it '
+                   f'to the email that opens.</small>')
+        elif t == 'file':
+            multipart = True
+            ctl = f'<input name="{nm}" type="file"{req}>'
+        else:
+            ctl = f'<input name="{nm}" type="{t}"{req}>'
+        out += f'<label>{esc(f["label"])}{ctl}</label>'
+    return out, multipart
+
 
 def clean_html(fragment, site=None, asset=None):
     # Qt adds editor-only properties; drop them for the web.
@@ -6398,25 +6533,22 @@ def obj_html(o, site, page, img):
         st += text_css(o) + f"--na:{o.get('accent')};"
         send = o.get('send', 'netlify')
         fname = re.sub(r'[^A-Za-z0-9_-]+', '-', (o.get('formname') or 'contact')).strip('-') or 'contact'
-        fl = ''
-        for i, fld in enumerate(o.get('fields', [])):
-            big = any(k in fld.lower() for k in ('message', 'help', 'comment', 'enquiry', 'details'))
-            nm = re.sub(r'[^a-z0-9]+', '_', fld.lower()).strip('_') or f'field{i}'
-            ctl = (f'<textarea name="{nm}"></textarea>' if big
-                   else f'<input name="{nm}" type="{"email" if "email" in fld.lower() else "text"}">')
-            fl += f'<label>{esc(fld)}{ctl}</label>'
+        fl, multipart = form_controls_html(o, send)
+        # A file field only reaches the wire as multipart; without this the browser posts
+        # the file's name and none of its bytes.
+        enc = ' enctype="multipart/form-data"' if multipart else ''
         btn = f'<button type="submit">{esc(o.get("submit", "Send"))}</button>'
         if send == 'netlify':
             # Netlify Forms: data-netlify="true" + a hidden form-name field is all Netlify needs
             # to capture submissions (it post-processes the static HTML at deploy time).
             hidden = f'<input type="hidden" name="form-name" value="{esc(fname)}">'
-            return (f'<form class="obj obj-form" style="{st}" name="{esc(fname)}" method="post" '
+            return (f'<form class="obj obj-form" style="{st}" name="{esc(fname)}" method="post"{enc} '
                     f'data-netlify="true" netlify-honeypot="bot-field">'
                     f'{hidden}<p hidden><label>Leave blank: <input name="bot-field"></label></p>'
                     f'{fl}{btn}</form>')
         if send == 'formspree' and (o.get('formspree') or '').strip():
             action = (o.get('formspree') or '').strip()
-            return (f'<form class="obj obj-form" style="{st}" action="{esc(action)}" method="post">'
+            return (f'<form class="obj obj-form" style="{st}" action="{esc(action)}" method="post"{enc}>'
                     f'{fl}{btn}</form>')
         if send == 'email' and (o.get('email') or '').strip():
             # mailto: opens the visitor's own mail client with the fields pre-filled.
@@ -6424,7 +6556,7 @@ def obj_html(o, site, page, img):
             return (f'<form class="obj obj-form" style="{st}" action="{esc(action)}" method="post" '
                     f'enctype="text/plain">{fl}{btn}</form>')
         # Fallback (no handler configured yet) — keep the old safe placeholder behaviour.
-        return (f'<form class="obj obj-form" style="{st}" method="post" action="#" '
+        return (f'<form class="obj obj-form" style="{st}" method="post" action="#"{enc} '
                 f'onsubmit="alert(\'Connect this form to a form handler (Form editor ▸ When submitted).\');return false">'
                 f'{fl}{btn}</form>')
     elif t == 'search':
@@ -6834,25 +6966,20 @@ def obj_html(o, site, page, img):
         pid = 'pf-' + (o.get('id') or uid())
         send = o.get('send', 'netlify')
         fname = re.sub(r'[^A-Za-z0-9_-]+', '-', (o.get('formname') or 'popup-contact')).strip('-') or 'popup-contact'
-        fl = ''
-        for i, fld in enumerate(o.get('fields', [])):
-            big = any(k in fld.lower() for k in ('message', 'help', 'comment', 'enquiry', 'details'))
-            nm = re.sub(r'[^a-z0-9]+', '_', fld.lower()).strip('_') or f'field{i}'
-            ctl = (f'<textarea name="{nm}"></textarea>' if big
-                   else f'<input name="{nm}" type="{"email" if "email" in fld.lower() else "text"}">')
-            fl += f'<label>{esc(fld)}{ctl}</label>'
+        fl, multipart = form_controls_html(o, send)
+        enc = ' enctype="multipart/form-data"' if multipart else ''
         btn = f'<button type="submit">{esc(o.get("submit", "Send"))}</button>'
         if send == 'netlify':
             hidden = f'<input type="hidden" name="form-name" value="{esc(fname)}">'
-            formtag = (f'<form name="{esc(fname)}" method="post" data-netlify="true" netlify-honeypot="bot-field">'
+            formtag = (f'<form name="{esc(fname)}" method="post"{enc} data-netlify="true" netlify-honeypot="bot-field">'
                        f'{hidden}<p hidden><label>Leave blank: <input name="bot-field"></label></p>{fl}{btn}</form>')
         elif send == 'formspree' and (o.get('formspree') or '').strip():
-            formtag = f'<form action="{esc((o.get("formspree") or "").strip())}" method="post">{fl}{btn}</form>'
+            formtag = f'<form action="{esc((o.get("formspree") or "").strip())}" method="post"{enc}>{fl}{btn}</form>'
         elif send == 'email' and (o.get('email') or '').strip():
             formtag = (f'<form action="mailto:{esc((o.get("email") or "").strip())}" method="post" '
                        f'enctype="text/plain">{fl}{btn}</form>')
         else:
-            formtag = (f'<form method="post" action="#" '
+            formtag = (f'<form method="post" action="#"{enc} '
                        f'onsubmit="alert(\'Connect this form to a form handler (Popup form editor).\');return false">{fl}{btn}</form>')
         modal = (f'<div class="pf-overlay" id="{pid}" role="dialog" aria-modal="true" aria-label="{esc(o.get("title") or "Contact")}" style="--pfacc:{o.get("accent", "#2a7d6b")}">'
                  f'<div class="pf-panel"><button type="button" class="pf-close" aria-label="Close">&times;</button>'
@@ -10956,6 +11083,125 @@ class ColorButton(QToolButton):
         s = (s or '').strip()
         if not s.startswith('#'): s = '#' + s
         return s.lower() if re.fullmatch(r'#[0-9a-fA-F]{6}', s) else None
+
+
+class FormFieldsEditor(QWidget):
+    """The field editor: one row per field, the control type beside the label,
+    and the choices for the types that need them.
+
+    Shared by the Form object and the pop-up form, which have always carried
+    the same fields. ``fields()`` hands back a plain string for any field left
+    on Automatic with nothing else set, so a site that never touches this
+    editor round-trips to exactly the document it had before field types
+    existed -- which is the whole reason the keyword guess stays.
+    """
+
+    #: Which types take a list of choices, and which can carry a `required`.
+    WANTS_OPTIONS = ('select',)
+
+    changed = Signal()
+
+    def __init__(self, fields=(), parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self); lay.setContentsMargins(0, 0, 0, 0)
+        from PySide6.QtWidgets import QHeaderView
+        self.tbl = QTableWidget(0, 4)
+        self.tbl.setHorizontalHeaderLabels(['Field label', 'Type', 'Choices', 'Required'])
+        self.tbl.horizontalHeaderItem(2).setToolTip('The entries in a drop-down list, separated by commas.')
+        self.tbl.verticalHeader().setVisible(False)
+        hh = self.tbl.horizontalHeader(); hh.setStretchLastSection(False)
+        # The label and the choices take the slack; the type combo and the tick
+        # box are as wide as their longest entry and no wider.
+        for col, mode in ((0, QHeaderView.Stretch), (1, QHeaderView.ResizeToContents),
+                          (2, QHeaderView.Stretch), (3, QHeaderView.ResizeToContents)):
+            hh.setSectionResizeMode(col, mode)
+        self.tbl.setMinimumHeight(190)
+        self.tbl.cellChanged.connect(lambda *_: self.changed.emit())
+        lay.addWidget(self.tbl)
+        row = QHBoxLayout(); lay.addLayout(row)
+        for text, slot in (('Add field', self.add_row), ('Remove', self._remove),
+                           ('Move up', lambda: self._move(-1)), ('Move down', lambda: self._move(1))):
+            b = QPushButton(text); b.clicked.connect(slot); row.addWidget(b)
+        row.addStretch()
+        for f in (fields or []):
+            self.add_row(f)
+
+    # -- rows ---------------------------------------------------------------
+
+    def add_row(self, fld=None):
+        """Append a row. `fld` is a raw field (string or dict); with none, a
+        blank Automatic field, which is what the Add field button gives."""
+        f = form_field(fld if fld is not None else '', self.tbl.rowCount())
+        raw_type = (fld.get('type') or '') if isinstance(fld, dict) else ''
+        r = self.tbl.rowCount(); self.tbl.insertRow(r)
+        self.tbl.setItem(r, 0, QTableWidgetItem(f['label']))
+        combo = QComboBox(); [combo.addItem(lbl, k) for k, lbl in FORM_FIELD_TYPES]
+        combo.setCurrentIndex(max(0, next((i for i, (k, _) in enumerate(FORM_FIELD_TYPES)
+                                           if k == raw_type), 0)))
+        combo.currentIndexChanged.connect(lambda *_: self.changed.emit())
+        self.tbl.setCellWidget(r, 1, combo)
+        self.tbl.setItem(r, 2, QTableWidgetItem(', '.join(f['options'])))
+        chk = QCheckBox(); chk.setChecked(f['required'])
+        chk.stateChanged.connect(lambda *_: self.changed.emit())
+        # A bare checkbox in a cell sits hard against the left edge; centre it.
+        wrap = QWidget(); wl = QHBoxLayout(wrap); wl.setContentsMargins(0, 0, 0, 0)
+        wl.addStretch(); wl.addWidget(chk); wl.addStretch()
+        self.tbl.setCellWidget(r, 3, wrap)
+        self.changed.emit()
+        return r
+
+    def _remove(self):
+        r = self.tbl.currentRow()
+        if r >= 0:
+            self.tbl.removeRow(r); self.changed.emit()
+
+    def _move(self, step):
+        r, n = self.tbl.currentRow(), self.tbl.rowCount()
+        if r < 0 or not 0 <= r + step < n:
+            return
+        rows = self.raw_fields()
+        rows.insert(r + step, rows.pop(r))
+        self.tbl.setRowCount(0)
+        for f in rows:
+            self.add_row(f)
+        self.tbl.setCurrentCell(r + step, 0)
+
+    # -- reading back -------------------------------------------------------
+
+    def _cell(self, r, c):
+        it = self.tbl.item(r, c)
+        return it.text().strip() if it else ''
+
+    def raw_fields(self):
+        """Every row as it would be stored: a plain string when nothing beyond
+        the label was set, a dict otherwise. Rows with a blank label drop out,
+        the same way the one-per-line box dropped blank lines."""
+        out = []
+        for r in range(self.tbl.rowCount()):
+            label = self._cell(r, 0)
+            if not label:
+                continue
+            combo = self.tbl.cellWidget(r, 1)
+            t = combo.currentData() if combo else ''
+            wrap = self.tbl.cellWidget(r, 3)
+            req = bool(wrap and wrap.findChild(QCheckBox) and wrap.findChild(QCheckBox).isChecked())
+            opts = [x.strip() for x in self._cell(r, 2).split(',') if x.strip()] if t in self.WANTS_OPTIONS else []
+            if not t and not req:
+                out.append(label)
+            else:
+                d = dict(label=label, type=t)
+                if opts: d['options'] = opts
+                if req: d['required'] = True
+                out.append(d)
+        return out
+
+    def fields(self):
+        return self.raw_fields()
+
+    def types(self):
+        """The resolved type of every field, for a dialog that has to say what
+        a route will do with one of them."""
+        return [form_field(f, i)['type'] for i, f in enumerate(self.raw_fields())]
 
 
 def form_dialog(parent, title, rows, extra=None):
@@ -16295,7 +16541,7 @@ class MainWindow(QMainWindow):
         from PySide6.QtWidgets import QComboBox
         label = QLineEdit(o.get('label', 'Contact us'))
         title = QLineEdit(o.get('title', 'Get in touch'))
-        fields = QPlainTextEdit('\n'.join(o.get('fields', []))); fields.setMinimumHeight(110)
+        fields = FormFieldsEditor(o.get('fields', []))
         sub = QLineEdit(o.get('submit', 'Send'))
         modes = [('netlify', 'Netlify Forms (recommended when published to Netlify)'),
                  ('formspree', 'Formspree (paste your form endpoint)'),
@@ -16310,17 +16556,21 @@ class MainWindow(QMainWindow):
         def upd():
             k = modes[send.currentIndex()][0]
             fname.setEnabled(k == 'netlify'); fspree.setEnabled(k == 'formspree'); email.setEnabled(k == 'email')
-            note.setText('The form opens in a pop-up dialog and submits the same way as a normal Form object. '
-                         'It closes on the backdrop or Esc.')
-        send.currentIndexChanged.connect(lambda *_: upd()); upd()
+            txt = ('The form opens in a pop-up dialog and submits the same way as a normal Form object. '
+                   'It closes on the backdrop or Esc.')
+            if 'file' in fields.types():
+                txt += ' File upload: ' + FORM_FILE_ROUTES[k]
+            note.setText(txt)
+        send.currentIndexChanged.connect(lambda *_: upd())
+        fields.changed.connect(upd); upd()
         dlg = form_dialog(self, 'Popup Contact Form',
-                          [('Button text:', label), ('Dialog title:', title), ('Fields (one per line):', fields),
+                          [('Button text:', label), ('Dialog title:', title), ('Fields:', fields),
                            ('Submit button:', sub), ('When submitted:', send), ('Form name (Netlify):', fname),
                            ('Formspree endpoint:', fspree), ('Send to email:', email), ('Accent colour:', accb)], note)
         if dlg.exec():
             self.commit()
             o['label'] = label.text().strip() or 'Contact us'; o['title'] = title.text().strip() or 'Get in touch'
-            o['fields'] = [x.strip() for x in fields.toPlainText().splitlines() if x.strip()] or ['Name', 'Email', 'Message']
+            o['fields'] = fields.fields() or ['Name', 'Email', 'Message']
             o['submit'] = sub.text() or 'Send'; o['send'] = modes[send.currentIndex()][0]
             o['formname'] = fname.text().strip() or 'popup-contact'; o['formspree'] = fspree.text().strip()
             o['email'] = email.text().strip(); o['accent'] = acc[0]
@@ -16375,7 +16625,7 @@ class MainWindow(QMainWindow):
         if dlg.exec(): self.commit(); o['code'] = ed.toPlainText(); self.refresh()
 
     def form_dialog(self, o):
-        fields = QPlainTextEdit('\n'.join(o.get('fields', []))); fields.setMinimumHeight(140)
+        fields = FormFieldsEditor(o.get('fields', []))
         sub = QLineEdit(o.get('submit', 'Send'))
         # How the form actually sends — all three are static-host friendly (no backend to run).
         modes = [('netlify', 'Netlify Forms (recommended — zero setup when published to Netlify)'),
@@ -16390,21 +16640,27 @@ class MainWindow(QMainWindow):
         def upd():
             k = modes[send.currentIndex()][0]
             fname.setEnabled(k == 'netlify'); fspree.setEnabled(k == 'formspree'); email.setEnabled(k == 'email')
-            note.setText({
+            txt = {
                 'netlify': 'Netlify detects the form automatically when you publish to Netlify — nothing else to do. '
                            'Submissions appear in your Netlify dashboard under Forms.',
                 'formspree': 'Create a free form at formspree.io, copy its endpoint URL and paste it above. '
                              'Submissions are emailed to you.',
                 'email': 'Opens the visitor’s own email program with the answers filled in. Works anywhere, '
-                         'but relies on the visitor having email set up.'}[k])
-        send.currentIndexChanged.connect(lambda *_: upd()); upd()
+                         'but relies on the visitor having email set up.'}[k]
+            # A file field is the one type the route has an opinion about, so the
+            # route says what it will do with it here, where the field was set.
+            if 'file' in fields.types():
+                txt += ' File upload: ' + FORM_FILE_ROUTES[k]
+            note.setText(txt)
+        send.currentIndexChanged.connect(lambda *_: upd())
+        fields.changed.connect(upd); upd()
         dlg = form_dialog(self, 'Edit Form',
-                          [('Fields (one per line):', fields), ('Button text:', sub),
+                          [('Fields:', fields), ('Button text:', sub),
                            ('When submitted:', send), ('Form name (Netlify):', fname),
                            ('Formspree endpoint:', fspree), ('Send to email:', email)], note)
         if dlg.exec():
             self.commit()
-            o['fields'] = [x.strip() for x in fields.toPlainText().splitlines() if x.strip()]
+            o['fields'] = fields.fields()
             o['submit'] = sub.text() or 'Send'
             o['send'] = modes[send.currentIndex()][0]
             o['formname'] = fname.text().strip() or 'contact'
