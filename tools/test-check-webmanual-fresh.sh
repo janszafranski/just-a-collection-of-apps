@@ -18,6 +18,10 @@
 #     changed picture rather than as changed prose, because after an app change
 #     that is expected news and after a generator change it is not
 #
+# and since JAN-715, the --branch mode beside them: the committed guides are
+# refreshed on main and never on a branch, so the check that enforces that has
+# its own three cases at the foot of this file.
+#
 # The staleness is made by editing apps/webcreator/manual.html in place and
 # putting it back afterwards, including on a crash or a Ctrl-C. The file is
 # 3.5 MB of committed artefact; losing it to an interrupted test would be a
@@ -101,6 +105,40 @@ else
     bad "a changed picture is reported as a picture" "said: $OUT"
 fi
 cp "$WORK/manual.html.orig" "$MANUAL"
+
+# 4. --branch, the mode that keeps a branch from carrying a committed guide at
+#    all (JAN-715). It is a `git diff --name-only` and the three ways it can
+#    stop checking are: looking at the wrong paths, going quiet when git fails,
+#    and reporting a clean branch as dirty. One case each, and none of them
+#    needs a commit -- the bases are picked out of the history that is here.
+if OUT="$(python3 "$CHECK" --branch HEAD 2>&1)"; then
+    ok "--branch calls a branch with no guide changes clean"
+else
+    bad "--branch calls a branch with no guide changes clean" "said: $OUT"
+fi
+
+# The commit before the last one that touched manual.pdf. HEAD differs from it
+# in that file by construction, so --branch must say so.
+GUIDE_REV="$(git -C "$HERE/.." log -1 --format=%H -- apps/webcreator/manual.pdf)"
+if [ -n "$GUIDE_REV" ] && git -C "$HERE/.." rev-parse -q --verify "$GUIDE_REV^" >/dev/null; then
+    OUT="$(python3 "$CHECK" --branch "$GUIDE_REV^" 2>&1)"
+    if [ $? -eq 0 ]; then
+        bad "--branch reports a guide change" "exited 0 against $GUIDE_REV^"
+    elif printf '%s' "$OUT" | grep -q 'apps/webcreator/manual.pdf'; then
+        ok "--branch reports a guide change, naming the file"
+    else
+        bad "--branch reports a guide change, naming the file" "said: $OUT"
+    fi
+else
+    printf '  skip  --branch reports a guide change (no such commit here)\n'
+fi
+
+OUT="$(python3 "$CHECK" --branch no-such-ref-xyzzy 2>&1)"
+if [ $? -eq 0 ]; then
+    bad "--branch refuses an unknown base" "exited 0, so a typo reads as clean"
+else
+    ok "--branch refuses an unknown base rather than passing"
+fi
 
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

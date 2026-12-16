@@ -46,26 +46,25 @@ make impossible.
 cd ~/.local/share/webcreator && python3 -m unittest -v test_parity
 ```
 
-**148 cases, one skip** (the spell-checker's, on a machine with no system
-dictionary) — 67 from JAN-619, 21 from JAN-677, 5 from JAN-678, 4 from JAN-684,
-6 from JAN-688, 6 from JAN-652, 3 from JAN-689, 2 from JAN-698, 3 from JAN-691,
-10 from JAN-690, 8 from JAN-692, 6 from JAN-700 and 7 from JAN-679. The suite needs nothing installed beyond
-PySide6 and runs headless under `QT_QPA_PLATFORM=offscreen`.
-Two cases step aside when an optional library is absent and say so
-(`Pillow` for the picture adjustments, `BeautifulSoup` for the folder import);
-on this machine both are present and both ran.
+**How many cases, ticks and open boxes there are is not written on this page.**
+It is counted:
 
-**112 ticked, 9 open or declined.** The tick above the 111 of the card before
-this one is section **C**'s WritePlus box, closed by JAN-679 as **the editor
-half only**: a writing window on one frame's text, and no linked frames, no
-overflow area and no AutoFlow, because a web text frame grows and there is
-nothing for those three to hold. That box is the last of the seven open boxes
-that was neither declined nor waiting on a decision, so of the nine boxes below
-four are declined with reasons and the five that are open are a favicon, two
-hyperlink details, street view, a News Feed date filter — and the polygon editor
-that **D**'s hotspots and section **M**'s three rail stubs all wait on.
-All 148 cases are cited by name below, so
-every case belongs to a box. **Four ticked boxes name no case of their own**
+```
+python3 tools/parity-counts.py
+```
+
+which prints the totals and a per-section breakdown. Why it is a command and
+not a number is the next paragraph, and it is the most-repeated defect in this
+document's history.
+
+One case skips (the spell-checker's, on a machine with no system dictionary).
+The suite needs nothing installed beyond PySide6 and runs headless under
+`QT_QPA_PLATFORM=offscreen`. Two cases step aside when an optional library is
+absent and say so (`Pillow` for the picture adjustments, `BeautifulSoup` for the
+folder import); on this machine both are present and both ran.
+
+Every case is cited by name below, so every case belongs to a box.
+**Four ticked boxes name no case of their own**
 and each says where its evidence is instead: section **A**'s installer line
 (shell, not Python, and the only tick in this document resting on something
 outside the suite), section **B**'s start-from-scratch line (`tpl_blank`, which
@@ -74,61 +73,51 @@ every other case in the file is built on), section **L**'s Task Monitor line
 (its own suite, `test_webplus_import.py`, which needs Jan's archive). Those
 four are listed here rather than left to be noticed.
 
-**All three of those numbers are counted, not carried forward**, and they are
-said so because they keep not being. A card that ticks a box or adds cases has
-to move two totals and a composition line at the head of a 1,400-line file, and
-card after card has moved the boxes and left the totals: the head of this
-document was claiming **109 cases against a suite of 117, and 100 ticks against
-103 boxes** when this card rebased onto it — JAN-689, JAN-698 and JAN-691 had
-each added cases, none of the three had moved a total, and the same gap was
-there before JAN-652 and JAN-688 closed it by hand. So the numbers above were
-not incremented, they were taken: the suite was run (`Ran 133 tests … OK
-(skipped=1)`) and the boxes were counted (`grep -c '^\s*- \[x\]'` → 110,
-`- [ ]` → 11), both again on 2026-12-16 after JAN-700 merged main a second
-time — this card found the same drift JAN-690 did, two cards later, which is
-why the recipe is written out rather than the result. Anyone
-touching a box should do the same two things rather than add one to what is
-written here; the alternative is a census that has to be re-derived from
-scratch every few cards, which is what happened here.
+**The numbers are counted by a tool now, and the reason is two defects and not
+one.** This page used to carry two totals and a composition line at its head,
+and asked each card to re-derive them; card after card moved the boxes and left
+the totals. The head of the document was claiming **109 cases against a suite of
+117, and 100 ticks against 103 boxes** by the time JAN-679 rebased onto it —
+JAN-689, JAN-698 and JAN-691 had each added cases and none of the three had
+moved a total, and the same gap was there before JAN-652 and JAN-688 closed it
+by hand. Writing the recipe out in prose, which is what this paragraph used to
+do, did not stop it happening again.
 
-**The open count went from 7 to 19 and that is the pass working, not the app
-getting worse.** Twelve of the nineteen were new and every one of them was found
-by watching a video or re-reading a forum post; nothing regressed and nothing
-was lost. Seven of the twelve are small, one is declined outright, and the two
-that mattered were named first in the summary at the foot of this document.
-**JAN-684 then closed the larger of those two** — §4a's tablet band — so the
-count went to eighteen. It did it by publishing a page and measuring what came
-back, which is a third source again: the band turned out not to be the one this
-register had described, and two defects nothing had reported were sitting in it.
-**JAN-688 closed the other** — §4f's headings — and it did the same thing: it
-published a page and read what came out, and **two of the three sentences this
-register used to argue that box were wrong**. Both corrections are written into
-**J**'s line rather than quietly dropped. The pattern is now three for three:
-every box this register has closed by measurement has also corrected the
-register's description of it. **JAN-652 closed section C's linked pictures**,
-the box this document called the one an X8 user would notice first, so the
-count is sixteen. **JAN-689 closed C's picture positioning** and took two of
-section **M**'s stubs with it — fifteen — and **JAN-691 closed §4e's untyped
-form field**, so the count is fourteen. That last one is the first close in the
-run that did *not* correct the register's description of its box: this line had
-said the output was standard and the work was the field editor, and that is
-exactly how it went. **JAN-690 then closed two more together** — §4h's
-server-side delete and §4h's clean URLs — so the count is twelve. Those two
-are one card and not two because the second produces the first: turning clean
-URLs on an indexed site orphans a file on the server for every page at once, so
-shipping it before the prune would have been shipping the bug before the fix.
-**JAN-692 then closed §4e's store** — **F**'s product — so the count is eleven,
-and it found the same shape of thing again, this time inside a box that was
-already ticked: section **F**'s e-commerce line, whose case drove all three
-PayPal modes because a wrong `cmd` is a button that takes somebody's money to
-the wrong kind of checkout, published `cmd=_cart` with no `add=1` — PayPal's
-instruction to *show* the cart rather than to put anything in it. A case that
-drives the dangerous value is not the same as a case that drives every value
-the dangerous one needs.
-**JAN-700 then closed the last of them and the count is ten**, by a route none
-of the others used: it did not build anything X8 had. It named a provider, a
-route through this app, a case and a price for each of the five things X8
-hosted on Serif's own server — see section **F**.
+That was the first defect. The second is that two totals and a composition line
+at a fixed place in one file, which **every** card must rewrite, make any two
+cards conflict there by construction however different the boxes they ticked
+were. Measured on 16 December 2026, five open pull requests conflicted over
+WEBcreator and the register's whole share of the conflict was these lines: the
+per-section boxes, where the cards' actual work was, merged clean (JAN-715).
+
+So the recipe is `tools/parity-counts.py`, it runs in 30 ms, and this page no
+longer states a total anywhere. **A card that ticks a box should tick the box
+and nothing else.** The one number left to keep by hand is the per-section
+figure a box's own prose quotes — "fourteen panels", "the three fits" — which
+belongs to that box, is changed only by the card changing that box, and so
+collides with nobody.
+
+**The open count rose before it fell, and that was the pass working, not the app
+getting worse.** It went from 7 to 19 on JAN-677: twelve of the nineteen were
+new and every one was found by watching a video or re-reading a forum post, so
+nothing regressed and nothing was lost. It has come down since, a card at a
+time. **Which card closed which box, and what each one found, is written once —
+in the struck list under *What is open, in one place* at the foot of this
+document**, where each closure is its own numbered item. It used to be written
+there and twice more up here, which is three copies of the same news for a card
+to keep in step and two places for two cards to collide; see the paragraph on
+counting above, which is the same defect in smaller type.
+
+One thing that belongs here rather than in any single item, because it is a
+statement about the register and not about a box: **every box this register has
+closed by measuring the published page has also corrected the register's own
+description of that box** — JAN-684's tablet band, JAN-688's headings, JAN-652's
+linked pictures, JAN-689's picture positioning, JAN-692's store (which corrected
+the *ticked* box beside it), JAN-679's WritePlus. The exception proves it is
+about measurement and not about luck: JAN-691's untyped form field closed exactly
+along the line its entry had drawn, and it is the one in the run that was closed
+from a description rather than from a reading. A box is a hypothesis until
+somebody publishes a page and looks at it.
 
 **And `offscreen` cannot refuse anything.** With no compositor, `move()` and
 `setGeometry()` on a top-level always appear to work, so no line below claims
@@ -1700,40 +1689,20 @@ to ship it.
 
 ## What is open, in one place
 
-**Nine boxes**, every one with a reason written above. Four are from
-JAN-619's guide pass; five were found by JAN-677 watching the captions and
-reading the forum; ten of the original nineteen are ticks now. Two of those
-were **L**'s tablet band and **J**'s headings, which were the two this list
-called the ones that mattered, closed by JAN-684 and JAN-688 — and **neither of
-them turned out to be the box this register had described**, which is the
-standing argument for closing a box by publishing a page rather than by reading
-the line again. The third is **C**'s linked pictures and Resource Manager —
-JAN-619's own *"the shortfall is real and it is the one X8 users will notice"* —
-closed by JAN-652 with six cases behind it. The fourth is **C**'s picture
-positioning, closed by JAN-689, which also took two of the five controls off
-section **M**'s census. The fifth is **I**'s untyped form field, closed by
-JAN-691, where the work was the field editor this line had predicted it would
-be, and the care went on the one submission route of the three that cannot
-carry a file. The sixth and seventh are **L**'s server-side delete and **L**'s
-clean URLs, closed together by JAN-690 and in that order, because switching an
-indexed site to clean URLs is itself the largest orphan a site can produce. The
-eighth is **F**'s product, closed by JAN-692 as one feature and not three, and
-it corrected the register again — not this box's description this time but the
-*ticked* box next to it, whose case drove all three PayPal `cmd` values and not
-the `add=1` that one of the three needs beside it. The ninth is **F**'s five
-hosted features, closed by JAN-700 — **the only one of the ten that closed
-without anything being built**, because what it was waiting on was a decision
-and not an editor: five providers, five routes through this app, six cases and
-five prices, written down instead of a backend. The tenth is **C**'s WritePlus
-box, closed by JAN-679 and **closed at half its width on purpose**: the editor
-shipped and the story model did not, because linked frames, an overflow area and
-AutoFlow have nothing to hold on a medium where a text frame grows. It is also
-the only one of the ten that closed with *less* than the line described and is
-still a tick rather than a decline — the box said so itself, which is why the
-tick is honest. The numbering below is
-unchanged so that the cards that cite a number still point at the same box;
-numbers **1**, **2**, **4**, **5**, **7**, **10**, **14**, **15**, **16** and
-**17** are where they were and say so.
+Every box still open has a reason written above, against the box itself. How
+many there are is `python3 tools/parity-counts.py`, not a number on this line —
+see *What holds a tick up* for why this page stopped carrying totals.
+
+**The list below is the single record of what has closed.** Each closure is its
+own numbered item, struck where the box stood, carrying the card that closed it
+and what that card found. There is no summary of it, here or at the head of the
+document, because there were two and keeping three copies of the same news in
+step is what made two cards ticking unrelated boxes conflict (JAN-715). **The
+numbering never changes**, so a card citing a number still points at the same
+box; a closed box is struck in place rather than removed.
+
+So, to close a box: strike its item below, add your paragraph to that item, tick
+the box in its own section, and touch nothing else in this file.
 
 **Closed since this list was written:**
 
