@@ -2090,9 +2090,35 @@ def _bundled_tool(name):
 FFMPEG = _bundled_tool('ffmpeg') or shutil.which('ffmpeg')
 FFPROBE = _bundled_tool('ffprobe') or shutil.which('ffprobe')
 
-VIDEO_EXT = {'.mp4', '.mov', '.avi', '.mkv', '.webm', '.wmv', '.m4v', '.mpg', '.mpeg', '.flv', '.3gp'}
-IMAGE_EXT = {'.png', '.jpg', '.jpeg', '.bmp', '.gif', '.webp', '.tif', '.tiff'}
-AUDIO_EXT = {'.mp3', '.wav', '.aac', '.m4a', '.ogg', '.flac', '.wma'}
+# Every container this app opens, in the order the file dialogs offer them. ffmpeg
+# decodes all of them out of the box, so none of them is ever gated: no key, no
+# unlock server, no activation. That is the whole of MoviePlus's biggest complaint
+# (JAN-685) — H.264, AAC, MP4, MTS, MOV and AVI were all behind a feature-unlock
+# server Serif has since retired. `.mts`/`.m2ts`/`.ts` are AVCHD, which is what
+# every Sony/Panasonic/Canon camcorder writes and the audience still on MoviePlus
+# has folders of; they were missing here until JAN-685.
+VIDEO_EXTS = ('.mp4', '.mov', '.avi', '.mkv', '.webm', '.wmv', '.m4v', '.mpg', '.mpeg',
+              '.mts', '.m2ts', '.ts', '.flv', '.3gp')
+IMAGE_EXTS = ('.png', '.jpg', '.jpeg', '.bmp', '.gif', '.webp', '.tif', '.tiff')
+AUDIO_EXTS = ('.mp3', '.wav', '.aac', '.m4a', '.ogg', '.flac', '.wma')
+VIDEO_EXT = set(VIDEO_EXTS)
+IMAGE_EXT = set(IMAGE_EXTS)
+AUDIO_EXT = set(AUDIO_EXTS)
+
+
+def ext_filter(label, *groups):
+    """A Qt file-dialog filter built from the tuples above. The dialogs used to carry
+    their own hand-typed copy of the list and had already drifted from it — .flv, .3gp,
+    .tif and .wma all opened by path but were invisible in the Import dialog — so the
+    filters are derived instead, and a format added above cannot go missing below."""
+    pats = ' '.join('*' + e for group in groups for e in group)
+    return f'{label} ({pats});;All files (*)'
+
+
+#: Import dialog: everything the timeline accepts.
+MEDIA_FILTER = ext_filter('Media', VIDEO_EXTS, IMAGE_EXTS, AUDIO_EXTS)
+#: Convert-videos dialog: the video containers only.
+VIDEO_FILTER = ext_filter('Video', VIDEO_EXTS)
 
 # xfade transition name -> friendly label
 TRANSITIONS = [
@@ -2753,12 +2779,19 @@ def cg_descriptor(clip):
     return {'type': 'solid', 'color': clip.get('color', '#3366cc')}
 
 # ----------------------------------------------------------------- export presets
+def _qscale(crf):
+    """x264's CRF scale mapped onto the 1-31 qscale the MPEG encoders take."""
+    return max(2, min(8, int(round((crf - 14) / 2.0))))
+
+
 # Each preset -> (friendly label, container ext, ffmpeg arg list, optional forced height).
 # The arg list replaces the libx264/CRF video args in the final mux; height=None keeps
 # the chosen export size, otherwise it forces size (and we ignore CRF for bitrate presets).
 def export_args(preset, crf):
     """Pure function: ffmpeg video-encode args + container ext for an export preset.
-    Returned as (ext, [video args]); audio is always AAC elsewhere (or libopus for webm)."""
+    Returned as (ext, [args]) with the audio codec args after the first '-c:a' — AAC,
+    except libopus for WebM, MP3 for AVI and MP2 for MPG, which is what those containers
+    are expected to carry."""
     p = preset
     if p == 'webm':
         return '.webm', ['-c:v', 'libvpx-vp9', '-b:v', '0', '-crf', str(crf),
@@ -2769,6 +2802,17 @@ def export_args(preset, crf):
     if p == 'mkv':
         return '.mkv', ['-c:v', 'libx264', '-preset', 'medium', '-crf', str(crf),
                         '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k']
+    if p == 'avi':
+        # MPEG-4 part 2 + MP3 in AVI — the combination the players this audience
+        # still uses will open. mpeg4 takes a qscale, not a CRF, so the quality
+        # choice is mapped onto one: 18 -> 2 (best), 20 -> 3, 24 -> 5.
+        return '.avi', ['-c:v', 'mpeg4', '-vtag', 'XVID', '-qscale:v', str(_qscale(crf)),
+                        '-pix_fmt', 'yuv420p', '-c:a', 'libmp3lame', '-b:a', '192k']
+    if p == 'mpg':
+        # MPEG-2 in an MPEG program stream, with MP2 audio: DVD-era, and what
+        # "MPG" means to anyone asking for it.
+        return '.mpg', ['-c:v', 'mpeg2video', '-qscale:v', str(_qscale(crf)),
+                        '-pix_fmt', 'yuv420p', '-c:a', 'mp2', '-b:a', '224k']
     if p == 'youtube':
         return '.mp4', ['-c:v', 'libx264', '-preset', 'medium', '-b:v', '8M',
                         '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '384k']
@@ -2786,6 +2830,8 @@ EXPORT_PRESETS = [
     ('webm', 'WebM / VP9', None, False),
     ('mov', 'QuickTime MOV', None, False),
     ('mkv', 'Matroska MKV', None, False),
+    ('avi', 'AVI / MPEG-4', None, False),
+    ('mpg', 'MPEG-2 MPG', None, False),
     ('youtube', 'YouTube 1080p', 1080, False),
     ('instagram', 'Instagram square 1080', 1080, True),
 ]
@@ -3005,6 +3051,33 @@ def ffprobe_info(path):
     return info
 
 
+def grab_frame(src, ts, dst, vf):
+    """Write one frame of `src` at `ts` seconds to `dst`. True on success.
+
+    Two seeks, not one. The fast seek (-ss before -i) jumps on the container index
+    and costs nothing, but MPEG-TS — which is what .mts/.m2ts/.ts camcorder footage
+    is — has no index, so ffmpeg seeks by byte estimate and lands past the last
+    keyframe near the end of a clip, decoding nothing and leaving a black preview.
+    Measured on AVCHD (JAN-685): a 6s clip grabs fine at 0-4s and returns no frame
+    at all from 5.5s. So when the cheap seek comes back empty we decode from the
+    start and seek accurately, which always lands."""
+    if not FFMPEG:
+        return False
+    seek = ['-ss', f'{ts:.3f}']
+    for pre, post in ((seek, []), ([], seek)):
+        try:
+            subprocess.run([FFMPEG, '-y', '-hide_banner', '-loglevel', 'error',
+                            *pre, '-i', src, *post, '-frames:v', '1', '-vf', vf, dst],
+                           capture_output=True, timeout=60)
+        except Exception:
+            return False
+        if os.path.isfile(dst) and os.path.getsize(dst) > 0:
+            return True
+        if ts <= 0:
+            break           # an accurate seek to 0 is the same seek; no point repeating it
+    return False
+
+
 def make_thumbnail(path, kind, dst, size=160):
     """Write a small thumbnail of a clip source to dst (png). Return True on success."""
     try:
@@ -3017,11 +3090,7 @@ def make_thumbnail(path, kind, dst, size=160):
         if kind == 'audio' or not FFMPEG:
             return False
         info = ffprobe_info(path)
-        ts = max(0.0, info['duration'] / 3.0)
-        r = subprocess.run([FFMPEG, '-y', '-ss', f'{ts:.2f}', '-i', path, '-frames:v', '1',
-                            '-vf', f'scale={size}:-1', dst],
-                           capture_output=True, timeout=30)
-        return r.returncode == 0 and os.path.isfile(dst)
+        return grab_frame(path, max(0.0, info['duration'] / 3.0), dst, f'scale={size}:-1')
     except Exception:
         return False
 
@@ -7937,10 +8006,8 @@ class Main(QMainWindow):
 
     # -- media bin -------------------------------------------------------------
     def import_media(self):
-        pats = ('Media (*.mp4 *.mov *.avi *.mkv *.webm *.wmv *.m4v *.mpg *.mpeg *.png *.jpg *.jpeg '
-                '*.bmp *.gif *.webp *.mp3 *.wav *.aac *.m4a *.ogg *.flac);;All files (*)')
         start = self.settings.value('last_import', os.path.expanduser('~'))
-        paths, _ = QFileDialog.getOpenFileNames(self, 'Import media', start, pats)
+        paths, _ = QFileDialog.getOpenFileNames(self, 'Import media', start, MEDIA_FILTER)
         if not paths:
             return
         self.settings.setValue('last_import', os.path.dirname(paths[0]))
@@ -7999,10 +8066,9 @@ class Main(QMainWindow):
         stack.addWidget(p1)
 
         def choose():
-            pats = ('Media (*.mp4 *.mov *.avi *.mkv *.webm *.wmv *.m4v *.mpg *.mpeg *.png *.jpg '
-                    '*.jpeg *.bmp *.gif *.webp *.mp3 *.wav *.aac *.m4a *.ogg *.flac);;All files (*)')
             start = self.settings.value('last_import', os.path.expanduser('~'))
-            paths, _ = QFileDialog.getOpenFileNames(dlg, 'Choose media for QuickMovie', start, pats)
+            paths, _ = QFileDialog.getOpenFileNames(dlg, 'Choose media for QuickMovie', start,
+                                                    MEDIA_FILTER)
             if not paths:
                 return
             self.settings.setValue('last_import', os.path.dirname(paths[0]))
@@ -8690,13 +8756,9 @@ class Main(QMainWindow):
             ts = clip.get('in', 0) + max(0, offset)
             key = f"{abs(hash(clip['src']))%99999}_{int(ts*4)}.jpg"
             dst = os.path.join(cache, key)
-            if not os.path.isfile(dst):
-                try:
-                    subprocess.run([FFMPEG, '-y', '-hide_banner', '-loglevel', 'error', '-ss', f'{ts:.2f}',
-                                    '-i', clip['src'], '-frames:v', '1', '-vf', f'scale={W}:-1', dst],
-                                   capture_output=True, timeout=15)
-                except Exception:
-                    return None
+            cached = os.path.isfile(dst) and os.path.getsize(dst) > 0
+            if not cached and not grab_frame(clip['src'], ts, dst, f'scale={W}:-1'):
+                return None
             pm = QPixmap(dst)
             return None if pm.isNull() else pm.scaled(W, H, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         return None
@@ -8974,9 +9036,9 @@ class Main(QMainWindow):
     def convert_videos_dialog(self):
         """Standalone batch format conversion (X6 'Convert Video Files'): pick files +
         a target preset, transcode each to the shared Pictures/just a... folder."""
-        pats = ('Video (*.mp4 *.mov *.avi *.mkv *.webm *.wmv *.m4v *.mpg *.mpeg);;All files (*)')
         start = self.settings.value('last_import', os.path.expanduser('~'))
-        paths, _ = QFileDialog.getOpenFileNames(self, 'Choose videos to convert', start, pats)
+        paths, _ = QFileDialog.getOpenFileNames(self, 'Choose videos to convert', start,
+                                                VIDEO_FILTER)
         if not paths:
             return
         dlg = QDialog(self); dlg.setWindowTitle('Convert video files'); form = QFormLayout(dlg)

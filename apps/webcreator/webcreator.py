@@ -2449,8 +2449,12 @@ def build_index_html(site, target_page_id=None):
     return ''.join(lines), n
 
 def base_site(name, **kw):
+    # `responsive` is on for every site made from here on (JAN-684). A site saved before
+    # that carries its own flag, or none at all, and publishes the way it always did:
+    # upgrading the app does not change what an existing document puts on a server.
     m = dict(id=uid(), name='Master A', bg='#ffffff', objects=[])
-    s = dict(name=name, width=960, height=1100, bg='#ffffff', palette=[], masters=[m], pages=[], assets={})
+    s = dict(name=name, width=960, height=1100, bg='#ffffff', palette=[], masters=[m], pages=[],
+             assets={}, responsive=True, breakpoint=760)
     s.update(kw)
     add_page(s, 'Home', file='index.html')
     return s
@@ -7344,15 +7348,23 @@ def page_html(site, page, img):
         flink = f'<link rel="preconnect" href="https://fonts.googleapis.com">\n<link rel="stylesheet" href="https://fonts.googleapis.com/css2?{q}&display=swap">\n'
     bg = page.get('bg') or m.get('bg') or site.get('bg') or '#fff'
     Hh = page.get('height') or site['height']
-    # A run of 2+ small icon/button objects that sit side-by-side on one horizontal
-    # band (e.g. a row of Facebook/X/LinkedIn icons) gets wrapped in <div class="obj-row">.
-    # On desktop that wrapper is display:contents (zero effect — absolute positioning is
-    # unchanged); on a phone the reflow lays the wrapper's children out as ONE shrinking
-    # row instead of stacking them vertically. Only CONTIGUOUS objects are grouped, so the
-    # 1:1 #oN ↔ objs mapping the mobile CSS relies on is preserved.
-    def _rowable(o):
+    # A run of 2+ objects that sit side-by-side on one horizontal band gets wrapped in
+    # <div class="obj-row">. On desktop that wrapper is display:contents (zero effect —
+    # absolute positioning is unchanged); the reflows below use it to keep a design row
+    # a row. Only CONTIGUOUS objects are grouped, so the 1:1 #oN ↔ objs mapping the
+    # reflow CSS relies on is preserved.
+    #
+    # Two kinds of row, because the two bands want different things from them:
+    #   .obj-row            — any design row. The TABLET band lays it out as a flex row
+    #                         at the members' design proportions; the phone band ignores
+    #                         it (display:contents) and stacks the members, as before.
+    #   .obj-row.row-tight  — the small icon/button run (e.g. Facebook/X/LinkedIn).
+    #                         The PHONE band keeps this one on a single shrinking line.
+    # A static publish only ever groups the tight kind, so its markup is unchanged.
+    def _tight(o):
         return o.get('type') in ('picture', 'button') and o.get('w', 0) <= 220 and o.get('h', 0) <= 140
-    # Same (y,x) ranking the mobile reflow uses for flex `order`; a row wrapper is given the
+    rowy = bool(site.get('responsive'))          # general rows only earn their keep in a reflow
+    # Same (y,x) ranking the reflows use for flex `order`; a row wrapper is given the
     # min rank of its members so the whole row sits where the icons were, not at the top.
     rank_of = {idx: rank for rank, idx in enumerate(sorted(range(len(objs)), key=lambda i: (objs[i]['y'], objs[i]['x'])))}
     inrun = {}
@@ -7363,7 +7375,7 @@ def page_html(site, page, img):
             a, b = objs[j], objs[j + 1]
             same_band = abs((a['y'] + a.get('h', 0) / 2) - (b['y'] + b.get('h', 0) / 2)) <= max(28, 0.6 * max(a.get('h', 1), b.get('h', 1)))
             side_by_side = b['x'] >= a['x'] + a.get('w', 0) - 10          # b starts at/after a's right edge
-            if _rowable(a) and _rowable(b) and same_band and side_by_side:
+            if (rowy or (_tight(a) and _tight(b))) and same_band and side_by_side:
                 j += 1
             else:
                 break
@@ -7372,12 +7384,36 @@ def page_html(site, page, img):
             i = j + 1
         else:
             i += 1
+    # Top-level items in reading order — a standalone object, or a whole design row —
+    # and the design's own vertical gap from each to the next. The tablet reflow below
+    # carries those gaps over as margin-bottom, which is how a fluid page keeps the
+    # rhythm the page was drawn with.
+    items = sorted(([k] if inrun.get(k) is None else list(range(k, inrun[k][1] + 1))
+                    for k in range(len(objs)) if inrun.get(k) is None or k == inrun[k][0]),
+                   key=lambda g: min(rank_of[t] for t in g))
+    gap_of = {}
+    for pos, grp in enumerate(items):
+        bottom = max(objs[k]['y'] + objs[k].get('h', 0) for k in grp)
+        nxt = items[pos + 1] if pos + 1 < len(items) else None
+        gap_of[grp[0]] = 0 if nxt is None else max(0, min(200, min(objs[k]['y'] for k in nxt) - bottom))
     pieces = []
     for k, o in enumerate(objs):
         r = inrun.get(k)
         if r and k == r[0]:
             ordr = min(rank_of[t] for t in range(r[0], r[1] + 1))
-            pieces.append(f'<div class="obj-row" style="order:{ordr}">')
+            # Both additions are for the reflow bands and both are omitted from a static
+            # publish, whose markup stays byte-for-byte what it was. `row-tight` carries
+            # no information there anyway — static only ever groups the tight kind — and
+            # the gap is the tablet band's; the wrapper holds it inline because it has no
+            # id to hang a rule on, and it is inert in the other two bands (a
+            # display:contents box has no margins, and the phone band's .row-tight margin
+            # is !important).
+            tight = mb = ''
+            if rowy:
+                mb = f';margin-bottom:{gap_of[k]}px'
+                if all(_tight(objs[t]) for t in range(r[0], r[1] + 1)):
+                    tight = ' row-tight'
+            pieces.append(f'<div class="obj-row{tight}" style="order:{ordr}{mb}">')
         pieces.append(obj_html(o, site, page, img))
         if r and k == r[1]: pieces.append('</div>')
     body = '\n'.join(pieces)
@@ -7520,27 +7556,46 @@ def page_html(site, page, img):
     # snapping. Disabled automatically for visitors who ask for reduced motion.
     smooth_css = ('\nhtml{scroll-behavior:smooth}\n@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}'
                   if site.get('smooth') else '')
-    # --- Responsive publish (opt-in via site['responsive']) ---------------
-    # The design stays a fixed-width, absolutely-positioned page; responsive
-    # mode makes that whole page SCALE to fit any screen (so phones show the
-    # full design shrunk-to-fit instead of a zoomed-in slice needing side-
-    # scroll). Static mode is unchanged, byte-for-byte, when the flag is off.
+    # --- Responsive publish (site['responsive'], on by default since JAN-684) ---
+    # Three bands, and each one is a real breakpoint rather than a rescaling of
+    # the one above it. Static mode is unchanged, byte-for-byte, when the flag
+    # is off.
+    #
+    #   ≥ design width   SCALE. .pf-page is the fixed design, grown by JS to fill
+    #                    the window up to MX (150%) and then centred, so it never
+    #                    gets absurdly large on a big monitor. Centring is done by
+    #                    setting left, since the scale transforms from the top-left.
+    #   BRK+1 … W-1      TABLET REFLOW. Scaling *down* here is what put 16px body text
+    #                    on screen at 13.08px in an 800px window, which is the opposite
+    #                    of what §4a asks for. Instead the design goes FLUID: the page
+    #                    becomes a flow column at 100% width, every object's width
+    #                    and left inset become percentages of the design width, and
+    #                    heights go auto so a text frame grows to fit instead of
+    #                    overlapping its neighbour. Design rows stay rows.
+    #   ≤ BRK            PHONE REFLOW. Below BRK even the design's proportions stop
+    #                    helping, so every object goes full width in ONE column,
+    #                    re-sequenced top-to-bottom by design y via flex `order`,
+    #                    and the nav becomes a slide-in burger sidebar.
+    #
+    # The JS decides off window.innerWidth — the same width a CSS media query
+    # matches — and not off the wrapper's clientWidth, which excludes the
+    # scrollbar. Keying it off clientWidth left a 15px-wide band (761-775px of
+    # viewport) in which the JS had already given up and no media query had yet
+    # taken over, so the full-width design sat unscaled inside an
+    # overflow:hidden wrapper of zero height: the right of every page silently
+    # cut off, and nothing below the fold reachable.
     responsive = bool(site.get('responsive'))
     if responsive:
         viewport = 'width=device-width, initial-scale=1'
-        # .pf-wrap is a full-width band; .pf-page is the fixed design, scaled by JS to
-        # fill the window width — shrinking on narrow screens and growing on wide ones up
-        # to MX (150%), after which it stays that size and is centred (so it never gets
-        # absurdly large on big monitors). Centring is done by setting left, since the
-        # scale transforms from the top-left corner.
-        #
-        # Below BRK the scale-to-fit model breaks down (a phone would shrink the whole
-        # 970px design to thumbnail size), so instead the fixed canvas REFLOWS into a
-        # single vertical column: .pf-page becomes a flexbox, every object goes full
-        # width + auto height, and objects are re-sequenced top-to-bottom by their design
-        # y-position via flex `order` (so the DOM is left untouched). The scale JS bails
-        # out under BRK and clears its inline transform so the media query can take over.
-        BRK = 760
+        # The phone breakpoint is the user's, from Publish ▸ Responsive; 760 is what
+        # every site published before it was settable used, so an untouched site is
+        # unchanged.
+        try:
+            BRK = max(320, min(1600, int(site.get('breakpoint') or 760)))
+        except (TypeError, ValueError):
+            BRK = 760
+        W_ = int(site['width'])
+        TAB = max(BRK + 1, W_ - 1)       # top of the tablet band; empty if W ≤ BRK+1
 
         def _lum(c):
             """Relative luminance 0..1 of a #rgb/#rrggbb colour (0 if unparseable)."""
@@ -7551,25 +7606,64 @@ def page_html(site, page, img):
             r, g, b = (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
             return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
-        # #oN maps 1:1 to objs in order (lift() numbers them in emission order), so we can
-        # emit per-object mobile overrides keyed by the same ids.
-        mob = []
-        for rank, idx in enumerate(sorted(range(len(objs)), key=lambda i: (objs[i]['y'], objs[i]['x']))):
-            o = objs[idx]; N = idx + 1; t = o['type']
-            # Cap each object at its design width so narrow text and small icons don't
-            # balloon to full screen; wide objects still fill the viewport.
-            r = f'order:{rank};max-width:{o["w"]:g}px;'
+        def _shape_of(o, t):
+            """The overrides a reflowed object needs whichever band it is in, now that
+            its drawn height has gone to `auto`."""
             if t == 'shape':
-                r += 'display:none;'                                   # decorative framing — drop on mobile
-            elif t in ('gallery', 'slider'):
-                r += f'aspect-ratio:{o["w"]:g}/{o["h"]:g};'            # keep a box for the absolute-positioned slides
-            elif t == 'youtube':
-                r += 'aspect-ratio:16/9;'
-            elif t in ('text', 'artistic', 'button') and not o.get('fill') and _lum(o.get('color', '#222')) > 0.62:
+                return 'display:none;'                                 # decorative framing — drop on reflow
+            if t in ('gallery', 'slider'):
+                return f'aspect-ratio:{o["w"]:g}/{o["h"]:g};'          # keep a box for the absolute-positioned slides
+            if t == 'youtube':
+                return 'aspect-ratio:16/9;'
+            r = ''
+            if t in ('button', 'nav'):
+                # Chrome, not text flow: height:auto collapses a 44px button onto its own
+                # line box. Keep the height it was drawn at as a floor; it still grows if
+                # the label wraps.
+                r += f'min-height:{o["h"]:g}px;'
+            if t == 'artistic':
+                # A headline is one unwrappable line clipped at the frame edge, which at
+                # 375px threw away most of it — the §4a complaint, in our own output. In a
+                # reflow it wraps and the frame grows to hold it.
+                r += 'white-space:normal;overflow:visible;'
+            if t in ('text', 'artistic', 'button') and not o.get('fill') and _lum(o.get('color', '#222')) > 0.62:
                 # Light text that relied on a now-hidden backing shape for contrast —
                 # give it its own dark chip so it stays legible.
                 r += 'background:rgba(0,0,0,.55);padding:12px;border-radius:6px;'
-            mob.append(f'#{idmap.get(N, "o" + str(N))}{{{r}}}')
+            return r
+
+        # #oN maps 1:1 to objs in order (lift() numbers them in emission order), so we can
+        # emit per-object overrides for both reflow bands keyed by the same ids, and both
+        # bands re-sequence by the same design (y, x) rank the row grouping used.
+        order_of = rank_of
+        oid = lambda idx: idmap.get(idx + 1, 'o' + str(idx + 1))
+        mob = []
+        for idx in sorted(order_of, key=order_of.get):
+            o = objs[idx]; t = o['type']
+            # Cap each object at its design width so narrow text and small icons don't
+            # balloon to full screen; wide objects still fill the viewport.
+            mob.append(f'#{oid(idx)}{{order:{order_of[idx]};max-width:{o["w"]:g}px;{_shape_of(o, t)}}}')
+
+        # --- the tablet band's per-object fluid geometry ---------------------
+        # Every horizontal measurement becomes a percentage of the design width, so the
+        # design keeps its proportions as the window narrows while the text stays the
+        # size it was authored at. Vertical goes to flow: `height` is auto (a text frame
+        # grows to fit rather than overlapping what is under it) and the design's own gap
+        # to the next thing down is carried over as margin-bottom.
+        pc = lambda v: f'{max(0.0, v) / W_ * 100:.4f}%'
+        tab = []
+        for grp in items:
+            prev_right = None
+            for k in grp:
+                o = objs[k]; t = o['type']
+                # Indent by the design's own gap: from the page edge for the first thing
+                # in a row, from the previous object's right edge for the rest.
+                inset = o['x'] if prev_right is None else o['x'] - prev_right
+                prev_right = o['x'] + o.get('w', 0)
+                # A row's bottom gap belongs to its wrapper, which carries it inline.
+                mb = 0 if len(grp) > 1 else gap_of[grp[0]]
+                tab.append(f'#{oid(k)}{{order:{order_of[k]};width:{pc(o.get("w", 0))};'
+                           f'margin-left:{pc(inset)};margin-bottom:{mb}px;{_shape_of(o, t)}}}')
         # The slide-in sidebar is tinted with the site's own background colour (so it reads
         # as part of the site, not a white slab); text/divider colours flip with its luminance.
         side_bg = site.get('bg') or bg or '#ffffff'
@@ -7604,29 +7698,59 @@ def page_html(site, page, img):
             f'.obj-nav .nav-links .sub a{{padding:11px 22px 11px 40px;color:{side_sub};border-bottom:1px solid {side_line}}}'
             f'.obj-nav .nav-backdrop{{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:999}}'
             f'.obj-nav .nav-toggle:checked ~ .nav-backdrop{{display:block}}'
-            # A detected icon/button row stays on ONE shrinking line instead of stacking.
-            f'.obj-row{{display:flex!important;flex-flow:row nowrap;justify-content:center;align-items:center;'
-            f'gap:12px;width:100%!important;margin:0 auto 14px!important}}'
+            # A detected icon/button row stays on ONE shrinking line instead of stacking;
+            # any other design row is left to stack, which is what a phone wants.
+            f'.obj-row.row-tight{{display:flex!important;flex-flow:row nowrap;justify-content:center;'
+            f'align-items:center;gap:12px;width:100%!important;margin:0 auto 14px!important}}'
             # width:auto drops the blanket 100%; the per-object #oN max-width (its design
             # width) still caps each icon, and flex-shrink lets them narrow only if the row
             # would otherwise overflow — so they always stay on one line.
-            f'.obj-row>.obj{{position:relative!important;left:auto!important;top:auto!important;'
+            f'.obj-row.row-tight>.obj{{position:relative!important;left:auto!important;top:auto!important;'
             f'width:auto!important;height:auto!important;margin:0!important;'
             f'flex:0 1 auto;min-width:0;transform:none!important}}'
-            f'.obj-row>.obj img{{width:100%!important;height:auto!important}}'
+            f'.obj-row.row-tight>.obj img{{width:100%!important;height:auto!important}}'
             # News feed stays a bounded, self-scrolling box on phones (not a 60-card dump).
             f'.obj-newsfeed{{height:72vh!important;max-height:640px}}'
             + ''.join(mob) + '}')
+
+        # The tablet band: fluid, not scaled. Only emitted when the design is actually
+        # wider than the phone breakpoint — a 600px design has no band to fill.
+        tablet_css = '' if W_ <= BRK + 1 else (
+            f'\n@media (min-width:{BRK + 1}px) and (max-width:{TAB}px){{'
+            f'.pf-wrap{{overflow-x:visible}}'
+            f'.pf-page{{position:static!important;left:auto!important;top:auto!important;width:100%!important;'
+            f'height:auto!important;transform:none!important;overflow:visible!important;'
+            f'display:flex;flex-direction:column;align-items:flex-start}}'
+            # Relative, auto height, and the design's own width/inset as percentages — which
+            # the #oN rules below supply. A frame GROWS to fit its text here rather than
+            # keeping the height it was drawn at and overlapping what is under it.
+            f'.obj{{position:relative!important;left:auto!important;top:auto!important;'
+            f'height:auto!important;transform:none!important;max-width:none}}'
+            f'.obj-picture img,.obj-line svg{{width:100%!important;height:auto!important}}'
+            # A design row stays a row, at the members' own proportions.
+            f'.obj-row{{display:flex!important;flex-flow:row nowrap;align-items:flex-start;'
+            f'width:100%!important}}'
+            f'.obj-row>.obj{{flex:0 1 auto;min-width:0}}'
+            f'.obj-row>.obj img{{max-width:100%;height:auto}}'
+            # The nav still fits across at this width, so it keeps its bar and its burger
+            # stays hidden; it just stops being a fixed 600px of a 960px design.
+            f'.obj-nav{{flex-wrap:wrap!important}}'
+            + ''.join(tab) + '}')
 
         css = (f'html,body{{margin:0}}\nbody{{background:{site.get("bg") or bg}{bgpic}}}\n'
                f'.pf-wrap{{position:relative;width:100%;overflow-x:hidden}}\n'
                f'.pf-page{{position:absolute;top:0;left:0;width:{site["width"]}px;height:{Hh}px;background:{bg};'
                f'transform-origin:top left}}\n'
-               + '\n'.join(rules) + mobile_css + smooth_css + ('\n' + extras_css if extras_css else ''))
+               + '\n'.join(rules) + tablet_css + mobile_css + smooth_css
+               + ('\n' + extras_css if extras_css else ''))
+        # The scale pass now owns ONE band — the design width and up — and decides off
+        # window.innerWidth, the same width the two media queries match. Reading the
+        # wrapper's clientWidth instead (which excludes the scrollbar) is what left a
+        # scrollbar-wide band where neither the JS nor any query was laying the page out.
         scale_js = (f'<script>(function(){{var W={site["width"]},MX=1.5,BRK={BRK},p=document.querySelector(".pf-page"),'
-                    f'w=document.querySelector(".pf-wrap");function fit(){{var vw=w.clientWidth;'
-                    f'if(vw<=BRK){{p.style.transform="";p.style.left="";w.style.height="";return}}'
-                    f'var s=Math.min(vw/W,MX);p.style.transform="scale("+s+")";'
+                    f'w=document.querySelector(".pf-wrap");function fit(){{var iw=window.innerWidth;'
+                    f'if(iw<W||iw<=BRK){{p.style.transform="";p.style.left="";w.style.height="";return}}'
+                    f'var vw=w.clientWidth,s=Math.min(vw/W,MX);p.style.transform="scale("+s+")";'
                     f'p.style.left=Math.max(0,(vw-W*s)/2)+"px";w.style.height=(p.offsetHeight*s)+"px"}}'
                     f'window.addEventListener("resize",fit);fit();}})();</script>')
         return (f'<!doctype html>\n<html lang="en-GB">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="{viewport}">\n'
@@ -7855,18 +7979,21 @@ def publish_site(site, folder):
     return written
 
 
-# ---- FTP / FTPS publish (WebPlus "Publish to host") -------------------------
-# We upload a already-published folder tree to a web host via Python's stdlib
-# ftplib (plain FTP or FTPS/TLS). No SFTP/SSH (that needs paramiko) — the dialog
-# refuses SFTP with a clear note. The walker is factored out so it is testable
-# with a mock FTP object: it walks `local_root`, creates each remote dir with
-# mkd and sends each file with storbinary, under `remote_dir`.
+# ---- FTP / FTPS / SFTP publish (WebPlus "Publish to host") ------------------
+# We upload an already-published folder tree to a web host three ways: plain FTP
+# and FTPS/TLS through Python's stdlib ftplib, and SFTP/SSH by driving OpenSSH's
+# own `sftp` in batch mode (see sftp_batch_script below for why that and not
+# paramiko). All three share ONE walker: `upload_tree` decides the file set, the
+# directory order and the relative remote paths, and the transports differ only
+# in the two callables it is handed. A forked walker is how the FTP and SFTP
+# paths would quietly grow different ideas about `public_html`.
 
-def ftp_upload_tree(ftp, local_root, remote_dir='', progress=None):
-    """Upload every file under `local_root` to `ftp` beneath `remote_dir`,
-    creating directories as needed. `ftp` is any object exposing mkd/cwd/
-    storbinary (ftplib.FTP/FTP_TLS or a mock). `progress(done, total, relpath)`
-    is called per file. Returns the sorted list of remote paths uploaded."""
+def upload_tree(local_root, remote_dir='', mkdir=None, put=None, progress=None):
+    """Walk `local_root` and hand every directory to `mkdir(path)` and every
+    file to `put(local_full, remote_path)`, beneath `remote_dir`. Remote paths
+    are relative (to the login directory), forward-slashed, and every ancestor
+    is offered to `mkdir` exactly once, parents first. `progress(done, total,
+    relpath)` is called per file. Returns the sorted list of remote paths."""
     remote_dir = (remote_dir or '').strip().strip('/')
     # Gather files first so we can report a total and upload deterministically.
     files = []
@@ -7878,26 +8005,200 @@ def ftp_upload_tree(ftp, local_root, remote_dir='', progress=None):
     files.sort(key=lambda t: t[1])
     made = set(); sent = []
     def ensure_dir(path):
-        # mkd each ancestor once; ignore "already exists" errors from the server.
+        # Offer each ancestor once, outermost first; the transport ignores the
+        # "already exists" answer (FTP's 550, SFTP's Failure) — both harmless.
         parts = [p for p in path.split('/') if p]
         cur = ''
         for part in parts:
             cur = (cur + '/' + part) if cur else part
             if cur in made: continue
             made.add(cur)
-            try: ftp.mkd(cur)
-            except Exception: pass   # dir already there (550) — harmless
+            mkdir(cur)
     if remote_dir: ensure_dir(remote_dir)
     total = len(files)
     for i, (full, rel) in enumerate(files, 1):
         remote = (remote_dir + '/' + rel) if remote_dir else rel
         d = remote.rsplit('/', 1)[0] if '/' in remote else ''
         if d: ensure_dir(d)
-        with open(full, 'rb') as fh:
-            ftp.storbinary('STOR ' + remote, fh)
+        put(full, remote)
         sent.append(remote)
         if progress: progress(i, total, rel)
     return sorted(sent)
+
+
+def ftp_upload_tree(ftp, local_root, remote_dir='', progress=None):
+    """Upload every file under `local_root` to `ftp` beneath `remote_dir`,
+    creating directories as needed. `ftp` is any object exposing mkd/cwd/
+    storbinary (ftplib.FTP/FTP_TLS or a mock). `progress(done, total, relpath)`
+    is called per file. Returns the sorted list of remote paths uploaded."""
+    def mkdir(path):
+        try: ftp.mkd(path)
+        except Exception: pass   # dir already there (550) — harmless
+    def put(full, remote):
+        with open(full, 'rb') as fh:
+            ftp.storbinary('STOR ' + remote, fh)
+    return upload_tree(local_root, remote_dir, mkdir=mkdir, put=put, progress=progress)
+
+
+# ---- SFTP / SSH publish -----------------------------------------------------
+# The forum's largest cluster (research/serif-forum-wishlist.md §4b, ~12 topics)
+# opens on `FTP has been disabled, use SFTP instead` and its community answer was
+# to run Bitvise as an FTP-to-SFTP bridge. We speak SFTP by driving OpenSSH's own
+# `sftp -b -` rather than by importing paramiko, because this app installs either
+# into the system interpreter (where it cannot add a Python package) or into a
+# private venv, and a hard paramiko dependency only works on the second — the
+# refusal box would move from the dialog to the terminal. Driving `sftp` also
+# honours the person's `~/.ssh/config`, keys and agent, which anyone who was
+# publishing over SSH already has set up.
+
+def sftp_quote(path):
+    """Quote one path for an sftp batch line. `sftp` splits on whitespace and
+    glob-expands `put`'s local argument, so a bare `my pics/c[1].png` is two
+    broken arguments; double quotes stop both, and an embedded quote escapes."""
+    return '"' + str(path).replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def sftp_batch_script(local_root, remote_dir=''):
+    """Build the `sftp -b` command script that uploads `local_root` beneath
+    `remote_dir`, and the ordered list of (remote, relpath) it will send.
+
+    Shares `upload_tree` with the FTP walker, so the file set, the parents-first
+    directory order and the relative remote paths are the same code, not a
+    mirror of it. Directories go out as `-mkdir` — the leading `-` is sftp's own
+    "ignore this one's error", the exact counterpart of the FTP walker swallowing
+    550 for a directory that is already there. Returns (lines, files)."""
+    lines, files = [], []
+    def mkdir(path):
+        lines.append('-mkdir ' + sftp_quote(path))
+    def put(full, remote):
+        lines.append('put ' + sftp_quote(full) + ' ' + sftp_quote(remote))
+        files.append((remote, os.path.relpath(full, local_root).replace(os.sep, '/')))
+    upload_tree(local_root, remote_dir, mkdir=mkdir, put=put)
+    return lines, files
+
+
+def sftp_argv(host, port=22, user='', with_password=False, sftp_bin='sftp', known_hosts=None):
+    """The argument list for one batch upload. Order is load-bearing and is the
+    whole reason this is a function with a test rather than a literal inline:
+
+    `sftp -b` appends its own `-obatchmode yes`, and for ssh command-line options
+    the *first* occurrence wins. So `-o BatchMode=no` — which is what lets
+    SSH_ASKPASS hand over a password at all — only works if it comes BEFORE `-b`.
+    Put it after and the askpass helper is never called and the connection dies
+    as `Permission denied` with no prompt and nothing on screen saying why.
+
+    StrictHostKeyChecking is `yes`, never `accept-new`: an unknown host is shown
+    to the person and written to known_hosts by sftp_known_host/sftp_learn_host
+    first, so a key that changes underneath a known host is a hard failure here
+    rather than a silent re-trust."""
+    argv = [sftp_bin]
+    if with_password:
+        # Must precede -b; see above. One prompt only, so a wrong password fails
+        # fast instead of calling the askpass helper three times with the same
+        # wrong answer.
+        argv += ['-o', 'BatchMode=no', '-o', 'NumberOfPasswordPrompts=1']
+    else:
+        argv += ['-o', 'BatchMode=yes']
+    argv += ['-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=30']
+    # `known_hosts` is normally None, meaning the person's own ~/.ssh/known_hosts
+    # — the file sftp_known_host checked and sftp_learn_host wrote to. When one
+    # IS named it goes to sftp too, so the file we decided trust from can never
+    # be a different file from the one ssh enforces it with.
+    if known_hosts:
+        argv += ['-o', 'UserKnownHostsFile=' + str(known_hosts)]
+    if int(port or 22) != 22:
+        argv += ['-P', str(int(port))]
+    argv += ['-b', '-', (f'{user}@{host}' if user else str(host))]
+    return argv
+
+
+def sftp_host_alias(host, port=22):
+    """How OpenSSH names a host in known_hosts: bare for 22, `[host]:port` else."""
+    return str(host) if int(port or 22) == 22 else f'[{host}]:{int(port)}'
+
+
+def sftp_known_host(host, port=22, path=None, run=None):
+    """True when this host:port is already in known_hosts (`path`, or the
+    person's own ~/.ssh/known_hosts when that is None)."""
+    run = run or subprocess.run
+    args = ['ssh-keygen', '-F', sftp_host_alias(host, port)]
+    if path: args += ['-f', path]
+    try:
+        r = run(args, capture_output=True, text=True, timeout=15)
+    except Exception:
+        return False
+    return r.returncode == 0 and bool((r.stdout or '').strip())
+
+
+def sftp_scan_host(host, port=22, run=None):
+    """Fetch `host:port`'s public keys with ssh-keyscan. Returns
+    (known_hosts_lines, fingerprint_lines) — the second is what we show the
+    person, because a base64 blob is not something anyone can check."""
+    run = run or subprocess.run
+    args = ['ssh-keyscan']
+    if int(port or 22) != 22: args += ['-p', str(int(port))]
+    args.append(str(host))
+    r = run(args, capture_output=True, text=True, timeout=30)
+    lines = [l for l in (r.stdout or '').splitlines() if l.strip() and not l.startswith('#')]
+    if not lines: return [], []
+    fps = []
+    try:
+        f = run(['ssh-keygen', '-lf', '-'], input='\n'.join(lines) + '\n',
+                capture_output=True, text=True, timeout=15)
+        fps = [l for l in (f.stdout or '').splitlines() if l.strip()]
+    except Exception:
+        pass
+    return lines, fps
+
+
+def sftp_learn_host(lines, path=None):
+    """Append accepted known_hosts `lines` to the person's known_hosts, creating
+    ~/.ssh (0700) and the file (0600) if they are not there. Returns the path."""
+    path = path or os.path.expanduser('~/.ssh/known_hosts')
+    d = os.path.dirname(path)
+    if d and not os.path.isdir(d): os.makedirs(d, mode=0o700, exist_ok=True)
+    fresh = not os.path.exists(path)
+    with open(path, 'a', encoding='utf-8') as fh:
+        for l in lines:
+            fh.write(l.rstrip('\n') + '\n')
+    if fresh:
+        try: os.chmod(path, 0o600)
+        except OSError: pass
+    return path
+
+
+def sftp_askpass_env(password, env=None, tmpdir=None):
+    """Env for one password upload, plus the throwaway askpass helper's path.
+
+    OpenSSH will not read a password from stdin; the supported non-interactive
+    route is SSH_ASKPASS, with SSH_ASKPASS_REQUIRE=force (OpenSSH 8.4+) so it is
+    used even though there is no X display. The helper script itself holds no
+    secret — it echoes an environment variable — so what lands on disk is a
+    three-line shell script, and the password is only ever in this process's and
+    ssh's environment, which is no more exposed than the copy QSettings already
+    keeps for FTP. Caller must remove the returned path when the upload ends."""
+    tmpdir = tempfile.mkdtemp(prefix='wc-sftp-', dir=tmpdir)
+    helper = os.path.join(tmpdir, 'askpass')
+    with open(helper, 'w', encoding='utf-8') as fh:
+        fh.write('#!/bin/sh\nprintf \'%s\\n\' "$WEBCREATOR_SFTP_PASSWORD"\n')
+    os.chmod(helper, 0o700)
+    e = dict(os.environ if env is None else env)
+    e['SSH_ASKPASS'] = helper
+    e['SSH_ASKPASS_REQUIRE'] = 'force'
+    e['WEBCREATOR_SFTP_PASSWORD'] = password or ''
+    return e, helper
+
+
+#: sftp echoes every batch command it is about to run as `sftp> put <l> <r>`.
+#: That echo is the only per-file signal there is in batch mode, so it is what
+#: drives the progress bar — coarser than ftplib's, which is the price of route
+#: 2 and is written down here rather than hidden.
+SFTP_PUT_ECHO = re.compile(r'^sftp>\s*put\s')
+
+#: "remote mkdir ...: Failure" is what a host says when the folder is already
+#: there. The `-mkdir` prefix already stopped it aborting the batch; this stops
+#: it being shown to the person as if something went wrong.
+SFTP_MKDIR_NOISE = re.compile(r'^remote mkdir .*: (Failure|File exists)\s*$')
 
 # ----------------------------------------------------------------------------
 # Importing an existing website folder
@@ -10493,8 +10794,11 @@ class StartupAssistant(QDialog):
         self.nlayout.addItem('Three columns', '3col')
         self.nlayout.setToolTip('Lays guide text frames on the first page so you can drop content into columns.')
         nl.addRow('Column layout:', self.nlayout)
-        self.nresp = QCheckBox('Responsive — scales to fit any screen (phones, tablets, desktop)')
-        self.nresp.setToolTip('Off = classic fixed-width static site. On = the whole design shrinks to fit narrow screens.\nYou can also change this at Publish time.')
+        self.nresp = QCheckBox('Responsive — fits phones, tablets and desktop')
+        self.nresp.setChecked(True)
+        self.nresp.setToolTip('On (recommended) = the page reflows to one column on a phone, stays fluid on a '
+                              'tablet, and grows to fill a desktop window.\nOff = classic fixed-width static '
+                              'site, which needs side-scrolling on a phone.\nYou can also change this at Publish time.')
         nl.addRow('Screen:', self.nresp)
         cb = QPushButton(ticon(['document-new'], ''), 'Create Site'); cb.clicked.connect(self.create_new); nl.addRow('', cb)
         self.stack.addWidget(npg)
@@ -18045,15 +18349,28 @@ class MainWindow(QMainWindow):
         dlg.setModal(True)
         dl = QVBoxLayout(dlg)
         dl.addWidget(QLabel('<b>Publish your site</b><br>How should it look on different screens?'))
-        rb_static = QRadioButton('Static — fixed width (classic; best on desktop)')
-        rb_resp = QRadioButton('Responsive — scales to fit any screen (phones, tablets, desktop)')
+        rb_resp = QRadioButton('Responsive — fits phones, tablets and desktop (recommended)')
+        rb_static = QRadioButton('Static — fixed width (classic; needs side-scrolling on a phone)')
+        # A site with no flag at all was made before responsive had a default, so it keeps
+        # publishing the way it always did; everything made since arrives here ticked.
         (rb_resp if self.site.get('responsive') else rb_static).setChecked(True)
-        dl.addWidget(rb_static); dl.addWidget(rb_resp)
-        note = QLabel('Responsive keeps your exact design and shrinks the whole page to fit '
-                      'narrow screens, so visitors see the full layout without side-scrolling.')
+        dl.addWidget(rb_resp); dl.addWidget(rb_static)
+        note = QLabel('Responsive reflows your design to one column on a phone — with the '
+                      'navigation bar as a slide-in menu — keeps its proportions fluid on a '
+                      'tablet, and grows to fill a desktop window.')
         note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); dl.addWidget(note)
         from PySide6.QtWidgets import QCheckBox as _QCheckBox
         from PySide6.QtWidgets import QHBoxLayout as _QHBoxLayout, QPushButton as _QPushButton
+        from PySide6.QtWidgets import QSpinBox as _QSpinBox
+        # Where the single-column phone layout starts. 760 is what every responsive site
+        # published before this was settable used, so leaving it alone changes nothing.
+        brk = _QSpinBox(); brk.setRange(320, 1600); brk.setSingleStep(20); brk.setSuffix(' px wide')
+        brk.setValue(int(self.site.get('breakpoint') or 760))
+        brk.setToolTip('Screens narrower than this get the one-column phone layout and the '
+                       'slide-in menu.\nBetween this and your page width the design stays fluid.')
+        brow = _QHBoxLayout(); brow.addWidget(QLabel('    One column below:')); brow.addWidget(brk)
+        brow.addStretch(1); dl.addLayout(brow)
+        brk.setEnabled(rb_resp.isChecked()); rb_resp.toggled.connect(brk.setEnabled)
         smooth = _QCheckBox('Smooth scrolling — anchor jumps glide instead of snapping')
         smooth.setChecked(bool(self.site.get('smooth'))); dl.addWidget(smooth)
         # v1.25 site-wide publish options: cookie banner, custom head code + GA, each a
@@ -18176,6 +18493,7 @@ class MainWindow(QMainWindow):
         bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); dl.addWidget(bb)
         if dlg.exec() != QDialog.Accepted: return
         self.site['responsive'] = rb_resp.isChecked()
+        self.site['breakpoint'] = brk.value()
         self.site['smooth'] = smooth.isChecked()
         # v1.25 options. Cookie consent keeps its text/link under the enabled flag.
         cc = tmp25['cookie_consent']; cc['enabled'] = cook.isChecked()
@@ -18321,14 +18639,15 @@ class MainWindow(QMainWindow):
         root.addWidget(g2)
 
         # --- FTP / FTPS to your own web host ---
-        gf = QGroupBox('3.  FTP / FTPS  —  upload to your own web host')
+        gf = QGroupBox('3.  FTP / FTPS / SFTP  —  upload to your own web host')
         vf = QVBoxLayout(gf)
-        tf = QLabel('If your host gave you FTP details (host, username, password), upload the site '
+        tf = QLabel('If your host gave you upload details (host, username, password), upload the site '
                     'straight to it from here — great for traditional hosting (cPanel, shared hosting, etc.). '
-                    'FTPS (TLS) is supported for a secure connection; SFTP/SSH is not.')
+                    'All three are here: plain FTP, <b>FTPS (TLS)</b>, and <b>SFTP (SSH)</b> for the hosts '
+                    'that have turned plain FTP off.')
         tf.setWordWrap(True); tf.setTextFormat(Qt.RichText); vf.addWidget(tf)
         hf = QHBoxLayout()
-        fb1 = QPushButton('Upload via FTP…')
+        fb1 = QPushButton('Upload via FTP / SFTP…')
         fb1.clicked.connect(lambda: self.publish_ftp(folder))
         hf.addWidget(fb1); hf.addStretch(); vf.addLayout(hf)
         root.addWidget(gf)
@@ -18362,17 +18681,22 @@ class MainWindow(QMainWindow):
         dlg.show(); dlg.raise_(); dlg.activateWindow()
         dlg.exec()
 
+    #: Default port per protocol-combo index: FTP, FTPS, SFTP.
+    PUBLISH_PORTS = (21, 21, 22)
+
     def publish_ftp(self, folder):
-        """Collect FTP/FTPS connection details, then upload the published `folder`
-        tree to the host via ftplib. Settings (minus the password unless the user
-        opts to remember it) persist in QSettings. SFTP is refused with a note."""
+        """Collect FTP/FTPS/SFTP connection details, then upload the published
+        `folder` tree to the host. Settings (minus the password unless the user
+        opts to remember it) persist in QSettings, one saved set for all three
+        protocols — the forum's §4b asks twice for credentials that stick."""
         s = self.settings
-        dlg = QDialog(self); dlg.setWindowTitle('Upload via FTP'); dlg.setMinimumWidth(460)
+        dlg = QDialog(self); dlg.setWindowTitle('Upload to your web host'); dlg.setMinimumWidth(460)
         v = QVBoxLayout(dlg); form = QFormLayout(); v.addLayout(form)
         proto = QComboBox(); proto.addItems(['FTP (plain)', 'FTPS (TLS/SSL)', 'SFTP (SSH)'])
         proto.setCurrentIndex(int(s.value('ftp/proto', 0) or 0))
         host = QLineEdit(s.value('ftp/host', '') or ''); host.setPlaceholderText('ftp.example.com')
-        port = QSpinBox(); port.setRange(1, 65535); port.setValue(int(s.value('ftp/port', 21) or 21))
+        port = QSpinBox(); port.setRange(1, 65535)
+        port.setValue(int(s.value('ftp/port', self.PUBLISH_PORTS[proto.currentIndex()]) or 21))
         user = QLineEdit(s.value('ftp/user', '') or '')
         pw = QLineEdit(s.value('ftp/pw', '') or ''); pw.setEchoMode(QLineEdit.Password)
         rdir = QLineEdit(s.value('ftp/dir', '') or ''); rdir.setPlaceholderText('/public_html  (blank = home)')
@@ -18381,24 +18705,29 @@ class MainWindow(QMainWindow):
         form.addRow('Protocol:', proto); form.addRow('Host:', host); form.addRow('Port:', port)
         form.addRow('Username:', user); form.addRow('Password:', pw); form.addRow('Remote folder:', rdir)
         v.addWidget(passive); v.addWidget(remember)
-        note = QLabel(''); note.setWordWrap(True); note.setStyleSheet('color:#c0392b'); v.addWidget(note)
-        # Plain FTP uses 21, FTPS implicit sometimes 990 — leave port to the user; just
-        # warn when SFTP is picked (we don't do SSH) and offer the FTPS/FTP alternatives.
+        note = QLabel(''); note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(note)
+        # Plain FTP uses 21, FTPS implicit sometimes 990, SSH 22. Move the port with
+        # the protocol only while it is still the other protocol's default, so a
+        # host that wants 2222 is never overwritten.
         def on_proto(i):
+            want = self.PUBLISH_PORTS[i]
+            if port.value() in self.PUBLISH_PORTS and port.value() != want:
+                port.setValue(want)
+            passive.setVisible(i != 2)
+            host.setPlaceholderText('sftp.example.com' if i == 2 else 'ftp.example.com')
             if i == 2:
-                note.setText('SFTP (SSH) is not supported here — only FTP and FTPS (TLS). '
-                             'Pick FTP or FTPS, or use your host’s file manager for SFTP.')
+                note.setText('SFTP uploads through OpenSSH, so your <code>~/.ssh/config</code>, keys '
+                             'and ssh-agent are all used. <b>Leave the password blank</b> to log in '
+                             'with a key or the agent. The first time you connect to a host, its '
+                             'fingerprint is shown for you to accept.')
             else:
                 note.setText('')
+        note.setTextFormat(Qt.RichText)
         proto.currentIndexChanged.connect(on_proto); on_proto(proto.currentIndex())
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText('Upload')
         bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); v.addWidget(bb)
         if dlg.exec() != QDialog.Accepted: return
-        if proto.currentIndex() == 2:
-            QMessageBox.information(self, APP, 'SFTP (SSH) is not supported. Only FTP and FTPS (TLS) '
-                                    'can be used to upload from here.')
-            return
         # Persist settings (password only if asked to remember).
         s.setValue('ftp/proto', proto.currentIndex()); s.setValue('ftp/host', host.text().strip())
         s.setValue('ftp/port', port.value()); s.setValue('ftp/user', user.text().strip())
@@ -18406,6 +18735,10 @@ class MainWindow(QMainWindow):
         s.setValue('ftp/pw', pw.text() if remember.isChecked() else '')
         if not host.text().strip():
             QMessageBox.warning(self, APP, 'Please enter the host name.'); return
+        if proto.currentIndex() == 2:
+            self._do_sftp_upload(folder, host.text().strip(), port.value(),
+                                 user.text().strip(), pw.text(), rdir.text().strip())
+            return
         self._do_ftp_upload(folder, proto.currentIndex() == 1, host.text().strip(), port.value(),
                             user.text().strip(), pw.text(), rdir.text().strip(), passive.isChecked())
 
@@ -18446,6 +18779,130 @@ class MainWindow(QMainWindow):
                 except Exception:
                     try: ftp.close()
                     except Exception: pass
+
+    def _sftp_accept_host_key(self, host, port, known_hosts=None):
+        """Settle the host key before anything is typed at the server.
+
+        Returns True to carry on. A host already in known_hosts goes straight
+        through. An unknown one is scanned, its fingerprint shown, and only on
+        an explicit Yes is it written to known_hosts — so the trust decision has
+        a person behind it and a line on disk afterwards, which is the thing
+        `AutoAddPolicy` and `StrictHostKeyChecking=accept-new` both skip."""
+        if sftp_known_host(host, port, path=known_hosts):
+            return True
+        # ssh-keyscan can sit for its full timeout on a host that is not there,
+        # and this runs on the UI thread, so say the window is working.
+        self.hint(f'Checking {host}’s SSH key…')
+        QApplication.setOverrideCursor(Qt.WaitCursor); QApplication.processEvents()
+        try:
+            lines, fps = sftp_scan_host(host, port)
+        except Exception as ex:
+            QMessageBox.warning(self, APP, f'Could not reach {esc(host)} to check its SSH key:\n{ex}')
+            return False
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not lines:
+            QMessageBox.warning(self, APP, f'No SSH service answered at {esc(host)} port {int(port)}.\n'
+                                'Check the host name and port — SFTP is usually port 22.')
+            return False
+        shown = '\n'.join(fps) or '\n'.join(lines)
+        if QMessageBox.question(
+                self, APP,
+                f'This is the first time you have connected to <b>{esc(host)}</b>.<br><br>'
+                'Its SSH key fingerprint is:<br><pre>' + esc(shown) + '</pre>'
+                'Check this against what your web host published. If it matches, accept it and '
+                'it will be remembered; if it does not, say No.<br><br>Accept this key?',
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            self.hint('Upload cancelled — the host key was not accepted.')
+            return False
+        try:
+            where = sftp_learn_host(lines, path=known_hosts)
+        except OSError as ex:
+            QMessageBox.warning(self, APP, f'Could not record the host key:\n{ex}')
+            return False
+        self.hint(f'Host key for {host} recorded in {where}.')
+        return True
+
+    def _do_sftp_upload(self, folder, host, port, user, pw, rdir, sftp_bin=None, known_hosts=None):
+        """Upload the tree over SFTP by driving OpenSSH's `sftp -b -`.
+
+        Runs through QProcess with a local event loop for the same reason
+        `_run_netlify` does: `subprocess.run` would freeze the window for the
+        length of the upload and the progress dialog would look hung. Progress
+        comes from sftp's own echo of each `put`, which is the only per-file
+        signal batch mode has."""
+        from PySide6.QtCore import QProcess, QProcessEnvironment, QEventLoop
+        from PySide6.QtWidgets import QProgressDialog
+        exe = sftp_bin or shutil.which('sftp')
+        if not exe:
+            QMessageBox.warning(self, APP, 'OpenSSH’s “sftp” command was not found, so SFTP uploads '
+                                'cannot run.\n\nInstall OpenSSH (Debian/Ubuntu/Mint: '
+                                'sudo apt install openssh-client), or use FTPS instead.')
+            return
+        if not self._sftp_accept_host_key(host, port, known_hosts=known_hosts):
+            return
+        lines, files = sftp_batch_script(folder, rdir)
+        if not files:
+            QMessageBox.warning(self, APP, 'There is nothing to upload — publish the site first.'); return
+        helper = None
+        try:
+            env = dict(os.environ)
+            if pw:
+                env, helper = sftp_askpass_env(pw, env=env)
+            proc = QProcess(self)
+            qenv = QProcessEnvironment()
+            for k, val in env.items(): qenv.insert(k, val)
+            proc.setProcessEnvironment(qenv)
+            prog = QProgressDialog('Connecting…', 'Cancel', 0, len(files), self)
+            prog.setWindowTitle(APP); prog.setWindowModality(Qt.WindowModal)
+            prog.setMinimumDuration(0); prog.setAutoClose(False); prog.setAutoReset(False); prog.setValue(0)
+            out, err, done = [], [], {'n': 0}
+            def on_out():
+                out.append(bytes(proc.readAllStandardOutput()).decode('utf-8', 'replace'))
+                # Count the puts sftp has echoed so far rather than the chunks we
+                # were handed: a read can split or merge lines.
+                n = sum(1 for l in ''.join(out).splitlines() if SFTP_PUT_ECHO.match(l))
+                while done['n'] < min(n, len(files)):
+                    rel = files[done['n']][1]; done['n'] += 1
+                    prog.setValue(done['n']); prog.setLabelText(f'Uploading {rel}…')
+            proc.readyReadStandardOutput.connect(on_out)
+            proc.readyReadStandardError.connect(
+                lambda: err.append(bytes(proc.readAllStandardError()).decode('utf-8', 'replace')))
+            loop = QEventLoop(); st = {'cancelled': False}
+            proc.finished.connect(lambda *a: loop.quit())
+            prog.canceled.connect(lambda: (st.__setitem__('cancelled', True), proc.kill(), loop.quit()))
+            prog.show()
+            argv = sftp_argv(host, port, user, with_password=bool(pw), sftp_bin=exe,
+                             known_hosts=known_hosts)
+            proc.start(argv[0], argv[1:])
+            if not proc.waitForStarted(5000):
+                prog.close(); QMessageBox.warning(self, APP, f'Could not run {esc(exe)}.'); return
+            proc.write(('\n'.join(lines) + '\n').encode('utf-8'))
+            proc.closeWriteChannel()
+            loop.exec()
+            if proc.state() != QProcess.NotRunning:
+                proc.kill(); proc.waitForFinished(2000)
+            on_out()
+            # Read the flag BEFORE closing: QProgressDialog::close() emits
+            # canceled() — measured, not assumed — so a dialog closed on success
+            # sets `cancelled` and a finished upload would report itself as
+            # abandoned.
+            cancelled, code = st['cancelled'], proc.exitCode()
+            prog.close()
+            if cancelled:
+                self.hint('SFTP upload cancelled.'); return
+            if code != 0:
+                # Drop the "already exists" answers to -mkdir: the walker expects
+                # those and they are not what went wrong.
+                why = '\n'.join(l for l in (''.join(err) + '\n' + ''.join(out)).splitlines()
+                                if l.strip() and not SFTP_MKDIR_NOISE.match(l) and not l.startswith('sftp>'))
+                QMessageBox.warning(self, APP, f'SFTP upload failed:\n{why.strip() or "sftp exited with an error."}')
+                return
+            self.hint(f'Uploaded {len(files)} file(s) via SFTP.')
+            QMessageBox.information(self, APP, f'Upload finished — {len(files)} file(s) sent to {esc(host)}.')
+        finally:
+            if helper:
+                shutil.rmtree(os.path.dirname(helper), ignore_errors=True)
 
     # ------------------------------------------------------------ updates
     def update_repo(self):

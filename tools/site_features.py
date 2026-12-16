@@ -322,7 +322,7 @@ FEATURES = {
         "Transforms & distortion": [
             "Move, resize, rotate; flip horizontal/vertical; lock/unlock",
             "Z-order (front/back/forward/backward); group and ungroup",
-            "Combine: Union, Subtract, Intersect",
+            "Combine: Union, Subtract, Intersect, Difference",
             "Perspective (drag corners) and Envelope mesh warp with arch/bulge/pinch/wave presets",
             "Roughen; Blend between objects; Knife cutting",
             "Align (6-way) and Distribute (horizontal/vertical)",
@@ -339,8 +339,25 @@ FEATURES = {
             "Instant 3D extrude (depth, angle, bevel, light angle)",
             "Pressure profiles: Constant, Taper End/Start/Both, Bulge and Custom curve",
         ],
+        # Named the way CraftArtist named it, because that is the word the people asking
+        # for this are searching the menus for -- "punch" and "punch well", never "boolean
+        # subtract" (JAN-686, register section 6, forum topic t93).
+        "The punch well": [
+            "Punch well — drop a transparent PNG on it and its shape becomes a vector punch",
+            "Punch a hole through a picture or shape <em>without converting the target to "
+            "curves</em> — a placed photograph stays a placed photograph",
+            "Punch Through knocks the hole through every layer underneath, not just the top one",
+            "Move, resize or reshape the punch shape afterwards and the hole follows it",
+            "Release Punch takes the hole back out again; Undo covers every step",
+            "Shape &rsaquo; Punch Shape — punch with any shape, QuickShape, curve or word of text",
+            "Holes with holes: a traced ring punches a ring, not a disc",
+            "Punched drawings export as SVG with a real &lt;mask&gt; and re-open with the "
+            "punch still live and still movable",
+            "The same punch well is in just a&hellip; DIGITALartist, where it punches "
+            "through painted layers to the bare canvas",
+        ],
         "Studios & panels": [
-            "Right-hand studio docks: Colour, Swatches, Line, Transparency, Transform, Arrange, Styles, Layers, Text",
+            "Right-hand studio docks: Colour, Swatches, Line, Transparency, Transform, Arrange, Styles, Layers, Text, Punch Well",
             "Brushes, Pressure, Align and Navigator studio tabs",
             "Layers: add/delete/reorder/rename/show-hide/move-to-layer",
             "Text panel: font, size, bold/italic, letter-spacing, small caps",
@@ -442,11 +459,25 @@ FEATURES = {
             "Project settings and startup Welcome screen",
             "Save frame as image",
         ],
+        "Import & formats": [
+            "<b>Every format works out of the box &mdash; no key, no unlock, no activation, "
+            "ever.</b> MoviePlus put H.264, AAC, MP4, MTS, MOV and AVI behind a feature-unlock "
+            "server that has since been switched off, which is why people holding a paid "
+            "licence for it cannot import footage from their own phones. Nothing here is "
+            "gated, there is no server to ask, and the app never looks for one",
+            "Video: MP4, MOV, AVI, MKV, WebM, WMV, M4V, MPG, MPEG, FLV, 3GP",
+            "Camcorder AVCHD: MTS, M2TS and TS &mdash; what every Sony, Panasonic and Canon "
+            "camcorder writes, straight off the card",
+            "Audio: MP3, WAV, AAC, M4A, OGG, FLAC, WMA",
+            "Pictures: PNG, JPEG, BMP, GIF, WebP, TIFF",
+        ],
         "Export & formats": [
             "MP4 / H.264 (default)",
             "WebM / VP9",
             "QuickTime MOV",
             "Matroska MKV",
+            "AVI / MPEG-4 (MPEG-4 part 2 + MP3)",
+            "MPEG-2 MPG (MPEG-2 video + MP2, in a program stream)",
             "YouTube 1080p preset",
             "Instagram square 1080 preset",
             "Resolution and quality presets",

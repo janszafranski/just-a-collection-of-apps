@@ -1288,8 +1288,8 @@ RATCHET = {
 #: go unnoticed.
 APPLIED = {
     "collectionofapps": {"list": 2, "tabs": 0, "toolbar": 0, "header": 2, "hint": 0, "card": 0, "swatch": 0, "desk": 0, "scroll": 1, "menubar": 0},
-    "digitalartist": {"list": 1, "tabs": 0, "toolbar": 0, "header": 2, "hint": 0, "card": 0, "swatch": 3, "desk": 1, "scroll": 1, "menubar": 1},
-    "draw": {"list": 2, "tabs": 1, "toolbar": 3, "header": 2, "hint": 1, "card": 1, "swatch": 4, "desk": 3, "scroll": 1, "menubar": 1},
+    "digitalartist": {"list": 2, "tabs": 0, "toolbar": 0, "header": 2, "hint": 0, "card": 0, "swatch": 3, "desk": 1, "scroll": 1, "menubar": 1},
+    "draw": {"list": 2, "tabs": 1, "toolbar": 3, "header": 2, "hint": 2, "card": 1, "swatch": 4, "desk": 3, "scroll": 1, "menubar": 1},
     "movie": {"list": 1, "tabs": 1, "toolbar": 1, "header": 1, "hint": 1, "card": 2, "swatch": 0, "desk": 6, "scroll": 1, "menubar": 1},
     "pagecreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "hint": 1, "card": 2, "swatch": 2, "desk": 5, "scroll": 1, "menubar": 1},
     "paint": {"list": 2, "tabs": 1, "toolbar": 3, "header": 3, "hint": 1, "card": 7, "swatch": 4, "desk": 4, "scroll": 1, "menubar": 1},
