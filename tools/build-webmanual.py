@@ -1931,18 +1931,25 @@ SFTP you are asked again about the copies on the web host, because those are a s
 <p>Once the files are written, WEBcreator helps you get them onto the web. It cannot host the site for you
 &mdash; that needs your own account somewhere &mdash; but it explains each option in plain English and opens
 the right page for it.</p>
-{fig(dlg('Your site is ready — put it online'), 'The “put it online” guide — the no-account drag-and-drop route, and GitHub Pages for those who use it.')}
+{fig(dlg('Your site is ready — put it online'), 'The “put it online” guide — the no-account drag-and-drop route, GitHub Pages for those who use it, and an upload to your own web host.')}
 <ul>
 <li><b>Netlify Drop</b> &mdash; the recommended, no-account route. You drag the published folder onto a web
 page and your site is live in seconds, with a free address.</li>
 <li><b>GitHub Pages</b> &mdash; if you use GitHub, WEBcreator can publish a site straight to a Pages repository
 and update it again on each publish.</li>
+<li><b>FTP / FTPS / SFTP</b> &mdash; upload to your own web host. If your host gave you upload details
+(address, username, password), <b>Upload via FTP / SFTP&hellip;</b> sends the site straight to it from here
+&mdash; the route for traditional hosting: cPanel, shared hosting and the like. All three transports are
+offered: plain <b>FTP</b>, <b>FTPS (TLS)</b>, and <b>SFTP (SSH)</b> for the hosts that have turned plain FTP
+off.</li>
 </ul>
-{note('Once a site has been put online by one of these routes, publishing again just updates the live site — WEBcreator remembers where it lives and shows a short “updated” confirmation.')}"""),
+{note('Netlify and GitHub Pages are remembered <i>per site</i>: once a site has gone online by one of those two routes, publishing again just updates the live site and shows a short “updated” confirmation. An FTP host is remembered differently — the connection details are saved for the program rather than attached to the site, so nothing is ever sent without you asking: choose <b>Upload via FTP / SFTP…</b> again and you find the box already filled in.')}"""),
       ("Updating a live site", """
 <p>A website is never finished. When you change something, choose <b>Publish</b> again: WEBcreator rewrites
 the files and, for a site it has already put online, pushes the update straight to the live address and tells
-you how many pages changed. For a drag-and-drop host, you drag the refreshed folder across once more.</p>"""),
+you how many pages changed. For a drag-and-drop host, you drag the refreshed folder across once more; for
+your own web host, you choose <b>Upload via FTP / SFTP&hellip;</b> once more and the upload box opens with
+last time&rsquo;s host, user name and remote folder already in it.</p>"""),
       ("Importing an existing site", """
 <p>If you already have a site elsewhere, you can bring it in and keep working on it here. From the Startup
 Assistant's <b>Import&hellip;</b> menu, import a <b>website folder</b>, a single <b>web page from its
@@ -2412,7 +2419,7 @@ def build_index(numbered):
              "lightbox", "YouTube", "Vimeo", "audio", "Google Map", "news feed", "HTML fragment",
              "custom CSS", "master page", "sub-page", "page properties", "hyperlink", "anchor",
              "site index", "sitemap", "SEO", "responsive", "device preview", "publish", "Netlify",
-             "GitHub Pages", "spell check", "check links", "gradient", "transparency", "swatch",
+             "GitHub Pages", "FTP", "SFTP", "spell check", "check links", "gradient", "transparency", "swatch",
              "colour scheme", "QuickShape", "drop shadow", "outer glow", "crop", "picture frame",
              "position image", "scaling mode",
              "artistic text", "text frame", "table", "template", "Startup Assistant", "import",
