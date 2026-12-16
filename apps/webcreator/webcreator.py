@@ -2397,6 +2397,106 @@ SHARE_NETS = [  # id, label, button colour, share address ({u} = page address, {
 ]
 NET = {n[0]: n for n in SHARE_NETS}
 
+# Insert ▸ Embed presets: label, id, the Value field's placeholder, an example value.
+# An empty placeholder means the preset needs no value from the user.
+#
+# X8 ran a blog, a forum, a login form, a member database and a mailing list on
+# serif.com, and every one of them stopped when Serif did. This list is what a
+# static site uses instead, each one named rather than left as "some third-party
+# service" — and the whole reason it can be somebody else's service is that
+# WEBcreator publishes plain files, which is also what makes a site built here
+# free to host anywhere. See docs/FEATURE-PARITY.md, section F.
+EMBED_PRESETS = [
+    ('Blog (Bear Blog)',              'bearblog',    'Your blog address (yourname.bearblog.dev)', ''),
+    ('Forum (Discourse)',             'discourse',   'Your forum address (yourforum.discourse.group)', ''),
+    ('Comments (Disqus)',             'disqus',      'Your Disqus shortname', 'yoursite'),
+    ('Members only — log in / log out (Memberstack)', 'memberstack', '', ''),
+    ('Mailing list (Buttondown)',     'buttondown',  'Your Buttondown username', ''),
+    ('Mailing list (Mailchimp)',      'mailchimp',   'Mailchimp form action URL', ''),
+    ('Form (Google Forms)',           'gform',       'Google Form URL (…/viewform)', ''),
+    ('Custom embed / iframe',         'custom',      '', ''),
+]
+# What else a preset needs before it works, said once, where it is inserted.
+EMBED_NOTES = {
+    'bearblog': 'Blog link inserted. Put <link rel="alternate" type="application/rss+xml" href="…/feed/"> '
+                'under Publish ▸ Custom head code / Google Analytics ▸ Options… so readers find the feed.',
+    'memberstack': 'Login form inserted. Memberstack also needs its loader under Publish ▸ Custom head code / '
+                   'Google Analytics ▸ Options…, and each members-only object needs data-ms-content=members '
+                   'in its Advanced HTML dialog ({ } on the properties bar).',
+}
+
+
+def _embed_origin(val):
+    """A host or address typed into the Embed dialog, as ``https://host`` with no
+    trailing slash. People paste all four of `host`, `host/`, `https://host` and
+    `https://host/`, and a provider's snippet only works with one of them."""
+    u = val.strip()
+    if not u.startswith(('http://', 'https://')):
+        u = 'https://' + u
+    return u.rstrip('/')
+
+
+def embed_snippet(kind, val=''):
+    """The HTML one Insert ▸ Embed preset drops into an HTML-fragment object.
+
+    Each is the provider's own documented snippet and nothing of ours: the
+    fragment publishes verbatim (``obj_html``'s ``html`` branch), so a
+    ``<form action>`` pointing at somebody else's endpoint reaches the visitor
+    exactly as the provider wrote it. Returns '' when a preset that needs a
+    value has not been given one.
+
+    Not every answer is a snippet, and this function does not invent one where
+    there is none. A blog is a *section* of a site rather than a widget, so the
+    blog preset writes the link and the feed address and the posts live at the
+    provider; and gating a page behind a real login belongs at the host (see the
+    register's section F), not in a file the visitor has already downloaded."""
+    val = (val or '').strip()
+    if kind == 'bearblog' and val:
+        u = _embed_origin(val)
+        return (f'<p style="font:inherit;margin:0"><a href="{esc(u)}/" rel="noopener">Read the blog &rarr;</a>'
+                f' &middot; <a href="{esc(u)}/feed/" rel="noopener">RSS</a></p>')
+    if kind == 'discourse' and val:
+        u = _embed_origin(val) + '/'
+        return ("<div id='discourse-comments'></div>\n"
+                '<script type="text/javascript">\n'
+                f"  DiscourseEmbed = {{ discourseUrl: '{esc(u)}',\n"
+                '                     discourseEmbedUrl: document.location.href };\n'
+                "  (function(){var d=document.createElement('script');d.type='text/javascript';d.async=true;\n"
+                "    d.src=DiscourseEmbed.discourseUrl+'javascripts/embed.js';\n"
+                "    (document.getElementsByTagName('head')[0]||document.getElementsByTagName('body')[0])"
+                '.appendChild(d);})();\n'
+                '</script>')
+    if kind == 'disqus' and val:
+        return (f'<div id="disqus_thread"></div><script>(function(){{var d=document,s=d.createElement("script");'
+                f's.src="https://{esc(val)}.disqus.com/embed.js";s.setAttribute("data-timestamp",+new Date());'
+                f'(d.head||d.body).appendChild(s);}})();</script>')
+    if kind == 'memberstack':
+        return ('<div data-ms-content="!members" style="font:inherit">\n'
+                '  <form data-ms-form="login" style="display:grid;gap:8px;max-width:22em">\n'
+                '    <input data-ms-member="email" type="email" placeholder="Email" required style="padding:9px">\n'
+                '    <input data-ms-member="password" type="password" placeholder="Password" required'
+                ' style="padding:9px">\n'
+                '    <button type="submit" style="padding:9px 16px">Log in</button>\n'
+                '  </form>\n'
+                '</div>\n'
+                '<div data-ms-content="members" style="font:inherit">\n'
+                '  You are logged in. <a href="#" data-ms-action="logout">Log out</a>\n'
+                '</div>')
+    if kind == 'buttondown' and val:
+        user = val.rstrip('/').rsplit('/', 1)[-1]
+        return (f'<form action="https://buttondown.com/api/emails/embed-subscribe/{esc(user)}" method="post" '
+                f'target="popupwindow" style="font:inherit;display:flex;gap:8px">'
+                f'<input type="email" name="email" placeholder="Your email" required style="flex:1;padding:9px">'
+                f'<button type="submit" style="padding:9px 16px">Subscribe</button></form>')
+    if kind == 'mailchimp' and val:
+        return (f'<form action="{esc(val)}" method="post" target="_blank" style="font:inherit;display:flex;gap:8px">'
+                f'<input type="email" name="EMAIL" placeholder="Your email" required style="flex:1;padding:9px">'
+                f'<button type="submit" style="padding:9px 16px">Subscribe</button></form>')
+    if kind == 'gform' and val:
+        src = val if 'embedded=true' in val else (val + ('&' if '?' in val else '?') + 'embedded=true')
+        return f'<iframe src="{esc(src)}" width="100%" height="560" frameborder="0" style="border:0">Loading…</iframe>'
+    return ''
+
 TYPE_NAMES = dict(text='Text frame', artistic='Artistic text', shape='QuickShape', line='Line', picture='Picture',
                   nav='Navigation bar', button='Button', table='Table', html='HTML fragment', form='Form', gallery='Photo gallery', share='Share buttons', search='Search box', youtube='YouTube video', map='Google Map', audio='Audio', vimeo='Vimeo video', lightbox='Lightbox image', newsfeed='News feed', slider='Slider / carousel', paypal='PayPal button',
                   rotator='Text rotator', accordion='Accordion (FAQs)', skills='Skills chart', imgzoom='Image zoom', spin360='360° viewer', bgvideo='Background video', popupform='Popup form', backtotop='Back to top', pageflip='Page flip',
@@ -11377,7 +11477,7 @@ class MainWindow(QMainWindow):
             zfit=A('&Fit Page Width', self.view.fit_width, 'Ctrl+0', 'zoom-fit-width'),
             newpage=A('&Page…', self.insert_page_dialog, 'Ctrl+Shift+N', 'document-new'),
             index_page=A('&Index Page', self.insert_index_page, None, ['view-list-tree', 'view-list-text', 'format-list-unordered']),
-            embed=A('&Embed (comments, forms…)…', self.embed_dialog, None, ['insert-object', 'text-html', 'applications-internet']),
+            embed=A('&Embed (blog, forum, members, forms…)…', self.embed_dialog, None, ['insert-object', 'text-html', 'applications-internet']),
             newsfromlink=A('News from a &Link…', self.news_from_link_dialog, None, ['application-rss+xml', 'download', 'insert-link']),
             link=A('&Hyperlink…', self.link_action, 'Ctrl+K', ['insert-link', 'link']),
             pageprops=A('Page P&roperties…', lambda: self.page_props(self.page()), None, 'document-properties'),
@@ -15733,47 +15833,43 @@ class MainWindow(QMainWindow):
             self.refresh()
 
     def embed_dialog(self):
-        """Insert a third-party embed — the static-site alternative to WebPlus 'smart
-        objects': comments (Disqus), a mailing-list signup (Mailchimp), a Google Form,
-        or any custom HTML/iframe. Drops an HTML-fragment object."""
+        """Insert a third-party embed — the static-site answer to WebPlus 'smart
+        objects'. X8 ran a blog, a forum, a login form, a member database and a
+        mailing list on serif.com; this list names a provider for each instead of
+        leaving them as an empty box (``EMBED_PRESETS``). The markup is the
+        provider's own, generated by ``embed_snippet``, and it goes into an
+        HTML-fragment object, which publishes it verbatim."""
         from PySide6.QtWidgets import QComboBox, QPlainTextEdit
-        PRESETS = [('Comments (Disqus)', 'disqus', 'Your Disqus shortname', 'yoursite'),
-                   ('Mailing list (Mailchimp)', 'mailchimp', 'Mailchimp form action URL', ''),
-                   ('Form (Google Forms)', 'gform', 'Google Form URL (…/viewform)', ''),
-                   ('Custom embed / iframe', 'custom', '', '')]
-        kind = QComboBox(); [kind.addItem(p[0]) for p in PRESETS]
+        kind = QComboBox(); [kind.addItem(p[0]) for p in EMBED_PRESETS]
         field = QLineEdit()
         code = QPlainTextEdit(); code.setPlaceholderText('Paste full embed HTML / <iframe> here'); code.setFixedHeight(90)
+        dlg = form_dialog(self, 'Insert Embed', [('Service:', kind), ('Value:', field), ('Custom HTML:', code)],
+                          QLabel('Embed a third-party service — a blog, a forum, comments, members-only pages, a\n'
+                                 'mailing list, a form — or paste any HTML. These are the static-site answers to\n'
+                                 'WebPlus “smart objects”, which ran on Serif’s own servers. Each needs an account\n'
+                                 'with that provider; see the User Guide for what each one costs.'))
+        form = dlg.findChild(QFormLayout)
+        def row(w, on):
+            """Hide a row's label with its field. Memberstack needs neither box, so
+            without this the dialog shows two captions with nothing under them."""
+            w.setVisible(on)
+            lab = form.labelForField(w) if form else None
+            if lab: lab.setVisible(on)
         def on_kind():
-            _, k, ph, ex = PRESETS[kind.currentIndex()]
+            _, k, ph, ex = EMBED_PRESETS[kind.currentIndex()]
             field.setPlaceholderText(ph)
             if not field.text(): field.setText(ex)
-            field.setVisible(k != 'custom'); code.setVisible(k == 'custom')
+            row(field, bool(ph)); row(code, k == 'custom')
         kind.currentIndexChanged.connect(lambda *_: on_kind()); on_kind()
-        dlg = form_dialog(self, 'Insert Embed', [('Service:', kind), ('Value:', field), ('Custom HTML:', code)],
-                          QLabel('Embed a third-party service — comments, a signup form, a Google Form — or paste any\n'
-                                 'HTML. These are the static-site alternatives to WebPlus “smart objects”.'))
         if not dlg.exec(): return
-        _, k, _, _ = PRESETS[kind.currentIndex()]; val = field.text().strip()
-        if k == 'disqus' and val:
-            html = (f'<div id="disqus_thread"></div><script>(function(){{var d=document,s=d.createElement("script");'
-                    f's.src="https://{esc(val)}.disqus.com/embed.js";s.setAttribute("data-timestamp",+new Date());'
-                    f'(d.head||d.body).appendChild(s);}})();</script>')
-        elif k == 'mailchimp' and val:
-            html = (f'<form action="{esc(val)}" method="post" target="_blank" style="font:inherit;display:flex;gap:8px">'
-                    f'<input type="email" name="EMAIL" placeholder="Your email" required style="flex:1;padding:9px">'
-                    f'<button type="submit" style="padding:9px 16px">Subscribe</button></form>')
-        elif k == 'gform' and val:
-            src = val if 'embedded=true' in val else (val + ('&' if '?' in val else '?') + 'embedded=true')
-            html = f'<iframe src="{esc(src)}" width="100%" height="560" frameborder="0" style="border:0">Loading…</iframe>'
-        else:
-            html = code.toPlainText().strip()
+        _, k, _, _ = EMBED_PRESETS[kind.currentIndex()]; val = field.text().strip()
+        html = code.toPlainText().strip() if k == 'custom' else embed_snippet(k, val)
         if not html:
             QMessageBox.information(self, APP, 'Nothing to embed — fill in the value or paste HTML.'); return
         self.commit()
         o = mk('html', 60, 60, 480, 320, code=html)
         self.add_object(o); self.refresh()
-        self.hint('Embed inserted — preview or publish to see it live.')
+        self.hint(EMBED_NOTES.get(k) or 'Embed inserted — preview or publish to see it live.')
 
     FILL_OBJ = ('shape', 'text', 'picture', 'button')
     FX_OBJ = ('shape', 'text', 'artistic', 'picture', 'button', 'table', 'gallery')
