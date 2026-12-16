@@ -2457,6 +2457,17 @@ DEF = {
     # groups other objects dropped on top of it. On publish it emits a wrapping <div> around the
     # objects whose centres fall inside it (X8 layout primitive). It carries no text; it is a box.
     'panel':    dict(w=360, h=240, fill='#f3f6f8', stroke='#d4dade', strokeW=1, radius=10, dash='solid', pad=16),
+    # Pen / Curve — a path of nodes drawn on the canvas with the Pen tool and
+    # reshaped with Node Edit. `pts` are NORMALISED to the object's own box
+    # (0..1 of w and h), not absolute, which is what makes every other feature
+    # of the app work on it for free: the eight resize handles scale the path,
+    # the responsive publish reflows it, and a hotspot drawn on a picture keeps
+    # pointing at the same part of the photo at any size. `closed` joins the
+    # last node back to the first and lets the path take a fill; `curve` draws
+    # the same nodes as a smooth Catmull-Rom spline instead of straight lines,
+    # which is the Curve half of X8's Pen tool.
+    'poly':     dict(w=240, h=180, pts=[[0.5, 0.0], [1.0, 1.0], [0.0, 1.0]], closed=True,
+                     curve=False, fill='#9fc3d6', stroke='#2b3a42', strokeW=2, dash='solid'),
 }
 # A SLIDE in a slider object: heading / caption text over an image, with an optional button.
 SLIDE_DEF = dict(image=None, heading='', caption='', btn='', link='')
@@ -2601,7 +2612,7 @@ TYPE_NAMES = dict(text='Text frame', artistic='Artistic text', shape='QuickShape
                   nav='Navigation bar', button='Button', table='Table', html='HTML fragment', form='Form', gallery='Photo gallery', share='Share buttons', search='Search box', youtube='YouTube video', map='Google Map', audio='Audio', vimeo='Vimeo video', lightbox='Lightbox image', newsfeed='News feed', slider='Slider / carousel', paypal='Product (payment button)',
                   rotator='Text rotator', accordion='Accordion (FAQs)', skills='Skills chart', imgzoom='Image zoom', spin360='360° viewer', bgvideo='Background video', popupform='Popup form', backtotop='Back to top', pageflip='Page flip',
                   beforeafter='Before / after', lbgallery='Lightbox gallery', tabs='Feature tabs', ticker='News ticker', videoplayer='Video player', portfolio='Portfolio grid',
-                  panel='Panel')
+                  panel='Panel', poly='Drawn path', hitcounter='Visitor counter')
 
 def mk(t, x, y, w=None, h=None, **p):
     o = dict(id=uid(), type=t, x=x, y=y, rot=0, opacity=1.0, hidden=False, locked=False, link=None)
@@ -4365,6 +4376,109 @@ def quickshape_path(name, w, h):
         return pp.simplified()
     pp = QPainterPath(); pp.addRect(QRectF(0, 0, w, h)); return pp
 
+# ------------------------------------------------- drawn paths (Pen / Node Edit)
+# A `poly` object's nodes are normalised to its own box, so everything below
+# turns (0..1, 0..1) into the object's pixel space first. The same four
+# functions serve the canvas, the publisher and the hotspot image map.
+
+def _point_segment_distance(p, a, b):
+    """Distance from a point to the line segment a-b (all QPointF). Used to
+    find which side of a path a click landed on."""
+    dx, dy = b.x() - a.x(), b.y() - a.y()
+    L = dx * dx + dy * dy
+    if L <= 0: return math.hypot(p.x() - a.x(), p.y() - a.y())
+    t = max(0.0, min(1.0, ((p.x() - a.x()) * dx + (p.y() - a.y()) * dy) / L))
+    return math.hypot(p.x() - (a.x() + t * dx), p.y() - (a.y() + t * dy))
+
+def poly_points(o, w=None, h=None):
+    """A drawn path's nodes in pixel space — the object's own box by default,
+    or any box given, which is how a picture's hotspots are read."""
+    w = o['w'] if w is None else w
+    h = o['h'] if h is None else h
+    return [(u * w, v * h) for u, v in (o.get('pts') or [])]
+
+def poly_segments(pts, closed, curve):
+    """The path through `pts` as a MoveTo and then LineTo / CurveTo steps:
+    ``[('M', x, y), ('L', x, y) | ('C', c1x, c1y, c2x, c2y, x, y), …]``.
+
+    One arithmetic with two consumers — ``poly_path`` paints it on the canvas
+    and ``poly_svg_d`` publishes it — because a curve that bulges one way in
+    the app and the other way on the page is the sort of divergence nobody
+    notices until somebody's site is live. The smoothing is Catmull-Rom read as
+    a cubic Bézier: each span's control points lean a sixth of the way along
+    the chord between its neighbours, which is what makes the curve pass
+    through every node the user placed rather than near them."""
+    n = len(pts)
+    if n < 2: return []
+    out = [('M', pts[0][0], pts[0][1])]
+    for i in range(n if closed else n - 1):
+        a, b = pts[i], pts[(i + 1) % n]
+        if not curve:
+            out.append(('L', b[0], b[1])); continue
+        prev = pts[(i - 1) % n] if (closed or i > 0) else a
+        nxt = pts[(i + 2) % n] if (closed or i + 2 < n) else b
+        out.append(('C', a[0] + (b[0] - prev[0]) / 6.0, a[1] + (b[1] - prev[1]) / 6.0,
+                    b[0] - (nxt[0] - a[0]) / 6.0, b[1] - (nxt[1] - a[1]) / 6.0, b[0], b[1]))
+    return out
+
+def poly_path(o, w=None, h=None):
+    """A QPainterPath for a drawn path — canvas painting, hit testing, effects."""
+    closed = bool(o.get('closed', True))
+    pp = QPainterPath()
+    for s in poly_segments(poly_points(o, w, h), closed, bool(o.get('curve'))):
+        if s[0] == 'M': pp.moveTo(s[1], s[2])
+        elif s[0] == 'L': pp.lineTo(s[1], s[2])
+        else: pp.cubicTo(s[1], s[2], s[3], s[4], s[5], s[6])
+    if closed and pp.elementCount(): pp.closeSubpath()
+    return pp
+
+def poly_svg_d(o, w=None, h=None):
+    """The same path as an SVG ``d``. Not routed through ``qpath_to_svg_d``,
+    which always closes: an open pen path must stay open."""
+    bits = []
+    for s in poly_segments(poly_points(o, w, h), bool(o.get('closed', True)), bool(o.get('curve'))):
+        bits.append(s[0] + ' '.join(f'{v:.2f}' for v in s[1:]))
+    if o.get('closed', True) and bits: bits.append('Z')
+    return ' '.join(bits)
+
+def poly_fit_box(o):
+    """Grow a drawn path's own box until it contains every node, leaving each
+    node where it is on the page.
+
+    Nodes are normalised, so a node cannot describe a point outside the frame —
+    and a path that can only ever be reshaped *inwards* is not an editor. The
+    box therefore grows to meet a node dragged past its edge. It only ever
+    grows: tightening it on every drag would make the frame twitch under the
+    pointer and change what every other node's numbers mean mid-gesture."""
+    pts = o.get('pts') or []
+    if not pts: return
+    u0 = min(min(p[0] for p in pts), 0.0); u1 = max(max(p[0] for p in pts), 1.0)
+    v0 = min(min(p[1] for p in pts), 0.0); v1 = max(max(p[1] for p in pts), 1.0)
+    if (u0, v0, u1, v1) == (0.0, 0.0, 1.0, 1.0): return
+    w, h = o['w'], o['h']
+    nw = max(8.0, (u1 - u0) * w); nh = max(8.0, (v1 - v0) * h)
+    o['x'] = round(o['x'] + u0 * w); o['y'] = round(o['y'] + v0 * h)
+    o['w'], o['h'] = round(nw), round(nh)
+    o['pts'] = [[(u - u0) * w / nw, (v - v0) * h / nh] for u, v in pts]
+
+def poly_svg(o):
+    """Inline SVG for a drawn path, shaped like ``shape_svg`` so the publish
+    `lift()` rewrite and the responsive rules treat the two the same."""
+    w, h = o['w'], o['h']
+    sw = o.get('strokeW', 0) if o.get('stroke') else 0
+    da = {'dashed': f' stroke-dasharray="{sw * 4} {sw * 2}"',
+          'dotted': f' stroke-dasharray="{sw} {sw}"'}.get(o.get('dash'), '')
+    stroke = f' stroke="{o.get("stroke")}" stroke-width="{sw}" stroke-linejoin="round" stroke-linecap="round"{da}' if sw else ''
+    fill = o['fill'] if (o.get('fill') and o.get('closed', True)) else 'none'
+    # The stroke straddles the path, so the box is inset by half a line width
+    # and the path drawn into what is left — otherwise a thick outline is
+    # clipped in half on all four sides.
+    ins = sw / 2
+    d = poly_svg_d(o, max(1, w - sw), max(1, h - sw))
+    return (f'<svg width="{w:g}" height="{h:g}" viewBox="0 0 {w:g} {h:g}" '
+            f'preserveAspectRatio="none" style="display:block;overflow:visible;width:100%;height:100%">'
+            f'<path d="{d}" transform="translate({ins:g},{ins:g})" fill="{fill}"{stroke}/></svg>')
+
 def qpath_to_svg_d(path):
     """Serialise a QPainterPath to an SVG path 'd' string."""
     d = []; i = 0; n = path.elementCount()
@@ -4425,6 +4539,7 @@ def obj_silhouette_path(o):
         elif rad: pp.addRoundedRect(QRectF(0, 0, w, h), rad, rad)
         else: pp.addRect(QRectF(0, 0, w, h))
         return pp
+    if t == 'poly': return poly_path(o)
     if t == 'line': return None
     if rad: pp.addRoundedRect(QRectF(0, 0, w, h), rad, rad)
     else: pp.addRect(QRectF(0, 0, w, h))
@@ -4977,6 +5092,17 @@ def _paint_obj_body(p, o, site, page, hide_text=False, edit=True):
         else:
             p.save(); p.translate(rr.x(), rr.y())
             p.drawPath(quickshape_path(sh, rr.width(), rr.height())); p.restore()
+    elif t == 'poly':
+        sw = o.get('strokeW', 0) if o.get('stroke') else 0
+        pp = poly_path(o, max(1, w - sw), max(1, h - sw))
+        p.save(); p.translate(sw / 2, sw / 2)
+        if sw:
+            pn = QPen(QColor(o.get('stroke')), sw); pn.setStyle(DASH.get(o.get('dash', 'solid')))
+            pn.setJoinStyle(Qt.RoundJoin); pn.setCapStyle(Qt.RoundCap); p.setPen(pn)
+        else:
+            p.setPen(Qt.NoPen)
+        p.setBrush(obj_brush(o) if o.get('closed', True) else Qt.NoBrush)
+        p.drawPath(pp); p.restore()
     elif t == 'line':
         pw = max(1, o.get('strokeW', 2))
         pn = QPen(QColor(o.get('stroke', '#000')), pw); pn.setStyle(DASH.get(o.get('dash', 'solid'))); pn.setCapStyle(Qt.FlatCap)
@@ -6687,6 +6813,79 @@ def parse_article(raw, url=''):
     return {'title': title or 'Untitled', 'date': date_iso, 'excerpt': excerpt.strip(),
             'image': image, 'body_html': '\n'.join(parts), 'n_paras': len(body)}
 
+def link_href(L, site, page, img):
+    """What a stored link publishes as: ``(href, extra_attributes)``.
+
+    Lifted out of ``obj_html`` so an image map's ``<area>`` resolves a link by
+    exactly the same arithmetic as the object wrapper does — a hotspot that
+    pointed at ``about.html`` while the picture under it pointed somewhere else
+    would be a very quiet bug."""
+    attrs = ''
+    if not L: return '#', attrs
+    href = '#'
+    if L['type'] == 'page':
+        pg = next((q for q in site['pages'] if q['id'] == L.get('target')), None); href = pg['file'] if pg else '#'
+    elif L['type'] == 'url': href = L['target']; attrs += ' target="_blank" rel="noopener"'
+    elif L['type'] == 'email': href = 'mailto:' + L['target']
+    elif L['type'] == 'file': href = img(L['target']) if L['target'] in site.get('assets', {}) else '#'; attrs += ' target="_blank"'
+    elif L['type'] == 'anchor':
+        nm = sanitise_anchor(L.get('name') or '')
+        tgt = L.get('page')
+        if tgt and tgt != 'this' and (not page or tgt != page['id']):
+            pg = next((q for q in site['pages'] if q['id'] == tgt), None)
+            href = (pg['file'] if pg else '') + ('#' + nm if nm else '')
+        else:
+            href = '#' + nm if nm else '#'
+    return href, attrs
+
+#: Keeps an image map honest when the picture it belongs to is not the size it
+#: was drawn at. `<area coords>` are rendered-pixel coordinates and browsers do
+#: NOT rescale them with the image, which is why image maps have a reputation
+#: for breaking on phones. Each area therefore also carries `data-coords` — the
+#: same nodes normalised 0..1 — and this recomputes `coords` from the image's
+#: current box on load and on resize. Self-contained, no library, and a visitor
+#: with JS off still gets the desktop coordinates that were published.
+_IMAGEMAP_JS = (
+    '<script>(function(){var r=document.currentScript.parentNode;if(!r)return;'
+    'var im=r.querySelector("img"),as=r.querySelectorAll("area");if(!im||!as.length)return;'
+    'function fit(){var w=im.clientWidth||im.width,h=im.clientHeight||im.height;if(!w||!h)return;'
+    'for(var i=0;i<as.length;i++){var n=as[i].getAttribute("data-coords").split(","),c=[];'
+    'for(var j=0;j+1<n.length;j+=2){c.push(Math.round(parseFloat(n[j])*w),Math.round(parseFloat(n[j+1])*h));}'
+    'as[i].setAttribute("coords",c.join(","));}}'
+    'if(im.complete)fit();else im.addEventListener("load",fit);'
+    'window.addEventListener("resize",fit);})();</script>')
+
+def image_map_html(o, site, page, img):
+    """The ``<map>`` of ``<area>`` elements for a picture's hotspots, plus the
+    map name to put on the picture's ``usemap``. ``('', '')`` when it has none.
+
+    Coordinates are in the picture FRAME's pixel space, which is the space the
+    hotspot was drawn in on the canvas, so what the visitor can click is what
+    Jan drew over the photo.
+
+    A picture that carries hotspots *and* a link of its own cannot also be
+    wrapped in an ``<a>`` — an ``<area>`` inside a link is nested interactive
+    content and the outer link eats every click. So the picture's own link
+    becomes the map's ``shape="default"`` area: the catch-all region image maps
+    have had since HTML 3.2. Nothing is dropped, nothing is nested, and the
+    rest of the photo still goes where it went before."""
+    spots = [s for s in (o.get('hotspots') or []) if len(s.get('pts') or ()) >= 3]
+    if not spots: return '', ''
+    name = 'hsmap-' + re.sub(r'[^A-Za-z0-9]', '', str(o.get('id', 'x')))[:16]
+    areas = ''
+    for s in spots:
+        href, extra = link_href(s.get('link'), site, page, img)
+        coords = ','.join(f'{round(u * o["w"])},{round(v * o["h"])}' for u, v in s['pts'])
+        norm = ','.join(f'{u:.4f},{v:.4f}' for u, v in s['pts'])
+        alt = (s.get('alt') or '').strip()
+        areas += (f'<area shape="poly" coords="{coords}" data-coords="{norm}" '
+                  f'href="{esc(href)}" alt="{esc(alt)}"'
+                  + (f' title="{esc(alt)}"' if alt else '') + f'{extra}>')
+    if o.get('link'):
+        href, extra = link_href(o['link'], site, page, img)
+        areas += f'<area shape="default" href="{esc(href)}" alt=""{extra}>'
+    return f'<map name="{name}">{areas}</map>{_IMAGEMAP_JS}', name
+
 def obj_html(o, site, page, img):
     t = o['type']
     st = f"left:{o['x']:g}px;top:{o['y']:g}px;width:{o['w']:g}px;height:{o['h']:g}px;"
@@ -6696,21 +6895,8 @@ def obj_html(o, site, page, img):
     tag, attrs = 'div', ''
     L = o.get('link')
     if L and t not in ('nav', 'form'):
-        href = '#'
-        if L['type'] == 'page':
-            pg = next((q for q in site['pages'] if q['id'] == L.get('target')), None); href = pg['file'] if pg else '#'
-        elif L['type'] == 'url': href = L['target']; attrs += ' target="_blank" rel="noopener"'
-        elif L['type'] == 'email': href = 'mailto:' + L['target']
-        elif L['type'] == 'file': href = img(L['target']) if L['target'] in site.get('assets', {}) else '#'; attrs += ' target="_blank"'
-        elif L['type'] == 'anchor':
-            nm = sanitise_anchor(L.get('name') or '')
-            tgt = L.get('page')
-            if tgt and tgt != 'this' and (not page or tgt != page['id']):
-                pg = next((q for q in site['pages'] if q['id'] == tgt), None)
-                href = (pg['file'] if pg else '') + ('#' + nm if nm else '')
-            else:
-                href = '#' + nm if nm else '#'
-        tag, attrs = 'a', f' href="{esc(href)}"' + attrs
+        href, extra = link_href(L, site, page, img)
+        tag, attrs = 'a', f' href="{esc(href)}"' + extra + attrs
     inner = ''
     extra_cls = ''   # appended to the object's class list (used by the picture rollover/popup)
     if t in ('text', 'artistic', 'button'):
@@ -6731,6 +6917,10 @@ def obj_html(o, site, page, img):
             if sh == 'ellipse': st += 'border-radius:50%;'
         else:
             inner = shape_svg(o)
+    elif t == 'poly':
+        # A path drawn with the Pen tool. Publishes as one inline SVG <path>:
+        # no image, no script, and a closed one takes the object's fill.
+        inner = poly_svg(o)
     elif t == 'line':
         pw = max(1, o.get('strokeW', 2)); w, h = o['w'], o['h']; col = o.get('stroke')
         x1, y1, x2, y2 = _line_ends(o)
@@ -6751,7 +6941,14 @@ def obj_html(o, site, page, img):
         roll = o.get('rollover'); pop = o.get('popup'); poptxt = (o.get('popuptext') or '').strip()
         has_pop = bool(pop or poptxt)
         if o.get('src'):
-            inner = f'<img src="{img(o["src"])}" alt="" style="{ist}">'
+            # Hotspots / image map (guide ch. 4): regions drawn over the photo with
+            # the Hotspot tool, each linking somewhere. The <img> advertises the map
+            # through usemap and the <map> follows it inside the same wrapper.
+            mp, mapname = image_map_html(o, site, page, img)
+            if mapname and tag == 'a':
+                tag, attrs = 'div', ''      # the picture's own link is now the map's default area
+            inner = (f'<img src="{img(o["src"])}" alt="" style="{ist}"'
+                     + (f' usemap="#{mapname}"' if mapname else '') + '>')
             # Rollover image: a second <img> stacked on top that fades in on hover/focus
             # (pure CSS, self-contained — see .obj-picture.has-rollover rules in PUBLISH_CSS).
             if roll:
@@ -6770,6 +6967,7 @@ def obj_html(o, site, page, img):
             if has_pop:
                 st = st.replace('overflow:hidden;', 'overflow:visible;')
                 if tag != 'a': attrs += ' tabindex="0"'
+            inner += mp
         else:
             st += 'background:#dde2e5;'
     elif t == 'lightbox':
@@ -11094,6 +11292,16 @@ TOOLS = [
     ('hitcounter', 'Visitor Counter', ['view-statistics', 'office-chart-line', 'appointment-new'], '👁', 'Drag to place a classic visitor / hit counter — server-free. By default it counts visits from THIS browser (honest, per-device, via localStorage). Switch to “global” to show a shared total from a free CountAPI-style counter (give it a namespace and key).'),
 ]
 
+#: Rail tools that work on what is already on the page instead of inserting a
+#: new object, so there is no entry in ``DEF`` for them and there should not be:
+#: Pointer/Hand/Zoom navigate, Rotate turns, Crop trims, Position Image pans a
+#: photo inside its frame, Node Edit reshapes a drawn path and Hotspot draws a
+#: clickable region onto a picture. Every other tool id on the rail must be a
+#: type the publisher has a branch for. The parity census reads this list, so it
+#: lives beside the tools rather than in the test.
+MODAL_TOOLS = ('pointer', 'hand', 'zoom', 'rotate', 'crop', 'imgpos', 'nodeedit', 'hotspot')
+
+
 class LinelessTree(QTreeWidget):
     """A tree that draws ONLY a ▸/▾ expand arrow for parent rows and NO connector lines
     (no vertical line through the arrows, no branch stubs). The arrow stays clickable."""
@@ -11219,6 +11427,13 @@ class Canvas(QGraphicsView):
         self.marq = None
         self.ghost = None
         self._cross = None
+        # The node-path editor (JAN-653). `pen` is a path being drawn: scene
+        # points placed so far, plus the picture a hotspot is being drawn over.
+        # `nodes` is a finished path opened for reshaping: the object, which of
+        # its paths, and which node is picked.
+        self.pen = None
+        self.nodes = None
+        self._hover = None
         self.horizontalScrollBar().valueChanged.connect(lambda *_: win.update_rulers())
         self.verticalScrollBar().valueChanged.connect(lambda *_: win.update_rulers())
         self.setAcceptDrops(True); self.viewport().setAcceptDrops(True)   # drop assets or picture files onto the page
@@ -11335,6 +11550,42 @@ class Canvas(QGraphicsView):
             if r_:
                 c = QColor(hi); c.setAlpha(40); p.setBrush(c); pn = QPen(hi, 1, Qt.DashLine); pn.setCosmetic(True); p.setPen(pn)
                 p.drawRect(r_)
+        self.draw_node_overlay(p, hi)
+
+    def draw_node_overlay(self, p, hi):
+        """The node-path editor's own furniture: the hotspot outlines on a
+        selected picture, the nodes of whatever is open for reshaping, and the
+        path being drawn with the Pen or Hotspot tool."""
+        win = self.win
+        s = 4.0 / self.zoom
+        def node(pt, picked=False):
+            pn = QPen(hi, 1.5); pn.setCosmetic(True); p.setPen(pn)
+            p.setBrush(hi if picked else self.palette().color(QPalette.Base))
+            p.drawRect(QRectF(pt.x() - s, pt.y() - s, 2 * s, 2 * s))
+        # Hotspots are invisible by design, so show their outline whenever the
+        # picture carrying them is selected -- otherwise they can only be found
+        # by remembering where they are.
+        for it in win.sel_items():
+            for spot in (it.o.get('hotspots') or []):
+                poly = QPolygonF([it.mapToScene(QPointF(u * it.o['w'], v * it.o['h']))
+                                  for u, v in spot.get('pts') or []])
+                if poly.count() < 3: continue
+                pn = QPen(hi, 1.2, Qt.DashLine); pn.setCosmetic(True); p.setPen(pn)
+                c = QColor(hi); c.setAlpha(34); p.setBrush(c); p.drawPolygon(poly)
+        if self.nodes is not None and self.node_owner():
+            pts = self.node_scene_points()
+            pn = QPen(hi, 1.2); pn.setCosmetic(True); p.setPen(pn); p.setBrush(Qt.NoBrush)
+            if len(pts) > 1: p.drawPolyline(QPolygonF(pts))
+            for i, pt in enumerate(pts): node(pt, i == self.nodes['sel'])
+        if self.pen is not None:
+            pts = list(self.pen['pts'])
+            pn = QPen(hi, 1.4); pn.setCosmetic(True); p.setPen(pn); p.setBrush(Qt.NoBrush)
+            if len(pts) > 1: p.drawPolyline(QPolygonF(pts))
+            if self._hover is not None and pts:
+                rb = QPen(hi, 1, Qt.DashLine); rb.setCosmetic(True); p.setPen(rb)
+                p.drawLine(pts[-1], self._hover)
+                if len(pts) >= 3: p.drawLine(self._hover, pts[0])
+            for i, pt in enumerate(pts): node(pt, i == 0)
         # Grab grip at the page bottom edge: a short centred bar the user can drag to make
         # the page taller or shorter. Only on a normal page (not while editing a master).
         if not win.editor and not win.cur_master():
@@ -11368,6 +11619,217 @@ class Canvas(QGraphicsView):
 
     def snap(self, v):
         return round(v / 10) * 10 if self.win.snap_grid else round(v)
+
+    # ------------------------------------------------------------ the node-path editor
+    # One interaction behind three rail tools (JAN-653). Pen / Curve places the
+    # nodes of a new path, Hotspot places the nodes of a clickable region over a
+    # picture, and Node Edit reshapes either afterwards. Nodes live NORMALISED
+    # in the owning box (see DEF['poly']); everything here converts at the edge
+    # and works in scene coordinates in between, so a rotated object's nodes are
+    # drawn and dragged where they actually are.
+
+    #: How near, in screen pixels, a click counts as being on a node.
+    NODE_GRAB = 7
+
+    def node_owner(self):
+        """``(object, box, points)`` for the path currently open in Node Edit,
+        or None. The box is the rect the normalised nodes are measured in: a
+        drawn path's own frame, or the picture a hotspot sits on."""
+        n = self.nodes
+        if not n: return None
+        o = n['o']
+        # The object can have been deleted, undone or had its hotspot removed
+        # since the path was opened; the overlay must not outlive it. The test
+        # is object IDENTITY and not the id string, because `restore` reparses
+        # the whole site from JSON — so after an undo the id is still on the
+        # page while this dict is an orphan nothing reads, and node edits made
+        # against it would land nowhere at all.
+        it = self.win.items.get(o['id'])
+        if it is None or it.o is not o:
+            self.nodes = None; return None
+        if n['i'] is not None:
+            spots = o.get('hotspots') or []
+            if n['i'] >= len(spots):
+                self.nodes = None; return None
+            pts = spots[n['i']]['pts']
+        else:
+            pts = o.get('pts') or []
+        return o, QRectF(0, 0, o['w'], o['h']), pts
+
+    def node_scene_points(self):
+        """The open path's nodes as scene points, through the object's own item
+        so rotation is honoured."""
+        got = self.node_owner()
+        if not got: return []
+        o, box, pts = got
+        it = self.win.items.get(o['id'])
+        out = []
+        for u, v in pts:
+            p = QPointF(u * box.width(), v * box.height())
+            out.append(it.mapToScene(p) if it else QPointF(o['x'] + p.x(), o['y'] + p.y()))
+        return out
+
+    def node_at(self, vpos):
+        """Index of the node under a viewport point, or None."""
+        for i, sp in enumerate(self.node_scene_points()):
+            v = self.mapFromScene(sp)
+            if abs(v.x() - vpos.x()) <= self.NODE_GRAB and abs(v.y() - vpos.y()) <= self.NODE_GRAB:
+                return i
+        return None
+
+    def node_set(self, i, sp):
+        """Move node `i` to a scene point, normalising back into its box."""
+        got = self.node_owner()
+        if not got: return
+        o, box, pts = got
+        it = self.win.items.get(o['id'])
+        p = it.mapFromScene(sp) if it else QPointF(sp.x() - o['x'], sp.y() - o['y'])
+        u, v = p.x() / max(1.0, box.width()), p.y() / max(1.0, box.height())
+        if self.nodes['i'] is not None or o.get('rot'):
+            # A hotspot is measured against the picture under it, so a node
+            # outside the photo is a region nobody can click; it clamps. So does
+            # a rotated path, which cannot grow its box without swinging every
+            # other node around the new centre.
+            pts[i] = [max(0.0, min(1.0, u)), max(0.0, min(1.0, v))]
+            return
+        pts[i] = [u, v]
+        poly_fit_box(o)
+        if it: it.sync()
+
+    def node_open(self, vpos):
+        """Open whatever path is under the pointer for node editing. Returns
+        True when something was opened."""
+        win = self.win
+        it = self.obj_at(vpos)
+        if it and not it.master and it.o['type'] == 'poly' and not it.o.get('locked'):
+            self.nodes = dict(o=it.o, i=None, sel=None)
+            win.select([it.o['id']]); self.viewport().update(); return True
+        if it and not it.master and it.o['type'] == 'picture' and (it.o.get('hotspots') or []):
+            # Several hotspots can overlap, so pick the one whose outline the
+            # click is nearest to rather than the first in the list.
+            best, bd = 0, None
+            for i in range(len(it.o['hotspots'])):
+                self.nodes = dict(o=it.o, i=i, sel=None)
+                for sp in self.node_scene_points():
+                    v = self.mapFromScene(sp)
+                    d = abs(v.x() - vpos.x()) + abs(v.y() - vpos.y())
+                    if bd is None or d < bd: best, bd = i, d
+            self.nodes = dict(o=it.o, i=best, sel=None)
+            win.select([it.o['id']]); self.viewport().update(); return True
+        self.nodes = None; self.viewport().update()
+        win.hint('Nothing to reshape there — click a path drawn with the Pen tool, or a picture carrying a hotspot.')
+        return False
+
+    def node_insert(self, sp):
+        """Add a node on the segment nearest a scene point — the double-click
+        that turns a triangle into a quadrilateral."""
+        got = self.node_owner()
+        if not got: return False
+        o, box, pts = got
+        scene = self.node_scene_points()
+        if len(scene) < 2: return False
+        closed = bool(o.get('closed', True)) if self.nodes['i'] is None else True
+        best, bd = None, None
+        for i in range(len(scene) if closed else len(scene) - 1):
+            a, b = scene[i], scene[(i + 1) % len(scene)]
+            d = _point_segment_distance(sp, a, b)
+            if bd is None or d < bd: best, bd = i, d
+        if best is None: return False
+        self.win.commit()
+        mid = [(pts[best][0] + pts[(best + 1) % len(pts)][0]) / 2,
+               (pts[best][1] + pts[(best + 1) % len(pts)][1]) / 2]
+        pts.insert(best + 1, mid)
+        self.nodes['sel'] = best + 1
+        self.node_set(best + 1, sp)
+        self.win.dirty = True; self.win.refresh(); return True
+
+    def node_delete(self):
+        """Drop the picked node. A closed region needs three to stay a region
+        and an open path two to stay a path, so the last one refuses."""
+        got = self.node_owner()
+        if not got or self.nodes['sel'] is None: return False
+        o, box, pts = got
+        floor = 3 if (self.nodes['i'] is not None or o.get('closed', True)) else 2
+        if len(pts) <= floor:
+            self.win.hint(f'A {"region" if floor == 3 else "path"} needs at least {floor} nodes — '
+                          'delete the whole object instead.')
+            return False
+        self.win.commit()
+        pts.pop(self.nodes['sel'])
+        self.nodes['sel'] = None
+        self.win.dirty = True; self.win.refresh(); return True
+
+    # -- drawing a new path
+    def pen_start(self, sp, vpos):
+        """Begin a path. The Hotspot tool needs a picture under the first node;
+        the Pen tool draws anywhere."""
+        win = self.win
+        host = None
+        if win.tool == 'hotspot':
+            it = self.obj_at(vpos)
+            if not it or it.o['type'] != 'picture' or it.master or it.o.get('locked'):
+                win.hint('Click on a picture to start drawing a hotspot over it.'); return False
+            host = it.o
+        self.pen = dict(host=host, pts=[sp], tool=win.tool)
+        self._hover = sp          # or the rubber band points at the last gesture
+        win.update_hint(); self.viewport().update(); return True
+
+    def pen_click(self, sp, vpos):
+        """A click while a path is being drawn: close it when it lands back on
+        the first node, otherwise add a node."""
+        if self.pen is None: return self.pen_start(sp, vpos)
+        first = self.mapFromScene(self.pen['pts'][0])
+        if (len(self.pen['pts']) >= 3 and abs(first.x() - vpos.x()) <= self.NODE_GRAB
+                and abs(first.y() - vpos.y()) <= self.NODE_GRAB):
+            return self.pen_finish(closed=True)
+        self.pen['pts'].append(sp)
+        self.win.update_hint(); self.viewport().update(); return True
+
+    def pen_undo(self):
+        """Backspace while drawing: take back the last node, and the whole
+        gesture once the first one goes."""
+        if not self.pen: return
+        self.pen['pts'].pop()
+        if not self.pen['pts']: return self.pen_cancel()
+        self.win.update_hint(); self.viewport().update()
+
+    def pen_cancel(self):
+        if not self.pen: return
+        self.pen = None
+        self.win.update_hint(); self.viewport().update()
+
+    def pen_finish(self, closed=True):
+        """Turn the placed nodes into something real: a hotspot on the picture
+        it was drawn over, or a new drawn-path object."""
+        win = self.win
+        if not self.pen: return False
+        pts, host, tool = self.pen['pts'], self.pen['host'], self.pen['tool']
+        need = 3 if (closed or tool == 'hotspot') else 2
+        if len(pts) < need:
+            win.hint(f'That needs at least {need} nodes — keep clicking, or press Esc to start again.')
+            return False
+        self.pen = None
+        if host is not None:
+            # A hotspot measures itself against the picture it is drawn over, so
+            # it tracks the photo if the frame is moved or resized.
+            win.commit()
+            norm = [[max(0.0, min(1.0, (p.x() - host['x']) / max(1.0, host['w']))),
+                     max(0.0, min(1.0, (p.y() - host['y']) / max(1.0, host['h'])))] for p in pts]
+            host.setdefault('hotspots', []).append(dict(pts=norm, link=None, alt=''))
+            win.select([host['id']]); win.set_tool('pointer')
+            win.dirty = True; win.refresh()
+            win.hotspot_link_dialog(host, len(host['hotspots']) - 1)
+            return True
+        xs = [p.x() for p in pts]; ys = [p.y() for p in pts]
+        x0, y0 = min(xs), min(ys)
+        w = max(8.0, max(xs) - x0); h = max(8.0, max(ys) - y0)
+        norm = [[(p.x() - x0) / w, (p.y() - y0) / h] for p in pts]
+        o = mk('poly', round(x0), round(y0), round(w), round(h), pts=norm, closed=bool(closed))
+        win.add_object(o)
+        win.set_tool('nodeedit')          # straight into reshaping what was just drawn
+        self.nodes = dict(o=o, i=None, sel=None)
+        self.viewport().update()
+        return True
 
     # -- mouse
     def mousePressEvent(self, e):
@@ -11468,6 +11930,16 @@ class Canvas(QGraphicsView):
             else:
                 win.hint('Click a picture to crop it.')
             return
+        if win.tool in ('poly', 'hotspot'):
+            self.pen_click(sp, vpos); return
+        if win.tool == 'nodeedit':
+            if self.nodes is not None:
+                i = self.node_at(vpos)
+                if i is not None:
+                    self.nodes['sel'] = i
+                    self.drag = dict(mode='node', i=i, snap=win.snapshot(), moved=False)
+                    self.viewport().update(); return
+            self.node_open(vpos); return
         hk = self.handle_at(vpos)
         if hk and win.tool == 'pointer':
             it = win.sel_items()[0]
@@ -11500,7 +11972,14 @@ class Canvas(QGraphicsView):
         if win.crosshair:
             self._cross = sp; self.viewport().update()
         d = self.drag
+        if self.pen is not None:
+            # The rubber band from the last placed node to the pointer.
+            self._hover = sp; self.viewport().update()
+            if not d: return
         if not d:
+            if win.tool == 'nodeedit':
+                over = self.node_at(vpos) is not None
+                self.viewport().setCursor(Qt.SizeAllCursor if over else Qt.CrossCursor); return
             if win.editor: super().mouseMoveEvent(e); return
             if win.tool == 'pointer':
                 it = self.obj_at(vpos, include_master=True)
@@ -11530,6 +12009,12 @@ class Canvas(QGraphicsView):
             self.horizontalScrollBar().setValue(int(d['h'] - delta.x())); self.verticalScrollBar().setValue(int(d['v'] - delta.y())); return
         if d['mode'] == 'rpan':
             d['rpan'].moved_to(e.globalPosition()); return
+        if d['mode'] == 'node':
+            if not d['moved']: win.push_undo(d['snap']); d['moved'] = True
+            self.node_set(d['i'], sp)
+            it = win.items.get(self.nodes['o']['id'])
+            if it: it.update()
+            win.live_update(); self.viewport().update(); return
         dx, dy = sp.x() - d['pt'].x(), sp.y() - d['pt'].y()
         if d['mode'] == 'move':
             if not d['moved'] and abs(dx) + abs(dy) < 2 / self.zoom: return
@@ -11657,6 +12142,16 @@ class Canvas(QGraphicsView):
 
     def mouseDoubleClickEvent(self, e):
         win = self.win
+        if self.pen is not None:
+            # Qt sends press-press-doubleclick, so the second node of the pair
+            # is already placed; finish on what is there. Finishing this way
+            # leaves the path OPEN -- the way to close one is to click the
+            # first node again, as X8 and every drawing app since have had it.
+            # A hotspot has no open form: a region that is not a region cannot
+            # be clicked.
+            self.pen_finish(closed=win.tool == 'hotspot'); return
+        if win.tool == 'nodeedit' and self.nodes is not None:
+            self.node_insert(self.mapToScene(e.position().toPoint())); return
         if win.editor: super().mouseDoubleClickEvent(e); return
         if win.tool != 'pointer': return
         it = self.obj_at(e.position().toPoint())
@@ -11688,8 +12183,19 @@ class Canvas(QGraphicsView):
             win.cancel_eyedropper(); return
         if win.editor: super().keyPressEvent(e); return
         k = e.key()
-        if k in (Qt.Key_Delete, Qt.Key_Backspace): win.delete_sel(); return
+        if self.pen is not None:
+            # Keys belong to the path being drawn before they belong to the
+            # selection: Backspace must take back a node, not delete an object.
+            if k == Qt.Key_Escape: self.pen_cancel(); return
+            if k == Qt.Key_Backspace: self.pen_undo(); return
+            if k in (Qt.Key_Return, Qt.Key_Enter):
+                self.pen_finish(closed=win.tool == 'hotspot'); return
+        if k in (Qt.Key_Delete, Qt.Key_Backspace):
+            if win.tool == 'nodeedit' and self.nodes is not None and self.nodes['sel'] is not None:
+                self.node_delete(); return
+            win.delete_sel(); return
         if k == Qt.Key_Escape:
+            self.nodes = None
             win.cancel_link_pick(); win.set_tool('pointer'); win.select([]); return
         if k in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down) and win.sel:
             step = 10 if e.modifiers() & Qt.ShiftModifier else 1
@@ -13158,24 +13664,30 @@ class MainWindow(QMainWindow):
         for w_ in (photo.widgetForAction(a_) for a_ in photo.actions()):
             if w_: w_.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.addToolBar(Qt.TopToolBarArea, photo)
-        # Graphic tools for a clicked object: Rotate and Crop are live; the rest mirror
-        # WebPlus's fuller tool set but aren't built yet.
+        # Graphic tools for a clicked object — WebPlus's fuller tool set. Pen /
+        # Curve draws a path of nodes, Node Edit reshapes one, and Hotspot draws
+        # a clickable region onto a picture; all three are the same node-path
+        # interaction and were the three rail stubs until JAN-653.
         tt.addSeparator()
         for tid, label, names, glyph, tip in (
             ('rotate', 'Rotate', ['object-rotate-right', 'transform-rotate'], '⟳',
              'Click an object and drag to turn it. (Hold Shift to snap to 15°. You can also drag the round handle above any selected object.)'),
             ('crop', 'Crop Picture', ['transform-crop', 'image-crop'], '⌗',
-             'Click a picture, then drag out the part you want to keep.')):
+             'Click a picture, then drag out the part you want to keep.'),
+            ('poly', 'Pen / Curve', ['draw-bezier-curves', 'draw-path', 'draw-freehand'], '✐',
+             'Click to place each node of a path. Click the first node again (or press Enter) to finish, Backspace undoes the last node, Esc cancels. '
+             'Then use Node Edit to reshape it, or its Curve button to smooth it.'),
+            ('nodeedit', 'Node Edit', ['node-type-smooth', 'draw-path', 'document-edit'], '✎',
+             'Click a drawn path (or a picture carrying hotspots) to show its nodes: drag a node to move it, double-click a line to add one, Delete removes the one you picked.'),
+            ('hotspot', 'Hotspot', ['draw-rectangle', 'insert-link', 'tool-pointer'], '⬚',
+             'Click on a picture to place each node of a clickable region over it, then close the region and give it a link. It publishes as a real <map>/<area> image map.')):
             a = QAction(ticon(names, glyph), label, self); a.setCheckable(True); a.setToolTip(f'{label}\n{tip}')
             a.triggered.connect(lambda _=False, tid=tid: self.set_tool(tid))
             self.tool_group.addAction(a); tt.addAction(a); self.tool_actions[tid] = a
-        # Rollover is live (hover image-swap + pop-up on a picture); the rest are still stubs.
+        # Rollover: a hover image-swap and/or pop-up panel on a picture.
         roll = QAction(ticon(['view-preview', 'image-x-generic'], '◳'), 'Rollover', self)
         roll.setToolTip('Rollover\nGive the selected picture a hover image-swap and/or a pop-up panel.')
         roll.triggered.connect(lambda _=False: self.rollover_dialog()); tt.addAction(roll); self.a['rollover'] = roll
-        for name, glyph in (('Node Edit', '✎'), ('Pen / Curve', '✐'), ('Hotspot', '⬚')):
-            pt = QAction(ticon([], glyph), name, self); pt.setToolTip(f'{name} — not available in this clone yet')
-            pt.triggered.connect(lambda _=False, n=name: self.hint(f'The {n} tool isn’t available in this clone yet.')); tt.addAction(pt)
         # The Insert-menu entries that aren't drawing tools, as icons at the foot of the rail.
         tt.addSeparator()
         blist = QAction(list_icon(), 'Bulleted List', self)
@@ -14425,13 +14937,20 @@ class MainWindow(QMainWindow):
         # each, so they belong on this call and not on `update_ui`: `set_tool` comes
         # straight here, and a Tool segment still reading Pointer after the Rectangle
         # tool was picked is worse than no segment at all.
+        # The rail is TOOLS plus the handful built beside it (Rotate, Crop, Node
+        # Edit, Hotspot), which carry their own label and hint on the action.
         t = next((x for x in TOOLS if x[0] == self.tool), None)
-        self.tool_label.setText(t[1] if t else '')
+        act = self.tool_actions.get(self.tool)
+        self.tool_label.setText(t[1] if t else (act.text() if act else ''))
         chosen = self.sel_objs()
         self.sel_label.setText('' if not chosen
                                else TYPE_NAMES[chosen[0]['type']] if len(chosen) == 1
                                else f'{len(chosen)} objects')
-        if self.sel:
+        if getattr(self, 'view', None) is not None and self.view.pen:
+            # A path being drawn owns the hint row: the selection it may have
+            # left behind is not what the user is doing.
+            self.hint(self.pen_hint())
+        elif self.sel:
             os_ = self.sel_objs()
             if len(os_) == 1:
                 o = os_[0]
@@ -14443,7 +14962,9 @@ class MainWindow(QMainWindow):
                         ' It updates automatically when you add or rename pages.' if o['type'] == 'nav' else \
                         ' Double-click to choose which page’s stories it lists. New stories appear automatically.' if o['type'] == 'newsfeed' else \
                         ' Double-click to add and edit its slides.' if o['type'] == 'slider' else \
-                        ' Double-click to set the processor, item, price, options and postage.' if o['type'] == 'paypal' else ''
+                        ' Double-click to set the processor, item, price, options and postage.' if o['type'] == 'paypal' else \
+                        ' Pick the Node Edit tool to reshape it.' if o['type'] == 'poly' else \
+                        f' {len(o["hotspots"])} hotspot(s) over it — Node Edit reshapes one.' if o.get('hotspots') else ''
                 self.hint(f'{TYPE_NAMES[o["type"]]} selected.{extra}' + (' (Locked)' if o.get('locked') else ''))
             else:
                 self.hint(f'{len(os_)} objects selected. Drag to move them together.')
@@ -14493,7 +15014,7 @@ class MainWindow(QMainWindow):
                 for k in ('aleft', 'acenter', 'aright', 'ajust'): tb.addAction(self.a[k])
             add(ColorButton(o.get('color'), lambda c: self.set_prop('color', c), 'Text colour'))
             tb.addSeparator()
-        if types & {'shape', 'text', 'artistic', 'button', 'picture', 'panel'}:
+        if types & {'shape', 'text', 'artistic', 'button', 'picture', 'panel', 'poly'}:
             label('Fill'); add(ColorButton(o.get('fill'), lambda c: self.set_prop('fill', c), 'Fill colour', allow_none=True))
             from PySide6.QtWidgets import QToolButton as _FTB, QMenu as _FM
             fb = _FTB(); fb.setIcon(ticon(['fill-color', 'color-fill', 'format-fill-color'], '▣'))
@@ -14508,7 +15029,7 @@ class MainWindow(QMainWindow):
             fm.addAction('Remove transparency gradient', self.remove_transparency_gradient)
             fm.addSeparator(); fm.addAction('No fill', self.fill_none)
             fb.setMenu(fm); add(fb)
-        if types & {'shape', 'text', 'button', 'picture', 'line', 'panel'}:
+        if types & {'shape', 'text', 'button', 'picture', 'line', 'panel', 'poly'}:
             label('Line'); add(ColorButton(o.get('stroke'), lambda c: self.set_prop('stroke', c), 'Line colour'))
             lw = QSpinBox(); lw.setRange(0, 60); lw.setValue(int(o.get('strokeW', 0))); lw.setSuffix(' px'); lw.setToolTip('Line width')
             lw.editingFinished.connect(lambda: self.set_prop('strokeW', lw.value())); add(lw)
@@ -14540,6 +15061,18 @@ class MainWindow(QMainWindow):
             if t == 'text':
                 btn(['format-text-dropcap', 'format-text-direction-ltr'], 'Drop cap — large first letter',
                     lambda: self.set_prop('dropcap', not o.get('dropcap')), checked=bool(o.get('dropcap')), glyph='¶')
+            if t == 'poly':
+                # The two things a drawn path has that no other object does.
+                btn(['node-type-smooth', 'draw-bezier-curves'],
+                    'Curve — draw these nodes as a smooth curve instead of straight lines',
+                    lambda: self.set_prop('curve', not o.get('curve')), checked=bool(o.get('curve')), glyph='∿')
+                btn(['draw-path', 'object-to-path'],
+                    'Closed — join the last node back to the first (a closed path can take a fill)',
+                    lambda: self.set_prop('closed', not o.get('closed', True)),
+                    checked=bool(o.get('closed', True)), glyph='⬠')
+                btn(['node-type-smooth', 'document-edit'], 'Node Edit — reshape this path',
+                    lambda: self.set_tool('nodeedit'), glyph='✎')
+                label(f'{len(o.get("pts") or [])} nodes')
             if t in ('picture', 'lightbox'):
                 if t == 'picture':
                     btn(['insert-image', 'document-open'], 'Replace Picture…', lambda: self.pick_picture(o))
@@ -14573,6 +15106,19 @@ class MainWindow(QMainWindow):
                     mb_.setToolTip('Embedded keeps the photo inside the site file; linked keeps only the '
                                    'path to it on disk, so re-exporting the photo updates the site')
                     mb_.activated.connect(lambda i, o=o: self.set_picture_linked(o, i == 1)); add(mb_)
+                # Hotspot regions drawn over the photo: the first one's link, its alt
+                # text, a way back into Node Edit, and a way to take it off again.
+                if t == 'picture' and o.get('hotspots'):
+                    tb.addSeparator(); label(f'{len(o["hotspots"])} hotspot(s)')
+                    btn(['insert-link', 'emblem-symbolic-link'], 'Hotspot link — where the first region goes…',
+                        lambda: self.hotspot_edit_link(o, 0), glyph='🔗')
+                    btn(['accessories-text-editor', 'document-properties'],
+                        'Hotspot description — the alt text a screen reader reads out…',
+                        lambda: self.hotspot_alt_dialog(o, 0), glyph='≡')
+                    btn(['node-type-smooth', 'document-edit'], 'Node Edit — reshape a hotspot region',
+                        lambda: self.set_tool('nodeedit'), glyph='✎')
+                    btn(['edit-delete', 'list-remove'], 'Remove the first hotspot from this picture',
+                        lambda: self.hotspot_remove(o, 0), glyph='✕')
             if t == 'line':
                 btn(['object-flip-vertical'], 'Flip line', lambda: self.set_prop('flip', not o.get('flip')), glyph='⇅')
                 acb = QComboBox(); acb.addItems(['No arrows', 'Arrow at end', 'Arrow at start', 'Arrows both ends'])
@@ -15085,12 +15631,91 @@ class MainWindow(QMainWindow):
 
     def set_tool(self, tid):
         if self.editor: self.finish_edit()
+        # Leaving the Pen abandons a half-drawn path, and leaving Node Edit puts
+        # the nodes away; otherwise the overlay outlives the tool that drew it.
+        if tid not in ('poly', 'hotspot'): self.view.pen = None
+        if tid != 'nodeedit': self.view.nodes = None
         self.tool = tid; self.tool_actions[tid].setChecked(True)
         self.view.viewport().setCursor({'pointer': Qt.ArrowCursor, 'hand': Qt.OpenHandCursor, 'zoom': Qt.PointingHandCursor,
                                         'imgpos': Qt.SizeAllCursor}.get(tid, Qt.CrossCursor))
         if tid in ('artistic', 'text') and getattr(self, 'd_fonts', None):
             self.d_fonts.show(); self.d_fonts.raise_()   # bring the Fonts panel forward when a text tool is picked
+        self.view.viewport().update()
         self.update_hint()
+
+    def pen_hint(self):
+        """What the hint row says while a path is being drawn — the node count
+        and the three keys, because a modal gesture with no visible exit is the
+        thing that makes a drawing tool feel broken."""
+        pen = self.view.pen
+        n = len(pen['pts'])
+        what = 'hotspot' if pen['tool'] == 'hotspot' else 'path'
+        if n == 1:
+            return f'Drawing a {what}: 1 node placed. Click to place the next. Esc cancels.'
+        close = ' Click the first node to close it.' if n >= 3 else ''
+        tail = ('' if pen['tool'] == 'hotspot'
+                else ' Double-click or press Enter to finish it open.')
+        return (f'Drawing a {what}: {n} nodes placed. Click to place the next.{close}{tail}'
+                ' Backspace takes one back, Esc cancels.')
+
+    def hotspot_link_dialog(self, pic, i):
+        """Where a hotspot goes. Asked the moment a region is closed, because a
+        hotspot with no link is an invisible shape over a photo that does
+        nothing at all.
+
+        One dialog and not two: the ``<area>``'s alt text — all a screen reader
+        has to go on — is filled in from the link's own description, which is
+        the sentence the hint row and the link checker already use. It is
+        editable afterwards from the picture's context toolbar."""
+        spots = pic.get('hotspots') or []
+        if not (0 <= i < len(spots)): return
+        spot = spots[i]
+        link = self.ask_link(spot.get('link'), 'Hyperlink for this hotspot')
+        if link is False:
+            # Cancelled at the link step: keep the region (it was drawn on
+            # purpose and Node Edit can still reshape it) and say so.
+            self.hint('Hotspot drawn with no link yet — pick the picture and use '
+                      'Hotspot link on the context bar to give it one.')
+            return
+        self.commit()
+        spot['link'] = link
+        if link and not (spot.get('alt') or '').strip():
+            spot['alt'] = self.describe_link(link)[0]
+        self.dirty = True; self.refresh()
+        self.hint(('Hotspot linked: ' + self.describe_link(link)[0]) if link
+                  else 'Hotspot has no link.')
+
+    def hotspot_edit_link(self, pic, i=0):
+        """The same dialog, reached from the picture's own context toolbar."""
+        if not (pic.get('hotspots') or []):
+            self.hint('This picture has no hotspots yet — draw one with the Hotspot tool.'); return
+        self.hotspot_link_dialog(pic, min(i, len(pic['hotspots']) - 1))
+
+    def hotspot_alt_dialog(self, pic, i=0):
+        """Edit what a screen reader is told about a hotspot region."""
+        from PySide6.QtWidgets import QInputDialog
+        spots = pic.get('hotspots') or []
+        if not spots:
+            self.hint('This picture has no hotspots yet — draw one with the Hotspot tool.'); return
+        i = min(i, len(spots) - 1)
+        txt, ok = QInputDialog.getText(self, 'Hotspot description',
+                                       'A few words describing where this region goes.\n'
+                                       'Published as the area’s alt text.',
+                                       text=spots[i].get('alt', ''))
+        if not ok: return
+        self.commit(); spots[i]['alt'] = txt.strip()
+        self.dirty = True; self.refresh()
+
+    def hotspot_remove(self, pic, i=0):
+        spots = pic.get('hotspots') or []
+        if not (0 <= i < len(spots)):
+            self.hint('This picture has no hotspots to remove.'); return
+        self.commit()
+        spots.pop(i)
+        if not spots: pic.pop('hotspots', None)
+        self.view.nodes = None
+        self.dirty = True; self.refresh()
+        self.hint('Hotspot removed.')
 
     def select_all(self):
         if self.editor:
@@ -18394,6 +19019,14 @@ class MainWindow(QMainWindow):
             for o in objs:
                 if o.get('link'):
                     rows.append(dict(owner=owner, where=where, obj=o, kind='obj', link=o['link'], label=TYPE_NAMES[o['type']], n=0))
+                # A hotspot's link is an <area href> at publish and breaks exactly
+                # like any other link, so the checker has to see it too — and a
+                # region nobody can see is the last link anybody would think to
+                # go and check by hand.
+                for hi, spot in enumerate(o.get('hotspots') or []):
+                    if spot.get('link'):
+                        rows.append(dict(owner=owner, where=where, obj=o, kind='hotspot', link=spot['link'],
+                                         label=f'Hotspot {hi + 1} on a picture', n=hi))
                 seen = collections.Counter()
                 for m in re.finditer(r'<a\s[^>]*href="([^"]*)"[^>]*>(.*?)</a>', o.get('html', ''), re.S):
                     href = H.unescape(m.group(1)); seen[href] += 1
@@ -18477,6 +19110,7 @@ class MainWindow(QMainWindow):
             if link is False: return
             self.commit(); o = r['obj']
             if r['kind'] == 'obj': o['link'] = link
+            elif r['kind'] == 'hotspot': o['hotspots'][r['n']]['link'] = link
             else:
                 old = 'href="' + H.escape(r['href'], quote=True) + '"'
                 parts = o['html'].split(old)
