@@ -46,15 +46,20 @@ make impossible.
 cd ~/.local/share/webcreator && python3 -m unittest -v test_parity
 ```
 
-**88 cases, one skip** (the spell-checker's, on a machine with no system
-dictionary) — 67 from JAN-619 and 21 added by JAN-677. The suite needs nothing
-installed beyond PySide6 and runs headless under `QT_QPA_PLATFORM=offscreen`.
-Two cases step aside when an optional library is absent and say so
-(`Pillow` for the picture adjustments, `BeautifulSoup` for the folder import);
-on this machine both are present and both ran.
+**103 cases, one skip** (the spell-checker's, on a machine with no system
+dictionary) — 67 from JAN-619, 21 added by JAN-677, and the rest by the cards
+since. The suite needs nothing installed beyond PySide6 and runs headless under
+`QT_QPA_PLATFORM=offscreen`. Two cases step aside when an optional library is
+absent and say so (`Pillow` for the picture adjustments, `BeautifulSoup` for the
+folder import); on this machine both are present and both ran.
 
-**93 ticked, 19 open or declined.** All 88 cases are cited by name below, so
-every case belongs to a box. **Four ticked boxes name no case of their own**
+**103 ticked, 17 open or declined.** *Both counts, and the case count above,
+were out of date when JAN-700 arrived* — the prose said 88 cases and 93 ticks
+against a file that already held 97 and 98, because cards after JAN-684 added
+cases and ticks without coming back to this paragraph. They are counted here
+rather than remembered, which is the standard the rest of the document is held
+to and the reason the drift was worth a line. All 103 cases are cited by name
+below, so every case belongs to a box. **Four ticked boxes name no case of their own**
 and each says where its evidence is instead: section **A**'s installer line
 (shell, not Python, and the only tick in this document resting on something
 outside the suite), section **B**'s start-from-scratch line (`tpl_blank`, which
@@ -72,6 +77,9 @@ that mattered were named first in the summary at the foot of this document.
 count is eighteen. It did it by publishing a page and measuring what came back,
 which is a third source again: the band turned out not to be the one this
 register had described, and two defects nothing had reported were sitting in it.
+**JAN-700 then closed one more and the count is seventeen**, by a route neither
+of the other two used: it did not build anything X8 had, it named a provider,
+a route and a price for each of the five things X8 hosted — see section **F**.
 
 **And `offscreen` cannot refuse anything.** With no compositor, `move()` and
 `setGeometry()` on a top-level always appear to work, so no line below claims
@@ -358,6 +366,18 @@ serif.com and stopped when the product did. This build has no server of ours,
 so the chapter divides into the parts that can be done with none and the parts
 that cannot.
 
+**And the part that cannot is a choice, not a shortfall.** WEBcreator publishes
+plain files — HTML, CSS, images, nothing else, which the case at the foot of
+this section asserts file by file. That is the whole reason a site built here
+costs nothing to host, anywhere, forever: there is no account with us to keep,
+no server of ours to keep running, and nothing that stops working when this
+repository does. A login form or a subscriber list that ran on our machine
+would take all three of those away, and it would put every site built here back
+in exactly the position WebPlus sites were in when serif.com went dark. So the
+five things X8 hosted are answered here by **naming somebody else** — a real
+provider, a real route through the app, a case that drives it and the honest
+price — rather than by building the thing that would undo the trade.
+
 - [x] Protecting pages with passwords (p. 102) — and **the password is never in the file**
       <br>The gate deters, it does not secure; the HTML is downloadable and the
       line says so rather than implying otherwise. The one thing it must never
@@ -372,6 +392,9 @@ that cannot.
       a comment thread, a mailing-list signup, a booking widget, a poll — which
       is what a 2026 "gadget" is, and is also the standing answer to three of the
       forum's §4e asks (a blog t888, a comments thread t970, a poll).
+      `Insert ▸ Embed…` names eight of them so nobody has to go and find the
+      markup; the five that X8 ran itself are the subsection at the foot of this
+      section.
       Evidence: `SmartObjects.test_the_embed_object_carries_the_third_party_smart_objects`.
       <br>**The video JAN-619 cited here is not about this.** `7IDqx3ra9VQ`
       (*Add Gadgets with WebPlus Starter Edition*) is 76 words of inserting
@@ -386,7 +409,144 @@ that cannot.
       in this document's reach. All three are driven. Evidence:
       `SmartObjects.test_a_paypal_button_publishes_paypals_own_hosted_form`.
 - [ ] **A product rather than a button: options, shipping, and a second processor** — video `t-_lrAm6PKA`, watched, is not the PayPal tour its title suggests: it is *stores* — *"step-by-step walkthroughs make it easy to set up stores with as many products and pages as you want… you could go further by adding product options and shipping details"* — and `CdhBO4vrkAc` names *"options like size, colour or model"*. A PayPal button here carries one item, one price and one currency. The forum wants the same thing from the other end (§4e, t1127: *PayPal / Stripe / Square, downloadable goods*; t473: an e-commerce handling charge that *cannot be changed* — edited to £3, still charges £2). **Open**, and deliberately not three boxes: options, shipping and a second processor are one feature, "a product has fields", and building any one of them without the others is the half-shop X8 shipped.
-- [ ] **Blog (p. 81), forum (p. 84), login forms (p. 80), Site Membership Manager (p. 99), mailing lists (p. 104)** — all five are the same gap and it is a server. Each needs stored state and somebody's identity: posts and comments, threads, accounts, a subscriber list. WEBcreator publishes static files to a folder or an FTP account, which is what makes it possible to host a site for nothing anywhere, and that is the trade this line records. **Two of the five have an honest answer today** — a comment thread and a mailing-list signup are embeds (the line above) — and the box stays open on the other three rather than being declined, because "WEBcreator writes a small backend" is a decision somebody could make, not a thing that cannot be done. What is refused is the shape X8 had: an account on a service we run, which would make every site built here depend on this repository still existing.
+### The five things X8 hosted for you
+
+Blog (p. 81), forum (p. 84), login forms (p. 80), Site Membership Manager
+(p. 99) and mailing lists (p. 104). Each needs stored state and somebody's
+identity — posts and comments, threads, accounts, a subscriber list — and X8
+got all five by giving you an account on Serif's own service. **Jan's decision
+of 2026-12-15 was to stay static and name a third-party answer for every one**
+(JAN-700), so each line below names four things: the provider, the exact route
+through this app, the case that drives that route, and what it costs. A line
+with three of the four is not closed.
+
+What is ticked is **the answer**, not a server: WEBcreator does not run any of
+these and is not going to. Prices were read from each provider's own pricing
+page on **2026-12-16** and are the kind of thing that changes without telling
+anybody — check before you commit to one.
+
+The menu entry the routes below shorten to `Insert ▸ Embed…` is
+**Insert ▸ Embed (blog, forum, members, forms…)…**, and its preset list is
+`EMBED_PRESETS` in `webcreator.py`; the markup each preset writes is
+`embed_snippet`, which is a module-level function precisely so the cases can
+drive the real generator rather than a copy of it.
+
+- [x] **Blog (p. 81) → [Bear Blog](https://bearblog.dev)**
+      <br>**Why this one**: free to start with no card, Markdown in a browser,
+      an RSS feed out, and — the reason it is first for somebody with no account
+      anywhere — *"no trackers, ads, or scripts"*, no JavaScript and no cookies,
+      so adding it does not make section **L**'s cookie banner a lie.
+      <br>**Route**: a blog is a *section of a site, not a widget*, and nothing
+      embeds one — this register is not going to pretend otherwise. So
+      `Insert ▸ Embed… ▸ Blog (Bear Blog)` takes the blog's address and writes
+      an HTML fragment carrying the link and the feed address; put that object
+      on a **master page** and it is on every page. The feed's
+      `<link rel="alternate" type="application/rss+xml">` goes in
+      **Publish ▸ Custom head code / Google Analytics ▸ Options…**, which
+      `head_extra` writes into every page's `<head>`.
+      <br>**And half of it never needed a provider at all**: the *reading* side
+      of a blog is section **O**'s News Feed over dated child pages, which is in
+      this app already. Bear is for *writing from a browser*, away from the
+      desktop.
+      <br>**Cost**: free on a `bearblog.dev` subdomain. A **custom domain**,
+      media uploads and email subscriptions need the paid tier — $6/month,
+      $49/year, or $189 once. Account required; no tracking, no ads.
+      <br>Evidence: `SmartObjects.test_a_hosted_blog_publishes_its_link_and_its_feed_on_every_page`.
+- [x] **Forum (p. 84) → [Discourse](https://www.discourse.org/pricing)**
+      <br>**Why this one**: it is the forum people actually run in 2026, it has
+      a documented embed rather than a screen-scrape, and its hosted tier costs
+      nothing to start.
+      <br>**Route**: `Insert ▸ Embed… ▸ Forum (Discourse)` writes Discourse's own
+      documented embed — `<div id='discourse-comments'></div>` plus the loader
+      that pulls `javascripts/embed.js` off your forum's address — into an HTML
+      fragment, which puts a topic's replies on a WEBcreator page. The forum
+      itself lives at its own address and a **Navigation Bar** or a link reaches
+      it. The address has to survive publish exactly, because `embed.js` is
+      loaded *off it*; the case asserts the whole snippet byte for byte.
+      <br>**Cost, and it is the worst of the five**: the free hosted tier is 2
+      staff seats, 10 categories, 5 GB and 500k page views a month on a
+      `*.discourse.group` subdomain — **no custom domain on free** — and the
+      first paid plan is **$100/month**. That is real money and this line says
+      so rather than sending you to it blind. Posters need an account on your
+      forum; Discourse sets its own cookies.
+      <br>Evidence: `SmartObjects.test_a_hosted_forum_publishes_discourses_own_embed_pointing_at_the_forum`.
+- [x] **Login / password-protected pages (p. 80) → [Cloudflare Access](https://www.cloudflare.com/plans/zero-trust-services/)**
+      <br>**Why this one**: it is free for up to 50 users, and its one-time-PIN
+      method emails the visitor a code, so **your members need an account
+      nowhere** — not with Cloudflare, not with us, not with anybody.
+      <br>**Route, and this is the one that is not a snippet.** The gate is at
+      the *host*, in front of the folder this app publishes: serve the published
+      site from Cloudflare Pages, or from any origin proxied through Cloudflare,
+      and write the policy in the Zero Trust dashboard. Nothing goes in the page.
+      Saying otherwise would be the exact dishonesty this document exists to
+      avoid — a gate written into a file is a gate the visitor has already
+      downloaded.
+      <br>**Which is the difference that matters.** Access never serves the HTML
+      to somebody who has not passed. The first line of this section —
+      **Format ▸ Page Properties… ▸ Access ▸ Protect this page…** — cannot do
+      that, and its own dialog says so in orange: *"it is NOT real security,
+      because the page content is still downloadable"*. Use ours to keep a page
+      out of the way; use Access when it genuinely must not be read.
+      <br>**Cost**: free to 50 users, **$7/user/month** above that. Needs a
+      Cloudflare account and the domain's DNS at Cloudflare. Access sets its own
+      session cookie on the gated host and keeps up to 24 hours of logs on the
+      free plan.
+      <br>Evidence: `SmartObjects.test_a_published_site_is_plain_files_an_edge_gate_can_sit_in_front_of`
+      — which drives the *precondition* rather than Cloudflare: that publishing
+      writes only files a static host can serve, so there is a folder for an
+      edge gate to sit in front of at all.
+- [x] **Site Membership Manager (p. 99) → Cloudflare Access, or [Memberstack](https://www.memberstack.com/pricing)**
+      <br>**Two answers, because X8's one feature was two things.**
+      <br>**(a) A list of people who may read these pages, which you curate** —
+      Cloudflare Access again, the same route and the same free 50 users. Your
+      member list *is* the Access policy's list of addresses, and "apply to
+      join" is section **I**'s ordinary contact form landing in your inbox. For
+      a club, a committee or a family site this is the whole feature, free.
+      <br>**(b) Members who sign themselves up, with free and paid tiers** —
+      **Memberstack**, which is the closest thing to X8's member database that
+      works on a hand-built static site. **Route**, three places and all three
+      driven: the loader
+      (`<script data-memberstack-app="app_…" src="https://static.memberstack.com/scripts/v2/memberstack.js">`)
+      goes in **Publish ▸ Custom head code / Google Analytics ▸ Options…**; the
+      signup/login form comes from `Insert ▸ Embed… ▸ Members only`; and **any
+      object on any page** becomes members-only by typing
+      `data-ms-content=members` into **Advanced HTML ▸ Attributes** — the `{ }`
+      button on the selected object's properties bar — which publishes it onto
+      that object's own tag.
+      <br>**Cost, and read this one before you start**: Memberstack is free to
+      build and test with no card, but **it is a paywall at launch** — $29/month
+      plus **4% of what your members pay** on the first plan (1,000 members),
+      $49/month and 2% above it, and Stripe's own fees on top of either. It also
+      runs third-party JavaScript on every page it gates, which is a cookie
+      banner question. Account required. If (a) covers what you need, do (a).
+      <br>Evidence: `SmartObjects.test_a_members_only_gate_publishes_its_loader_in_the_head_and_its_attribute_on_the_object`.
+- [x] **Mailing lists (p. 104) → [Buttondown](https://buttondown.com/pricing)**
+      <br>**Why this one**: free for the first 100 subscribers, and the signup is
+      a plain `<form action>` with **no JavaScript at all** — the cheapest and
+      most durable thing a static page can carry, and the only one of the five
+      that needs nothing in the `<head>`. Open- and click-tracking is a paid
+      add-on rather than a default, which keeps section **L**'s banner honest.
+      <br>**Route**: `Insert ▸ Embed… ▸ Mailing list (Buttondown)` takes your
+      username and writes the form at
+      `https://buttondown.com/api/emails/embed-subscribe/<username>`; put the
+      object on a **master page** and the signup is in every page's footer. The
+      two things that must stay true are that the `action` survives publish byte
+      for byte and that the page does not wrap it in a `<form>` of its own — a
+      nested form posts somebody's address to the wrong place — and the case
+      asserts both.
+      <br>**Cost**: free to 100 subscribers, paid above, account required. The
+      older **Mailchimp** preset is still in the list for anyone already on it.
+      <br>Evidence: `SmartObjects.test_a_mailing_list_signup_publishes_the_providers_own_form_intact`.
+
+A sixth case, `SmartObjects.test_the_five_hosted_features_each_name_a_provider_in_the_embed_dialog`,
+reads `EMBED_PRESETS` and asserts the four provider-backed presets are still
+offered *and* still generate markup, so a provider renamed in the app without
+its snippet following fails the suite rather than quietly becoming a label.
+
+**What is still refused** is the shape X8 had: an account on a service *we* run.
+Every provider above is one you hold directly, can leave, and can replace with
+another by editing one fragment — which is the difference between a dependency
+and the thing that happened to WebPlus.
 
 ## G. Social media  (guide ch. 7, p. 105)
 
@@ -888,7 +1048,7 @@ exactly why the corpus is kept.
 | **4e** | a store: PayPal / Stripe / Square, downloadable goods, and a handling charge that **cannot be changed** (t1127, t473) | **real gap — medium** | One item, one price, one currency, PayPal only. New open box in **F** |
 | **4e** | date-aware event lists that auto-expire past events (t848) | **real gap — small** | The News Feed sorts by date, newest first, and nothing drops a past one. The sort is the hard half and it is done; "hide entries older than today" is a filter on it. Open, in **O** |
 | **4e** | auto-updating index/link page (t274) | **already satisfied** | Insert ▸ Index Page, grouped and linked, updatable in place. `BeyondX8.test_the_index_page_links_to_every_other_page_in_the_site` |
-| **4e** | a blog (t888), a comments thread (t970) | **open on one, satisfied on the other** | Both are **F**'s standing answer: a comment thread is an embed today; a blog's *posting* needs a server, which is **F**'s open box. A blog's *reading* side — dated child pages rendered as cards — is section **O**'s News Feed |
+| **4e** | a blog (t888), a comments thread (t970) | **answered on both, by JAN-700** | A comment thread is a Disqus or Discourse embed. A blog's *reading* side — dated child pages rendered as cards — is section **O**'s News Feed; its *posting* side is Bear Blog, named with its route and its price in **F**. Neither needs a server of ours, which was the open half of this row |
 | **4f** | superscripts add leading and half the digits are missing (t1091, 21 posts) | **already satisfied** | A character format, driven on a real editor and read out of the published CSS. New **J** line. `Text.test_superscript_and_subscript_reach_the_published_page` |
 | **4f** | **H1–H6 heading styles cannot be found or configured; users resize body text instead** (t1172) | **real gap — and the same is true here** | No text frame publishes an `<h1>`–`<h6>`; the Heading style sets size and weight on a `<p>`. New open box in **J**, measured |
 | **4f** | **tables publish as images, so their text is not readable by accessibility software** (t822) | **already satisfied** | A real `<table>`, every cell, with a head row. `LayoutItems.test_a_table_publishes_every_cell_with_a_head_row` |
@@ -1083,10 +1243,11 @@ to ship it.
 
 ## What is open, in one place
 
-**Eighteen boxes**, every one with a reason written above. Seven are from
+**Seventeen boxes**, every one with a reason written above. Seven are from
 JAN-619's guide pass; twelve were found by JAN-677 watching the captions and
-reading the forum; one — **L**'s tablet band, which was the largest of them —
-was closed by JAN-684 and is a tick now.
+reading the forum; two have closed since — **L**'s tablet band, which was the
+largest of them, by JAN-684, and **F**'s five hosted features by JAN-700. Both
+are ticks now.
 
 **The one that matters:**
 
@@ -1095,6 +1256,7 @@ was closed by JAN-684 and is a tick now.
 **Closed since this list was written:**
 
 2. ~~**L** — nothing happens between 761px and the design width.~~ **Closed by JAN-684**, which measured the band rather than reasoning about it: the page was not unscaled there as this line said, it was *scaled*, which took 16px body text to 13.08px on an 800px window and left a 15px-wide band where neither the script nor a media query was laying the page out at all. There is a fluid tablet band now, the breakpoint is settable, and responsive is the default. The forum's loudest single theme (§4a, 7 topics), and its own standard for it was *"95% of web traffic is on mobiles"*.
+7. ~~**F** — Blog, forum, login, membership, mailing lists. *Open on three of five*: it is a server.~~ **Closed by JAN-700**, and it is the one box in this list that closed without anything being built. Jan's decision of 2026-12-15 was to stay static, so all five now name a provider, a route through the app, a case that drives it and the price: Bear Blog, Discourse, Cloudflare Access, Cloudflare Access or Memberstack, Buttondown. Two of those prices are not small and section **F** says so — Discourse is $100/month past its free tier and Memberstack is $29/month plus 4% from launch. The open box was never *"this cannot be done"*; it was *"a backend is a decision somebody could make"*, and this is the decision, written down with what it buys: free hosting anywhere, no account with us, no server to keep running.
 
 **From JAN-619's pass, unchanged:**
 
@@ -1102,7 +1264,6 @@ was closed by JAN-684 and is a tick now.
 4. **C** — WritePlus and the story overflow model. *Open*: the editor is a day's work; the overflow model is not wanted.
 5. **C** — Linked pictures and the Resource Manager. *Open*: a real shortfall, traded against content-addressed assets.
 6. **D** — Hotspots. *Open*: waiting on a polygon editor, which **M**'s three rail stubs all wait on too.
-7. **F** — Blog, forum, login, membership, mailing lists. *Open on three of five*: it is a server; two have an embed answer today.
 8. **G** — Facebook, Twitter and Google +1 widgets. *Declined*: one is shut down, two are visitor profiling, and the purpose is met by the Open Graph line.
 9. **L** — Publishing to WebPlus.net. *Declined*: the destination does not exist.
 
