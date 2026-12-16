@@ -46,20 +46,20 @@ make impossible.
 cd ~/.local/share/webcreator && python3 -m unittest -v test_parity
 ```
 
-**133 cases, one skip** (the spell-checker's, on a machine with no system
+**141 cases, one skip** (the spell-checker's, on a machine with no system
 dictionary) — 67 from JAN-619, 21 from JAN-677, 5 from JAN-678, 4 from JAN-684,
 6 from JAN-688, 6 from JAN-652, 3 from JAN-689, 2 from JAN-698, 3 from JAN-691,
-10 from JAN-690 and 6 from JAN-700. The suite needs nothing installed beyond
+10 from JAN-690, 8 from JAN-692 and 6 from JAN-700. The suite needs nothing installed beyond
 PySide6 and runs headless under `QT_QPA_PLATFORM=offscreen`.
 Two cases step aside when an optional library is absent and say so
 (`Pillow` for the picture adjustments, `BeautifulSoup` for the folder import);
 on this machine both are present and both ran.
 
-**110 ticked, 11 open or declined.** The five ticks above the 105 of the card
+**111 ticked, 10 open or declined.** The five ticks above the 106 of the card
 before this one are section **F**'s five hosted features: **one** open box going
-in, five answered lines coming out, which is why the tick count moves by five
-while the open count moves by one.
-All 133 cases are cited by name below, so
+in, five answered lines coming out, which is why this card moves the tick count
+by five and the open count by one.
+All 141 cases are cited by name below, so
 every case belongs to a box. **Four ticked boxes name no case of their own**
 and each says where its evidence is instead: section **A**'s installer line
 (shell, not Python, and the only tick in this document resting on something
@@ -112,10 +112,18 @@ server-side delete and §4h's clean URLs — so the count is twelve. Those two
 are one card and not two because the second produces the first: turning clean
 URLs on an indexed site orphans a file on the server for every page at once, so
 shipping it before the prune would have been shipping the bug before the fix.
-**JAN-700 then closed one more and the count is eleven**, by a route none of the
-others used: it did not build anything X8 had. It named a provider, a route
-through this app, a case and a price for each of the five things X8 hosted on
-Serif's own server — see section **F**.
+**JAN-692 then closed §4e's store** — **F**'s product — so the count is eleven,
+and it found the same shape of thing again, this time inside a box that was
+already ticked: section **F**'s e-commerce line, whose case drove all three
+PayPal modes because a wrong `cmd` is a button that takes somebody's money to
+the wrong kind of checkout, published `cmd=_cart` with no `add=1` — PayPal's
+instruction to *show* the cart rather than to put anything in it. A case that
+drives the dangerous value is not the same as a case that drives every value
+the dangerous one needs.
+**JAN-700 then closed the last of them and the count is ten**, by a route none
+of the others used: it did not build anything X8 had. It named a provider, a
+route through this app, a case and a price for each of the five things X8
+hosted on Serif's own server — see section **F**.
 
 **And `offscreen` cannot refuse anything.** With no compositor, `move()` and
 `setGeometry()` on a top-level always appear to work, so no line below claims
@@ -535,7 +543,62 @@ price — rather than by building the thing that would undo the trade.
       somebody's money to the wrong kind of checkout, which is the worst defect
       in this document's reach. All three are driven. Evidence:
       `SmartObjects.test_a_paypal_button_publishes_paypals_own_hosted_form`.
-- [ ] **A product rather than a button: options, shipping, and a second processor** — video `t-_lrAm6PKA`, watched, is not the PayPal tour its title suggests: it is *stores* — *"step-by-step walkthroughs make it easy to set up stores with as many products and pages as you want… you could go further by adding product options and shipping details"* — and `CdhBO4vrkAc` names *"options like size, colour or model"*. A PayPal button here carries one item, one price and one currency. The forum wants the same thing from the other end (§4e, t1127: *PayPal / Stripe / Square, downloadable goods*; t473: an e-commerce handling charge that *cannot be changed* — edited to £3, still charges £2). **Open**, and deliberately not three boxes: options, shipping and a second processor are one feature, "a product has fields", and building any one of them without the others is the half-shop X8 shipped.
+      <br>**And one of the three was wrong while this box was ticked.** JAN-692
+      found `cmd=_cart` published on its own: PayPal's cart takes `add=1` to put
+      the item in it and `display=1` to show it, and given neither it shows the
+      cart. Add to Cart sent the customer to an empty one. The case drove the
+      `cmd` value, which was the dangerous value this line names — it did not
+      drive the parameter that value needs beside it. Fixed, and the case now
+      reads `add=1` back out of the cart mode it was already driving.
+- [x] **A product rather than a button: options, shipping, and a second processor** — *was this section's open box; closed by JAN-692*
+      <br>Video `t-_lrAm6PKA`, watched, is not the PayPal tour its title
+      suggests: it is *stores* — *"you could go further by adding product
+      options and shipping details, or even plug in other e-commerce solutions
+      from other providers"* — and `CdhBO4vrkAc` names *"options like size,
+      colour or model"*. The forum wanted the same thing from the other end
+      (§4e, t1127: *PayPal / Stripe / Square, downloadable goods*; t473: a
+      handling charge that *cannot be changed* — edited to £3, still charges £2).
+      It was one box and not three on purpose, and it is built as one feature:
+      the object is a **product**, carrying up to two option pairs (PayPal's
+      `on0`/`os0` and `on1`/`os1`, published as real dropdowns the buyer picks
+      from), postage on the first item and on each extra (`shipping`,
+      `shipping2`), a handling charge, a quantity — fixed, or
+      `undefined_quantity` so the buyer chooses — and a digital-goods flag that
+      sends `no_shipping=1` and omits postage rather than charging zero for it.
+      <br>**Stripe and Square are the second and third processors, and they are
+      not symmetric with PayPal, deliberately.** A Payment Link and a Square
+      checkout link are one URL per product whose price, postage and variants
+      were set in that processor's own dashboard; neither documents a parameter
+      for pushing ours in. So none is sent. Writing `amount=9.99` at a
+      `buy.stripe.com` address would be a figure Stripe does not read — which is
+      t473 itself, a charge the owner edited and nobody applied, rebuilt
+      somewhere new — and the two cases below assert PayPal's parameter names are
+      *absent* for exactly that reason. What Stripe does document as worth adding
+      is `client_reference_id`, which it shows against the payment; it is sent,
+      and anything already on the pasted link survives beside it. The dialog
+      switches off the boxes a link processor owns instead of offering them.
+      <br>t473 is answered twice over: the handling charge is read, and it is
+      read under the name the mode needs (`handling` on a Buy Now button,
+      `handling_cart` in a cart — the wrong one of those is dropped in silence).
+      Evidence, eight cases:
+      `SmartObjects.test_a_product_writes_every_field_under_the_name_paypal_reads_it_by`,
+      `…test_an_option_name_and_its_chosen_value_arrive_as_a_pair`,
+      `…test_digital_goods_ask_for_no_address_and_post_no_postage`,
+      `…test_letting_the_buyer_choose_how_many_is_paypals_own_undefined_quantity`,
+      `…test_a_hosted_button_id_still_supersedes_every_field_a_product_now_has`,
+      `…test_a_stripe_payment_link_is_published_without_a_price_of_our_own`,
+      `…test_a_square_checkout_link_is_published_with_no_invented_parameters`,
+      and `…test_the_handling_charge_the_dialog_was_given_is_the_one_published`,
+      which is the only one of the eight that types into the real dialog rather
+      than handing the publisher a dict, because t473 is a report about a value
+      that was *edited* and then ignored.
+      <br>**What is still not here:** a price that differs per option. PayPal
+      can do it (`option_index` with `option_select0_0`/`option_amount0_0`) and
+      Stripe and Square want a link per variant; neither is built, so every
+      choice of an option costs the same. Two option pairs is PayPal's own
+      limit, not a shortcut. Neither is a store with a basket of its own — a
+      cart here is PayPal's cart.
+
 ### The five things X8 hosted for you
 
 Blog (p. 81), forum (p. 84), login forms (p. 80), Site Membership Manager
@@ -1271,10 +1334,10 @@ transcripts are at `~/.local/share/paperclip-tools/serif-transcripts/raw/`
 | `fq1Goq_AVqc` | X7 Tutorial — Quick Start! | **confirmed → B**, the same arc as X8's quick start. Its one feature nothing here has: the **Objects tab**, a tree of every object on the page with thumbnails, used to reach a slider's third panel. Our Layers panel is the near relative |
 | `rh5tpbqz0is` | X6 Tutorial — Creating a Site From Scratch | **confirmed → B** (p. 18). Source of two new **B** lines: **attach an object to the bottom of the page** (ticked) and **a favicon in Site Properties** (open). Also: page *name* vs *title* vs *file name* as three fields, and site-properties keywords (declined in **L**) |
 | `ec9tYm2u2ag` | X6 Tutorial — QuickStart! | **confirmed → B**, and adds *autofit text to frame*, dynamic guides, and dragging a **page-layout asset** onto the page edge to create a sibling or child page |
-| `CdhBO4vrkAc` | X6 — Create a Website Now! | **moved** from *"design templates"*: 486 words sweeping the whole product — Flickr-linked galleries, 40 import file types, Button Studio / PhotoLab / Cutout Studio, smart guides, mobile pages with device detection, blog, forums, **surveys**, e-commerce with **product options** (→ **F**'s new open box), **a Google map with street view** (→ **E**'s new open box), Site Checker, analytics, mailing lists, password-protected pages |
+| `CdhBO4vrkAc` | X6 — Create a Website Now! | **moved** from *"design templates"*: 486 words sweeping the whole product — Flickr-linked galleries, 40 import file types, Button Studio / PhotoLab / Cutout Studio, smart guides, mobile pages with device detection, blog, forums, **surveys**, e-commerce with **product options** (→ **F**'s product box, closed by JAN-692), **a Google map with street view** (→ **E**'s new open box), Site Checker, analytics, mailing lists, password-protected pages |
 | `xv5jjwyypyY` | Customizing a Website is So Easy with WebPlus X6 | **confirmed → B** — 97 words, and it is precisely templates and their colour schemes: *"over 60 templates… choose from a hundred colour schemes"* |
 | `afk-vV-4NIw` | Mobile Sites are Easy with WebPlus X6 | **confirmed → L**, and it confirms the difference the line claims: X8 inserted *separate mobile pages* and set up *"smart browser detection so mobile devices are automatically redirected"* |
-| `t-_lrAm6PKA` | WebPlus X6 Makes E-commerce Easy | **widened → F.** Not a PayPal tour — PayPal is never named. It is *stores*: product photos through the cutout studio, step-by-step wizards, *"as many products and pages as you want"*, **product options and shipping details**, and plugging in other providers. **F**'s new open box is this row |
+| `t-_lrAm6PKA` | WebPlus X6 Makes E-commerce Easy | **widened → F.** Not a PayPal tour — PayPal is never named. It is *stores*: product photos through the cutout studio, step-by-step wizards, *"as many products and pages as you want"*, **product options and shipping details**, and plugging in other providers. **F**'s product box is this row, and JAN-692 closed it: options, postage and a second and third processor |
 | `Iw1zpiRg8Ec` | X5 Tutorial — Creating a Site From Scratch | **confirmed → B.** Also: attach-to-bottom again, the colour **Scheme Designer** re-applied to a finished site, and the Styles tab's *modify Normal* cascading to every style built on it |
 | `gEKxFr40Vsk` | X5 Tutorial — Getting Started | **confirmed → B.** Adds the **page locator** in the preview window, and the picture control bar's replace/zoom/rotate/pan — `2CG_d6bOx30`'s subject again, so it is four versions old and not an X8 flourish (built, **C**) |
 | `VNk5KHv1ziI` | X5 — Create a Website Now! | **confirmed → B** as an overview. Names street view (**E**), Flickr-linked slideshows, online booking with email confirmations, and *"tooltips and handy status bar hints"* — which is **A**'s hint row |
@@ -1353,7 +1416,7 @@ exactly why the corpus is kept.
 | **4d** | Flash galleries are dead with no migration path (t1025) | **declined** | No browser will load Flash. The replacement is the gallery, slider and lightbox-gallery objects; what cannot be done is reading a `.swf` back |
 | **4e** | secure contact form with no first-party gateway left alive (t1053, t605) | **already satisfied** | Netlify, Formspree and `mailto:`, all three driven. `Forms.test_each_of_the_three_submission_routes_publishes_its_own_markup` |
 | **4e** | a styled file-upload button (t724) | **was a real gap; closed by JAN-691** | A field has a type now — eleven of them plus `required`, set in a field editor — and the upload button is CSS over `input[type=file]` in the form's accent colour. The care went on the routes: Netlify and Formspree get `enctype="multipart/form-data"`, `mailto:` cannot carry an attachment and says so instead of dropping the field. **I**. `Forms.test_one_of_every_field_type_publishes_its_own_control`, `…test_a_file_field_says_what_each_of_the_three_routes_does_with_it` |
-| **4e** | a store: PayPal / Stripe / Square, downloadable goods, and a handling charge that **cannot be changed** (t1127, t473) | **real gap — medium** | One item, one price, one currency, PayPal only. New open box in **F** |
+| **4e** | a store: PayPal / Stripe / Square, downloadable goods, and a handling charge that **cannot be changed** (t1127, t473) | **was a real gap — medium; closed by JAN-692** | Was one item, one price, one currency, PayPal only. Now a product with options, postage and a handling charge in PayPal's own parameter names, and Stripe Payment Links and Square checkout links as the other two targets. Downloadable goods are the digital flag (`no_shipping=1`, no postage). t473's handling charge is read, and read under the name the mode needs. **F**, eight cases |
 | **4e** | date-aware event lists that auto-expire past events (t848) | **real gap — small** | The News Feed sorts by date, newest first, and nothing drops a past one. The sort is the hard half and it is done; "hide entries older than today" is a filter on it. Open, in **O** |
 | **4e** | auto-updating index/link page (t274) | **already satisfied** | Insert ▸ Index Page, grouped and linked, updatable in place. `BeyondX8.test_the_index_page_links_to_every_other_page_in_the_site` |
 | **4e** | a blog (t888), a comments thread (t970) | **answered on both, by JAN-700** | A comment thread is a Disqus or Discourse embed. A blog's *reading* side — dated child pages rendered as cards — is section **O**'s News Feed; its *posting* side is Bear Blog, named with its route and its price in **F**. Neither needs a server of ours, which was the open half of this row |
@@ -1393,12 +1456,12 @@ tablet band answered on its way past.
 
 Of the six gaps: **five became a box above** — two medium (§4e's store, §4h's
 server-side delete) and three small (§4e's field types, §4e's event expiry,
-§4h's clean URLs). **Two of those five are ticks now**: §4h's server-side
+§4h's clean URLs). **Four of those five are ticks now**: §4h's server-side
 delete and §4h's clean URLs were closed together by JAN-690, in that order and
 not the other, because turning clean URLs on is itself the largest orphan a
-site can produce. So three of the five are still open — one medium (§4e's
-store) and two small (§4e's field types, §4e's event expiry). The sixth is
-cross-cutting item
+site can produce; §4e's field types by JAN-691; and §4e's store by JAN-692,
+which is the only medium one left after JAN-690's. So **one of the five is
+still open** — §4e's event expiry, small. The sixth is cross-cutting item
 **X-5**, crash recovery on next launch, which belongs to the suite and not to
 this app. One more — the drop-down running off the right edge — is a CSS fix
 on the last nav item that `offscreen` cannot witness, so it is in the build list
@@ -1573,9 +1636,9 @@ to ship it.
 
 ## What is open, in one place
 
-**Eleven boxes**, every one with a reason written above. Five are from
-JAN-619's guide pass; six were found by JAN-677 watching the captions and
-reading the forum; eight of the original nineteen are ticks now. Two of those
+**Ten boxes**, every one with a reason written above. Five are from
+JAN-619's guide pass; five were found by JAN-677 watching the captions and
+reading the forum; nine of the original nineteen are ticks now. Two of those
 were **L**'s tablet band and **J**'s headings, which were the two this list
 called the ones that mattered, closed by JAN-684 and JAN-688 — and **neither of
 them turned out to be the box this register had described**, which is the
@@ -1590,13 +1653,17 @@ be, and the care went on the one submission route of the three that cannot
 carry a file. The sixth and seventh are **L**'s server-side delete and **L**'s
 clean URLs, closed together by JAN-690 and in that order, because switching an
 indexed site to clean URLs is itself the largest orphan a site can produce. The
-eighth is **F**'s five hosted features, closed by JAN-700 — **the only one of
-the eight that closed without anything being built**, because what it was
-waiting on was a decision and not an editor: five providers, five routes
-through this app, six cases and five prices, written down instead of a
-backend. The numbering below is unchanged so that the cards that cite a number still point
-at the same box; numbers **1**, **2**, **5**, **7**, **10**, **15**, **16** and
-**17** are where they were and say so.
+eighth is **F**'s product, closed by JAN-692 as one feature and not three, and
+it corrected the register again — not this box's description this time but the
+*ticked* box next to it, whose case drove all three PayPal `cmd` values and not
+the `add=1` that one of the three needs beside it. The ninth is **F**'s five
+hosted features, closed by JAN-700 — **the only one of the nine that closed
+without anything being built**, because what it was waiting on was a decision
+and not an editor: five providers, five routes through this app, six cases and
+five prices, written down instead of a backend. The numbering below is
+unchanged so that the cards that cite a number still point at the same box;
+numbers **1**, **2**, **5**, **7**, **10**, **14**, **15**, **16** and **17**
+are where they were and say so.
 
 **Closed since this list was written:**
 
@@ -1605,6 +1672,7 @@ at the same box; numbers **1**, **2**, **5**, **7**, **10**, **15**, **16** and
 5. ~~**C** — Linked pictures and the Resource Manager.~~ **Closed by JAN-652.** Additive, as the open entry asked: embedded stays the default, a linked asset is the same content-addressed entry holding a path, and no existing document converts. Six cases, listed on the box.
 7. ~~**F** — Blog, forum, login, membership, mailing lists. *Open on three of five*: it is a server.~~ **Closed by JAN-700**, and it is the one box in this list that closed without anything being built. Jan's decision of 2026-12-15 was to stay static, so all five now name a provider, a route through the app, a case that drives it and the price: Bear Blog, Discourse, Cloudflare Access, Cloudflare Access or Memberstack, Buttondown. Two of those prices are not small and section **F** says so — Discourse is $100/month past its free tier and Memberstack is $29/month plus 4% from launch. The open box was never *"this cannot be done"*; it was *"a backend is a decision somebody could make"*, and this is the decision, written down with what it buys: free hosting anywhere, no account with us, no server to keep running.
 10. ~~**C** — Position Image, Edit Properties, the fourth scaling mode and frame alignment.~~ **Closed by JAN-689**, and it closed section **M**'s two photo-bar stubs with it, which is what being the one box where the stub census and a parity gap were the same gap meant. The output side was the two CSS properties this line predicted — `object-fit:none` and `object-position` — and the work was the editor it predicted too: a pan tool on the canvas, in-frame zoom and rotate, and the Picture Frame properties dialog. The census is three and they are all the polygon editor's (item 6).
+14. ~~**F** — a product rather than a button: options, shipping, a second processor.~~ **Closed by JAN-692**, as one feature and not three: the object is a product with option pairs, postage, a handling charge, a quantity and a digital-goods flag, published under PayPal's own parameter names, and Stripe Payment Links and Square checkout links as the second and third targets. The two link processors are deliberately *not* sent a price or a postage charge of ours — neither reads one, and a figure a processor ignores is t473 again. It also found a defect in the ticked box above it: Add to Cart published `cmd=_cart` with no `add=1`, which is PayPal's instruction to show the cart rather than put the item in it.
 15. ~~**I** — a form field is a label with no type: no dropdown, no date, no required, no file upload.~~ **Closed by JAN-691.** Eleven types and a `required` tick, set in a real field editor — which was the work, as this line said it would be. The output was the easy half; the half worth the care was that **only two of the three submission routes can carry a file**, so `mailto:` now publishes an upload field switched off with a line saying why, rather than taking the field and dropping it. t724's styled upload button was the last ten minutes. A field left on **Automatic** is still stored as a plain string and still guessed from its label, so no site built before this changes shape (§4e, t724).
 16. ~~**L** — clean URLs without the `.html`.~~ **Closed by JAN-690** (§4h, t1219), and deliberately not before it: switching an indexed site to `/about` orphans a file on the server for every page at once, which is item 17's defect, so this half rode with that one rather than shipping the bug before the fix.
 17. ~~**L** — deleting a page on the server, and pruning what the site no longer has.~~ **Closed by JAN-690** (§4h, t1179) — this was *the one with a correctness argument rather than a convenience one*, and it is a manifest and a diff rather than a sweep, shown rather than acted on, because the way to get this wrong is to delete somebody's files.
@@ -1622,7 +1690,6 @@ at the same box; numbers **1**, **2**, **5**, **7**, **10**, **15**, **16** and
 11. **B** — a favicon in Site Properties. *Open, smallest in the document.*
 12. **D** — a target window per link, and anchors on the navigation bar. *Open, both small.*
 13. **E** — street view on the map object. *Open, small*: three separate Serif videos name it.
-14. **F** — a product rather than a button: options, shipping, a second processor. *Open, medium*: one feature, not three.
 
 **New, from the forum:**
 
