@@ -1374,7 +1374,15 @@ sub-pages beneath.</p>
   'Add the parent page as usual (for example <b>Services</b>).',
   'Add each child with <b>Insert &#9656; Page</b> and tick <b>&ldquo;Make it a sub-page&rdquo;</b> — it nests under the page above it.',
   'That is all: the navigation bar builds the drop-down by itself, both in automatic mode and when you hand-pick pages in the editor.')}
-{note('The drop-down is pure HTML and CSS — no scripts — so it works on every browser and is keyboard-accessible (it opens on focus as well as hover). On a phone the whole menu, sub-pages included, folds into the slide-in hamburger panel.')}"""),
+{note('The drop-down is pure HTML and CSS — no scripts — so it works on every browser and is keyboard-accessible (it opens on focus as well as hover). On a phone the whole menu, sub-pages included, folds into the slide-in hamburger panel. The last button&rsquo;s menu opens from its right-hand edge, so it cannot run off the side of a narrow window.')}
+<h3>Listing a page&rsquo;s sections in the menu</h3>
+<p>A drop-down can hold more than sub-pages. If one page is long &mdash; a single-page site, a long
+price list &mdash; its <b>anchors</b> can appear beneath its own button, so the menu shows the page as
+its sections.</p>
+{proc('put a page&rsquo;s sections in the navigation bar',
+  'On that page, select the object each section starts with (a heading, say) and choose <b>Insert &#9656; Anchor name&hellip;</b>.',
+  'Give the anchor a short name, tick <b>&ldquo;Include this anchor in the navigation bar&rdquo;</b>, and type the title you want the menu to show.',
+  'Repeat for each section. The page&rsquo;s nav button now has a drop-down listing them, and each item jumps straight to its section.')}"""),
       ("Buttons", f"""
 <p>A <b>Button</b> is a styled call to action that links somewhere &mdash; “Get a quote”, “Buy now”,
 “Download”.</p>
@@ -1738,7 +1746,15 @@ once and it shows on every page.</p>
 <li>an <b>email</b> address (opens the visitor's mail program);</li>
 <li>a <b>file</b> to download.</li>
 </ul>
-<p>Select the object (or some text), choose <b>Insert &#9656; Hyperlink&hellip;</b>, and pick the target.</p>"""),
+<p>Select the object (or some text), choose <b>Insert &#9656; Hyperlink&hellip;</b>, and pick the target.</p>
+<h3>Which window it opens in</h3>
+<p>The same dialog has an <b>Open it in</b> row. Left alone it does the sensible thing for the kind of
+link you chose: a page of your own site opens in the same window, a web address or a document opens
+in a new one. Change it when you want the opposite &mdash; a PDF that opens in place, or a terms page
+that opens in its own window so the visitor keeps their place on yours.</p>
+<p>Choose <b>a window I name</b> and give it a name to send several links to the <i>same</i> second
+window: the first opens it, and the rest reuse it instead of filling the screen with tabs.</p>
+{note('A link to a page on another site always opens with <code>rel="noopener"</code> when it opens a new window, so the page you link to cannot reach back into yours. That is automatic and there is nothing to set.')}"""),
       ("An automatic site index", f"""
 <p><b>Insert &#9656; Index Page</b> drops in a tidy, grouped list of every page on the site, each a working
 link &mdash; a ready-made sitemap for visitors. It keeps itself up to date as you add pages.</p>"""),

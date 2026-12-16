@@ -1253,6 +1253,87 @@ class NavigationItems(unittest.TestCase):
                      'href="about.html#end"'):
             self.assertIn(href, html, href)
 
+    def test_a_link_opens_in_the_window_it_was_told_to(self):
+        """X8's *target window* (video `BeKEqa6roXA`, which uses it twice to put a
+        terms page in its own window): same window / new window / a named one, on
+        every link type and not fixed per type. Five links on one page, because
+        the defaults are half of the claim — two of them say nothing and must come
+        out exactly as they always did, and three override, each one the opposite
+        of its type's default.
+
+        ``rel="noopener"`` rides with every ``target="_blank"`` and deliberately
+        not with a named window, where it would make the browser ignore the name."""
+        site = W.tpl_blank('Windows')
+        about = W.add_page(site, 'About')
+        terms = W.add_page(site, 'Terms')
+        key = W.add_asset(site, 'data:application/pdf;base64,JVBERi0=')
+        site['assetnames'] = {key: 'price-list.pdf'}
+        site['pages'][0]['objects'] = [
+            # Left alone: the per-type defaults, unchanged.
+            W.mk('button', 10, 10, link={'type': 'page', 'target': about['id']}),
+            W.mk('button', 10, 80, link={'type': 'url', 'target': 'https://example.org/x'}),
+            # Overridden, each the opposite of its type's default.
+            W.mk('button', 10, 150, link={'type': 'file', 'target': key, 'window': '_self'}),
+            W.mk('button', 10, 220, link={'type': 'page', 'target': terms['id'], 'window': '_blank'}),
+            W.mk('button', 10, 290, link={'type': 'url', 'target': 'https://example.org/info',
+                                          'window': 'sidecar'}),
+        ]
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(site, folder)
+        with open(os.path.join(folder, 'index.html'), encoding='utf-8') as fh:
+            html = fh.read()
+        # Read each button's attributes back out of the file by its href. Scoped to
+        # the objects, because the navigation bar is a page of links in its own right.
+        tags = {m.group(1): m.group(0)
+                for m in re.finditer(r'<a [^>]*class="obj [^>]*href="([^"]*)"[^>]*>', html)}
+        self.assertEqual(sorted(tags), ['about.html', 'files/price-list.pdf',
+                                        'https://example.org/info', 'https://example.org/x',
+                                        'terms.html'], sorted(tags))
+        # The two that said nothing keep the behaviour they always had...
+        self.assertNotIn('target=', tags['about.html'])
+        self.assertIn('target="_blank"', tags['https://example.org/x'])
+        self.assertIn('rel="noopener"', tags['https://example.org/x'])
+        # ...and "open this PDF in the same tab" now has an answer.
+        self.assertIn('target="_self"', tags['files/price-list.pdf'])
+        self.assertNotIn('_blank', tags['files/price-list.pdf'])
+        # So does "open this page of the site in a new one" — with the noopener.
+        self.assertIn('target="_blank"', tags['terms.html'])
+        self.assertIn('rel="noopener"', tags['terms.html'])
+        # A named window is named, and carries no noopener to cancel the name out.
+        self.assertIn('target="sidecar"', tags['https://example.org/info'])
+        self.assertNotIn('noopener', tags['https://example.org/info'])
+
+    def test_an_anchor_can_be_listed_in_the_navigation_bar(self):
+        """X8's *"include anchor in navigation"* checkbox (same video): a page's
+        anchors appear as a drop-down under its own nav button, so one long page
+        shows in the menu as its sections — with the title typed for it, and the
+        ``page.html#anchor`` address a link to that anchor would have used."""
+        site = W.tpl_blank('Anchors')
+        svc = W.add_page(site, 'Services')
+        svc['objects'] = [
+            W.mk('text', 40, 100, anchor_name='design', nav_anchor=True, nav_anchor_title='Design'),
+            W.mk('text', 40, 400, anchor_name='print', nav_anchor=True),          # no title → the anchor name
+            W.mk('text', 40, 700, anchor_name='quiet'),                           # not asked for → not listed
+        ]
+        tree = W.nav_items(site)
+        self.assertEqual([p['title'] for p, _ in tree], ['Home', 'Services'])
+        self.assertEqual([k['title'] for k in tree[1][1]], ['Design', 'print'])
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(site, folder)
+        with open(os.path.join(folder, 'index.html'), encoding='utf-8') as fh:
+            html = fh.read()
+        sub = re.search(r'<ul class="sub">(.*?)</ul>', html, re.S)
+        self.assertIsNotNone(sub, 'the Services button grew no drop-down')
+        self.assertIn('href="services.html#design"', sub.group(1))
+        self.assertIn('>Design<', sub.group(1))
+        self.assertIn('href="services.html#print"', sub.group(1))
+        self.assertNotIn('quiet', sub.group(1))
+        # The anchors land on the objects they name, on the page itself.
+        with open(os.path.join(folder, 'services.html'), encoding='utf-8') as fh:
+            svc_html = fh.read()
+        self.assertIn('id="design"', svc_html)
+        self.assertIn('id="print"', svc_html)
+
     def test_an_anchor_on_an_object_publishes_as_the_elements_own_id(self):
         """p. 61. An anchor is not a separate object here: it renames the
         element, so ``#contact`` lands on the thing you named and the page CSS
