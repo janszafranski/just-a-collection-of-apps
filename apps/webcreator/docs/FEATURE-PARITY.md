@@ -25,11 +25,11 @@ the first did not: the videos' **captions** (JAN-674), the **forum corpus**
 It did not confirm the first pass. It moved eight of section **N**'s lines,
 because a title is not a demonstration: `3vH4ytouYco` is a feature advert and
 not the window tour **A** claimed, `2CG_d6bOx30` turns out to be ten minutes of
-the two controls section **M** lists as stubs, and `TW2IXucNY2M` — X8's own
-new-features reel — names a watermarker, a magnifier, an animation set and a
-smooth scroll that **no line of this register mentioned**, and three of those
-four were already built in this app and ticked nowhere in it. A register
-assembled from titles says
+the two controls section **M** then listed as stubs (JAN-689 built both), and
+`TW2IXucNY2M` — X8's own new-features reel — names a watermarker, a magnifier,
+an animation set and a smooth scroll that **no line of this register
+mentioned**, and three of those four were already built in this app and ticked
+nowhere in it. A register assembled from titles says
 what somebody skimmed. That is the mistake this pass exists to undo, and it is
 the same mistake, one level up, that `grep` is to the suite.
 
@@ -46,20 +46,21 @@ make impossible.
 cd ~/.local/share/webcreator && python3 -m unittest -v test_parity
 ```
 
-**103 cases, one skip** (the spell-checker's, on a machine with no system
-dictionary) — 67 from JAN-619, 21 added by JAN-677, and the rest by the cards
-since. The suite needs nothing installed beyond PySide6 and runs headless under
-`QT_QPA_PLATFORM=offscreen`. Two cases step aside when an optional library is
-absent and say so (`Pillow` for the picture adjustments, `BeautifulSoup` for the
-folder import); on this machine both are present and both ran.
+**133 cases, one skip** (the spell-checker's, on a machine with no system
+dictionary) — 67 from JAN-619, 21 from JAN-677, 5 from JAN-678, 4 from JAN-684,
+6 from JAN-688, 6 from JAN-652, 3 from JAN-689, 2 from JAN-698, 3 from JAN-691,
+10 from JAN-690 and 6 from JAN-700. The suite needs nothing installed beyond
+PySide6 and runs headless under `QT_QPA_PLATFORM=offscreen`.
+Two cases step aside when an optional library is absent and say so
+(`Pillow` for the picture adjustments, `BeautifulSoup` for the folder import);
+on this machine both are present and both ran.
 
-**103 ticked, 17 open or declined.** *Both counts, and the case count above,
-were out of date when JAN-700 arrived* — the prose said 88 cases and 93 ticks
-against a file that already held 97 and 98, because cards after JAN-684 added
-cases and ticks without coming back to this paragraph. They are counted here
-rather than remembered, which is the standard the rest of the document is held
-to and the reason the drift was worth a line. All 103 cases are cited by name
-below, so every case belongs to a box. **Four ticked boxes name no case of their own**
+**110 ticked, 11 open or declined.** The five ticks above the 105 of the card
+before this one are section **F**'s five hosted features: **one** open box going
+in, five answered lines coming out, which is why the tick count moves by five
+while the open count moves by one.
+All 133 cases are cited by name below, so
+every case belongs to a box. **Four ticked boxes name no case of their own**
 and each says where its evidence is instead: section **A**'s installer line
 (shell, not Python, and the only tick in this document resting on something
 outside the suite), section **B**'s start-from-scratch line (`tpl_blank`, which
@@ -68,18 +69,53 @@ every other case in the file is built on), section **L**'s Task Monitor line
 (its own suite, `test_webplus_import.py`, which needs Jan's archive). Those
 four are listed here rather than left to be noticed.
 
+**All three of those numbers are counted, not carried forward**, and they are
+said so because they keep not being. A card that ticks a box or adds cases has
+to move two totals and a composition line at the head of a 1,400-line file, and
+card after card has moved the boxes and left the totals: the head of this
+document was claiming **109 cases against a suite of 117, and 100 ticks against
+103 boxes** when this card rebased onto it — JAN-689, JAN-698 and JAN-691 had
+each added cases, none of the three had moved a total, and the same gap was
+there before JAN-652 and JAN-688 closed it by hand. So the numbers above were
+not incremented, they were taken: the suite was run (`Ran 133 tests … OK
+(skipped=1)`) and the boxes were counted (`grep -c '^\s*- \[x\]'` → 110,
+`- [ ]` → 11), both again on 2026-12-16 after JAN-700 merged main a second
+time — this card found the same drift JAN-690 did, two cards later, which is
+why the recipe is written out rather than the result. Anyone
+touching a box should do the same two things rather than add one to what is
+written here; the alternative is a census that has to be re-derived from
+scratch every few cards, which is what happened here.
+
 **The open count went from 7 to 19 and that is the pass working, not the app
 getting worse.** Twelve of the nineteen were new and every one of them was found
 by watching a video or re-reading a forum post; nothing regressed and nothing
 was lost. Seven of the twelve are small, one is declined outright, and the two
 that mattered were named first in the summary at the foot of this document.
 **JAN-684 then closed the larger of those two** — §4a's tablet band — so the
-count is eighteen. It did it by publishing a page and measuring what came back,
-which is a third source again: the band turned out not to be the one this
+count went to eighteen. It did it by publishing a page and measuring what came
+back, which is a third source again: the band turned out not to be the one this
 register had described, and two defects nothing had reported were sitting in it.
-**JAN-700 then closed one more and the count is seventeen**, by a route neither
-of the other two used: it did not build anything X8 had, it named a provider,
-a route and a price for each of the five things X8 hosted — see section **F**.
+**JAN-688 closed the other** — §4f's headings — and it did the same thing: it
+published a page and read what came out, and **two of the three sentences this
+register used to argue that box were wrong**. Both corrections are written into
+**J**'s line rather than quietly dropped. The pattern is now three for three:
+every box this register has closed by measurement has also corrected the
+register's description of it. **JAN-652 closed section C's linked pictures**,
+the box this document called the one an X8 user would notice first, so the
+count is sixteen. **JAN-689 closed C's picture positioning** and took two of
+section **M**'s stubs with it — fifteen — and **JAN-691 closed §4e's untyped
+form field**, so the count is fourteen. That last one is the first close in the
+run that did *not* correct the register's description of its box: this line had
+said the output was standard and the work was the field editor, and that is
+exactly how it went. **JAN-690 then closed two more together** — §4h's
+server-side delete and §4h's clean URLs — so the count is twelve. Those two
+are one card and not two because the second produces the first: turning clean
+URLs on an indexed site orphans a file on the server for every page at once, so
+shipping it before the prune would have been shipping the bug before the fix.
+**JAN-700 then closed one more and the count is eleven**, by a route none of the
+others used: it did not build anything X8 had. It named a provider, a route
+through this app, a case and a price for each of the five things X8 hosted on
+Serif's own server — see section **F**.
 
 **And `offscreen` cannot refuse anything.** With no compositor, `move()` and
 `setGeometry()` on a top-level always appear to work, so no line below claims
@@ -225,18 +261,50 @@ Serif's own paid service is declined in section **N** rather than left blank.
 
 - [x] Text frames (p. 34), published as their text
       <br>Evidence: `LayoutItems.test_a_text_frame_publishes_its_text`.
-- [x] Pictures (p. 36) in each of the three fits — cover, contain, stretch
+- [x] Pictures (p. 36) in each of the four fits — cover, contain, stretch, none
       <br>Video `QYcBElNSjqc` (*Pictures 1: The Basics*) is the insert, and the
       fit has to survive publishing, so the case reads `object-fit` out of the
-      written file for each of the three. Evidence:
-      `LayoutItems.test_a_picture_frame_publishes_an_img_in_each_of_the_three_fits`.
+      written file for each of them. Three until JAN-689 added `none` — X8's
+      *original size, no scaling* — which is why the case renamed. Evidence:
+      `LayoutItems.test_a_picture_frame_publishes_an_img_in_each_of_the_four_fits`.
       <br>**The video this line used to cite was the wrong one.** JAN-619 named
       `2CG_d6bOx30` (*Pictures 2: Positioning*) here on the strength of its
       title. Watched, that video is ten minutes of **Position Image** and
-      **Edit Properties** — the two photo-bar controls section **M** lists as
-      inert — and the three fits are half a sentence at the end of it. The next
-      box is where it belongs.
-- [ ] **Panning and zooming a picture inside its frame, and the fourth scaling mode (p. 38)** — video `2CG_d6bOx30`, in full. X8 gave a framed picture an on-page control bar: *Position Image* (pan the photo inside the frame), zoom in and out, rotate inside the frame, and *Edit Properties ▸ Picture Frame* with **four** scaling modes — maximum fit, minimum fit, stretch, and the original size with no scaling — plus vertical and horizontal alignment. Here there are three fits and no alignment, and the two controls that did the rest are the two `serif_stub` entries in section **M**. **This is the one box in the register where the stub census and a parity gap are the same gap**, and the video is the reason it is written down rather than left at "two buttons do nothing": `object-fit:none` and `object-position` are two CSS properties, so the shortfall is the editor — dragging a photo around inside its frame — and not the output.
+      **Edit Properties** — which were then section **M**'s two inert controls —
+      and the fits are half a sentence at the end of it. The box below is where
+      that video belongs and it is where the fourth mode was built.
+- [x] **Panning and zooming a picture inside its frame, and the fourth scaling mode (p. 38)** — video `2CG_d6bOx30`, in full
+      <br>X8 gave a framed picture an on-page control bar: *Position Image*
+      (pan the photo inside the frame), zoom in and out, rotate inside the
+      frame, and *Edit Properties ▸ Picture Frame* with **four** scaling modes —
+      maximum fit, minimum fit, stretch, and the original size with no scaling —
+      plus vertical and horizontal alignment. **This was the one box in the
+      register where the stub census and a parity gap were the same gap**: the
+      two controls that did the rest were section **M**'s two `serif_stub`
+      entries. JAN-689 built all of it and the census is three.
+      <br>**Position Image is a tool on the canvas**, not a dialog: it arms a
+      pan on a selected frame and the drag moves the photo inside it while the
+      frame's own x/y do not change. The pan, the frame alignment and X8's two
+      alignment drop-downs are **one pair of numbers** (`posx` / `posy`,
+      published as `object-position`) — the dialog is where you type them and
+      the drag is where you feel them, and `framed_image_rect` is the one
+      function the canvas and the browser both get their arithmetic from, so the
+      page shows what the editor showed. Zoom is a scale factor over the fit and
+      rotation turns the image inside the frame, both as a `transform` on the
+      `<img>` whose origin is the point being panned to — so zooming in does not
+      undo the pan. None of the four is emitted at its default, so a picture
+      nobody has positioned publishes the bytes it always published.
+      <br>Evidence, four cases:
+      `LayoutItems.test_a_picture_frame_publishes_an_img_in_each_of_the_four_fits`
+      (the fourth mode, `object-fit:none`, read out of the file beside the other
+      three), `…test_a_positioned_photo_publishes_object_position_and_a_frame_transform`
+      (both CSS properties out of the file, **and** the negative — an untouched
+      frame's inline style matched exactly, so nothing extra is emitted),
+      `…test_the_position_image_tool_drags_the_photo_inside_a_frame_that_stays_put`
+      (the real canvas, real mouse events, the percentages *and* the frame
+      staying put), and
+      `…test_the_picture_frame_dialog_and_the_in_frame_zoom_and_rotate_are_live`
+      (the real dialog, found by object name, read and written back).
 - [x] **Watermarking the published photos**
       <br>Named in X8's own new-features video `TW2IXucNY2M` (*"the new
       watermarking feature lets you imprint your own digital mark onto all of
@@ -283,7 +351,66 @@ Serif's own paid service is declined in section **N** rather than left blank.
 - [x] Tables (p. 45): every cell published, with a head row
       <br>Evidence: `LayoutItems.test_a_table_publishes_every_cell_with_a_head_row`.
 - [ ] **WritePlus, and the story overflow model with it (p. 35)** — in X8 a text frame holds a *story*, text that does not fit goes into a hidden overflow area, and WritePlus is the separate editor you write it in. None of that is here: a text frame is edited on the page (p. 139, section **J**) and on a web page it grows rather than overflowing, so there is nothing for an overflow area to hold and no AutoFlow for it to flow to. **The box is open rather than declined** because the editor itself is a real loss for a long page — writing 2,000 words into a box on a canvas is worse than writing them in a window — and "open a bigger editor on the selected frame's text" is a day's work, not a server. What it must not become is X8's model: linked frames and a hidden overflow on a medium that has neither.
-- [ ] **Pictures linked rather than embedded, and the Resource Manager with them (p. 38)** — X8 linked a placed photo to the file on disk by default, embedded it on request, and shipped a Resource Manager to relink the ones that moved. WEBcreator embeds everything, content-addressed (section **K**), so there is nothing to relink and the two commands that managed it have no job. **The shortfall is real and it is the one X8 users will notice**: a `.wcr` with forty photos in it is forty photos big, and re-exporting a photo does not update the site. Kept open rather than declined because the fix — a link mode beside the embed — is a feature and not a refusal, and because `add_asset` being content-addressed is what the size of the file would be traded against.
+- [x] **Pictures linked rather than embedded, and the Resource Manager with them (p. 38)**
+      <br>**Closed by JAN-652**, and the entry it replaces is kept here because
+      the trade it recorded is the reason the fix has the shape it has. It read:
+      *"X8 linked a placed photo to the file on disk by default, embedded it on
+      request, and shipped a Resource Manager to relink the ones that moved.
+      WEBcreator embeds everything, content-addressed (section **K**), so there
+      is nothing to relink and the two commands that managed it have no job. **The
+      shortfall is real and it is the one X8 users will notice**: a `.webc` with
+      forty photos in it is forty photos big, and re-exporting a photo does not
+      update the site."*
+      <br>**Additive, as that entry asked.** Embedded is still the default and
+      nothing converts an existing document: a linked asset is the same
+      content-addressed entry in `site['assets']` with a `wcrlink:` path where
+      the data URI would be, so every `key in assets` test in the renderer, the
+      save-time prune, the Assets panel and delete-asset treat the two alike and
+      only the places that read the *value* know the difference — they all go
+      through `asset_data_uri()`. A `.webc` with no links in it loads, saves and
+      publishes exactly as before.
+      <br>**One place steps outside the content-addressed rule, and says so in
+      the code.** Switching a picture between embedded and linked rewrites the
+      entry *in place* rather than moving it to the key its new value hashes to.
+      Moving it would be tidier and would need every reference to move with it —
+      and the undo stack deliberately does not snapshot `site['assets']`, because
+      a photo per undo step is not a trade worth making, so the store has to stay
+      append-only for undo to be correct. Keeping the key means a relink or an
+      embed cannot strand a reference; the cost is that two entries can hold the
+      same bytes under different keys. The property the **K** line actually
+      claims — the same photo dragged in twice is one entry — is `add_asset`'s
+      and is untouched.
+      <br>**The published file is the whole claim**, so the case publishes one
+      photo twice — once embedded, once linked — and compares the bytes that land
+      in `images/` and the `<img>` that points at them. Evidence:
+      `LayoutItems.test_a_linked_picture_publishes_byte_for_byte_like_an_embedded_one`.
+      <br>*"Re-exporting a photo does not update the site"* was the other half of
+      the complaint, and it is now the half only linking can answer: the file is
+      re-exported between two publishes of one untouched document. Evidence:
+      `LayoutItems.test_a_linked_file_edited_on_disk_reaches_the_published_site`.
+      <br>A link whose file has moved is **reported** — on open, on publish, and
+      in the Site Checker — rather than drawing nothing, which is the failure the
+      case exists for. Evidence:
+      `LayoutItems.test_a_linked_picture_whose_file_moved_is_reported_and_not_left_blank`.
+      <br>**File ▸ Resource Manager…** lists every resource with how it came in,
+      how many places use it, and which are missing, and repairs them two ways:
+      *Relink…* and *Embed* / *Embed All Linked*. Driven on the live dialog, not
+      on the function behind it — a table that lists the right rows over a
+      Relink button wired to nothing is exactly what section **M**'s census is
+      for. Evidence:
+      `LayoutItems.test_the_resource_manager_lists_every_resource_and_relinks_and_embeds`.
+      <br>And the choice is **where the picture is**: an Embedded/Linked box on
+      the picture's own context bar, at the end of the photo bar JAN-689 filled
+      out, read and switched through the real bar. Evidence:
+      `LayoutItems.test_the_choice_of_embedded_or_linked_is_on_the_picture_itself`.
+      <br>**One defect fell out of building it.** The Resource Manager needs a
+      *Used* column, and the rule it would count by turned out to be the
+      renderer's rule, not the one `write()` pruned by — that one knew `src`,
+      `images`, file links and `wcfile:`, and not rollover images, pop-ups, video
+      posters, slider slides, timeline items or the watermark logo. So a picture
+      with a rollover on it saved, reopened, and had lost its rollover. Both now
+      count through one rule (`asset_refs`). Evidence:
+      `Assets.test_saving_keeps_every_asset_the_site_still_references`.
 
 ## D. Navigation items  (guide ch. 4, p. 47)
 
@@ -313,7 +440,7 @@ Serif's own paid service is declined in section **N** rather than left blank.
       <br>Per page and not per image, which is what stops ten thumbnails
       shipping ten copies of the same dialog. Evidence:
       `NavigationItems.test_a_lightbox_image_publishes_the_overlay_and_its_script_once`.
-- [ ] **Hotspots / image maps** — the Hotspot tool is on the rail, says "not available in this clone yet" when clicked, and is one of the five in section **M**. X8 used hotspots for two things: several links on one picture, and an irregular clickable region. The first has a better answer already — put the buttons on a panel over the picture — and the second does not, so the box is open. What it is waiting on is not markup (`<map><area>` is older than any of this) but the editor: a hotspot is drawn by dragging a polygon over an image, and there is no polygon editor on this canvas, which is the same thing the Pen / Curve and Node Edit stubs are waiting on.
+- [ ] **Hotspots / image maps** — the Hotspot tool is on the rail, says "not available in this clone yet" when clicked, and is one of the three in section **M**. X8 used hotspots for two things: several links on one picture, and an irregular clickable region. The first has a better answer already — put the buttons on a panel over the picture — and the second does not, so the box is open. What it is waiting on is not markup (`<map><area>` is older than any of this) but the editor: a hotspot is drawn by dragging a polygon over an image, and there is no polygon editor on this canvas, which is the same thing the Pen / Curve and Node Edit stubs are waiting on.
 
 ## E. Interactive objects  (guide ch. 5, p. 65)
 
@@ -596,7 +723,35 @@ and the thing that happened to WebPlus.
       X8's new-features video `TW2IXucNY2M` names *"pre-made forms including
       feedback, contact us and signup"*, so the pop-up form is parity here and
       not an extra — which is why it is **not** in section **O**'s fourteen.
-- [ ] **A form field is a label and nothing else — no types, no file upload** — a field in this app is a string, and the publisher guesses its control from the words in it (`message`/`comment`/`enquiry` become a `<textarea>`, everything else an `<input>`). There is no way to say *this one is a date*, *this one is a dropdown with these five options*, *this one is required*, or — the forum's §4e, t724 — *this one takes a file*. X8 had a field type per field. **Open**, and it is the cheapest of the real gaps: the markup is `<select>`, `<input type="file">` and a `required` attribute, and the work is the field editor, not the output. A styled upload button, t724's actual ask, is CSS over `input[type=file]` once the type exists at all.
+- [x] **A form field has a type** — eleven of them, plus **Required**, plus the file upload §4e/t724 asked for
+      <br>A field used to be a string and nothing else, and the publisher guessed
+      its control from the words in it. It still does, for a field left on
+      **Automatic** — which is every field in every site built before this, so
+      no existing site changes shape and an untyped field is still stored as the
+      plain string it always was. On top of that each field now carries a type
+      (single line, paragraph, email, telephone, number, date, time, web
+      address, drop-down with its choices, tick box, file upload) and a
+      `required` tick. **The work was the field editor and not the output**, so
+      the case that matters drives the real editor widget rather than reading
+      markup: it takes a type and a tick and hands back a typed field, and
+      leaves the field nobody touched a string. Evidence:
+      `Forms.test_one_of_every_field_type_publishes_its_own_control`,
+      `Forms.test_the_field_editor_sets_a_type_and_leaves_an_untyped_field_a_string`.
+- [x] **A file field says what each of the three submission routes does with it**
+      <br>t724 asked for a styled upload button, which is CSS over
+      `input[type=file]` and was the last ten minutes of the work. The half that
+      could go wrong is that **only two of the three routes can carry a file**:
+      Netlify stores it, Formspree takes it on its paid plans, and `mailto:`
+      cannot carry an attachment at all. So a file field gets
+      `enctype="multipart/form-data"` on the two that can honour it — without
+      which the browser posts the file's *name* and none of its bytes — and on
+      `mailto:` it is published **switched off with a line saying why**, in the
+      shape section **M**'s SFTP case established: a route that cannot do the
+      thing says so at the point of use rather than accepting the field and
+      dropping it. Said twice, in fact: in the published page where the visitor
+      is standing, and in the editor's note where the type was chosen, which the
+      case reads back off all three routes. Evidence:
+      `Forms.test_a_file_field_says_what_each_of_the_three_routes_does_with_it`.
 
 ## J. Text  (guide ch. 10, p. 135)
 
@@ -617,7 +772,53 @@ and the thing that happened to WebPlus.
       command on a real editor and then publishes — a case that only checked the
       markup survives the publisher would pass against a button that formatted
       nothing. Evidence: `Text.test_superscript_and_subscript_reach_the_published_page`.
-- [ ] **No text frame ever publishes an `<h1>`–`<h6>`** — *measured, and the largest of JAN-677's new open boxes.* The Styles panel has a **Heading** style and it sets size, weight and font: the published result is a `<p>` that looks like a heading. A screen reader reads it as a paragraph, a search engine finds no outline, and `seo_head`'s own `<h1>` lookup — which exists, at `webcreator.py:5809` — can never match anything this app produced. The forum reports the same thing from the X8 end (§4f, t1172: *H1–H6 heading styles cannot be found or configured; users resize body text instead*) and §4f, t822 reports the uglier version of it — *tables publish as images, so their text is not readable by accessibility software* — which **is** fixed here (chapter **C**'s table line publishes a real `<table>`, cell by cell). Headings are the half of the same complaint that is still true in this build. The fix is small and the consequence is not: it is the difference between a site that is readable and one that only looks readable.
+- [x] **A heading is a level, not a look: Format ▸ Heading publishes a real `<h1>`–`<h6>`** — *was JAN-677's largest new open box; closed by JAN-688*
+      <br>The forum's §4f (t1172): *H1–H6 heading styles cannot be found or
+      configured; users resize body text instead.* That was true here too. The
+      Styles panel's **Heading** entry set a size, a weight, a font and a colour,
+      and the frame it was applied to still published
+      `<p style="font-size:34px;font-weight:700">` — a paragraph that looks like
+      a heading, which a screen reader reads as a paragraph and a search engine
+      finds no outline in. §4f, t822 reports the uglier version of the same
+      complaint — *tables publish as images, so their text is not readable by
+      accessibility software* — and that half **is** fixed here (chapter **C**'s
+      table line publishes a real `<table>`, cell by cell). This was the half
+      still true in this build.
+      <br>**Two things JAN-677 got wrong, both measured on JAN-688 before the
+      work started, and both worth keeping written down.** (1) The publisher has
+      *always* passed an `<h1>` through — `clean_html` strips Qt's editor-only
+      properties and nothing else — and `news_from_link` has always built text
+      frames holding one. The gap was never the publisher; it was that **no
+      control in the app could put a level on a paragraph**, and that the
+      importers threw away the levels they read. (2) The `<h1>` lookup this
+      register called dead is in `parse_article`, which reads *other people's*
+      pages for the news importer. `seo_head` never had one. JAN-688 added it,
+      which is a different claim from reviving it.
+      <br>**What is built.** `Format ▸ Heading` sets a level on the selected
+      paragraphs (Normal, 1–6, `Ctrl+Alt+0`–`6`), carried as the Qt block's
+      heading level and published as the tag. The look that comes with a level is
+      the frame's own size times `HEADING_SCALE`, not a fixed pixel count, so the
+      same Heading 1 is 32px on a 16px frame and 48px on a 24px one, and
+      `PUBLISH_CSS` carries the same ratios as `em` so a heading still looks like
+      one after the inline size is cleared. The **Heading** style sets level 1 as
+      well as the look. Both importers keep the level they read, and `seo_head`
+      now prefers the page's own `<h1>` to its name in the Site tree for the
+      search title.
+      <br>**One Qt fact the design turns on**, measured over three round-trips:
+      `setHtml` overwrites any pixel size stored inside an `<h1>` with its own
+      keyword (`xx-large`), every load. A heading's look therefore *cannot* be
+      baked into the markup and survive; it has to be re-derived from the level,
+      which is what `heading_look` does.
+      <br>Evidence: `Text.test_a_heading_level_set_in_the_editor_publishes_as_a_real_h1`
+      (the real command on a real editor, then the real publisher, then
+      `seo_head`'s title), and beside it
+      `Text.test_format_holds_a_heading_control_for_every_level_and_for_normal`,
+      `Text.test_every_heading_level_one_to_six_publishes_its_own_tag`,
+      `Text.test_a_heading_is_sized_from_the_frames_own_type_and_survives_reopening`,
+      `Text.test_the_styles_panels_heading_entry_sets_a_level_and_not_just_a_look`
+      and `Text.test_an_imported_heading_keeps_the_level_it_came_in_with`. All six
+      fail on `main` at `d9c20c4`; the last of them fails there with
+      `'<p>Type your text here…</p>'`, which is the defect in one line.
 - [x] Spell check
       <br>Not in X8's chapter 10 — it is ours, carried from the Python build's
       Format menu — but it is on Jan's menu, so it is in the register and it is
@@ -860,8 +1061,109 @@ and the thing that happened to WebPlus.
       `PreviewingAndPublishing.test_a_base_url_turns_on_the_sitemap_and_robots_points_at_it`.
 - [ ] **Publishing to WebPlus.net (p. 156)** — *declined.* Serif's own paid hosting, retired with the product, and three of the 31 videos are about setting it up. There is nothing to build: the destination does not exist. Publishing to a folder and publishing over FTP are both ticked above and between them reach every host that does.
 - [ ] **`<meta name="keywords">`** — *declined, and the first thing to say is that the SEO dialog's **focus keyword** is a different thing and does exist.* Video `rh5tpbqz0is` sets *"the search engine description and keywords"* in X8's site properties, so this is a real X8 field; it is refused because Google stopped reading the tag in 2009 and the others followed, which makes it a box whose only effect is to tell a competitor what you are targeting. **One correction belongs with the refusal**: the Auto-generate SEO command's tooltip says it fills in *"titles, descriptions and keywords"*, and what it actually fills in is a title, a description and a single focus keyword that no tag carries. The tooltip overpromises by one word and should be fixed; see the build list.
-- [ ] **Clean URLs, without the `.html`** — the forum's §4h (t1219). Every page here publishes as `<name>.html` and every link points at it, measured. The gap is not the file name — a static host serves `/about/index.html` at `/about` on its own — it is that nothing in the app can be told to emit that shape, and changing it after a site is indexed breaks every inbound link. **Open**, and wanted mainly by people who care how a URL reads.
-- [ ] **Deleting a page on the server, and pruning what the site no longer has** — the forum's §4h (t1179). Publishing writes and overwrites; it never deletes. Rename a page or drop one and its old file stays on the host forever, still reachable, still in anyone's index, and `sitemap.xml` now disagrees with what is actually there. Quick Publish makes this worse rather than better, because it is the feature that stops a full rewrite. **Open**, and the one open box in this chapter with a correctness argument rather than a convenience one — though it is also the one where getting it wrong deletes somebody's files, so it wants a "these will be removed" list before it wants a button.
+- [x] **Deleting a page on the server, and pruning what the site no longer has** — *was the one open box in this chapter with a correctness argument rather than a convenience one; closed by JAN-690*
+      <br>The forum's §4h (t1179). Publishing wrote and overwrote and never
+      deleted: no unlink, no orphan sweep, no record of what went out last time
+      anywhere in the publish path. So renaming *About* to *About Us* left
+      `about.html` on the host forever — still reachable, still in anybody's
+      index, still linked from any page that cached it — while `sitemap.xml` had
+      moved on to `about-us.html`. The site and its own sitemap disagreed and
+      nothing on screen said so. **Quick Publish made it worse rather than
+      better**, because it is the feature that stops a full rewrite, so the
+      stale file was never even passed over.
+      <br>**A manifest and a diff, never a sweep of the output folder.**
+      `.webcreator-publish.json` is written beside the output and uploaded with
+      it, holding the set of files this site believes it published; the next
+      publish diffs it and the difference lands in
+      `publish_site.last_stats['orphans']`. That shape is the whole safety
+      argument: a host folder holds things this app did not put there — a
+      `.htaccess`, a favicon somebody uploaded by hand, a folder the host
+      installed — and a publisher that removes whatever it does not recognise
+      removes those. A folder published before the manifest existed has no
+      manifest, and **not knowing means offering nothing** rather than offering
+      everything; so does a corrupt one.
+      <br>**Shown, and acted on only on consent.** `publish_site` deletes
+      nothing at all. The list is presented, `Leave them` is the default button
+      so the answer <kbd>Enter</kbd> gives is the safe one, and both answers are
+      driven — a dialog that is shown and then ignored is the same defect as one
+      that was never shown. **`Leave them` means *not now* and not *never
+      mention this again***: a file somebody declined to remove is still out
+      there, so it goes back into the manifest and is named again at the next
+      publish. The cost of that is being asked twice; the cost of the other way
+      is one "not now" turning into a live page nothing can ever find for them
+      again, which is this card's own defect wearing a consent dialog. The
+      published folder and the web host are offered
+      separately, because they are separately stale, and the folder is offered
+      **first**: Netlify and GitHub Pages both replace a tree from that folder,
+      so a stale file leaves those hosts only if it leaves the folder before the
+      deploy runs. The forum's claim that Pages "already prunes" is true only in
+      that sense and is written down here rather than repeated.
+      <br>**One deleter, three transports, the same shape as the walker above.**
+      `delete_tree` is `upload_tree`'s neighbour and mirror: the two must agree
+      about what `remote_dir` means and how a relative path joins to it, or an
+      upload and a prune aimed at the same host would act on two different
+      trees. Folders that held nothing but orphans go out as directory removals,
+      deepest first — and every transport refuses one that still holds
+      something (FTP's `RMD`, sftp's `-rmdir`, `os.rmdir`), which is the safety
+      rather than a check of ours. Driven against the same recording FTP
+      stand-in as the walker box above, so it needs no network, and the upload is
+      asserted to send **no delete at all**. Evidence:
+      `PreviewingAndPublishing.test_a_renamed_page_leaves_a_stale_file_the_next_publish_names`,
+      `…test_the_orphan_list_is_shown_and_nothing_is_removed_without_consent`,
+      `…test_the_orphan_dialog_lists_the_files_and_defaults_to_leaving_them`,
+      `…test_leaving_an_orphan_alone_means_it_is_offered_again_and_not_forgotten`,
+      `…test_a_folder_the_app_did_not_publish_into_is_never_offered_for_deletion`.
+- [x] **Clean URLs, without the `.html`** — *closed by JAN-690, and deliberately not before it*
+      <br>The forum's §4h (t1219). Every page published as `<name>.html` and
+      every link pointed at it, measured. The gap was never the file name — a
+      static host serves `/about/index.html` at `/about` on its own — it was
+      that nothing in the app could be told to emit that shape. Behind
+      `site['clean_urls']`, every page but the home page is published as
+      `<name>/index.html` and addressed as `<name>/`; the home page does not
+      move, because it is already the one address a host serves clean.
+      <br>**This rode with the box above and could not have shipped before it.**
+      Switching an indexed site from `about.html` to `about/` orphans a file on
+      the server for *every page at once* — each one live, each one indexed, each
+      one now contradicting the new sitemap — which is precisely the defect the
+      box above exists to fix. Doing clean URLs first would have been shipping
+      the bug before the fix. The switch now produces an orphan list the person
+      is shown, which is what makes it safe to offer at all; the case that
+      measures that is named below.
+      <br>**One place, because the failure is always one of the places being
+      forgotten.** The nav, a button, a hotspot, a text frame's own `<a href>`,
+      the lightbox and a raw HTML fragment the person pasted in all go through
+      `page_html` and all come out through one rewrite, which maps a page link to
+      its clean address *and* adds the `../` the moved page now needs for the
+      stylesheet, the pictures and the fonts. The two halves have to happen
+      together: a page moved down a folder with its stylesheet link left at the
+      top is a site with no styling. The sitemap, the canonical tag, `og:url`,
+      `news.json` and the RSS item links go through one `page_url_path` for the
+      same reason.
+      <br>**Off unless asked for, and the preview is always built with it off.**
+      Changing the addresses of an indexed site breaks every inbound link to
+      them, so it is a decision somebody takes and never something an upgrade
+      does to them — a document saved without the flag publishes byte for byte
+      what it always did, measured across all 38 object types. And a preview
+      opens over `file://`, where `about/` is a directory and not a page, so a
+      clean-URL site would preview as a set of broken links; only a web server
+      turns `/about` into `about/index.html`. Served from a real HTTP server the
+      shape resolves as promised: `/about` → 301 → `/about/` → 200, and every
+      relative link on that page returns 200. Evidence:
+      `PreviewingAndPublishing.test_clean_urls_move_every_page_and_every_link_and_address_that_names_it`,
+      `…test_turning_clean_urls_on_orphans_the_old_address_of_every_page_at_once`,
+      `…test_a_site_that_was_never_told_about_clean_urls_publishes_as_it_always_did`,
+      `…test_the_preview_is_always_built_with_clean_urls_off`,
+      `…test_a_clean_url_page_carries_a_linked_picture_and_a_real_heading`.
+      <br>That last one is the merge's case rather than the feature's. `clean_urls`
+      was built while **C**'s linked pictures (JAN-652) and **J**'s heading levels
+      (JAN-688) were being built beside it, and the three met without a single
+      textual conflict — because the rewrite is a pass over the *emitted* page
+      rather than a parameter threaded through the publisher, so every object
+      type goes through it by construction. That argument is sound and it is
+      still an argument, so a linked picture and a real `<h1>` are published onto
+      a moved page and read back: a linked asset is the one picture whose bytes
+      come off the person's disk at publish time, which makes "it lands in
+      `images/` and the moved page can still see it" two claims and not one.
 
 ## M. The inert census
 
@@ -871,19 +1173,24 @@ that catches the failure a parity list cannot: a command that is present,
 enabled, documented — and wired to a hint that says it is not built. Those are
 not gaps in the register; they are gaps *behind* it.
 
-- [x] **Five controls are shipped inert, and the register names all five**
+- [x] **Three controls are shipped inert, and the register names all three**
       <br>**Node Edit**, **Pen / Curve** and **Hotspot** on the tool rail, each
-      of which says so in a hint when clicked; **Edit Properties** and
-      **Position Image** on the photo bar, which go to `serif_stub` and say
-      "part of the Serif suite, not available in this clone". The case walks the
-      real menus and toolbars for that wording and asserts the set is **exactly**
-      those five — so a sixth stub, or one of these five quietly going live
-      without the register moving, fails. Evidence:
-      `TheInertCensus.test_the_inert_controls_are_exactly_the_five_the_register_names`.
+      of which says so in a hint when clicked. The case walks the real menus and
+      toolbars for that wording and asserts the set is **exactly** those three —
+      so a fourth stub, or one of these three quietly going live without the
+      register moving, fails. Evidence:
+      `TheInertCensus.test_the_inert_controls_are_exactly_the_three_the_register_names`.
+      <br>**It was five until JAN-689, and the two that went were the photo
+      bar's.** **Edit Properties** and **Position Image** said "part of the
+      Serif suite, not available in this clone"; they are now the Picture Frame
+      properties dialog and a pan tool on the canvas (section **C**). This case
+      is designed to fail on exactly that — the label set changed and the number
+      in this heading had to change with it, in the same commit, which is the
+      whole reason the census is a case and not a list.
 - [x] **Every other action on the window is connected to something**
       <br>A `QAction` with no receiver is a menu item that does nothing at all,
       which is a worse failure than an honest stub because nothing on screen
-      says so. Every action on every menu and every toolbar, less the five
+      says so. Every action on every menu and every toolbar, less the three
       above, the submenus, the disabled and the `QWidgetAction`s that are
       widgets parked on a bar rather than commands. Evidence:
       `TheInertCensus.test_every_other_action_on_the_window_is_connected_to_something`.
@@ -895,9 +1202,10 @@ not gaps in the register; they are gaps *behind* it.
 - [x] **Every Insert-menu entry has a tool or a command behind it** (30+ rows)
       <br>Evidence: `TheInertCensus.test_every_insert_menu_entry_has_a_tool_or_a_command_behind_it`.
 
-The three rail stubs are one gap and not three: **Node Edit**, **Pen / Curve**
-and **Hotspot** all want a polygon editor on the canvas that does not exist.
-Section **D**'s hotspot line is where that is written down.
+The three that are left are one gap and not three: **Node Edit**, **Pen /
+Curve** and **Hotspot** all want a polygon editor on the canvas that does not
+exist. Section **D**'s hotspot line is where that is written down. **They are
+the whole census now**, so that one piece of work is what would empty it.
 
 ### The FTP dialog's SFTP option was the sixth question, and it is answered
 
@@ -955,7 +1263,7 @@ transcripts are at `~/.local/share/paperclip-tools/serif-transcripts/raw/`
 | `Q4RiUElH8nw` | X8 Tutorial — Discover WebPlus | **confirmed, and this is the real window tour**, 748 words of it, menu bar → context toolbar → tool rail → tabs → Task Monitor → hint line → zoom, matching **A** panel for panel. It also names **PhotoLab** (→ **C**'s adjustments line) and X8's saved *workspaces* with a Reset to Default, which nothing here has and which is not worth a box |
 | `xW3Kro_gUqE` | X8 Tutorial — Quick Start | **widened** from *"Startup Assistant + templates"*: also template page selection, add/delete/rename page, the navbar **overflow warning**, *Edit on master page* (**B**), the asset browser's **search box** (**K**), Slider Studio's autoplay/dwell/transition (**E**), and **map markers** (**E**) |
 | `QYcBElNSjqc` | X7/X8 — Pictures 1: The Basics | **confirmed → C**, and the **C** fit line now cites this instead. Also shows picture-from-remote-link, TWAIN scanner acquire, **empty placeholder frames**, ctrl-drag duplicate, **dynamic guides**, and a picture outline set from the Line tab. (Read from `en-orig`; see the de-dup note above) |
-| `2CG_d6bOx30` | X7/X8 — Pictures 2: Positioning | **moved, and it is the finding that mattered.** Cited by **C** for *the three fits*; watched, it is almost entirely **Position Image** and **Edit Properties ▸ Picture Frame** — the two controls section **M** lists as inert — with **four** scaling modes and vertical/horizontal alignment. Now **C**'s new open box |
+| `2CG_d6bOx30` | X7/X8 — Pictures 2: Positioning | **moved, and it is the finding that mattered.** Cited by **C** for *the three fits*; watched, it is almost entirely **Position Image** and **Edit Properties ▸ Picture Frame** — which were then section **M**'s two inert controls — with **four** scaling modes and vertical/horizontal alignment. It became **C**'s own box and **JAN-689 built it**, which is how a mis-cited video ended up closing two census lines |
 | `_Fjpc1A7SCQ` | X7/X8 — Pictures 3: Cutout Studio | **confirmed → C**, control for control: discard brush, keep brush, erase, grow tolerance, zoom slider — all present here. Serif additionally has *show tinted* and a preview whose background colour changes; the **C** line says why ours does not need them |
 | `9x4WTj519Mc` | X7/X8 — Cookie Control Scripts | **confirmed → L**, exactly: a Civic UK script pasted into *View ▸ Page HTML Source* with a second file added through *Site Manager ▸ File Manager*. Ours is emitted, which is the **L** line. Also shows that every X8 template ships a privacy-policy page |
 | `hhrhh9802Tk` | X7/X8 — Setting up third party hosting | **confirmed → L**, and the source of two small gaps now named on that line: a *list* of named FTP accounts, and a **Test** button that checks the login before publishing. Also: publish selected pages vs all pages |
@@ -968,7 +1276,7 @@ transcripts are at `~/.local/share/paperclip-tools/serif-transcripts/raw/`
 | `afk-vV-4NIw` | Mobile Sites are Easy with WebPlus X6 | **confirmed → L**, and it confirms the difference the line claims: X8 inserted *separate mobile pages* and set up *"smart browser detection so mobile devices are automatically redirected"* |
 | `t-_lrAm6PKA` | WebPlus X6 Makes E-commerce Easy | **widened → F.** Not a PayPal tour — PayPal is never named. It is *stores*: product photos through the cutout studio, step-by-step wizards, *"as many products and pages as you want"*, **product options and shipping details**, and plugging in other providers. **F**'s new open box is this row |
 | `Iw1zpiRg8Ec` | X5 Tutorial — Creating a Site From Scratch | **confirmed → B.** Also: attach-to-bottom again, the colour **Scheme Designer** re-applied to a finished site, and the Styles tab's *modify Normal* cascading to every style built on it |
-| `gEKxFr40Vsk` | X5 Tutorial — Getting Started | **confirmed → B.** Adds the **page locator** in the preview window, and the picture control bar's replace/zoom/rotate/pan — `2CG_d6bOx30`'s subject again |
+| `gEKxFr40Vsk` | X5 Tutorial — Getting Started | **confirmed → B.** Adds the **page locator** in the preview window, and the picture control bar's replace/zoom/rotate/pan — `2CG_d6bOx30`'s subject again, so it is four versions old and not an X8 flourish (built, **C**) |
 | `VNk5KHv1ziI` | X5 — Create a Website Now! | **confirmed → B** as an overview. Names street view (**E**), Flickr-linked slideshows, online booking with email confirmations, and *"tooltips and handy status bar hints"* — which is **A**'s hint row |
 | `BeKEqa6roXA` | X4 Tutorial — Hyperlinks & Anchors | **confirmed → D**, all five link kinds, and the case keeps citing it. Source of **D**'s new open box: a **target window** per link, and **anchors listed on the navigation bar**. Also: a ready-made *top* anchor (our back-to-top object) and linking a thumbnail to its full-size picture |
 | `9GiepfMPAhM` | X4 Tutorial — Quick Start | **confirmed → B.** Also *make a child* on the site tab (our indent, **B**) and the page locator |
@@ -1041,16 +1349,16 @@ exactly why the corpus is kept.
 | **4d** | *embedded videos keep disappearing per-browser* (t257, t1018, t874) | **already satisfied** | `<video>` with no plugin and no Flash, asserted by the *absence* of `.swf` and `<embed>`. `Media.test_the_html5_video_player_publishes_a_video_element_not_a_plugin` |
 | **4d** | no autoplay control on embeds (t711) | **already satisfied** | `autoplay` is a field on the video player, off by default |
 | **4d** | **video as a master-page background — 32 posts, the most-discussed single request in the forum** (t716) | **already satisfied** | `bgvideo` is one of section **O**'s fourteen and a master page's objects appear on every page that uses it, so the two compose. `SitesAndPages.test_a_master_pages_objects_appear_on_every_page_that_uses_it` + `BeyondX8.test_the_fourteen_object_types_x8_never_had_are_exactly_these` |
-| **4d** | animated GIFs are referenced, not embedded — delete the file and the page loses the image (t1027) | **already satisfied** | Everything is embedded, content-addressed, and GIFs are exempted from the watermarker so the animation survives. `Assets.test_an_asset_is_stored_once_and_published_once_however_often_used` |
+| **4d** | animated GIFs are referenced, not embedded — delete the file and the page loses the image (t1027) | **already satisfied** | Embedding is the default and is content-addressed, and GIFs are exempted from the watermarker so the animation survives. `Assets.test_an_asset_is_stored_once_and_published_once_however_often_used`. Since JAN-652 a picture *can* be linked instead (chapter **C**) — which is the state this topic complains about, so it is opt-in, visible on the picture itself, and a file that goes missing is reported rather than silently dropped: `LayoutItems.test_a_linked_picture_whose_file_moved_is_reported_and_not_left_blank` |
 | **4d** | Flash galleries are dead with no migration path (t1025) | **declined** | No browser will load Flash. The replacement is the gallery, slider and lightbox-gallery objects; what cannot be done is reading a `.swf` back |
 | **4e** | secure contact form with no first-party gateway left alive (t1053, t605) | **already satisfied** | Netlify, Formspree and `mailto:`, all three driven. `Forms.test_each_of_the_three_submission_routes_publishes_its_own_markup` |
-| **4e** | a styled file-upload button (t724) | **real gap — small** | A form field is a label with no type. New open box in **I** |
+| **4e** | a styled file-upload button (t724) | **was a real gap; closed by JAN-691** | A field has a type now — eleven of them plus `required`, set in a field editor — and the upload button is CSS over `input[type=file]` in the form's accent colour. The care went on the routes: Netlify and Formspree get `enctype="multipart/form-data"`, `mailto:` cannot carry an attachment and says so instead of dropping the field. **I**. `Forms.test_one_of_every_field_type_publishes_its_own_control`, `…test_a_file_field_says_what_each_of_the_three_routes_does_with_it` |
 | **4e** | a store: PayPal / Stripe / Square, downloadable goods, and a handling charge that **cannot be changed** (t1127, t473) | **real gap — medium** | One item, one price, one currency, PayPal only. New open box in **F** |
 | **4e** | date-aware event lists that auto-expire past events (t848) | **real gap — small** | The News Feed sorts by date, newest first, and nothing drops a past one. The sort is the hard half and it is done; "hide entries older than today" is a filter on it. Open, in **O** |
 | **4e** | auto-updating index/link page (t274) | **already satisfied** | Insert ▸ Index Page, grouped and linked, updatable in place. `BeyondX8.test_the_index_page_links_to_every_other_page_in_the_site` |
 | **4e** | a blog (t888), a comments thread (t970) | **answered on both, by JAN-700** | A comment thread is a Disqus or Discourse embed. A blog's *reading* side — dated child pages rendered as cards — is section **O**'s News Feed; its *posting* side is Bear Blog, named with its route and its price in **F**. Neither needs a server of ours, which was the open half of this row |
 | **4f** | superscripts add leading and half the digits are missing (t1091, 21 posts) | **already satisfied** | A character format, driven on a real editor and read out of the published CSS. New **J** line. `Text.test_superscript_and_subscript_reach_the_published_page` |
-| **4f** | **H1–H6 heading styles cannot be found or configured; users resize body text instead** (t1172) | **real gap — and the same is true here** | No text frame publishes an `<h1>`–`<h6>`; the Heading style sets size and weight on a `<p>`. New open box in **J**, measured |
+| **4f** | **H1–H6 heading styles cannot be found or configured; users resize body text instead** (t1172) | **was a real gap here too — closed by JAN-688** | `Format ▸ Heading` sets a level on the selected paragraphs and it publishes as `<h1>`–`<h6>`; the **Heading** style sets level 1 as well as a look. **J**'s line, and six cases |
 | **4f** | **tables publish as images, so their text is not readable by accessibility software** (t822) | **already satisfied** | A real `<table>`, every cell, with a head row. `LayoutItems.test_a_table_publishes_every_cell_with_a_head_row` |
 | **4f** | the Paragraph Styles toolbar vanished and cannot be restored (t646) | **already satisfied** | Every toolbar's View-menu toggle *is* its own `toggleViewAction`, so a bar that is put away comes back from the menu it went to. `TheWindow.test_every_toolbar_in_the_register_is_built_and_can_be_hidden` |
 | **4f** | default font not settable (t514) | **declined as stated, open as meant** | This is cross-cutting item **X-3** (*defaults that do not persist*), reported in all five Serif apps, and it belongs to a suite-wide mechanism rather than to WEBcreator's register. Noted, not boxed |
@@ -1067,29 +1375,37 @@ exactly why the corpus is kept.
 | **4g** | dropdown children run off the right edge (t858) | **real gap — small** | Our submenu is CSS and opens left-aligned under its parent with no edge detection, so a drop-down under the last nav item can overflow a narrow window. Not seen in the suite because `offscreen` has no window width to overflow — which is exactly the class of claim section **A** warns cannot be tested here. Named in the build list as a CSS fix (`right:0` on the last item), not as a box this register can tick |
 | **4g** | *"there was an error generating the navbar"* appears as the Google search result text (t495) | **already satisfied** | The nav cannot fail into a string: it is built from the page list, and if there are no pages there are no items. And the search result text is now the meta description, which is the **4c** line above |
 | **4h** | **download a live site back into the editor** (t465, t425) | **already satisfied, approximately** | File ▸ Import Website Folder reads a folder of HTML into pages and objects — the thing WebPlus support said *"cannot be converted back into design elements"*. Approximate by nature, and the import dialog says so. `BeyondX8.test_an_existing_website_folder_is_imported_back_into_pages` |
-| **4h** | publish clean URLs without the `.html` (t1219) | **real gap — small** | New open box in **L** |
-| **4h** | delete a page **on the server**, with sitemap and manifest kept consistent (t1179) | **real gap — medium** | New open box in **L** |
+| **4h** | publish clean URLs without the `.html` (t1219) | **was a real gap — small; closed by JAN-690** | `site['clean_urls']`; a tick in **L** |
+| **4h** | delete a page **on the server**, with sitemap and manifest kept consistent (t1179) | **was a real gap — medium; closed by JAN-690** | The manifest, the diff and the consented sweep; a tick in **L** |
 | **4h** | target a specific PHP version — hosts are forcing 8.2 (t396) | **declined** | Nothing published here is PHP. A static site has no server-side version to target, which is the point of publishing static |
 | **4h** | HTTPS/SSL as a first-class concern — visitors warned the site is unsafe (t252, t366, t428) | **already satisfied** | Certificates are the host's, and all three hosting routes the app guides you to (GitHub Pages, Netlify, the guided hosts) are HTTPS by default. What the app owns is not emitting anything that breaks the padlock: no `http://` asset, no outside script, no third-party widget. **G** and **L** |
 
-**Count.** Fifty items, fifty verdicts: **35 satisfied** (of which four are
-satisfied *differently* from the way WebPlus did it and say how, and three were
+**Count.** Fifty items, fifty verdicts: **36 satisfied** (of which four are
+satisfied *differently* from the way WebPlus did it and say how, and four were
 gaps when this table was written and were closed before it had been read twice
 — §4b's SFTP by JAN-678, §4a's tablet band and §4a's clipped headline by
-JAN-684), **7 real gaps**, **5 declined with a reason**, and **3 that are none
+JAN-684, §4f's headings by JAN-688), **6 real gaps**, **5 declined with a
+reason**, and **3 that are none
 of those** — one true of the posting half of a blog and false of the reading
 half, one (the slow editor) that this architecture cannot reproduce because
 nothing on the canvas fetches anything, and §4a's fixed page size, which the
 tablet band answered on its way past.
 
-Of the seven gaps: **five became an open box above** — two medium (§4e's store,
-§4h's server-side delete) and three small (§4e's field types, §4e's event
-expiry, §4f's headings, §4h's clean URLs). The sixth is cross-cutting item
+Of the six gaps: **five became a box above** — two medium (§4e's store, §4h's
+server-side delete) and three small (§4e's field types, §4e's event expiry,
+§4h's clean URLs). **Two of those five are ticks now**: §4h's server-side
+delete and §4h's clean URLs were closed together by JAN-690, in that order and
+not the other, because turning clean URLs on is itself the largest orphan a
+site can produce. So three of the five are still open — one medium (§4e's
+store) and two small (§4e's field types, §4e's event expiry). The sixth is
+cross-cutting item
 **X-5**, crash recovery on next launch, which belongs to the suite and not to
-this app. The seventh — the drop-down running off the right edge — is a CSS fix
+this app. One more — the drop-down running off the right edge — is a CSS fix
 on the last nav item that `offscreen` cannot witness, so it is in the build list
 and *not* ticked or boxed here, for the same reason no line in this document
-claims anything about where a window lands.
+claims anything about where a window lands. (This paragraph's arithmetic did not
+add up before JAN-688 either: it said *five* open boxes and then named six, and
+said *three small* and then named four. It names what it counts now.)
 
 **Three of the forum's loudest claims were already false here before this pass
 started**, and they are the reason the corpus is kept rather than the summary:
@@ -1161,6 +1477,20 @@ siblings had never happened here, so there is nothing to port. The risk is that
       underscore, and `CNAME`, without which a custom domain is lost on the next
       push. Evidence:
       `BeyondX8.test_publishing_to_github_pages_writes_nojekyll_cname_and_pushes`.
+      <br>**What standing the shell in could not see, and JAN-698 did.**
+      `QProgressDialog::close()` emits `canceled()` — measured offscreen, not
+      assumed. Both publish helpers closed their 'please wait' dialog and *then*
+      read the flag that signal sets, so every run came back cancelled, and both
+      `publish_github` and `publish_netlify` return silently on that word: a push
+      that genuinely reached GitHub showed no dialog at all, and a push that
+      failed had git's own complaint replaced by a cancellation nobody asked for.
+      The case above never met it because it replaces `_run_shell` wholesale.
+      The two cases that would have are now here, driving the real helpers — git
+      against a bare repository on disk, the Netlify CLI against a stand-in that
+      prints what `netlify deploy` prints — and both fail on the old code.
+      Evidence:
+      `PreviewingAndPublishing.test_a_github_publish_that_worked_says_so_instead_of_going_quiet`,
+      `…test_a_netlify_deploy_that_worked_says_so_instead_of_going_quiet`.
 - [x] **Auto-generated SEO for every page, with AI as the optional half**
       <br>The SEO menu is ours (section **A**): X8 had no notion of a meta
       description it could write for you. The generator runs with no key and no
@@ -1243,33 +1573,52 @@ to ship it.
 
 ## What is open, in one place
 
-**Seventeen boxes**, every one with a reason written above. Seven are from
-JAN-619's guide pass; twelve were found by JAN-677 watching the captions and
-reading the forum; two have closed since — **L**'s tablet band, which was the
-largest of them, by JAN-684, and **F**'s five hosted features by JAN-700. Both
-are ticks now.
-
-**The one that matters:**
-
-1. **J** — **no text frame publishes an `<h1>`–`<h6>`.** *Open, measured.* A heading here is a styled paragraph, so a screen reader hears a paragraph and a search engine finds no outline. Small fix, large consequence. (Forum §4f, t1172.)
+**Eleven boxes**, every one with a reason written above. Five are from
+JAN-619's guide pass; six were found by JAN-677 watching the captions and
+reading the forum; eight of the original nineteen are ticks now. Two of those
+were **L**'s tablet band and **J**'s headings, which were the two this list
+called the ones that mattered, closed by JAN-684 and JAN-688 — and **neither of
+them turned out to be the box this register had described**, which is the
+standing argument for closing a box by publishing a page rather than by reading
+the line again. The third is **C**'s linked pictures and Resource Manager —
+JAN-619's own *"the shortfall is real and it is the one X8 users will notice"* —
+closed by JAN-652 with six cases behind it. The fourth is **C**'s picture
+positioning, closed by JAN-689, which also took two of the five controls off
+section **M**'s census. The fifth is **I**'s untyped form field, closed by
+JAN-691, where the work was the field editor this line had predicted it would
+be, and the care went on the one submission route of the three that cannot
+carry a file. The sixth and seventh are **L**'s server-side delete and **L**'s
+clean URLs, closed together by JAN-690 and in that order, because switching an
+indexed site to clean URLs is itself the largest orphan a site can produce. The
+eighth is **F**'s five hosted features, closed by JAN-700 — **the only one of
+the eight that closed without anything being built**, because what it was
+waiting on was a decision and not an editor: five providers, five routes
+through this app, six cases and five prices, written down instead of a
+backend. The numbering below is unchanged so that the cards that cite a number still point
+at the same box; numbers **1**, **2**, **5**, **7**, **10**, **15**, **16** and
+**17** are where they were and say so.
 
 **Closed since this list was written:**
 
+1. ~~**J** — no text frame publishes an `<h1>`–`<h6>`.~~ **Closed by JAN-688.** There is a `Format ▸ Heading` control now — Normal and levels 1–6 — and a level publishes as the tag, carries the frame's own type scale as its look, is kept by both importers, and gives `seo_head` a page headline to use as the search title. **Two of the three sentences this line used to make its case were wrong**, both measured before anything was built: the publisher had always passed an `<h1>` through (nothing could *make* one), and the "dead `<h1>` lookup" was in `parse_article`, which reads other people's pages — `seo_head` never had one to revive. (Forum §4f, t1172.)
 2. ~~**L** — nothing happens between 761px and the design width.~~ **Closed by JAN-684**, which measured the band rather than reasoning about it: the page was not unscaled there as this line said, it was *scaled*, which took 16px body text to 13.08px on an 800px window and left a 15px-wide band where neither the script nor a media query was laying the page out at all. There is a fluid tablet band now, the breakpoint is settable, and responsive is the default. The forum's loudest single theme (§4a, 7 topics), and its own standard for it was *"95% of web traffic is on mobiles"*.
+5. ~~**C** — Linked pictures and the Resource Manager.~~ **Closed by JAN-652.** Additive, as the open entry asked: embedded stays the default, a linked asset is the same content-addressed entry holding a path, and no existing document converts. Six cases, listed on the box.
 7. ~~**F** — Blog, forum, login, membership, mailing lists. *Open on three of five*: it is a server.~~ **Closed by JAN-700**, and it is the one box in this list that closed without anything being built. Jan's decision of 2026-12-15 was to stay static, so all five now name a provider, a route through the app, a case that drives it and the price: Bear Blog, Discourse, Cloudflare Access, Cloudflare Access or Memberstack, Buttondown. Two of those prices are not small and section **F** says so — Discourse is $100/month past its free tier and Memberstack is $29/month plus 4% from launch. The open box was never *"this cannot be done"*; it was *"a backend is a decision somebody could make"*, and this is the decision, written down with what it buys: free hosting anywhere, no account with us, no server to keep running.
+10. ~~**C** — Position Image, Edit Properties, the fourth scaling mode and frame alignment.~~ **Closed by JAN-689**, and it closed section **M**'s two photo-bar stubs with it, which is what being the one box where the stub census and a parity gap were the same gap meant. The output side was the two CSS properties this line predicted — `object-fit:none` and `object-position` — and the work was the editor it predicted too: a pan tool on the canvas, in-frame zoom and rotate, and the Picture Frame properties dialog. The census is three and they are all the polygon editor's (item 6).
+15. ~~**I** — a form field is a label with no type: no dropdown, no date, no required, no file upload.~~ **Closed by JAN-691.** Eleven types and a `required` tick, set in a real field editor — which was the work, as this line said it would be. The output was the easy half; the half worth the care was that **only two of the three submission routes can carry a file**, so `mailto:` now publishes an upload field switched off with a line saying why, rather than taking the field and dropping it. t724's styled upload button was the last ten minutes. A field left on **Automatic** is still stored as a plain string and still guessed from its label, so no site built before this changes shape (§4e, t724).
+16. ~~**L** — clean URLs without the `.html`.~~ **Closed by JAN-690** (§4h, t1219), and deliberately not before it: switching an indexed site to `/about` orphans a file on the server for every page at once, which is item 17's defect, so this half rode with that one rather than shipping the bug before the fix.
+17. ~~**L** — deleting a page on the server, and pruning what the site no longer has.~~ **Closed by JAN-690** (§4h, t1179) — this was *the one with a correctness argument rather than a convenience one*, and it is a manifest and a diff rather than a sweep, shown rather than acted on, because the way to get this wrong is to delete somebody's files.
 
 **From JAN-619's pass, unchanged:**
 
 3. **B** — Backing up your site to web / Maintain Web Site. *Declined*: Serif's FTP account, and a file manager's job.
 4. **C** — WritePlus and the story overflow model. *Open*: the editor is a day's work; the overflow model is not wanted.
-5. **C** — Linked pictures and the Resource Manager. *Open*: a real shortfall, traded against content-addressed assets.
 6. **D** — Hotspots. *Open*: waiting on a polygon editor, which **M**'s three rail stubs all wait on too.
 8. **G** — Facebook, Twitter and Google +1 widgets. *Declined*: one is shut down, two are visitor profiling, and the purpose is met by the Open Graph line.
 9. **L** — Publishing to WebPlus.net. *Declined*: the destination does not exist.
 
 **New, from the captions:**
 
-10. **C** — Position Image, Edit Properties, the fourth scaling mode and frame alignment. *Open*: the video the fit line used to cite is about these; the gap is the editor, not the output. **This is also section M's two photo-bar stubs**, which makes it the one box where the stub census and a parity gap are the same gap.
 11. **B** — a favicon in Site Properties. *Open, smallest in the document.*
 12. **D** — a target window per link, and anchors on the navigation bar. *Open, both small.*
 13. **E** — street view on the map object. *Open, small*: three separate Serif videos name it.
@@ -1277,9 +1626,6 @@ are ticks now.
 
 **New, from the forum:**
 
-15. **I** — a form field is a label with no type: no dropdown, no date, no required, no file upload. *Open, small* (§4e, t724).
-16. **L** — clean URLs without the `.html`. *Open, small* (§4h, t1219).
-17. **L** — deleting a page on the server, and pruning what the site no longer has. *Open, medium* (§4h, t1179) — and the one with a correctness argument rather than a convenience one.
 18. **L** — `<meta name="keywords">`. *Declined*: dead since 2009, and the focus keyword that does exist is a different thing. One tooltip overpromises by a word and is in the build list.
 19. **O** — the News Feed keeps entries whose date has passed. *Open, small* (§4e, t848): the sort is the hard half and it is done.
 

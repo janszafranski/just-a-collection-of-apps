@@ -25,10 +25,12 @@ Unlike ``test_webplus_import.py`` nothing here needs Jan's archive, so the
 whole file runs on any machine with PySide6.
 """
 
+import json
 import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -36,8 +38,8 @@ import unittest
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from PySide6.QtCore import QMetaMethod, QPointF                      # noqa: E402
-from PySide6.QtGui import QColor, QImage                             # noqa: E402
+from PySide6.QtCore import QEvent, QMetaMethod, QPointF, Qt          # noqa: E402
+from PySide6.QtGui import QColor, QImage, QMouseEvent                # noqa: E402
 from PySide6.QtWidgets import (QApplication, QDockWidget, QMessageBox,  # noqa: E402
                                QToolBar, QWidgetAction)
 
@@ -448,11 +450,14 @@ class LayoutItems(unittest.TestCase):
         self.assertIsNotNone(element(html, 'text'))
         self.assertIn('Frame text', html)
 
-    def test_a_picture_frame_publishes_an_img_in_each_of_the_three_fits(self):
-        """p. 36 and video `2CG_d6bOx30` (Pictures 2: Positioning). The fit is
-        the whole content of that video and it has to survive publishing."""
+    def test_a_picture_frame_publishes_an_img_in_each_of_the_four_fits(self):
+        """p. 36 and p. 38. X8's Picture Frame tab offers **four** scaling
+        modes -- maximum fit, minimum fit, stretch, and the original image's own
+        size with no scaling -- and the fit has to survive publishing, so the
+        case reads `object-fit` out of the written file for each of the four.
+        `none` is the fourth and was missing until JAN-689."""
         for fit, css in (('cover', 'cover'), ('contain', 'contain'),
-                         ('stretch', 'fill')):
+                         ('stretch', 'fill'), ('none', 'none')):
             site = W.tpl_blank('Pics')
             k = W.add_asset(site, _PIXEL)
             site['pages'][0]['objects'] = [W.mk('picture', 10, 10, src=k, fit=fit)]
@@ -463,6 +468,149 @@ class LayoutItems(unittest.TestCase):
             self.assertIsNotNone(element(html, 'picture'), fit)
             self.assertIn('<img', html)
             self.assertIn(f'object-fit:{css}', html, fit)
+
+    def test_a_positioned_photo_publishes_object_position_and_a_frame_transform(self):
+        """p. 38 and video `2CG_d6bOx30` in full: the frame alignment, the pan,
+        the in-frame zoom and the in-frame rotation all have to reach the page,
+        and a picture nobody has touched must not pay for them.
+
+        The negative is the half that would rot silently -- emitting
+        `object-position:50% 50%` on every picture in every site ever published
+        is a diff nobody asked for, so the untouched frame asserts the property
+        is *absent*."""
+        def pub(**kw):
+            site = W.tpl_blank('Pos')
+            k = W.add_asset(site, _PIXEL)
+            site['pages'][0]['objects'] = [W.mk('picture', 10, 10, src=k, **kw)]
+            folder = tempfile.mkdtemp(prefix='wc-parity-')
+            W.publish_site(site, folder)
+            with open(os.path.join(folder, 'index.html'), encoding='utf-8') as fh:
+                return fh.read()
+
+        plain = pub()
+        # The whole inline style, matched exactly: the page's own CSS uses
+        # `transform` for the responsive scale, so "no transform anywhere" is
+        # not the question -- "nothing extra on this img" is.
+        self.assertIn('style="object-fit:cover"', plain,
+                      'an untouched picture grew extra inline CSS')
+        self.assertNotIn('object-position', plain)
+        html = pub(fit='none', posx=20, posy=80, izoom=1.5, irot=90)
+        self.assertIn('object-fit:none', html)
+        self.assertIn('object-position:20% 80%', html)
+        self.assertIn('rotate(90deg) scale(1.5)', html)
+        # The zoom magnifies the point being panned to, not the middle of the
+        # frame -- otherwise zooming in undoes the pan the user just made.
+        self.assertIn('transform-origin:20% 80%', html)
+
+    def test_the_position_image_tool_drags_the_photo_inside_a_frame_that_stays_put(self):
+        """Video `2CG_d6bOx30`, which is ten minutes of this one gesture --
+        *"the position image button is great for panning and moving your
+        pictures around inside the frame"*. Driven through the real canvas with
+        real mouse events, because the output side is two CSS properties and the
+        whole of the feature is the drag: a case that only asserted the button
+        was connected would pass against a tool that moved nothing.
+
+        A 200x200 picture in a 100x100 frame at `none` overhangs by 100px on
+        both axes, so one page pixel of drag is one percent of
+        `object-position` -- and the frame's own x/y must not move, which is
+        what separates this from dragging the object."""
+        win = window()
+        win.set_site(W.tpl_blank('Pan'))
+        win.goto_page(win.site['pages'][0]['id'])
+        big = QImage(200, 200, QImage.Format_ARGB32); big.fill(QColor('#3366aa'))
+        k = W.add_asset(win.site, _data_uri(big))
+        o = W.mk('picture', 40.0, 40.0, 100.0, 100.0, src=k, fit='none')
+        win.add_object(o)
+        win.select([o['id']])
+        win.set_tool('imgpos')
+        self.assertEqual(win.tool, 'imgpos')
+        view = win.view; view.resize(900, 700); view.set_zoom(1.0)
+        centre = QPointF(o['x'] + o['w'] / 2, o['y'] + o['h'] / 2)
+
+        def send(kind, scene_pt, button, buttons):
+            vp = QPointF(view.mapFromScene(scene_pt))
+            view_event = QMouseEvent(kind, vp, view.viewport().mapToGlobal(vp),
+                                     button, buttons, Qt.NoModifier)
+            {QEvent.MouseButtonPress: view.mousePressEvent,
+             QEvent.MouseMove: view.mouseMoveEvent,
+             QEvent.MouseButtonRelease: view.mouseReleaseEvent}[kind](view_event)
+
+        undo_before = len(win.undo)
+        send(QEvent.MouseButtonPress, centre, Qt.LeftButton, Qt.LeftButton)
+        self.assertEqual(view.drag and view.drag.get('mode'), 'imgpos',
+                         'Position Image did not arm a pan on the picture')
+        end = QPointF(centre.x() - 25, centre.y() + 25)
+        send(QEvent.MouseMove, end, Qt.NoButton, Qt.LeftButton)
+        send(QEvent.MouseButtonRelease, end, Qt.LeftButton, Qt.NoButton)
+        # Dragging the photo left shows more of its right-hand side, which is
+        # object-position moving *towards* 100% -- the browser's own sign.
+        self.assertEqual((o['posx'], o['posy']), (75, 25))
+        self.assertEqual((o['x'], o['y'], o['w'], o['h']), (40.0, 40.0, 100.0, 100.0),
+                         'the frame moved; only the photo inside it should have')
+        self.assertGreater(len(win.undo), undo_before, 'the pan left nothing to undo')
+        win.set_tool('pointer')
+        html, _ = published([dict(o)], site_kw={'assets': win.site['assets']})
+        self.assertIn('object-position:75% 25%', html)
+
+    def test_the_picture_frame_dialog_and_the_in_frame_zoom_and_rotate_are_live(self):
+        """X8's *Edit Properties ▸ Picture Frame* and the zoom/rotate buttons
+        beside Position Image -- the other half of video `2CG_d6bOx30`, and the
+        two controls this clone shipped as `serif_stub` until JAN-689. The
+        dialog is built against a real selected frame and read back through the
+        same keys the publisher uses; the two commands are driven, not opened."""
+        win = window()
+        win.set_site(W.tpl_blank('Frame'))
+        win.goto_page(win.site['pages'][0]['id'])
+        k = W.add_asset(win.site, _PIXEL)
+        o = W.mk('picture', 10.0, 10.0, 120.0, 90.0, src=k)
+        win.add_object(o); win.select([o['id']])
+        win.zoom_in_frame(1.25)
+        self.assertAlmostEqual(o['izoom'], 1.25, places=3)
+        win.rotate_in_frame(90)
+        self.assertEqual(o['irot'], 90)
+        win.rotate_in_frame(-90)
+        self.assertEqual(o['irot'], 0)
+        # The dialog carries all four modes and both alignments, reads the frame
+        # it was opened on rather than defaults, and writes back on OK. Found by
+        # object name rather than by position in `findChildren`, because a case
+        # that counts widgets passes the day somebody adds a row above them.
+        from PySide6.QtWidgets import QComboBox, QDialog, QSpinBox
+
+        o['fit'], o['posx'], o['posy'] = 'contain', 0, 100
+        seen = {}
+        real_exec = QDialog.exec
+
+        def fake_exec(dlg):
+            fit = dlg.findChild(QComboBox, 'fit')
+            seen['modes'] = [fit.itemText(i) for i in range(fit.count())]
+            seen['read_fit'] = fit.currentIndex()
+            seen['aligns'] = [dlg.findChild(QComboBox, n) is not None
+                              for n in ('halign', 'valign')]
+            seen['read_pos'] = [dlg.findChild(QSpinBox, n).value() for n in ('posx', 'posy')]
+            # The alignment combos and their percentages are one control: Left
+            # must put 0 in the box, or the two halves disagree about the frame.
+            dlg.findChild(QComboBox, 'halign').activated.emit(2)
+            seen['right_is'] = dlg.findChild(QSpinBox, 'posx').value()
+            fit.setCurrentIndex(W.FIT_KEYS.index('none'))
+            dlg.findChild(QSpinBox, 'posy').setValue(30)
+            dlg.findChild(QSpinBox, 'izoom').setValue(150)
+            dlg.findChild(QSpinBox, 'irot').setValue(45)
+            return QDialog.Accepted
+
+        QDialog.exec = fake_exec
+        try:
+            win.picture_frame_dialog(o)
+        finally:
+            QDialog.exec = real_exec
+        self.assertEqual(len(seen['modes']), 4, seen['modes'])
+        self.assertEqual(seen['read_fit'], W.FIT_KEYS.index('contain'),
+                         'the scaling combo did not read the frame')
+        self.assertEqual(seen['aligns'], [True, True], 'both alignments are there')
+        self.assertEqual(seen['read_pos'], [0, 100], 'the alignment spins did not read the frame')
+        self.assertEqual(seen['right_is'], 100, 'picking Right did not move the percentage')
+        self.assertEqual((o['fit'], o['posx'], o['posy']), ('none', 100, 30))
+        self.assertAlmostEqual(o['izoom'], 1.5, places=3)
+        self.assertEqual(o['irot'], 45)
 
     def test_the_cutout_studio_takes_the_background_off_and_keeps_the_subject(self):
         """Video `_Fjpc1A7SCQ` (Pictures 3: Cutout Studio). Driven rather than
@@ -551,6 +699,249 @@ class LayoutItems(unittest.TestCase):
         self.assertEqual(len(ops), 11, sorted(ops))
         win.adjust_picture(k, ops['Greyscale'])
         self.assertNotEqual(win.site['assets'][k], before, 'Greyscale changed nothing')
+
+    # -- linked pictures and the Resource Manager (p. 38) -------------------
+
+    def test_a_linked_picture_publishes_byte_for_byte_like_an_embedded_one(self):
+        """p. 38: *"When placed, pictures are linked to your project by default
+        and not embedded."* Both routes now exist here, and this is the case the
+        whole feature stands on -- a linked picture has to reach the published
+        folder as a real file, not as an empty frame.
+
+        Driven by publishing the **same** photo twice, once each way, and
+        comparing the bytes that land in ``images/``. The document sizes are
+        compared too, because the size of the ``.webc`` is the point of the
+        feature: a linked site holds a path where an embedded one holds a photo.
+        """
+        src = os.path.join(tempfile.mkdtemp(prefix='wc-link-'), 'harbour.png')
+        big = QImage(300, 200, QImage.Format_ARGB32)
+        big.fill(QColor('#1d5c84'))
+        self.assertTrue(big.save(src, 'PNG'))
+        disk = open(src, 'rb').read()
+
+        out = {}
+        for mode in ('embedded', 'linked'):
+            site = W.tpl_blank('Linked')
+            key = (W.add_asset_link(site, src) if mode == 'linked'
+                   else W.add_asset(site, _data_uri(big)))
+            site.setdefault('assetnames', {})[key] = 'harbour.png'
+            site['pages'][0]['objects'] = [W.mk('picture', 10, 10, 300, 200, src=key, fit='contain')]
+            folder = tempfile.mkdtemp(prefix='wc-parity-')
+            W.publish_site(site, folder)
+            html = open(os.path.join(folder, 'index.html'), encoding='utf-8').read()
+            name = re.search(r'src="(images/[^"]+)"', html).group(1)
+            out[mode] = (html, open(os.path.join(folder, name), 'rb').read(),
+                         len(json.dumps(site)), name, len(site['assets'][key]))
+
+        self.assertEqual(out['linked'][3], out['embedded'][3],
+                         'a linked picture published under a different file name')
+        self.assertEqual(out['linked'][1], out['embedded'][1],
+                         'the linked photo published different bytes from the embedded one')
+        self.assertEqual(out['linked'][1], disk, 'the published file is not the file on disk')
+        # The size of the document is the point of the feature: the embedded one
+        # holds the photo (base64, so larger than the file), the linked one a path.
+        self.assertGreater(out['embedded'][4], len(disk))
+        self.assertLess(out['linked'][4], 200, 'a linked asset is meant to be a path, not a photo')
+        self.assertLess(out['linked'][2], out['embedded'][2])
+        # And the element is the same element -- the published <img> does not know
+        # which way in the picture came.
+        tags = [re.search(r'<img [^>]*src="images/[^>]*>', out[m][0]).group(0) for m in ('linked', 'embedded')]
+        self.assertEqual(tags[0], tags[1])
+
+    def test_a_linked_file_edited_on_disk_reaches_the_published_site(self):
+        """The half of p. 38 an embedded copy cannot do, and the reason the
+        register called the shortfall real: *"re-exporting a photo does not
+        update the site"*. Re-exported here between two publishes of one
+        unchanged document."""
+        src = os.path.join(tempfile.mkdtemp(prefix='wc-link-'), 'photo.png')
+        first = QImage(60, 40, QImage.Format_ARGB32); first.fill(QColor('#a03010'))
+        self.assertTrue(first.save(src, 'PNG'))
+        site = W.tpl_blank('Relinked')
+        key = W.add_asset_link(site, src)
+        site['pages'][0]['objects'] = [W.mk('picture', 10, 10, 60, 40, src=key)]
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(site, folder)
+        name = re.search(r'src="(images/[^"]+)"',
+                         open(os.path.join(folder, 'index.html'), encoding='utf-8').read()).group(1)
+        was = open(os.path.join(folder, name), 'rb').read()
+
+        second = QImage(60, 40, QImage.Format_ARGB32); second.fill(QColor('#107a3a'))
+        os.utime(src, (0, 0))            # make the re-export's mtime unmistakably newer
+        self.assertTrue(second.save(src, 'PNG'))
+        W.publish_site(site, folder)     # same document, untouched
+        now = open(os.path.join(folder, name), 'rb').read()
+        self.assertNotEqual(was, now, 'the re-exported photo did not reach the published site')
+        self.assertEqual(now, open(src, 'rb').read())
+
+    def test_a_linked_picture_whose_file_moved_is_reported_and_not_left_blank(self):
+        """*"Opening a .webc whose linked file has moved reports it rather than
+        silently rendering nothing."* The silent version is the failure this
+        case exists for, so it asserts three things in order: the document knows
+        the file is gone, opening it says so out loud, and publishing it does
+        not take the publisher down with it.
+
+        The report is driven through the real ``report_missing_links``, with
+        ``QMessageBox.exec`` standing in -- a message box nobody can see is the
+        only part offscreen cannot answer for itself."""
+        d = tempfile.mkdtemp(prefix='wc-link-')
+        src = os.path.join(d, 'gone.png')
+        img = QImage(40, 30, QImage.Format_ARGB32); img.fill(QColor('#555599'))
+        self.assertTrue(img.save(src, 'PNG'))
+        win = window()
+        win.set_site(W.tpl_blank('Moved'))
+        key = W.add_asset_link(win.site, src)
+        win.page()['objects'] = [W.mk('picture', 10, 10, 40, 30, src=key)]
+        self.assertFalse(W.asset_missing(win.site, key))
+        self.assertIsNotNone(W.pixmap_for(win.site, key))
+
+        os.rename(src, os.path.join(d, 'moved-away.png'))
+        self.assertTrue(W.asset_missing(win.site, key))
+        self.assertEqual([r['key'] for r in W.missing_links(win.site)], [key])
+        self.assertIsNone(W.pixmap_for(win.site, key), 'a missing link still drew a picture')
+
+        said = []
+        real = QMessageBox.exec
+        QMessageBox.exec = lambda box: (said.append((box.text(), box.detailedText())), 0)[1]
+        try:
+            gone = win.report_missing_links('Moved.webc')
+        finally:
+            QMessageBox.exec = real
+        self.assertEqual([r['key'] for r in gone], [key])
+        self.assertEqual(len(said), 1, 'opening a site with a missing link said nothing')
+        self.assertIn('1 linked picture(s) in Moved.webc', said[0][0])
+        self.assertIn('gone.png', said[0][1])
+
+        # And a publish with the hole in it still writes a site (the warning in
+        # publish_disk is the place that asks; publish_site must not die).
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(win.site, folder)
+        self.assertTrue(os.path.isfile(os.path.join(folder, 'index.html')))
+
+        # A site with nothing linked has nothing to report -- the negative, because
+        # a dialog on every open is how a feature like this becomes a nuisance.
+        win.set_site(W.tpl_blank('Clean'))
+        self.assertEqual(win.report_missing_links(), [])
+
+    def test_the_resource_manager_lists_every_resource_and_relinks_and_embeds(self):
+        """p. 38's Resource Manager: *"Photos can be embedded ... at any time
+        using the Resource Manager"*, and relinking the ones that moved.
+
+        Driven on the live dialog rather than on ``site_resources`` alone:
+        ``QDialog.exec`` stands in, reaches into the table the real
+        ``resource_manager`` just built, and presses its buttons. A table that
+        lists the right rows and whose Relink button is wired to nothing is
+        exactly the failure the register's inert census exists to catch."""
+        from PySide6.QtWidgets import QDialog, QPushButton, QTableWidget
+
+        d = tempfile.mkdtemp(prefix='wc-link-')
+        here, moved = os.path.join(d, 'here.png'), os.path.join(d, 'elsewhere.png')
+        # Two *different* pictures on purpose: assets are content-addressed, so two
+        # files with the same bytes would legitimately embed into one row.
+        for path, shade in ((here, '#2e8b57'), (moved, '#8b2e57')):
+            img = QImage(50, 50, QImage.Format_ARGB32); img.fill(QColor(shade))
+            self.assertTrue(img.save(path, 'PNG'))
+
+        win = window()
+        win.set_site(W.tpl_blank('Resources'))
+        linked = W.add_asset_link(win.site, here)
+        lost = W.add_asset_link(win.site, os.path.join(d, 'never-was.png'))
+        stuck = W.add_asset(win.site, _PIXEL)
+        win.site.setdefault('assetnames', {})[stuck] = 'pixel.png'
+        win.page()['objects'] = [W.mk('picture', 10, 10, src=linked),
+                                 W.mk('picture', 10, 200, src=lost),
+                                 W.mk('picture', 10, 400, src=stuck)]
+
+        rows = {r['name']: r for r in W.site_resources(win.site)}
+        self.assertEqual(sorted(rows), ['here.png', 'never-was.png', 'pixel.png'])
+        self.assertTrue(rows['never-was.png']['missing'])
+        self.assertFalse(rows['here.png']['missing'])
+        self.assertFalse(rows['pixel.png']['linked'])
+        self.assertEqual(rows['here.png']['used'], 1)
+
+        seen, pressed, asked = {}, {}, []
+        real_exec, real_file = QDialog.exec, W.QFileDialog.getOpenFileName
+        real_q = W.QMessageBox.question
+        W.QFileDialog.getOpenFileName = staticmethod(lambda *a, **k: (moved, ''))
+        # Embed All Linked grows the site file, so it asks first; stand in for the
+        # answer, and keep what it asked -- an unprompted bulk embed is a bug.
+        W.QMessageBox.question = staticmethod(
+            lambda *a, **k: (asked.append(a[2] if len(a) > 2 else ''), QMessageBox.Yes)[1])
+
+        def fake_exec(dlg):
+            tw = dlg.findChild(QTableWidget)
+            seen['rows'] = [[tw.item(r, c).text() for c in range(tw.columnCount())]
+                            for r in range(tw.rowCount())]
+            buttons = {b.text(): b for b in dlg.findChildren(QPushButton)}
+            pressed['names'] = sorted(buttons)
+            # Relink the missing one onto the file that is really there...
+            tw.selectRow([r[0] for r in seen['rows']].index('never-was.png'))
+            buttons['Relink…'].click()
+            # ...then embed every link, which is the bulk half of the dialog.
+            buttons['Embed All Linked'].click()
+            seen['after'] = [[tw.item(r, c).text() for c in range(tw.columnCount())]
+                             for r in range(tw.rowCount())]
+            return QDialog.Rejected
+
+        QDialog.exec = fake_exec
+        try:
+            win.resource_manager()
+        finally:
+            QDialog.exec = real_exec
+            W.QFileDialog.getOpenFileName = real_file
+            W.QMessageBox.question = real_q
+
+        self.assertEqual(len(asked), 1, 'Embed All Linked ran without asking')
+        self.assertIn('linked picture(s) into the site file', asked[0])
+        self.assertEqual([r[1] for r in seen['rows']],
+                         ['Linked', 'Linked — MISSING', 'Embedded'],
+                         seen['rows'])
+        self.assertEqual(pressed['names'],
+                         ['Close', 'Embed', 'Embed All Linked', 'Link to File…', 'Relink…'])
+        self.assertEqual([r[1] for r in seen['after']], ['Embedded'] * 3,
+                         f'Embed All Linked left a link behind: {seen["after"]}')
+        self.assertEqual(W.missing_links(win.site), [], 'the relink did not find the file')
+        # Every picture on the page still points at a live asset: embedding moves
+        # a content-addressed key, so a reference it failed to follow would be a
+        # frame that went blank the moment the dialog closed.
+        for o in win.page()['objects']:
+            self.assertIn(o['src'], win.site['assets'], o)
+            self.assertIsNotNone(W.pixmap_for(win.site, o['src']), o)
+
+    def test_the_choice_of_embedded_or_linked_is_on_the_picture_itself(self):
+        """*"The choice is visible where the picture is placed."* The Resource
+        Manager is a dialog somebody has to go and find; this is the box under
+        the selected picture, read off the real context bar the window builds,
+        and switched through it."""
+        from PySide6.QtWidgets import QComboBox
+
+        src = os.path.join(tempfile.mkdtemp(prefix='wc-link-'), 'bar.png')
+        img = QImage(30, 30, QImage.Format_ARGB32); img.fill(QColor('#b5651d'))
+        self.assertTrue(img.save(src, 'PNG'))
+        win = window()
+        win.set_site(W.tpl_blank('Choice'))
+        o = W.mk('picture', 10, 10, 30, 30)
+        win.page()['objects'] = [o]
+        self.assertTrue(win.place_linked_picture(o, src))
+        self.assertTrue(W.asset_is_link(win.site['assets'][o['src']]))
+
+        def box():
+            win.select([o['id']]); win.build_ctx()
+            return next((c for c in win.ctx.findChildren(QComboBox)
+                         if c.objectName() == 'picsource'), None)
+
+        cb = box()
+        self.assertIsNotNone(cb, 'no embedded/linked box on the picture context bar')
+        self.assertEqual([cb.itemText(i) for i in range(cb.count())], ['Embedded', 'Linked'])
+        self.assertEqual(cb.currentIndex(), 1, 'a linked picture did not read as linked')
+
+        win.set_picture_linked(o, False)
+        self.assertFalse(W.asset_is_link(win.site['assets'][o['src']]),
+                         'switching to Embedded left the picture linked')
+        self.assertEqual(box().currentIndex(), 0)
+        # Embedded is still the default everywhere else: a picture placed the
+        # ordinary way carries its bytes, which is the trade the register records.
+        plain = win.insert_picture_from_path(src)
+        self.assertFalse(W.asset_is_link(win.site['assets'][plain['src']]))
 
 
 # --------------------------------------------------------------------------
@@ -1018,6 +1409,133 @@ class Forms(unittest.TestCase):
         self.assertIsNotNone(element(html, 'popupform'))
         self.assertIn('data-netlify="true"', html)
 
+    def test_one_of_every_field_type_publishes_its_own_control(self):
+        """A field used to be a label and nothing else, and the publisher
+        guessed the control from the words in it. Here every type in
+        ``FORM_FIELD_TYPES`` goes onto one form and the control is read back out
+        of the published page -- and the two fields with no type still get the
+        old keyword guess, which is what keeps a site built before field types
+        publishing exactly as it did."""
+        fields = [{'label': 'Your name', 'type': 'text'},
+                  {'label': 'About it', 'type': 'textarea'},
+                  {'label': 'Your email', 'type': 'email', 'required': True},
+                  {'label': 'Phone', 'type': 'tel'},
+                  {'label': 'How many', 'type': 'number'},
+                  {'label': 'Start date', 'type': 'date'},
+                  {'label': 'Start time', 'type': 'time'},
+                  {'label': 'Your website', 'type': 'url'},
+                  {'label': 'Which service', 'type': 'select',
+                   'options': ['Repair', 'Service', 'Something else']},
+                  {'label': 'Add me to the list', 'type': 'checkbox'},
+                  'Telephone',                 # untyped: the old guess, an <input>
+                  'Message']                   # untyped: the old guess, a <textarea>
+        html, _ = published([W.mk('form', 10, 10, fields=fields,
+                                  send='formspree', formspree='https://formspree.io/f/abcdwxyz')])
+        body = re.search(r'<form [^>]*class="obj obj-form.*?</form>', html, re.S).group(0)
+        for want in ('<input name="your_name" type="text">',
+                     '<textarea name="about_it"></textarea>',
+                     '<input name="your_email" type="email" required>',
+                     '<input name="phone" type="tel">',
+                     '<input name="how_many" type="number">',
+                     '<input name="start_date" type="date">',
+                     '<input name="start_time" type="time">',
+                     '<input name="your_website" type="url">',
+                     '<input name="add_me_to_the_list" type="checkbox" value="yes">',
+                     '<input name="telephone" type="text">',
+                     '<textarea name="message"></textarea>'):
+            self.assertIn(want, body)
+        # The drop-down is a real <select> carrying every choice it was given,
+        # and nothing in this form is a file, so there is no multipart on it.
+        sel = re.search(r'<select name="which_service">.*?</select>', body, re.S).group(0)
+        for choice in ('Repair', 'Service', 'Something else'):
+            self.assertIn(f'<option>{choice}</option>', sel)
+        self.assertNotIn('multipart/form-data', body)
+        # Required is the attribute and only on the field that asked for it.
+        self.assertEqual(1, body.count(' required>'))
+
+    def test_a_file_field_says_what_each_of_the_three_routes_does_with_it(self):
+        """t724 asked for a styled upload button. The upload is the easy half;
+        the half that can go wrong is that only two of the three submission
+        routes can carry a file at all. So this case drives all three -- in
+        published markup *and* in the editor that offers the type, in the shape
+        section M's SFTP case established: the route that cannot take a file
+        says so at the point of use rather than accepting the field and
+        dropping it."""
+        from PySide6.QtWidgets import QComboBox, QDialog, QLabel
+
+        field = {'label': 'Your brief', 'type': 'file'}
+
+        # 1. Netlify: a real upload, and the enctype without which the browser
+        #    posts the file's name and none of its bytes.
+        html, _ = published([W.mk('form', 10, 10, fields=[field], send='netlify')])
+        self.assertIn('enctype="multipart/form-data"', html)
+        self.assertIn('<input name="your_brief" type="file">', html)
+
+        # 2. Formspree: the same markup -- it takes files on its paid plans, and
+        #    which plan somebody is on is not ours to know.
+        html, _ = published([W.mk('form', 10, 10, fields=[field], send='formspree',
+                                  formspree='https://formspree.io/f/abcdwxyz')])
+        self.assertIn('enctype="multipart/form-data"', html)
+        self.assertIn('<input name="your_brief" type="file">', html)
+
+        # 3. mailto: cannot carry an attachment. The field is still published --
+        #    it is not silently dropped -- but switched off and saying why, and
+        #    the form keeps the text/plain encoding mailto: needs.
+        html, _ = published([W.mk('form', 10, 10, fields=[field], send='email',
+                                  email='jan@example.org')])
+        self.assertIn('<input name="your_brief" type="file" disabled>', html)
+        self.assertIn('Files can’t be sent this way', html)
+        self.assertIn('enctype="text/plain"', html)
+        self.assertNotIn('multipart/form-data', html)
+
+        # And the same three answers in the editor, where the type was chosen.
+        win = window()
+        o = W.mk('form', 10, 10, fields=[field], send='netlify',
+                 formspree='https://formspree.io/f/abcdwxyz', email='jan@example.org')
+        seen, real_exec = {}, QDialog.exec
+
+        def fake_exec(dlg):
+            combo = next(c for c in dlg.findChildren(QComboBox)
+                         if any('mailto:' in c.itemText(i) for i in range(c.count())))
+            for i in range(combo.count()):
+                combo.setCurrentIndex(i)
+                seen[i] = ' '.join(l.text() for l in dlg.findChildren(QLabel) if l.text())
+            return QDialog.Rejected
+
+        QDialog.exec = fake_exec
+        try:
+            win.form_dialog(o)
+        finally:
+            QDialog.exec = real_exec
+        self.assertEqual(3, len(seen), seen)
+        self.assertIn('Netlify Forms stores the uploaded file', seen[0])
+        self.assertIn('paid plans only', seen[1])
+        self.assertIn('cannot carry an attachment', seen[2])
+
+    def test_the_field_editor_sets_a_type_and_leaves_an_untyped_field_a_string(self):
+        """The output was never the work on this one -- the field editor was.
+        So this drives the real editor widget: it opens on the fields it was
+        given, takes a type and a tick, and hands back a field with a type on
+        it. The field nobody touched comes back as the plain string it went in
+        as, which is what makes this change invisible to every site already
+        built."""
+        ed = W.FormFieldsEditor(['Name', {'label': 'When', 'type': 'date'}])
+        self.assertEqual(['Name', {'label': 'When', 'type': 'date'}], ed.fields())
+
+        r = ed.add_row()
+        ed.tbl.item(r, 0).setText('Which service')
+        combo = ed.tbl.cellWidget(r, 1)
+        combo.setCurrentIndex(next(i for i in range(combo.count()) if combo.itemData(i) == 'select'))
+        ed.tbl.item(r, 2).setText('Repair, Service, Something else')
+        ed.tbl.cellWidget(r, 3).findChild(W.QCheckBox).setChecked(True)
+
+        got = ed.fields()
+        self.assertEqual('Name', got[0])          # untouched, and still a string
+        self.assertEqual({'label': 'Which service', 'type': 'select',
+                          'options': ['Repair', 'Service', 'Something else'],
+                          'required': True}, got[2])
+        self.assertEqual(['text', 'date', 'select'], ed.types())
+
 
 # --------------------------------------------------------------------------
 # J. Text  (guide ch. 10, p. 135)
@@ -1062,6 +1580,133 @@ class Text(unittest.TestCase):
             win.finish_edit()
             html, _ = published([win.page()['objects'][-1]])
             self.assertIn(css, html, which)
+
+    def test_format_holds_a_heading_control_for_every_level_and_for_normal(self):
+        """A level the publisher can emit and no menu can set is not a feature,
+        so the control is read off the real Format menu rather than off
+        ``self.a``. Seven entries: Normal Paragraph and Heading 1 to 6."""
+        win = window()
+        sub = next((a.menu() for a in menu_named(win, 'F&ormat').actions()
+                    if a.menu() and a.text().replace('&', '') == 'Heading'), None)
+        self.assertIsNotNone(sub, 'no Format ▸ Heading submenu')
+        self.assertEqual(labels([a for a in sub.actions() if not a.isSeparator()]),
+                         ['Normal Paragraph'] + [f'Heading {n}' for n in range(1, 7)])
+
+    def test_a_heading_level_set_in_the_editor_publishes_as_a_real_h1(self):
+        """The forum's §4f (t1172): *'H1-H6 heading styles cannot be found or
+        configured; users resize body text instead'* -- true of this build until
+        JAN-688, where the Styles panel's **Heading** entry set a size and a
+        weight and the frame still published a ``<p>``.
+
+        Driven the way the superscript case is, through the real Format ▸ Heading
+        command on a real editor and out through the real publisher. That matters
+        more here than anywhere: the publisher has *always* passed an ``<h1>``
+        through if one was handed to it, so a case that fed ready-made markup to
+        ``published()`` would have passed on ``main`` before a line was written.
+        What was missing was any control that could put a level on a paragraph.
+
+        The second half is ``seo_head``: a page's own headline is a better search
+        title than its name in the Site tree, and until there was an ``<h1>`` to
+        read there was nothing for it to prefer."""
+        win = window()
+        win.set_site(W.tpl_blank('Ladywell'))
+        win.goto_page(win.site['pages'][0]['id'])
+        win.insert_default('text')
+        o = win.page()['objects'][-1]
+        o['html'] = '<p>Ladywell Joinery</p><p>Bespoke staircases since 1974.</p>'
+        win.start_edit(o)
+        self.assertIsNotNone(win.editor, 'no editor opened on the text frame')
+        cur = win.editor.textCursor(); cur.setPosition(0); win.editor.setTextCursor(cur)
+        win.text_heading(1)
+        win.finish_edit()
+        o = win.page()['objects'][-1]
+        html, _ = published([o], site_kw={'name': 'Ladywell Joinery'})
+        m = re.search(r'<h1[^>]*>(.*?)</h1>', html, re.S)
+        self.assertIsNotNone(m, f'no <h1> on the published page: {html[-1200:]}')
+        self.assertIn('Ladywell Joinery', m.group(1))
+        # Only the paragraph the cursor was in: the second one is still a paragraph.
+        self.assertIn('Bespoke staircases since 1974.',
+                      re.search(r'<p[^>]*>(.*?)</p>', html, re.S).group(1))
+        # ...and seo_head reads that <h1> for the page title.
+        self.assertEqual('Ladywell Joinery', W.page_h1({'objects': [o]}))
+        self.assertIn('<title>Ladywell Joinery | Ladywell Joinery</title>', html)
+
+    def test_every_heading_level_one_to_six_publishes_its_own_tag(self):
+        """One level is a tag; six levels are an outline, which is the thing a
+        screen reader's heading navigation and a search engine's page outline are
+        both actually built on. Level 0 is Format ▸ Heading ▸ Normal Paragraph and
+        has to give the paragraph back."""
+        for level in range(1, 7):
+            o = W.mk('text', 10, 10, 400, 120, html='<p>Ladywell Joinery</p>')
+            o['html'] = W.set_heading_html(o['html'], level, o)
+            html, _ = published([o])
+            self.assertRegex(html, f'<h{level}[^>]*>(<[^>]+>)*Ladywell Joinery', f'level {level}')
+            back = W.set_heading_html(o['html'], 0, o)
+            self.assertNotIn(f'<h{level}', back, f'Normal left a level-{level} heading behind')
+            self.assertIn('Ladywell Joinery', back)
+
+    def test_a_heading_is_sized_from_the_frames_own_type_and_survives_reopening(self):
+        """A level carries a look, and the look is the frame's own size times
+        ``HEADING_SCALE`` rather than a fixed pixel count -- so the same Heading 1
+        is 32px on a 16px frame and 48px on a 24px one.
+
+        The reopening half is not decoration. Qt renders a heading block at its
+        own keyword size and overwrites any pixel size stored inside an ``<h1>``
+        every time the HTML is loaded, which is why ``heading_look`` re-derives
+        the size instead of trusting the markup. Without that, a heading frame
+        drifts to ``xx-large`` on the first edit after a save and changes size
+        again on the next open."""
+        for size, want in ((16, 32), (24, 48)):
+            o = W.mk('text', 10, 10, 400, 160, size=size, html='<p>Ladywell Joinery</p>')
+            o['html'] = W.set_heading_html(o['html'], 1, o)
+            self.assertIn(f'font-size:{want}px', o['html'], f'{size}px frame')
+            for _ in range(3):                     # three editor round-trips
+                o['html'] = W._doc_body(W.make_doc(o))
+                self.assertIn(f'font-size:{want}px', o['html'], f'{size}px frame drifted')
+                self.assertNotIn('xx-large', o['html'])
+        # The published CSS carries the same ratios as em, so a heading still looks
+        # like one after clear_text_format has taken the inline size off it.
+        _, folder = published([o])
+        with open(os.path.join(folder, 'style.css'), encoding='utf-8') as fh:
+            self.assertIn('.obj-text h1', fh.read())
+
+    def test_the_styles_panels_heading_entry_sets_a_level_and_not_just_a_look(self):
+        """JAN-688's third consequence, and the one the register's section J was
+        written against: the built-in **Heading** style set a size, a weight, a
+        font and a colour, and the frame it was applied to still published a
+        paragraph. It now sets level 1 as well."""
+        win = window()
+        win.set_site(W.tpl_blank('Styled'))
+        win.goto_page(win.site['pages'][0]['id'])
+        win.insert_default('text')
+        o = win.page()['objects'][-1]
+        win.select([o['id']])
+        win.apply_style(('builtin', 'Heading'))
+        o = win.page()['objects'][-1]
+        self.assertIn('<h1', o['html'], 'the Heading style did not set a heading level')
+        self.assertNotIn('level', o, 'a heading level leaked onto the object as a property')
+        html, _ = published([o])
+        self.assertIn('<h1', html)
+
+    def test_an_imported_heading_keeps_the_level_it_came_in_with(self):
+        """The importers read ``h1``-``h6`` and threw the level away -- the HTML
+        reader turned one into a 32px span and Import Text flattened every heading
+        in a file to a single ``<h3>``. What a page said was a level-2 heading is
+        now a level-2 heading when it publishes again."""
+        win = window()
+        self.assertIn('<h2>Services</h2>', win._text_to_html(
+            '<body><h1>Ladywell Joinery</h1><h2>Services</h2><p>Body</p></body>', '.html'))
+        self.assertIn('<h1>Ladywell Joinery</h1>', win._text_to_html(
+            '# Ladywell Joinery\n\nBespoke staircases.', '.md'))
+        self.assertIn('<h3>Staircases</h3>', win._text_to_html('### Staircases', '.md'))
+        blocks = W.HtmlToBlocks(lambda s: (None, 0, 0), lambda h: (h, None))
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup('<body><h1 style="font-size:40px">Ladywell Joinery</h1>'
+                             '<p>Bespoke staircases.</p></body>', 'html.parser')
+        blocks.walk(soup.body); blocks.flush_text()
+        text = ''.join(h for kind, h in blocks.blocks if kind == 'text')
+        self.assertIn('<h1>Ladywell Joinery</h1>', text)
+        self.assertNotIn('font-size', text, 'the source heading size outranked the frame type scale')
 
     def test_all_eight_list_styles_publish_their_css_list_style_type(self):
         """p. 139's on-page editing, the half of it that has to survive the
@@ -1117,6 +1762,35 @@ class Assets(unittest.TestCase):
         site = W.tpl_blank('Assets')
         self.assertEqual(W.add_asset(site, _PIXEL), W.add_asset(site, _PIXEL))
         self.assertEqual(len(site['assets']), 1)
+
+    def test_saving_keeps_every_asset_the_site_still_references(self):
+        """Found while giving the Resource Manager its *Used* column. Saving
+        prunes assets nothing references, and the rule it pruned by was shorter
+        than the renderer's: it knew ``src``, ``images``, file links and
+        ``wcfile:``, and not rollover images, pop-ups, video posters, slider
+        slides, timeline items or the watermark logo. So a picture with a
+        rollover on it saved, reopened -- and had lost its rollover.
+
+        Both halves are driven: everything still referenced survives a real
+        ``write``/``load_path`` round trip, and an asset nothing points at is
+        still dropped, which is what the prune is for."""
+        win = window()
+        win.set_site(W.tpl_blank('Prune'))
+        def asset(shade):
+            img = QImage(8, 8, QImage.Format_ARGB32); img.fill(QColor(shade))
+            return W.add_asset(win.site, _data_uri(img))
+        main, roll, pop, slide, orphan = (asset(c) for c in
+                                          ('#101010', '#202020', '#303030', '#404040', '#505050'))
+        win.page()['objects'] = [
+            W.mk('picture', 10, 10, src=main, rollover=roll, popup=pop),
+            W.mk('slider', 10, 300, slides=[dict(image=slide, heading='One')]),
+        ]
+        path = os.path.join(tempfile.mkdtemp(prefix='wc-parity-'), 'prune' + W.EXT)
+        self.assertTrue(win.write(path))
+        win.load_path(path)
+        for name, k in (('rollover', roll), ('pop-up', pop), ('slide', slide), ('picture', main)):
+            self.assertIn(k, win.site['assets'], f'saving dropped the {name} image')
+        self.assertNotIn(orphan, win.site['assets'], 'an asset nothing uses was written out')
 
     def test_an_asset_dragged_onto_the_page_lands_as_a_picture_there(self):
         """p. 144's asset browsing, and the drop at the end of it (video
@@ -1175,15 +1849,19 @@ class Assets(unittest.TestCase):
 class PreviewingAndPublishing(unittest.TestCase):
 
     def test_publishing_writes_a_file_per_page_plus_one_stylesheet(self):
-        """p. 157."""
+        """p. 157. The set is asserted exactly, so a stray artefact fails --
+        which is why ``.webcreator-publish.json`` is named here rather than
+        filtered out. It is the manifest JAN-690's prune diffs against, it is
+        meant to be on the host, and a publisher that quietly grew a sixth file
+        is the thing this case exists to catch."""
         site = W.tpl_blank('Pub')
         W.add_page(site, 'About')
         W.add_page(site, 'Contact')
         folder = tempfile.mkdtemp(prefix='wc-parity-')
         W.publish_site(site, folder)
         names = sorted(n for n in os.listdir(folder) if os.path.isfile(os.path.join(folder, n)))
-        self.assertEqual(names, ['about.html', 'contact.html', 'index.html',
-                                 'robots.txt', 'style.css'])
+        self.assertEqual(names, ['.webcreator-publish.json', 'about.html', 'contact.html',
+                                 'index.html', 'robots.txt', 'style.css'])
 
     def test_a_second_publish_rewrites_only_the_page_that_changed(self):
         """p. 159's Quick Publish, which in X8 meant 'upload only what
@@ -1200,6 +1878,214 @@ class PreviewingAndPublishing(unittest.TestCase):
         W.publish_site(site, folder)
         self.assertEqual(W.publish_site.last_stats['pages_changed'], 1)
 
+    def test_a_renamed_page_leaves_a_stale_file_the_next_publish_names(self):
+        """The forum's §4h (t1179) and the defect JAN-690 was opened on:
+        publishing wrote and overwrote and never deleted, so renaming *About*
+        to *About Us* left ``about.html`` on the host forever -- still
+        reachable, still in anybody's index -- while ``sitemap.xml`` had moved
+        on to ``about-us.html``. The site and its own sitemap disagreed and
+        nothing on screen said so.
+
+        Quick Publish above is why this is a correctness bug and not an
+        untidiness: it is the feature that stops a full rewrite, so the stale
+        file was never even passed over.
+
+        Driven to the host as well as the folder, against the same recording
+        FTP stand-in as
+        ``test_the_ftp_walker_sends_every_file_and_makes_every_folder``, so it
+        needs no network. The upload is asserted to send **no delete at all** --
+        the sweep is a separate, consented act and an upload that quietly
+        pruned would be the bug this card is about, backwards."""
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        site = W.tpl_blank('Rename')
+        W.add_page(site, 'About')
+        site['seo'] = {'base_url': 'https://example.org'}
+        W.publish_site(site, folder)
+        self.assertEqual(W.publish_site.last_stats['orphans'], [],
+                         'a first publish has nothing to be stale')
+        self.assertTrue(os.path.exists(os.path.join(folder, 'about.html')))
+
+        site['pages'][1]['title'] = 'About Us'
+        site['pages'][1]['file'] = 'about-us.html'
+        W.publish_site(site, folder)
+
+        # The whole finding, in one assertion.
+        self.assertEqual(W.publish_site.last_stats['orphans'], ['about.html'])
+        # And still there: publish_site names them and removes nothing.
+        self.assertTrue(os.path.exists(os.path.join(folder, 'about.html')),
+                        'publish_site deleted a file on its own')
+        sitemap = open(os.path.join(folder, 'sitemap.xml'), encoding='utf-8').read()
+        self.assertIn('about-us.html', sitemap)
+        self.assertNotIn('>https://example.org/about.html<', sitemap)
+
+        class Recorder:
+            def __init__(self):
+                self.dirs, self.files, self.deleted, self.rmdirs = [], [], [], []
+
+            def mkd(self, path):
+                self.dirs.append(path)
+
+            def storbinary(self, cmd, fh):
+                self.files.append(cmd.split(' ', 1)[1]); fh.read()
+
+            def delete(self, path):
+                self.deleted.append(path)
+
+            def rmd(self, path):
+                self.rmdirs.append(path)
+
+        rec = Recorder()
+        sent = W.ftp_upload_tree(rec, folder, remote_dir='public_html')
+        self.assertIn('public_html/about-us.html', sent)
+        self.assertEqual(rec.deleted, [], 'the upload deleted something by itself')
+        # The sweep is its own call, and it reaches the host copy under the
+        # remote folder the upload used -- not the bare relative path.
+        gone = W.ftp_delete_tree(rec, W.publish_site.last_stats['orphans'], 'public_html')
+        self.assertEqual(gone, ['public_html/about.html'])
+        self.assertEqual(rec.deleted, ['public_html/about.html'])
+
+    def test_the_orphan_list_is_shown_and_nothing_is_removed_without_consent(self):
+        """The careful half. A wrong sweep deletes somebody's files, so the
+        list is *presented* and acted on only on an explicit yes -- and
+        ``Leave them`` is the default button, so the answer Enter gives is the
+        safe one.
+
+        Driven down the real decision the publish takes, with only the dialog's
+        answer stood in for: ``sweep_orphans`` is what ``publish_disk`` calls
+        and what both uploads call, so a change that started pruning on its own
+        fails here. Both answers are asserted, because a dialog that is shown
+        and then ignored is the same defect as one that was never shown."""
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        site = W.tpl_blank('Consent')
+        W.add_page(site, 'About')
+        W.publish_site(site, folder)
+        site['pages'][1]['file'] = 'about-us.html'
+        W.publish_site(site, folder)
+        stale = os.path.join(folder, 'about.html')
+        self.assertEqual(W.publish_site.last_stats['orphans'], ['about.html'])
+
+        win = window()
+        win._pending_orphans = {'files': list(W.publish_site.last_stats['orphans']),
+                                'dirs': list(W.publish_site.last_stats['orphan_dirs'])}
+        asked, answer = [], [False]
+        win.review_orphans = lambda orphans, where: (asked.append((list(orphans), where)),
+                                                     answer[0])[1]
+        try:
+            # No. Shown -- and nothing touched.
+            self.assertEqual(win.sweep_orphans('the published folder',
+                                               lambda o, d: W.prune_folder(folder, o, d)), [])
+            self.assertEqual([o for o, _w in asked], [['about.html']],
+                             'the list was not put in front of anybody')
+            self.assertTrue(os.path.exists(stale), 'a refused sweep deleted the file anyway')
+            # Yes. Only now.
+            answer[0] = True
+            self.assertEqual(win.sweep_orphans('the published folder',
+                                               lambda o, d: W.prune_folder(folder, o, d)),
+                             ['about.html'])
+            self.assertFalse(os.path.exists(stale), 'a consented sweep left the file')
+            # The surviving pages are untouched by the sweep.
+            self.assertTrue(os.path.exists(os.path.join(folder, 'index.html')))
+            self.assertTrue(os.path.exists(os.path.join(folder, 'about-us.html')))
+        finally:
+            del win.review_orphans
+            win._pending_orphans = {'files': [], 'dirs': []}
+
+    def test_leaving_an_orphan_alone_means_it_is_offered_again_and_not_forgotten(self):
+        """``Leave them`` has to mean *not now* and not *never mention this
+        again*. The manifest records what this site believes is out there, so a
+        file somebody declined to remove is still out there and goes back into
+        it -- otherwise one "not now" turns into a live page that nothing can
+        ever find for them again, which is this card's own defect wearing a
+        consent dialog.
+
+        The cost is being asked twice. The cost of the other way is a page
+        nobody is ever told about."""
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        site = W.tpl_blank('NotNow')
+        W.add_page(site, 'About')
+        W.add_page(site, 'Contact')
+        W.publish_site(site, folder)
+        site['pages'][1]['file'] = 'about-us.html'
+        files = W.publish_site(site, folder)
+        self.assertEqual(W.publish_site.last_stats['orphans'], ['about.html'])
+
+        # Declined: put back, and still named next time -- alongside the new one.
+        W.remember_orphans(folder, files, ['about.html'])
+        site['pages'][2]['file'] = 'contact-us.html'
+        W.publish_site(site, folder)
+        self.assertEqual(W.publish_site.last_stats['orphans'],
+                         ['about.html', 'contact.html'])
+
+    def test_the_orphan_dialog_lists_the_files_and_defaults_to_leaving_them(self):
+        """The dialog itself, so "shown, not swept" is a measured claim about
+        what is on screen and not only about what ``sweep_orphans`` returns.
+
+        ``QDialog.exec`` is stood in for because offscreen has no one to click
+        it; everything the case asks about -- which paths are in the list, which
+        button Enter presses, and what the dialog answers when that button is
+        the one that was pressed -- is built before ``exec`` is reached."""
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QListWidget, QPushButton
+        win = window()
+        seen, real = [], QDialog.exec
+
+        def capture(dlg):
+            seen.append(dlg)
+            return QDialog.Rejected
+
+        QDialog.exec = capture
+        try:
+            answer = win.review_orphans(['about.html', 'images/old-logo.png'],
+                                        'the published folder')
+        finally:
+            QDialog.exec = real
+        self.assertFalse(answer, 'a dialog nobody answered came back as consent')
+        self.assertEqual(len(seen), 1, 'no dialog was built')
+        dlg = seen[0]
+        lst = dlg.findChild(QListWidget)
+        self.assertEqual([lst.item(i).text() for i in range(lst.count())],
+                         ['about.html', 'images/old-logo.png'],
+                         'the files were not put on screen')
+        box = dlg.findChild(QDialogButtonBox)
+        default = [b for b in box.findChildren(QPushButton) if b.isDefault()]
+        self.assertEqual([b.text() for b in default], ['Leave them'],
+                         'the key Enter presses is not the safe answer')
+        self.assertIn('Delete 2 file(s)',
+                      [b.text() for b in box.findChildren(QPushButton)])
+
+    def test_a_folder_the_app_did_not_publish_into_is_never_offered_for_deletion(self):
+        """Why this is a manifest and a diff rather than a sweep of the output
+        folder. A host folder holds things this app did not put there -- a
+        ``.htaccess``, a favicon somebody uploaded by hand, a folder the host
+        installed -- and a publisher that removes whatever it does not
+        recognise removes those.
+
+        Two halves, and the second is the one that would be missed: a folder
+        published *before* the manifest existed has no manifest, and not
+        knowing has to mean offering nothing rather than offering everything."""
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        site = W.tpl_blank('Strangers')
+        W.add_page(site, 'About')
+        W.publish_site(site, folder)
+        for nm in ('.htaccess', 'favicon.ico', 'holiday-snaps.zip'):
+            with open(os.path.join(folder, nm), 'wb') as fh:
+                fh.write(b'not ours')
+        site['pages'][1]['file'] = 'about-us.html'
+        W.publish_site(site, folder)
+        self.assertEqual(W.publish_site.last_stats['orphans'], ['about.html'])
+        for nm in ('.htaccess', 'favicon.ico', 'holiday-snaps.zip'):
+            self.assertTrue(os.path.exists(os.path.join(folder, nm)), nm)
+
+        # A folder with no manifest at all: nothing is known, so nothing is offered.
+        os.remove(os.path.join(folder, W.PUBLISH_MANIFEST))
+        self.assertEqual(W.read_manifest(folder), [])
+        W.publish_site(site, folder)
+        self.assertEqual(W.publish_site.last_stats['orphans'], [])
+        # And a corrupt one reads the same way, because the alternative is a
+        # publisher that prunes off malformed JSON.
+        with open(os.path.join(folder, W.PUBLISH_MANIFEST), 'w', encoding='utf-8') as fh:
+            fh.write('{not json at all')
+        self.assertEqual(W.read_manifest(folder), [])
+
     def test_a_base_url_turns_on_the_sitemap_and_robots_points_at_it(self):
         """The two SEO files X8 had no notion of, and the reason they are
         conditional: a sitemap of relative URLs is worse than none."""
@@ -1213,6 +2099,199 @@ class PreviewingAndPublishing(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(folder, 'sitemap.xml')))
         robots = open(os.path.join(folder, 'robots.txt'), encoding='utf-8').read()
         self.assertIn('https://example.org/sitemap.xml', robots)
+
+    def test_clean_urls_move_every_page_and_every_link_and_address_that_names_it(self):
+        """The forum's §4h (t1219): every page published as ``<name>.html`` and
+        every link pointed at it. A static host serves ``/about/index.html`` at
+        ``/about`` on its own, so the output shape was always available -- what
+        was missing was anything in the app that could be told to use it.
+
+        The reason this is one case and not four is that the failure is always
+        *one* of the places being forgotten. A page moved down a folder and a
+        stylesheet link left at the top is a site with no styling; a nav fixed
+        and a sitemap left behind is a sitemap that disagrees with the site,
+        which is the very complaint the prune above exists for. So the page
+        file, the stylesheet, the pictures, the nav, an object's own link, the
+        sitemap and the canonical tag are all asserted together."""
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        site = W.tpl_blank('Clean')
+        W.add_page(site, 'About')
+        W.add_page(site, 'Contact Us')
+        k = W.add_asset(site, _PIXEL)
+        site['pages'][1]['objects'] = [
+            W.mk('picture', 10, 10, src=k),
+            W.mk('button', 10, 200, html='<p>Get in touch</p>',
+                 link={'type': 'page', 'target': site['pages'][2]['id']})]
+        site['seo'] = {'base_url': 'https://example.org'}
+        site['clean_urls'] = True
+        written = W.publish_site(site, folder)
+
+        # The home page keeps the one address a host already serves clean.
+        self.assertIn('index.html', written)
+        self.assertIn('about/index.html', written)
+        self.assertIn('contact-us/index.html', written)
+        self.assertNotIn('about.html', written)
+        self.assertTrue(os.path.isfile(os.path.join(folder, 'about', 'index.html')))
+
+        home = open(os.path.join(folder, 'index.html'), encoding='utf-8').read()
+        self.assertIn('href="about/"', home, 'the nav still points at a .html file')
+        self.assertIn('href="style.css"', home, 'the home page moved and should not have')
+
+        about = open(os.path.join(folder, 'about', 'index.html'), encoding='utf-8').read()
+        self.assertIn('href="../style.css"', about, 'a page a folder down loads no stylesheet')
+        self.assertIn('src="../images/', about, 'a page a folder down shows no pictures')
+        self.assertIn('href="../contact-us/"', about, "an object's own link was left behind")
+        self.assertIn('href="../"', about, 'the link home is not the site root')
+        self.assertIn('rel="canonical" href="https://example.org/about/"', about)
+        self.assertNotIn('.html"', about.split('</head>')[1],
+                         f'a .html link survived in the body: {about}')
+
+        sitemap = open(os.path.join(folder, 'sitemap.xml'), encoding='utf-8').read()
+        self.assertEqual(re.findall(r'<loc>([^<]*)</loc>', sitemap),
+                         ['https://example.org/', 'https://example.org/about/',
+                          'https://example.org/contact-us/'])
+
+    def test_a_clean_url_page_carries_a_linked_picture_and_a_real_heading(self):
+        """The two features that landed on ``main`` while this branch was open --
+        JAN-652's linked pictures and JAN-688's heading levels -- published onto
+        a page that clean URLs have moved a folder down.
+
+        This case exists because the merge that brought them together was a
+        *textual* one: ``clean_url_html`` rewrites the emitted page rather than
+        threading a parameter through the publisher, so every object type that
+        has ever existed and every one that ever will goes through it by
+        construction, and nothing in either feature's diff touched it. That
+        argument is sound and it is still an argument. A linked picture is the
+        one that would break if it were wrong, because a linked asset is the
+        only picture whose bytes come off the person's disk at publish time
+        rather than out of the document -- so it is the one case where "the file
+        lands in ``images/`` and the moved page can still see it" is two claims
+        rather than one.
+
+        The heading rides along for a cheaper reason: ``seo_head`` prefers the
+        page's own ``<h1>`` to its name in the Site tree, and ``seo_head`` is
+        also where the canonical URL is stamped. Those two want the same page to
+        be both moved and read correctly, which is exactly the overlap worth a
+        line."""
+        src = os.path.join(tempfile.mkdtemp(prefix='wc-link-'), 'staircase.png')
+        big = QImage(120, 80, QImage.Format_ARGB32)
+        big.fill(QColor('#1d5c84'))
+        self.assertTrue(big.save(src, 'PNG'))
+        disk = open(src, 'rb').read()
+
+        win = window()
+        win.set_site(W.tpl_blank('Ladywell'))
+        W.add_page(win.site, 'About')
+        win.site['seo'] = {'base_url': 'https://example.org'}
+        win.site['clean_urls'] = True
+        win.goto_page(win.site['pages'][1]['id'])
+        win.insert_default('text')
+        o = win.page()['objects'][-1]
+        o['html'] = '<p>Bespoke staircases since 1974.</p>'
+        win.start_edit(o)
+        cur = win.editor.textCursor(); cur.setPosition(0); win.editor.setTextCursor(cur)
+        win.text_heading(1)
+        win.finish_edit()
+        key = W.add_asset_link(win.site, src)
+        win.site.setdefault('assetnames', {})[key] = 'staircase.png'
+        win.page()['objects'].append(W.mk('picture', 10, 200, 120, 80, src=key))
+
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(win.site, folder)
+        about = open(os.path.join(folder, 'about', 'index.html'), encoding='utf-8').read()
+
+        # The linked photo reached the folder as a real file, and the page a
+        # folder down addresses it from where it actually is.
+        m = re.search(r'src="(\.\./images/[^"]+)"', about)
+        self.assertIsNotNone(m, f'a linked picture lost its path when the page moved: {about}')
+        on_disk = os.path.join(folder, m.group(1).replace('../', ''))
+        self.assertTrue(os.path.isfile(on_disk), f'{m.group(1)} is addressed but was never written')
+        self.assertEqual(open(on_disk, 'rb').read(), disk,
+                         'the published file is not the linked file on disk')
+
+        # The heading is still a heading, and still the page's search title --
+        # at the clean address, not the .html one.
+        self.assertIsNotNone(re.search(r'<h1[^>]*>.*?Bespoke staircases since 1974\..*?</h1>',
+                                       about, re.S), f'the <h1> did not survive the move: {about}')
+        self.assertIn('rel="canonical" href="https://example.org/about/"', about)
+        self.assertIn('<title>Bespoke staircases since 1974. | Ladywell</title>', about)
+
+    def test_turning_clean_urls_on_orphans_the_old_address_of_every_page_at_once(self):
+        """Why this half rides with the prune and could not ship on its own.
+
+        Switching an indexed site from ``about.html`` to ``about/`` leaves a
+        stale file on the server for **every page at once** -- each one live,
+        each one indexed, each one now contradicting the new sitemap. That is
+        precisely the defect the first half of JAN-690 exists to fix, so doing
+        clean URLs first would have been shipping the bug before the fix. Here
+        the switch produces an orphan list the person is shown, which is the
+        thing that makes it safe to offer at all.
+
+        The home page is asserted *not* to be in the list, because it does not
+        move -- and an off-by-one that swept ``index.html`` would take the
+        site's front page off the server."""
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        site = W.tpl_blank('Switch')
+        W.add_page(site, 'About')
+        W.add_page(site, 'Contact')
+        W.publish_site(site, folder)
+        self.assertEqual(W.publish_site.last_stats['orphans'], [])
+
+        site['clean_urls'] = True
+        W.publish_site(site, folder)
+        self.assertEqual(W.publish_site.last_stats['orphans'],
+                         ['about.html', 'contact.html'])
+        self.assertNotIn('index.html', W.publish_site.last_stats['orphans'])
+
+        # And back again, which orphans the folders the switch created. The
+        # folders go out as directory removals, deepest first, and every
+        # transport here refuses one that still holds something.
+        site['clean_urls'] = False
+        W.publish_site(site, folder)
+        self.assertEqual(W.publish_site.last_stats['orphans'],
+                         ['about/index.html', 'contact/index.html'])
+        self.assertEqual(W.publish_site.last_stats['orphan_dirs'], ['about', 'contact'])
+
+    def test_a_site_that_was_never_told_about_clean_urls_publishes_as_it_always_did(self):
+        """Off unless asked for, and the reason is not caution for its own
+        sake: changing the addresses of an indexed site breaks every inbound
+        link to it, so it has to be a decision somebody takes and never
+        something an upgrade does to them. A document saved before the flag
+        existed carries no flag and publishes exactly what it used to."""
+        self.assertFalse(W.tpl_blank('New').get('clean_urls'))
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        site = W.tpl_blank('Plain')
+        W.add_page(site, 'About')
+        self.assertNotIn('clean_urls', site)
+        written = W.publish_site(site, folder)
+        self.assertIn('about.html', written)
+        home = open(os.path.join(folder, 'index.html'), encoding='utf-8').read()
+        self.assertIn('href="about.html"', home)
+        self.assertIn('href="index.html"', home)
+
+    def test_the_preview_is_always_built_with_clean_urls_off(self):
+        """A preview opens over ``file://``, where ``about/`` is a directory and
+        not a page -- the browser shows a listing or nothing at all, so a
+        clean-URL site would preview as a set of broken links. Only a web server
+        turns ``/about`` into ``about/index.html``. The preview is for the look
+        of the page, which is identical either way; the addresses are what a
+        publish decides. Asserted because the obvious tidy-up -- "publish the
+        preview the way the site is set" -- silently breaks navigation."""
+        win = window()
+        site = W.tpl_blank('Preview')
+        W.add_page(site, 'About')
+        site['clean_urls'] = True
+        old_site, old_dir = win.site, win.preview_dir
+        win.site = site
+        win.preview_dir = tempfile.mkdtemp(prefix='wc-parity-prev-')
+        try:
+            target = win._build_preview('about.html')
+            self.assertTrue(target and os.path.isfile(target),
+                            'the preview did not build a page at about.html')
+            self.assertFalse(os.path.exists(os.path.join(win.preview_dir, 'about')))
+            self.assertIs(site['clean_urls'], True, 'the preview changed the document')
+        finally:
+            win.site, win.preview_dir = old_site, old_dir
 
     def test_the_responsive_publish_reflows_every_object_by_its_design_order(self):
         """Not an X8 feature at all -- X8 published a second, separate mobile
@@ -1737,6 +2816,130 @@ class PreviewingAndPublishing(unittest.TestCase):
         self.assertEqual(log[0], 'hunter2', 'the password never reached ssh through SSH_ASKPASS')
         self.assertIn('-P 2222', ' '.join(log[1:]), f'the non-default port was dropped: {log[1:]}')
 
+    @unittest.skipUnless(shutil.which('git'), 'needs git, which is what the Pages route drives')
+    def test_a_github_publish_that_worked_says_so_instead_of_going_quiet(self):
+        """JAN-698. ``QProgressDialog::close()`` emits ``canceled()`` -- measured
+        offscreen on this machine, not assumed -- so a helper that closes its
+        'please wait' dialog and *then* reads its cancelled flag reads True on
+        every run, cancelled or not. ``publish_github`` returns silently on that
+        word, so before this change a push that genuinely reached GitHub showed
+        nothing at all: no 'Live site updated', no error, a live site and a
+        window that said nothing had happened.
+
+        Driven against a bare repository on disk as the remote, so the real
+        ``_run_shell`` runs the real git commands with no network. The two
+        halves are the two things the flag was eating: a push that worked must
+        reach the success dialog, and a push that failed must carry git's own
+        complaint rather than a cancellation nobody asked for."""
+        from PySide6.QtWidgets import QDialog, QLabel, QPlainTextEdit
+
+        work = tempfile.mkdtemp(prefix='wc-parity-pages-')
+        bare = os.path.join(work, 'pages.git')
+        subprocess.run(['git', 'init', '-q', '--bare', '-b', 'main', bare], check=True)
+
+        win = window()
+        win.set_site(W.tpl_blank('Pages'))
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(win.site, folder)
+
+        seen = []
+        real_exec, real_warn = QDialog.exec, W.QMessageBox.warning
+        warned = []
+
+        def fake_exec(dlg):
+            seen.append((dlg.windowTitle(),
+                         ' '.join(w.text() for w in dlg.findChildren(QLabel) if w.text())
+                         + ' ' + ' '.join(w.toPlainText() for w in dlg.findChildren(QPlainTextEdit))))
+            return QDialog.Accepted
+
+        def run(remote):
+            del seen[:], warned[:]
+            win.site['github'] = {'repo': 'janszafranski/pages', 'remote': remote, 'branch': 'main'}
+            QDialog.exec = fake_exec
+            W.QMessageBox.warning = staticmethod(lambda *a, **k: warned.append(a[2] if len(a) > 2 else ''))
+            try:
+                win.publish_github(folder)
+            finally:
+                QDialog.exec = real_exec
+                W.QMessageBox.warning = real_warn
+            return list(seen)
+
+        got = run(bare)
+        self.assertEqual(warned, [], f'the publish was refused before it ran: {warned}')
+        self.assertEqual(len(got), 1,
+                         'a GitHub publish that reached the remote showed no dialog at all -- '
+                         'the cancelled flag was read after the progress dialog closed')
+        title, text = got[0]
+        self.assertEqual(title, 'Live site updated', f'the publish that worked reported: {text}')
+        self.assertNotIn('cancel', text.lower(), f'a finished publish called itself cancelled: {text}')
+        # And it really pushed: the bare repo has the published page on `main`.
+        listing = subprocess.run(['git', 'ls-tree', '--name-only', 'main'], cwd=bare,
+                                 capture_output=True, text=True, check=True).stdout.split()
+        self.assertIn('index.html', listing, f'nothing arrived on the remote: {listing}')
+        self.assertIn('.nojekyll', listing, f'Pages would serve this through Jekyll: {listing}')
+
+        # The other half: a push that cannot work must say why.
+        got = run(os.path.join(work, 'no-such-repo.git'))
+        self.assertEqual(len(got), 1, 'a failed publish said nothing')
+        title, text = got[0]
+        self.assertEqual(title, 'GitHub publish', f'a failed publish claimed success: {text}')
+        self.assertNotIn('Publishing was cancelled', text,
+                         f"git's own error was replaced by a cancellation: {text}")
+        self.assertIn('no-such-repo', text, f'the log does not say what went wrong: {text}')
+
+    def test_a_netlify_deploy_that_worked_says_so_instead_of_going_quiet(self):
+        """The same JAN-698 fault in ``_run_netlify``, the other helper that
+        closed its progress dialog before reading its cancelled flag, and the
+        one the person meets first -- Netlify is the app's default host.
+
+        The CLI is a stand-in that prints what ``netlify deploy`` prints, so no
+        account and no Node are needed; what is being asked is only whether a
+        run that exited 0 arrives at ``publish_netlify`` as a success, and
+        before this change it did not: the deploy went out and the window said
+        nothing."""
+        from PySide6.QtWidgets import QDialog, QLabel
+
+        work = tempfile.mkdtemp(prefix='wc-parity-netlify-')
+        stub = os.path.join(work, 'netlify-stub')
+        with open(stub, 'w', encoding='utf-8') as fh:
+            fh.write('#!/usr/bin/env python3\n'
+                     'print("Website URL: https://janssite.netlify.app")\n')
+        os.chmod(stub, 0o700)
+
+        win = window()
+        win.set_site(W.tpl_blank('Netlify'))
+        win.site['netlify'] = {'site_id': 'abc123', 'name': 'janssite'}
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(win.site, folder)
+
+        seen, asked = [], []
+        real_exec, real_cmd = QDialog.exec, win._netlify_cmd
+        real_q, real_tok = W.QMessageBox.question, win.netlify_token
+        QDialog.exec = lambda dlg: (seen.append((dlg.windowTitle(),
+                                                 ' '.join(w.text() for w in dlg.findChildren(QLabel) if w.text()))),
+                                    QDialog.Accepted)[1]
+        win._netlify_cmd = lambda: [sys.executable, stub]
+        # A token the case supplies itself, so `netlify_ready` does not go
+        # looking at Jan's real ~/.config and the sign-in question never fires.
+        win.netlify_token = lambda: 'parity-token'
+        W.QMessageBox.question = staticmethod(
+            lambda *a, **k: (asked.append(a[2] if len(a) > 2 else ''), W.QMessageBox.No)[1])
+        try:
+            win.publish_netlify(folder)
+        finally:
+            QDialog.exec = real_exec
+            win._netlify_cmd = real_cmd
+            win.netlify_token = real_tok
+            W.QMessageBox.question = real_q
+
+        self.assertEqual(asked, [], f'a token was supplied and it still asked to sign in: {asked}')
+        self.assertEqual(len(seen), 1,
+                         'a Netlify deploy that exited 0 showed no dialog at all -- '
+                         'the cancelled flag was read after the progress dialog closed')
+        title, text = seen[0]
+        self.assertEqual(title, 'Live site updated', f'the deploy that worked reported: {text}')
+        self.assertIn('janssite.netlify.app', text, f'the live URL was not offered: {text}')
+
     def test_the_device_preview_offers_website_phone_and_tablet(self):
         """p. 155, and the half of X8's mobile story that survives: not a
         second site, a second width."""
@@ -1775,13 +2978,13 @@ class TheInertCensus(unittest.TestCase):
 
     #: Controls deliberately shipped inert, each a label the user can see.
     #: Changing this list without changing the register is what the case below
-    #: is for.
+    #: is for -- JAN-689 took the photo bar's two off it by building them, and
+    #: this case failed until section **M** said three.
     KNOWN_INERT = {
         'Node Edit', 'Pen / Curve', 'Hotspot',          # tool rail, hint stub
-        'Edit Properties', 'Position Image',            # photo bar, serif_stub
     }
 
-    def test_the_inert_controls_are_exactly_the_five_the_register_names(self):
+    def test_the_inert_controls_are_exactly_the_three_the_register_names(self):
         win = window()
         inert = set()
         for a in every_action(win):
@@ -1815,7 +3018,7 @@ class TheInertCensus(unittest.TestCase):
         drops an invisible object on the page."""
         win = window()
         unknown = [tid for tid in win.tool_actions
-                   if tid not in ('pointer', 'hand', 'zoom', 'rotate', 'crop')
+                   if tid not in ('pointer', 'hand', 'zoom', 'rotate', 'crop', 'imgpos')
                    and {'rect': 'shape', 'ellipse': 'shape'}.get(tid, tid) not in W.DEF]
         self.assertEqual(unknown, [])
 
