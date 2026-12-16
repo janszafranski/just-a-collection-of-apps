@@ -978,6 +978,20 @@ text frame makes a real heading of it.</p>"""),
   'Choose where it goes — another page in your site, a web address, an email, or an anchor further down the page — and click <b>OK</b>.',
   'The linked words take on the site’s link colour; test them in Preview.')}
 <p>Links are covered in full in the <i>Navigation, Links &amp; Site Structure</i> chapter.</p>"""),
+      ("Writing a long page in a window", f"""
+<p>Typing a paragraph straight onto the page is the quickest way to write a headline. Typing two thousand
+words that way is not: the frame is only as big as you drew it, and the canvas is at whatever zoom you left
+it at. For a long page, open the frame's text in a <b>window</b> instead.</p>
+{proc('write a long page in a window',
+  'Select the text frame on the page.',
+  'Choose <b>Format ▸ Writing Window…</b>, or press ' + K('Ctrl') + '+' + K('Shift') + '+' + K('E') + ' — '
+  'it is on the frame’s right-click menu too.',
+  'Write. The window resizes like any other, and it counts your words as you go.',
+  'Click <b>Apply</b> to put the text back into the frame, or <b>Cancel</b> to leave the frame exactly as it was.')}
+{note('It is the same text and the same frame either way — bold, italics, colour, headings, lists and links '
+      'you set in the window are the ones that appear on the page, and the ones you set on the page are there '
+      'when you open the window. The window edits <b>one</b> frame: it does not spill text into a second frame '
+      'or hide what does not fit, because a web text frame simply grows to hold what you write.')}"""),
       ("Importing text, and spell check", f"""
 <p><b>Insert &#9656; Import Text&hellip;</b> pours a long text file straight into a frame, so you can draft in
 a word processor and lay it out here. Before you publish, check the spelling:</p>
@@ -1953,6 +1967,7 @@ site; your original is never altered.</p>""")]))
 <tr><td>Align Left / Centre / Right / Justify</td><td>Paragraph alignment</td></tr>
 <tr><td>Heading ▸ ({K('Ctrl')}+{K('Alt')}+{K('0')}&ndash;{K('6')})</td><td>Heading level 1&ndash;6 on the selected paragraphs, or Normal</td></tr>
 <tr><td>Lists / Bullets ▸</td><td>Bulleted or numbered list styles</td></tr>
+<tr><td>Writing Window… ({K('Ctrl')}+{K('Shift')}+{K('E')})</td><td>Write the selected text frame's text in a resizable window</td></tr>
 <tr><td>Check Spelling… ({K('F7')})</td><td>Spell-check every page</td></tr>
 <tr><td>Page Properties…</td><td>Name, file, master, background and navigation for this page</td></tr></table>"""),
       ("Arrange", f"""<table class="ref"><tr><th>Command</th><th>What it does</th></tr>

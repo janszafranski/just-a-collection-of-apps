@@ -46,20 +46,25 @@ make impossible.
 cd ~/.local/share/webcreator && python3 -m unittest -v test_parity
 ```
 
-**141 cases, one skip** (the spell-checker's, on a machine with no system
+**148 cases, one skip** (the spell-checker's, on a machine with no system
 dictionary) — 67 from JAN-619, 21 from JAN-677, 5 from JAN-678, 4 from JAN-684,
 6 from JAN-688, 6 from JAN-652, 3 from JAN-689, 2 from JAN-698, 3 from JAN-691,
-10 from JAN-690, 8 from JAN-692 and 6 from JAN-700. The suite needs nothing installed beyond
+10 from JAN-690, 8 from JAN-692, 6 from JAN-700 and 7 from JAN-679. The suite needs nothing installed beyond
 PySide6 and runs headless under `QT_QPA_PLATFORM=offscreen`.
 Two cases step aside when an optional library is absent and say so
 (`Pillow` for the picture adjustments, `BeautifulSoup` for the folder import);
 on this machine both are present and both ran.
 
-**111 ticked, 10 open or declined.** The five ticks above the 106 of the card
-before this one are section **F**'s five hosted features: **one** open box going
-in, five answered lines coming out, which is why this card moves the tick count
-by five and the open count by one.
-All 141 cases are cited by name below, so
+**112 ticked, 9 open or declined.** The tick above the 111 of the card before
+this one is section **C**'s WritePlus box, closed by JAN-679 as **the editor
+half only**: a writing window on one frame's text, and no linked frames, no
+overflow area and no AutoFlow, because a web text frame grows and there is
+nothing for those three to hold. That box is the last of the seven open boxes
+that was neither declined nor waiting on a decision, so of the nine boxes below
+four are declined with reasons and the five that are open are a favicon, two
+hyperlink details, street view, a News Feed date filter — and the polygon editor
+that **D**'s hotspots and section **M**'s three rail stubs all wait on.
+All 148 cases are cited by name below, so
 every case belongs to a box. **Four ticked boxes name no case of their own**
 and each says where its evidence is instead: section **A**'s installer line
 (shell, not Python, and the only tick in this document resting on something
@@ -358,7 +363,58 @@ Serif's own paid service is declined in section **N** rather than left blank.
       was deleted. Evidence: `LayoutItems.test_a_panel_publishes_as_a_box_and_sits_behind_what_is_on_it`.
 - [x] Tables (p. 45): every cell published, with a head row
       <br>Evidence: `LayoutItems.test_a_table_publishes_every_cell_with_a_head_row`.
-- [ ] **WritePlus, and the story overflow model with it (p. 35)** — in X8 a text frame holds a *story*, text that does not fit goes into a hidden overflow area, and WritePlus is the separate editor you write it in. None of that is here: a text frame is edited on the page (p. 139, section **J**) and on a web page it grows rather than overflowing, so there is nothing for an overflow area to hold and no AutoFlow for it to flow to. **The box is open rather than declined** because the editor itself is a real loss for a long page — writing 2,000 words into a box on a canvas is worse than writing them in a window — and "open a bigger editor on the selected frame's text" is a day's work, not a server. What it must not become is X8's model: linked frames and a hidden overflow on a medium that has neither.
+- [x] **WritePlus's editor, on one frame's text, and none of the story overflow model (p. 35)**
+      <br>**Closed by JAN-679 — the editor half only**, and the entry it replaces
+      is kept here because the line it drew is the scope of the fix. It read:
+      *"in X8 a text frame holds a story, text that does not fit goes into a
+      hidden overflow area, and WritePlus is the separate editor you write it in.
+      None of that is here: a text frame is edited on the page (p. 139, section
+      **J**) and on a web page it grows rather than overflowing, so there is
+      nothing for an overflow area to hold and no AutoFlow for it to flow to.
+      **The box is open rather than declined** because the editor itself is a real
+      loss for a long page — writing 2,000 words into a box on a canvas is worse
+      than writing them in a window — and 'open a bigger editor on the selected
+      frame's text' is a day's work, not a server. What it must not become is X8's
+      model: linked frames and a hidden overflow on a medium that has neither."*
+      <br>**What shipped is the window and only the window.** Format ▸ **Writing
+      Window…** (`Ctrl+Shift+E`, and on a text frame's right-click menu) opens the
+      selected frame's text in a resizable top-level dialog with a word count;
+      **Apply** writes it back to that same frame, **Cancel** leaves it untouched
+      and costs no undo step. It is the long-form companion to section **J**'s
+      on-page editing, not a replacement for it: the canvas editor is still what a
+      headline gets typed in, and the window is what 2,000 words get typed in.
+      <br>**No linked frames, no overflow area, no AutoFlow, and this is the line.**
+      The window edits exactly one frame. Nothing it writes can fail to fit,
+      because a web text frame grows to hold its text rather than hiding the
+      remainder — so there is nothing for an overflow area to store and nowhere for
+      an AutoFlow to flow to. **The next reader should not re-open this**: the three
+      missing parts are missing on purpose and have nothing to hold on this medium.
+      The forum's §4f (t1022) is declined on the same ground.
+      <br>**The round trip is the risk, not the window.** It carries no format set
+      of its own: it builds the frame's document with the same `make_doc` the canvas
+      uses and writes it back through the same `_doc_body` → `o['html']` that the
+      on-page editor's `finish_edit` does, so font, size, colour, bold, italic,
+      underline, super/subscript, alignment, heading level, bulleted and numbered
+      lists and hyperlinks all survive because they are what the text model carries
+      — and nothing the publisher cannot emit was added. The drop cap is the one
+      exception and it is a *look*, not text: `make_doc` swaps the first letter for
+      a floated image, so the window asks for a document without that swap and
+      Apply writes the letter back rather than an `<img>` where it used to be.
+      <br>It also found a defect in section **J**'s ticked on-page editor, and fixed
+      it for both: Qt copies a paragraph's format forward on Return, so a paragraph
+      typed on the end of the text inherited the *no-gap* format of the one that used
+      to be last, and the inline `margin-bottom:0` it stored beats `.obj-text p` on
+      the published page — a blank line silently missing between the last two
+      paragraphs. `restyle_blocks` (lifted out of `make_doc`) is re-run over the
+      document before it is serialised.
+      <br>Evidence: `LayoutItems.test_the_writing_window_opens_on_the_frame_and_apply_writes_back_to_it`,
+      `…_cancel_leaves_the_frame_untouched`,
+      `…_keeps_every_format_the_text_model_carries`,
+      `…_writes_back_the_drop_capped_letter_not_its_picture`,
+      `…_is_a_window_and_not_another_box_on_the_canvas`, and — for the half that was
+      *not* built — `…_has_no_overflow_area_to_put_anything_in`, which puts 120
+      paragraphs into an 80px frame through the window and reads every one of them
+      off the published page.
 - [x] **Pictures linked rather than embedded, and the Resource Manager with them (p. 38)**
       <br>**Closed by JAN-652**, and the entry it replaces is kept here because
       the trade it recorded is the reason the fix has the shape it has. It read:
@@ -828,6 +884,14 @@ and the thing that happened to WebPlus.
       `Text.test_artistic_text_publishes_as_text_and_not_as_a_picture`.
 - [x] Editing text on the page (p. 139), and all eight list styles survive publishing
       <br>Evidence: `Text.test_all_eight_list_styles_publish_their_css_list_style_type`.
+      <br>**The long-form companion to this line is section **C**'s writing window**
+      (p. 35, closed by JAN-679), which is the same text and the same round trip in
+      a resizable window rather than in a box on the canvas. Neither replaces the
+      other: a headline is typed on the page, 2,000 words are not. JAN-679 also
+      fixed a defect in *this* editor — a paragraph typed on the end of a frame
+      inherited the no-gap format of the one that used to be last, and published a
+      missing blank line. Evidence:
+      `Text.test_a_paragraph_typed_on_the_end_on_the_page_keeps_the_frames_gap`.
 - [x] Superscript and subscript, applied to the selection and surviving the trip out
       <br>The forum's §4f (t1091, 21 posts) is a superscript in WebPlus that
       *adds leading above the line* and a symbol table missing half its digits.
@@ -1425,7 +1489,7 @@ exactly why the corpus is kept.
 | **4f** | **tables publish as images, so their text is not readable by accessibility software** (t822) | **already satisfied** | A real `<table>`, every cell, with a head row. `LayoutItems.test_a_table_publishes_every_cell_with_a_head_row` |
 | **4f** | the Paragraph Styles toolbar vanished and cannot be restored (t646) | **already satisfied** | Every toolbar's View-menu toggle *is* its own `toggleViewAction`, so a bar that is put away comes back from the menu it went to. `TheWindow.test_every_toolbar_in_the_register_is_built_and_can_be_hidden` |
 | **4f** | default font not settable (t514) | **declined as stated, open as meant** | This is cross-cutting item **X-3** (*defaults that do not persist*), reported in all five Serif apps, and it belongs to a suite-wide mechanism rather than to WEBcreator's register. Noted, not boxed |
-| **4f** | text no longer flows between linked frames in HTML output (t1022) | **declined** | Chapter **C**'s WritePlus box: linked frames and a hidden overflow area are a print model on a medium that has neither. A web text frame grows |
+| **4f** | text no longer flows between linked frames in HTML output (t1022) | **declined** | Chapter **C**'s WritePlus box: linked frames and a hidden overflow area are a print model on a medium that has neither. A web text frame grows. JAN-679 closed that box with the *editor* and left this half declined, in writing |
 | **4f** | added dictionary words are ignored by the spell checker (t517) | **already satisfied** | The checker keeps its own added-words list and consults it. `Text.test_the_spell_checker_finds_a_misspelling_and_leaves_a_word_alone` covers the checker; the added-words path is the same list |
 | **4f** | HTML output does not match the on-screen layout; ragged margins fixed by hand (t979) | **already satisfied** | The canvas and the publisher share the geometry: an object's `x`/`y`/`w`/`h` becomes the hoisted CSS rule, so what is on screen is what is written. Section **L**'s 38-type census is the guard |
 | **4g** | editor *"incredibly slow — I mean REALLY slow"*, stalling on pages that merely link to YouTube (t1203, t497) | **not reproducible — and it cannot be, by construction** | Nothing on this canvas fetches anything: the News Feed cards, the YouTube thumbnail and the map are all drawn locally and the embeds exist only in the published file. There is no network call in the editor to stall on |
@@ -1636,9 +1700,9 @@ to ship it.
 
 ## What is open, in one place
 
-**Ten boxes**, every one with a reason written above. Five are from
+**Nine boxes**, every one with a reason written above. Four are from
 JAN-619's guide pass; five were found by JAN-677 watching the captions and
-reading the forum; nine of the original nineteen are ticks now. Two of those
+reading the forum; ten of the original nineteen are ticks now. Two of those
 were **L**'s tablet band and **J**'s headings, which were the two this list
 called the ones that mattered, closed by JAN-684 and JAN-688 — and **neither of
 them turned out to be the box this register had described**, which is the
@@ -1657,18 +1721,25 @@ eighth is **F**'s product, closed by JAN-692 as one feature and not three, and
 it corrected the register again — not this box's description this time but the
 *ticked* box next to it, whose case drove all three PayPal `cmd` values and not
 the `add=1` that one of the three needs beside it. The ninth is **F**'s five
-hosted features, closed by JAN-700 — **the only one of the nine that closed
+hosted features, closed by JAN-700 — **the only one of the ten that closed
 without anything being built**, because what it was waiting on was a decision
 and not an editor: five providers, five routes through this app, six cases and
-five prices, written down instead of a backend. The numbering below is
+five prices, written down instead of a backend. The tenth is **C**'s WritePlus
+box, closed by JAN-679 and **closed at half its width on purpose**: the editor
+shipped and the story model did not, because linked frames, an overflow area and
+AutoFlow have nothing to hold on a medium where a text frame grows. It is also
+the only one of the ten that closed with *less* than the line described and is
+still a tick rather than a decline — the box said so itself, which is why the
+tick is honest. The numbering below is
 unchanged so that the cards that cite a number still point at the same box;
-numbers **1**, **2**, **5**, **7**, **10**, **14**, **15**, **16** and **17**
-are where they were and say so.
+numbers **1**, **2**, **4**, **5**, **7**, **10**, **14**, **15**, **16** and
+**17** are where they were and say so.
 
 **Closed since this list was written:**
 
 1. ~~**J** — no text frame publishes an `<h1>`–`<h6>`.~~ **Closed by JAN-688.** There is a `Format ▸ Heading` control now — Normal and levels 1–6 — and a level publishes as the tag, carries the frame's own type scale as its look, is kept by both importers, and gives `seo_head` a page headline to use as the search title. **Two of the three sentences this line used to make its case were wrong**, both measured before anything was built: the publisher had always passed an `<h1>` through (nothing could *make* one), and the "dead `<h1>` lookup" was in `parse_article`, which reads other people's pages — `seo_head` never had one to revive. (Forum §4f, t1172.)
 2. ~~**L** — nothing happens between 761px and the design width.~~ **Closed by JAN-684**, which measured the band rather than reasoning about it: the page was not unscaled there as this line said, it was *scaled*, which took 16px body text to 13.08px on an 800px window and left a 15px-wide band where neither the script nor a media query was laying the page out at all. There is a fluid tablet band now, the breakpoint is settable, and responsive is the default. The forum's loudest single theme (§4a, 7 topics), and its own standard for it was *"95% of web traffic is on mobiles"*.
+4. ~~**C** — WritePlus and the story overflow model. *Open*: the editor is a day's work; the overflow model is not wanted.~~ **Closed by JAN-679**, exactly along the line the open entry drew. The editor is a day's work and it is built: Format ▸ **Writing Window…** (`Ctrl+Shift+E`) opens the selected text frame's text in a resizable window, Apply writes it back to that frame, Cancel leaves it alone. The overflow model is still not wanted and now it is *refused in writing* on the box, so the next reader does not re-open it — a web text frame grows, so a hidden overflow area has nothing to hold and an AutoFlow has nowhere to flow. The window carries no format set of its own, which is the part worth copying: it builds the frame's document with the same `make_doc` the canvas uses and writes it back through the same path `finish_edit` does, so what survives the round trip is exactly what the text model carries and nothing the publisher cannot emit was invented for it. It found one defect on the way, in section **J**'s *ticked* on-page editor — a paragraph typed on the end of a frame inherited the no-gap format of the one that used to be last, and published a missing blank line — a box correcting the *ticked* box beside it rather than its own description, the way item 14's missing `add=1` did.
 5. ~~**C** — Linked pictures and the Resource Manager.~~ **Closed by JAN-652.** Additive, as the open entry asked: embedded stays the default, a linked asset is the same content-addressed entry holding a path, and no existing document converts. Six cases, listed on the box.
 7. ~~**F** — Blog, forum, login, membership, mailing lists. *Open on three of five*: it is a server.~~ **Closed by JAN-700**, and it is the one box in this list that closed without anything being built. Jan's decision of 2026-12-15 was to stay static, so all five now name a provider, a route through the app, a case that drives it and the price: Bear Blog, Discourse, Cloudflare Access, Cloudflare Access or Memberstack, Buttondown. Two of those prices are not small and section **F** says so — Discourse is $100/month past its free tier and Memberstack is $29/month plus 4% from launch. The open box was never *"this cannot be done"*; it was *"a backend is a decision somebody could make"*, and this is the decision, written down with what it buys: free hosting anywhere, no account with us, no server to keep running.
 10. ~~**C** — Position Image, Edit Properties, the fourth scaling mode and frame alignment.~~ **Closed by JAN-689**, and it closed section **M**'s two photo-bar stubs with it, which is what being the one box where the stub census and a parity gap were the same gap meant. The output side was the two CSS properties this line predicted — `object-fit:none` and `object-position` — and the work was the editor it predicted too: a pan tool on the canvas, in-frame zoom and rotate, and the Picture Frame properties dialog. The census is three and they are all the polygon editor's (item 6).
@@ -1680,7 +1751,6 @@ are where they were and say so.
 **From JAN-619's pass, unchanged:**
 
 3. **B** — Backing up your site to web / Maintain Web Site. *Declined*: Serif's FTP account, and a file manager's job.
-4. **C** — WritePlus and the story overflow model. *Open*: the editor is a day's work; the overflow model is not wanted.
 6. **D** — Hotspots. *Open*: waiting on a polygon editor, which **M**'s three rail stubs all wait on too.
 8. **G** — Facebook, Twitter and Google +1 widgets. *Declined*: one is shut down, two are visitor profiling, and the purpose is met by the Open Graph line.
 9. **L** — Publishing to WebPlus.net. *Declined*: the destination does not exist.
