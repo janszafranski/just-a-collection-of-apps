@@ -849,6 +849,10 @@ around, then the object tools grouped by kind &mdash; <b>Artistic Text</b> and <
 <b>Search Box</b>, <b>Share Buttons</b>, <b>HTML Code</b>, <b>YouTube</b>, <b>Vimeo</b>, <b>Audio</b>,
 <b>Google Map</b> and <b>News Feed</b>. Click a tool, then drag on the page to place it; its name and a hint
 appear in the status bar.</p>
+<p>Below those sit the tools that work on something already on the page rather than placing anything new:
+<b>Rotate</b>, <b>Crop Picture</b>, <b>Rollover</b>, and the three that draw and reshape a path of nodes
+&mdash; <b>Pen / Curve</b>, <b>Node Edit</b> and <b>Hotspot</b>. Those three are covered under
+<i>Drawing your own path</i> and <i>Hotspots</i>.</p>
 {tip('Press ' + K('Esc') + ' or click the Pointer at any time to stop drawing and go back to selecting.')}"""),
       ("Menus and toolbars", f"""
 <p>The <b>menu bar</b> gathers every command under <b>File</b>, <b>Edit</b>, <b>View</b>, <b>Insert</b>,
@@ -1111,6 +1115,27 @@ picture on hover &mdash; a tooltip-style label or a preview.</li>
   'Click <b>OK</b>. A small <i>rollover</i> badge marks the picture on the canvas; preview the effect in the browser via Device Preview or by publishing.')}
 {fig(dlg('Rollover and Pop-up'), 'The Rollover editor: a hover image swap, plus an optional pop-up image and caption.')}
 {note('The main image is what shows on the editing canvas; the hover swap and pop-up appear on the live site. The rollover also triggers on keyboard focus, so it stays accessible.')}"""),
+      ("Hotspots: clickable regions on a picture", f"""
+<p>A <b>hotspot</b> is a region drawn over a photo that links somewhere. Use one when the clickable part of a
+picture is not the whole rectangle &mdash; a country on a map, one product in a group shot, one room on a
+floor plan.</p>
+{proc('put a hotspot on a picture',
+  'Place a picture and choose its image.',
+  'Choose the <b>Hotspot</b> tool on the left-hand rail. (It only works over a picture &mdash; click anywhere '
+  'else and it will say so.)',
+  'Click once for each corner of the region, then click the <b>first node again</b> to close it.',
+  'The <b>Hyperlink</b> dialog opens: choose the page, web address, email or document the region should go to.')}
+<p>Hotspots are invisible on the published page by design, so WEBcreator shows their outline on the canvas
+whenever the picture carrying them is selected. The context bar then offers <b>Hotspot link</b> (change where
+it goes), <b>Hotspot description</b> (the words a screen reader reads out) and a button to remove it. To
+reshape the region, use the <b>Node Edit</b> tool exactly as you would on a drawn path.</p>
+{note('A hotspot publishes as a real HTML image map &mdash; &lt;map&gt; and &lt;area&gt; &mdash; and its '
+      'coordinates are stored as fractions of the frame, so the clickable region stays over the right part of '
+      'the photo when the page reflows on a phone or tablet.')}
+{tip('A picture can have a hotspot <i>and</i> a link of its own. The hotspot regions go where they point, and '
+     'the rest of the picture goes to whatever the picture itself is linked to.')}
+{note('Hotspot links are listed in <b>File ▸ Check Links</b> alongside every other link, which matters more '
+      'here than anywhere else: an invisible region is the last broken link you would think to test by hand.')}"""),
       ("Lightbox images", """
 <p>A <b>Lightbox Image</b> is a thumbnail that, when a visitor clicks it, opens the full-size picture in a
 dark overlay over the page &mdash; the familiar way to show a gallery of photos without sending the visitor
@@ -1151,6 +1176,33 @@ rest from <b>Insert &#9656; QuickShapes</b>, drag it out, then resize and recolo
 {fig(IM.get('qshapes'), 'All of WEBcreator’s QuickShapes.')}
 <p>They cover geometry (triangles, diamonds, polygons), stars, arrows and a chevron, and the expressive
 shapes &mdash; heart, lightning bolt, speech bubble and cloud.</p>"""),
+      ("Drawing your own path: the Pen and Node Edit", f"""
+<p>Rectangles, ellipses and QuickShapes are ready-made outlines. When you want a shape that is not in the
+catalogue &mdash; a map region, an arrow that bends, a blob behind a headline &mdash; draw it yourself with
+the <b>Pen / Curve</b> tool, one node at a time.</p>
+{proc('draw a path',
+  'Choose the <b>Pen / Curve</b> tool on the left-hand rail.',
+  'Click on the page once for each corner of the shape. The line follows your pointer so you can see what you are drawing.',
+  'To make a closed shape, click the <b>first node again</b> &mdash; the path joins up and can take a fill. '
+  'To leave the path open (a line that does not join), double-click or press ' + K('Enter') + '.',
+  K('Backspace') + ' takes back the last node; ' + K('Esc') + ' abandons the path and starts again.')}
+<p>A closed path behaves exactly like any other shape: give it a fill, an outline, a dash style, a drop
+shadow, a gradient, or a hyperlink. Drag its handles and the whole path scales with the frame.</p>
+<p>Two buttons appear on the context bar whenever a drawn path is selected:</p>
+<ul>
+<li><b>Curve</b> &mdash; draws the same nodes as a smooth curve instead of straight lines. The curve passes
+<i>through</i> every node you placed, so you shape it by moving nodes rather than by wrestling with handles.</li>
+<li><b>Closed</b> &mdash; joins the last node back to the first, or opens it up again. Only a closed path can
+be filled.</li>
+</ul>
+{proc('reshape a path you have drawn',
+  'Choose the <b>Node Edit</b> tool and click the path. Its nodes appear as small squares.',
+  'Drag a node to move it. Drag it past the edge of the frame and the frame grows to follow.',
+  'Double-click anywhere along the path to add a node there.',
+  'Click a node to pick it, then press ' + K('Delete') + ' to remove it. (A closed shape keeps at least three '
+  'nodes and an open path at least two &mdash; below that there is nothing left to edit.)')}
+{note('Every path publishes as a single inline SVG &lt;path&gt; &mdash; no image file, no script, and it stays '
+      'crisp at any zoom or screen size.')}"""),
       ("Fills, outlines and dashes", """
 <p>Every shape has a <b>fill</b> and an <b>outline</b>, set from the Colour panel. Set the outline <b>width</b>
 to zero for a shape with no border at all &mdash; the usual choice for a coloured background band. A line can

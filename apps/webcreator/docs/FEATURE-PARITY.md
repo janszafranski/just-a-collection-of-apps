@@ -318,7 +318,8 @@ Serif's own paid service is declined in section **N** rather than left blank.
       plus vertical and horizontal alignment. **This was the one box in the
       register where the stub census and a parity gap were the same gap**: the
       two controls that did the rest were section **M**'s two `serif_stub`
-      entries. JAN-689 built all of it and the census is three.
+      entries. JAN-689 built all of it, which took the census from five to
+      three; JAN-653 took the remaining three and it is empty.
       <br>**Position Image is a tool on the canvas**, not a dialog: it arms a
       pan on a selected frame and the drag moves the photo inside it while the
       frame's own x/y do not change. The pan, the frame alignment and X8's two
@@ -523,12 +524,66 @@ Serif's own paid service is declined in section **N** rather than left blank.
       `#contact` lands on the thing you named and the hoisted CSS rule follows
       it. That is the same `lift()` rewrite the Visitor Counter was falling out
       of (section **L**). Evidence: `NavigationItems.test_an_anchor_on_an_object_publishes_as_the_elements_own_id`.
-- [ ] **Two details of X8's hyperlink dialog that are not here** — both from video `BeKEqa6roXA`, watched for JAN-677, and both small. (1) **Target window**: X8 offered *same window / new window / named frame* on every link type, and it is used twice in that video to open a terms page in its own window. Here a link to a page in the site always opens in the same tab and an outbound URL always opens in a new one — sensible defaults, but not a choice, and "open this PDF in a new tab" has no answer. (2) **Anchors on the navigation bar**: X8 could list a page's anchors as a drop-down under its nav button (*"include anchor in navigation"*), so one long page could appear in the menu as its sections. Here the drop-down is pages only. Both are **open and small**; neither is a server, a studio or a polygon editor, which is what separates them from the other open boxes.
+- [ ] **Two details of X8's hyperlink dialog that are not here** — both from video `BeKEqa6roXA`, watched for JAN-677, and both small. (1) **Target window**: X8 offered *same window / new window / named frame* on every link type, and it is used twice in that video to open a terms page in its own window. Here a link to a page in the site always opens in the same tab and an outbound URL always opens in a new one — sensible defaults, but not a choice, and "open this PDF in a new tab" has no answer. (2) **Anchors on the navigation bar**: X8 could list a page's anchors as a drop-down under its nav button (*"include anchor in navigation"*), so one long page could appear in the menu as its sections. Here the drop-down is pages only. Both are **open and small**; neither is a server or a studio, which is what separates them from the other open boxes. (Until JAN-653 this line also said "nor a polygon editor". The polygon editor exists now — see the two boxes below.)
 - [x] Lightboxes (p. 62), with the overlay emitted once per page
       <br>Per page and not per image, which is what stops ten thumbnails
       shipping ten copies of the same dialog. Evidence:
       `NavigationItems.test_a_lightbox_image_publishes_the_overlay_and_its_script_once`.
-- [ ] **Hotspots / image maps** — the Hotspot tool is on the rail, says "not available in this clone yet" when clicked, and is one of the three in section **M**. X8 used hotspots for two things: several links on one picture, and an irregular clickable region. The first has a better answer already — put the buttons on a panel over the picture — and the second does not, so the box is open. What it is waiting on is not markup (`<map><area>` is older than any of this) but the editor: a hotspot is drawn by dragging a polygon over an image, and there is no polygon editor on this canvas, which is the same thing the Pen / Curve and Node Edit stubs are waiting on.
+- [x] **Hotspots / image maps (p. 58)** — drawn over a picture, published as a real `<map>`/`<area>`
+      <br>**JAN-653, and it closed three boxes with one editor.** The thing this
+      was waiting on was never the markup — `<map><area>` is older than any of
+      this — but the *editor*: a hotspot is a polygon drawn over a photo, which
+      is the same interaction the Pen / Curve and Node Edit stubs wanted. One
+      node-path editor, three live controls, and these were the last three on
+      section **M**'s census — JAN-689 had already built the other two, so the
+      census is now empty.
+      <br>Two things in it are worth naming because they are where the obvious
+      implementation is wrong. **First, the coordinates.** An `<area>`'s
+      `coords` are *rendered* pixels and browsers do not rescale them when the
+      image does — which is the whole reason image maps have a reputation for
+      breaking on phones, and this app has had a responsive publish since
+      JAN-684. So the nodes are stored normalised to the picture's frame, each
+      area also publishes them as `data-coords`, and ten lines of self-contained
+      script recompute `coords` from the image's actual box on load and on
+      resize. A visitor with JS off still gets the desktop coordinates.
+      **Second, a picture with a link of its own.** An `<area>` inside an `<a>`
+      is nested interactive content and the outer link eats every click, so the
+      wrapper goes back to a plain `div` and the picture's own link becomes the
+      map's `shape="default"` region — the catch-all that has been in the spec
+      since HTML 3.2. Nothing is dropped and nothing is nested.
+      <br>A hotspot's link is also a link, so `Check Links` lists it like any
+      other: an invisible region over a photo is the last broken link anybody
+      would think to go and test by hand. Evidence:
+      `NavigationItems.test_a_hotspot_drawn_over_a_picture_publishes_a_real_map_and_area`
+      and `NavigationItems.test_a_picture_with_a_link_and_a_hotspot_publishes_both_and_nests_neither`.
+      <br>X8 used hotspots for two things: several links on one picture, and an
+      irregular clickable region. Both work now; the first still has a *better*
+      answer in most cases — buttons on a panel over the picture — and that is
+      advice, not a gap.
+- [x] **The Pen / Curve tool and Node Edit (p. 58)** — a path of nodes on the canvas
+      <br>The other two of the three JAN-653 turned on, and the same editor:
+      place nodes, drag one, double-click a side to add one, Delete to drop one,
+      click the first node to close the path. A closed path takes a fill; the
+      **Curve** button reads the same nodes as a Catmull-Rom spline so the curve
+      passes *through* every node rather than near them, and canvas and
+      publisher share one arithmetic for it (`poly_segments`) because a curve
+      that bulges one way in the app and the other on the page is the sort of
+      divergence nobody notices until a site is live. It publishes as one inline
+      SVG `<path>` — no image, no script.
+      <br>The nodes are normalised to the object's own box, which is what makes
+      every other feature work on it for free: the eight resize handles scale
+      the path, the responsive publish reflows it, and a hotspot keeps pointing
+      at the same part of the photo at any size. The consequence worth writing
+      down is that a node cannot describe a point *outside* its box, so dragging
+      one past the edge grows the frame rather than clamping — a path that can
+      only be reshaped inwards is not an editor. Evidence:
+      `NavigationItems.test_the_pen_tool_draws_a_path_of_nodes_and_closes_it_on_the_first_one`
+      and `NavigationItems.test_node_edit_moves_adds_and_deletes_a_node_on_a_drawn_path`,
+      both of which click the real rail button and feed real presses to the real
+      canvas handler — a case that called the finish method directly would pass
+      against a rail button wired to nothing, which is the failure section **M**
+      exists to catch.
+- [ ] **A WebPlus document's own hotspots still import as plain linked boxes** — the one piece of JAN-653 that is still open, and it is import and not authoring. `wpp_to_site` maps WebPlus's `link` object (its hotspot) to a visible, movable rectangle carrying the same link, which works and is honest, but it is a box over the photo rather than a region *on* it — so an irregular imported hotspot comes in as its bounding rectangle. Now that `hotspots` exist the importer could attach it to the picture it overlaps instead. **Open and small**; nothing published is wrong today, it is just squarer than the original.
 
 ## E. Interactive objects  (guide ch. 5, p. 65)
 
@@ -559,7 +614,7 @@ Serif's own paid service is declined in section **N** rather than left blank.
       resolution"* — is X8's, so `imgzoom` is parity and not an extra, as are
       the dedicated video player (`EQadNJNWNr8`) and the pre-made forms. The
       honest figure is **fourteen**, they are named and pinned in section
-      **O**, and all 38 types are placed, published and looked for in the output
+      **O**, and all 39 types are placed, published and looked for in the output
       by section **L**'s census. Evidence:
       `PreviewingAndPublishing.test_every_object_type_publishes_an_element_the_mobile_css_can_find`
       and `BeyondX8.test_the_fourteen_object_types_x8_never_had_are_exactly_these`.
@@ -1205,7 +1260,7 @@ and the thing that happened to WebPlus.
       object whose markup put `id=` *in between* was skipped by the rewrite,
       kept a long inline style, and had its mobile override written against an
       id that was on no element — so the counter never reflowed, on any site,
-      and nothing on screen said so. Thirty-eight types, each one placed,
+      and nothing on screen said so. Thirty-nine types, each one placed,
       published and looked for. Fixed in this change. Evidence:
       `PreviewingAndPublishing.test_every_object_type_publishes_an_element_the_mobile_css_can_find`.
 - [x] Cookie consent banner on every page, with no outside script
@@ -1336,39 +1391,77 @@ that catches the failure a parity list cannot: a command that is present,
 enabled, documented — and wired to a hint that says it is not built. Those are
 not gaps in the register; they are gaps *behind* it.
 
-- [x] **Three controls are shipped inert, and the register names all three**
-      <br>**Node Edit**, **Pen / Curve** and **Hotspot** on the tool rail, each
-      of which says so in a hint when clicked. The case walks the real menus and
-      toolbars for that wording and asserts the set is **exactly** those three —
-      so a fourth stub, or one of these three quietly going live without the
-      register moving, fails. Evidence:
-      `TheInertCensus.test_the_inert_controls_are_exactly_the_three_the_register_names`.
-      <br>**It was five until JAN-689, and the two that went were the photo
-      bar's.** **Edit Properties** and **Position Image** said "part of the
-      Serif suite, not available in this clone"; they are now the Picture Frame
-      properties dialog and a pan tool on the canvas (section **C**). This case
-      is designed to fail on exactly that — the label set changed and the number
-      in this heading had to change with it, in the same commit, which is the
-      whole reason the census is a case and not a list.
+- [x] **No control on the window is shipped inert, and the census is empty**
+      <br>The case walks the real menus and toolbars looking for the wording a
+      stub uses — "not available in this clone" — and asserts the set it finds
+      is **exactly** `KNOWN_INERT`, which is now the empty set. Evidence:
+      `TheInertCensus.test_no_control_on_the_window_is_shipped_inert`.
+      <br>**It was five, and two cards emptied it.** **JAN-689** built the photo
+      bar's pair, **Edit Properties** and **Position Image**, which had said
+      "part of the Serif suite, not available in this clone" and are now the
+      Picture Frame properties dialog and a pan tool on the canvas (section
+      **C**). That left three, and **JAN-653** built those: **Node Edit**, **Pen
+      / Curve** and **Hotspot** were all waiting on the same missing thing — an
+      editor for a path of nodes on the canvas — so they came off in one change
+      and not three. Where they are now ticked is section **D**.
+      <br>**Empty is not this case retiring.** It failed on each of those cards,
+      which is exactly what it is for: a label set changed and the register had
+      to change with it, in the same commit. What it asserts now is that nothing
+      new arrives wired to a hint saying it is not built — the one gap a parity
+      list cannot catch, because the control is present, enabled and documented.
 - [x] **Every other action on the window is connected to something**
       <br>A `QAction` with no receiver is a menu item that does nothing at all,
       which is a worse failure than an honest stub because nothing on screen
-      says so. Every action on every menu and every toolbar, less the three
-      above, the submenus, the disabled and the `QWidgetAction`s that are
-      widgets parked on a bar rather than commands. Evidence:
+      says so. Every action on every menu and every toolbar, less the submenus,
+      the disabled and the `QWidgetAction`s that are widgets parked on a bar
+      rather than commands (and less anything the census above has named, which
+      is nothing today). Evidence:
       `TheInertCensus.test_every_other_action_on_the_window_is_connected_to_something`.
 - [x] **Every tool on the rail inserts a type the publisher knows**
       <br>The rail and `DEF` are two lists that must stay one list: a tool that
       inserts a type the renderer has no branch for is a tool that drops an
-      invisible object on the page. Evidence:
+      invisible object on the page. The exceptions — the tools that work on what
+      is already on the page rather than inserting anything — are declared in
+      `MODAL_TOOLS` beside the tools themselves and read from there by the case,
+      so a new one has to say so in the app rather than be excused in the test;
+      the case also asserts every name in that list is a tool the rail really
+      built, so it cannot become a place to park a stub. Evidence:
       `TheInertCensus.test_every_tool_on_the_rail_is_a_type_the_publisher_knows`.
+- [x] **Every object type has a name the window can show** (39 types)
+      <br>`TYPE_NAMES` and `DEF` are a third pair of lists that have to stay one
+      list, and this one is a crash rather than a cosmetic gap: the status row,
+      the context bar and `Check Links` all index `TYPE_NAMES` by the selected
+      object's type, so a type with no name raises `KeyError` the moment
+      somebody clicks one. **Added by JAN-653, which found the census already
+      out of step**: `hitcounter` had been missing since the Visitor Counter
+      shipped, so selecting one on the page threw — a live object nobody could
+      select, behind a register that ticked it. The case selects every one of
+      the 39 types on a real page and reads the name back off the window.
+      Evidence: `TheInertCensus.test_every_object_type_has_a_name_the_window_can_show`.
 - [x] **Every Insert-menu entry has a tool or a command behind it** (30+ rows)
       <br>Evidence: `TheInertCensus.test_every_insert_menu_entry_has_a_tool_or_a_command_behind_it`.
 
-The three that are left are one gap and not three: **Node Edit**, **Pen /
-Curve** and **Hotspot** all want a polygon editor on the canvas that does not
-exist. Section **D**'s hotspot line is where that is written down. **They are
-the whole census now**, so that one piece of work is what would empty it.
+### The three rail stubs were one gap and not three, and that is how they went
+
+This section used to end by saying that **Node Edit**, **Pen / Curve** and
+**Hotspot** all wanted a polygon editor on the canvas that did not exist, that
+section **D**'s hotspot line was where that was written down, and that the one
+piece of work was what would empty the census. **JAN-653 built the editor, all
+three went live in one change, and the census is empty.** The prediction the
+register made — one missing thing behind three apparently separate stubs — is
+worth leaving on the record because it is the whole argument for counting inert
+controls rather than listing them: a census that had logged three unrelated
+gaps would have been scheduled as three cards and costed as three.
+
+The other two went the same way and a card earlier: **Edit Properties** and
+**Position Image** were a `serif_stub` pair waiting on a Serif application that
+no longer exists, which looked like the *least* tractable entry on the list
+until JAN-689 read them as a frame-properties dialog and a pan tool and built
+them. Neither card was scoped off this census, and both had to move it.
+
+What is left here is the case, and an empty set is a stricter assertion than a
+named one: the next control that ships with a hint saying it is not built fails
+it on the way in.
 
 ### The FTP dialog's SFTP option was the sixth question, and it is answered
 
@@ -1610,7 +1703,7 @@ siblings had never happened here, so there is nothing to port. The risk is that
       background video, back-to-top, page-flip, before/after wipe, lightbox
       gallery, tabs, ticker, portfolio with filters, visitor counter.
       **Asserted as a set and not as a count**, because section **L**'s census
-      proves each of the 38 types publishes *something* — which a build that
+      proves each of the 39 types publishes *something* — which a build that
       quietly dropped the page-flip and gained a replacement would still pass.
       <br>**It is fourteen and not nineteen, and being strict about that is the
       point.** Watching X8's own new-features video `TW2IXucNY2M` moved three
@@ -1758,10 +1851,11 @@ the box in its own section, and touch nothing else in this file.
 
 1. ~~**J** — no text frame publishes an `<h1>`–`<h6>`.~~ **Closed by JAN-688.** There is a `Format ▸ Heading` control now — Normal and levels 1–6 — and a level publishes as the tag, carries the frame's own type scale as its look, is kept by both importers, and gives `seo_head` a page headline to use as the search title. **Two of the three sentences this line used to make its case were wrong**, both measured before anything was built: the publisher had always passed an `<h1>` through (nothing could *make* one), and the "dead `<h1>` lookup" was in `parse_article`, which reads other people's pages — `seo_head` never had one to revive. (Forum §4f, t1172.)
 2. ~~**L** — nothing happens between 761px and the design width.~~ **Closed by JAN-684**, which measured the band rather than reasoning about it: the page was not unscaled there as this line said, it was *scaled*, which took 16px body text to 13.08px on an 800px window and left a 15px-wide band where neither the script nor a media query was laying the page out at all. There is a fluid tablet band now, the breakpoint is settable, and responsive is the default. The forum's loudest single theme (§4a, 7 topics), and its own standard for it was *"95% of web traffic is on mobiles"*.
+2a. ~~**D** — Hotspots, waiting on a polygon editor that **M**'s three rail stubs all wait on too.~~ **Closed by JAN-653, and the prediction held exactly.** One node-path editor turned on all three — **Hotspot**, **Node Edit** and **Pen / Curve** — in a single change, and they were the last three on section **M**'s census, so **the census is now empty** (item 10 took the other two). Hotspots publish a real `<map>`/`<area>` whose coordinates survive the responsive reflow; the Pen draws straight or Catmull-Rom-smooth paths that publish as one inline SVG `<path>`. One box of this list remains and it is import, not authoring: a WebPlus document's own hotspots still come in as their bounding rectangle (section **D**).
 4. ~~**C** — WritePlus and the story overflow model. *Open*: the editor is a day's work; the overflow model is not wanted.~~ **Closed by JAN-679**, exactly along the line the open entry drew. The editor is a day's work and it is built: Format ▸ **Writing Window…** (`Ctrl+Shift+E`) opens the selected text frame's text in a resizable window, Apply writes it back to that frame, Cancel leaves it alone. The overflow model is still not wanted and now it is *refused in writing* on the box, so the next reader does not re-open it — a web text frame grows, so a hidden overflow area has nothing to hold and an AutoFlow has nowhere to flow. The window carries no format set of its own, which is the part worth copying: it builds the frame's document with the same `make_doc` the canvas uses and writes it back through the same path `finish_edit` does, so what survives the round trip is exactly what the text model carries and nothing the publisher cannot emit was invented for it. It found one defect on the way, in section **J**'s *ticked* on-page editor — a paragraph typed on the end of a frame inherited the no-gap format of the one that used to be last, and published a missing blank line — a box correcting the *ticked* box beside it rather than its own description, the way item 14's missing `add=1` did.
 5. ~~**C** — Linked pictures and the Resource Manager.~~ **Closed by JAN-652.** Additive, as the open entry asked: embedded stays the default, a linked asset is the same content-addressed entry holding a path, and no existing document converts. Six cases, listed on the box.
 7. ~~**F** — Blog, forum, login, membership, mailing lists. *Open on three of five*: it is a server.~~ **Closed by JAN-700**, and it is the one box in this list that closed without anything being built. Jan's decision of 2026-12-15 was to stay static, so all five now name a provider, a route through the app, a case that drives it and the price: Bear Blog, Discourse, Cloudflare Access, Cloudflare Access or Memberstack, Buttondown. Two of those prices are not small and section **F** says so — Discourse is $100/month past its free tier and Memberstack is $29/month plus 4% from launch. The open box was never *"this cannot be done"*; it was *"a backend is a decision somebody could make"*, and this is the decision, written down with what it buys: free hosting anywhere, no account with us, no server to keep running.
-10. ~~**C** — Position Image, Edit Properties, the fourth scaling mode and frame alignment.~~ **Closed by JAN-689**, and it closed section **M**'s two photo-bar stubs with it, which is what being the one box where the stub census and a parity gap were the same gap meant. The output side was the two CSS properties this line predicted — `object-fit:none` and `object-position` — and the work was the editor it predicted too: a pan tool on the canvas, in-frame zoom and rotate, and the Picture Frame properties dialog. The census is three and they are all the polygon editor's (item 6).
+10. ~~**C** — Position Image, Edit Properties, the fourth scaling mode and frame alignment.~~ **Closed by JAN-689**, and it closed section **M**'s two photo-bar stubs with it, which is what being the one box where the stub census and a parity gap were the same gap meant. The output side was the two CSS properties this line predicted — `object-fit:none` and `object-position` — and the work was the editor it predicted too: a pan tool on the canvas, in-frame zoom and rotate, and the Picture Frame properties dialog. That left a census of three, all of them the polygon editor's (item 6) — and item 2a built it, so the census is empty.
 11. ~~**B** — a favicon in Site Properties.~~ **Closed by JAN-694.** It was the smallest open box in this document and the one thing a visitor sees on every tab of every site built here: a field in Settings ▸ Site, the asset copied out through the same `img()` as every other picture, and one `<link rel="icon">` in the head of **every** page. The case `os.path.isfile`s the thing the link points at, because a link naming a file that was never copied out is exactly as blank as no link at all and looks right in the source.
 13. ~~**E** — street view on the map object.~~ **Closed by JAN-694**: a tick in the map's dialog and `layer=c` on the embed — the keyless embed's own panorama mode, so the one thing that made X8's map need an API key is still not needed here. Three separate Serif videos named it, which is why a one-parameter gap was a box at all.
 14. ~~**F** — a product rather than a button: options, shipping, a second processor.~~ **Closed by JAN-692**, as one feature and not three: the object is a product with option pairs, postage, a handling charge, a quantity and a digital-goods flag, published under PayPal's own parameter names, and Stripe Payment Links and Square checkout links as the second and third targets. The two link processors are deliberately *not* sent a price or a postage charge of ours — neither reads one, and a figure a processor ignores is t473 again. It also found a defect in the ticked box above it: Add to Cart published `cmd=_cart` with no `add=1`, which is PayPal's instruction to show the cart rather than put the item in it.
@@ -1773,7 +1867,7 @@ the box in its own section, and touch nothing else in this file.
 **From JAN-619's pass, unchanged:**
 
 3. **B** — Backing up your site to web / Maintain Web Site. *Declined*: Serif's FTP account, and a file manager's job.
-6. **D** — Hotspots. *Open*: waiting on a polygon editor, which **M**'s three rail stubs all wait on too.
+6. **D** — Hotspots. ~~*Open*: waiting on a polygon editor, which **M**'s three rail stubs all wait on too.~~ **Closed by JAN-653** — see 2a. What is left open under this heading is the WebPlus importer's own hotspots, which arrive as their bounding rectangle.
 8. **G** — Facebook, Twitter and Google +1 widgets. *Declined*: one is shut down, two are visitor profiling, and the purpose is met by the Open Graph line.
 9. **L** — Publishing to WebPlus.net. *Declined*: the destination does not exist.
 
