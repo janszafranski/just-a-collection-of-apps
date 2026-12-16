@@ -38,7 +38,7 @@ import unittest
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from PySide6.QtCore import QEvent, QMetaMethod, QPointF, Qt          # noqa: E402
+from PySide6.QtCore import QEvent, QMetaMethod, QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QImage, QMouseEvent, QTextCursor   # noqa: E402
 from PySide6.QtWidgets import (QApplication, QDockWidget, QMessageBox,  # noqa: E402
                                QTextEdit, QToolBar, QWidgetAction)
@@ -120,6 +120,26 @@ def menu_named(win, title):
         if a.text().replace('&', '') == want:
             return a.menu()
     raise AssertionError(f'no {title} menu: {[a.text() for a in win.menuBar().actions()]}')
+
+
+def click_canvas(win, x, y, double=False):
+    """A real left click on the canvas at a point on the PAGE, routed into the
+    canvas's own ``mousePressEvent`` / ``mouseDoubleClickEvent``.
+
+    The node-path editor (JAN-653) is the one feature in this register that is
+    a *gesture* rather than a dialog, so there is nothing to drive but the
+    handler itself: a case that called ``pen_finish`` directly would pass
+    against a rail button wired to nothing, which is exactly the failure
+    section M exists to catch. Offscreen has no compositor, but a press needs
+    none -- the position is the canvas's own and the handler never asks the
+    window where it is."""
+    view = win.view
+    v = view.mapFromScene(QPointF(x, y))
+    ev = QMouseEvent(QMouseEvent.Type.MouseButtonDblClick if double
+                     else QMouseEvent.Type.MouseButtonPress,
+                     QPointF(v), view.viewport().mapToGlobal(QPoint(v.x(), v.y())),
+                     Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+    (view.mouseDoubleClickEvent if double else view.mousePressEvent)(ev)
 
 
 def published(objects=(), pages=1, site_kw=None, page_kw=None):
@@ -1240,6 +1260,210 @@ class NavigationItems(unittest.TestCase):
         html, _ = published([W.mk('text', 40, 400, anchor_name='contact')])
         self.assertIn('id="contact"', html)
         self.assertIn('#contact{', html)
+
+    def test_the_pen_tool_draws_a_path_of_nodes_and_closes_it_on_the_first_one(self):
+        """Gap 4, half one (JAN-653). The Pen / Curve tool was one of section
+        M's five inert controls; this drives the real rail button and the real
+        canvas handler, click by click, and reads the object that comes out.
+
+        The node coordinates are the half that can silently be wrong: they are
+        stored NORMALISED to the object's own box, so the assertion is that the
+        box landed on the drawn extent *and* that the nodes read back as 0..1
+        inside it. A path stored in absolute page coordinates would publish
+        identically today and break the first time anything resized it."""
+        win = window()
+        win.set_site(W.tpl_blank('Pen'))
+        win.goto_page(win.site['pages'][0]['id'])
+        win.tool_actions['poly'].trigger()        # the rail button, not set_tool
+        self.assertEqual(win.tool, 'poly', 'the Pen button did not pick the Pen tool')
+        for x, y in ((100, 100), (220, 140), (160, 250)):
+            click_canvas(win, x, y)
+        self.assertEqual(len(win.view.pen['pts']), 3, 'the clicks placed no nodes')
+        self.assertIn('3 nodes placed', win.hint_bar.text())
+        click_canvas(win, 100, 100)               # back on the first node: close it
+        self.assertIsNone(win.view.pen, 'the path never finished')
+        objs = [o for o in win.page()['objects'] if o['type'] == 'poly']
+        self.assertEqual(len(objs), 1, [o['type'] for o in win.page()['objects']])
+        o = objs[0]
+        self.assertTrue(o['closed'])
+        self.assertEqual((o['x'], o['y'], o['w'], o['h']), (100, 100, 120, 150))
+        self.assertEqual(len(o['pts']), 3)
+        for u, v in o['pts']:
+            self.assertTrue(0.0 <= u <= 1.0 and 0.0 <= v <= 1.0, (u, v))
+        # and it publishes as one SVG path, straight by default, smooth on demand
+        html, _ = published([o])
+        self.assertIsNotNone(element(html, 'poly'))
+        d = re.search(r'<path d="([^"]*)"', html).group(1)
+        self.assertEqual(d.count('L'), 3, d)      # three straight sides
+        self.assertNotIn('C', d, d)
+        self.assertTrue(d.endswith('Z'), d)
+        curved, _ = published([dict(o, curve=True)])
+        dc = re.search(r'<path d="([^"]*)"', curved).group(1)
+        self.assertEqual(dc.count('C'), 3, dc)    # the Curve half of the same tool
+        self.assertNotIn('L', dc, dc)
+        win.set_tool('pointer')
+
+    def test_node_edit_moves_adds_and_deletes_a_node_on_a_drawn_path(self):
+        """Gap 4, half two. Node Edit was the third inert rail control, and it
+        is the same editor as the Pen and the Hotspot: a list of normalised
+        nodes. Driven as four gestures on the real canvas -- open the path,
+        drag a node past the edge of its frame, add one on a side, drop one --
+        with the refusal at the floor asserted too, because a region that can
+        be whittled down to two nodes is a region that can stop being one."""
+        win = window()
+        win.set_site(W.tpl_blank('Nodes'))
+        win.goto_page(win.site['pages'][0]['id'])
+        o = W.mk('poly', 100, 100, 200, 200, pts=[[0, 0], [1, 0], [1, 1], [0, 1]])
+        win.page()['objects'] = [o]
+        win.refresh()
+        win.tool_actions['nodeedit'].trigger()
+        self.assertEqual(win.tool, 'nodeedit')
+        click_canvas(win, 150, 150)               # inside the path: open its nodes
+        self.assertIsNotNone(win.view.nodes, 'Node Edit opened nothing')
+        self.assertIs(win.view.nodes['o'], o)
+        click_canvas(win, 300, 100)               # the top-right node
+        self.assertEqual(win.view.nodes['sel'], 1, 'the node under the click was not picked')
+        # Drag it out past the right edge: the frame has to GROW, because a
+        # normalised node cannot describe a point outside its own box and a
+        # path that can only be reshaped inwards is not an editor.
+        win.view.node_set(1, QPointF(400, 100))
+        W.poly_fit_box(o)
+        self.assertEqual(o['x'] + o['w'], 400, (o['x'], o['w']))
+        self.assertEqual(o['pts'][1], [1.0, 0.0], o['pts'])
+        self.assertEqual(o['pts'][0], [0.0, 0.0], 'the other nodes moved on the page')
+        # Add a node by double-clicking a side, then drop it again.
+        click_canvas(win, o['x'] + o['w'] / 2, o['y'] + o['h'], double=True)
+        self.assertEqual(len(o['pts']), 5, o['pts'])
+        win.view.node_delete()
+        self.assertEqual(len(o['pts']), 4, o['pts'])
+        # The floor: a closed region keeps three nodes whatever is asked of it.
+        for i in (0, 0):
+            win.view.nodes['sel'] = 0
+            win.view.node_delete()
+        self.assertEqual(len(o['pts']), 3, o['pts'])
+        win.view.nodes['sel'] = 0
+        self.assertFalse(win.view.node_delete(), 'the last three nodes were deletable')
+        self.assertIn('at least 3 nodes', win.hint_bar.text())
+        win.set_tool('pointer')
+
+    def test_an_undo_under_the_node_editor_closes_it_rather_than_orphaning_it(self):
+        """``restore`` reparses the whole site out of JSON, so an undo that
+        leaves the object ON the page still replaces its dict — same id, new
+        object. That is the case a liveness check written against the id gets
+        wrong: the id is a string and comes back identical, so the nodes would
+        keep drawing and every edit made through them would land on a dict
+        nothing reads. The check is object IDENTITY for exactly this reason,
+        and this case is the one that tells the two apart, which is why the
+        undo here is of a node move and not of the path itself."""
+        win = window()
+        win.set_site(W.tpl_blank('Undo'))
+        win.goto_page(win.site['pages'][0]['id'])
+        o = W.mk('poly', 100, 100, 200, 200, pts=[[0, 0], [1, 0], [1, 1], [0, 1]])
+        win.page()['objects'] = [o]
+        win.refresh()
+        win.set_tool('nodeedit')
+        click_canvas(win, 150, 150)
+        self.assertIsNotNone(win.view.node_owner(), 'Node Edit opened nothing')
+        # A node move, committed the way a drag commits it.
+        win.commit()
+        win.view.nodes['sel'] = 1
+        win.view.node_set(1, QPointF(260, 140))
+        win.refresh()
+        self.assertNotEqual(o['pts'][1], [1.0, 0.0], 'the node did not move')
+        win.a['undo'].trigger()
+        back = win.page()['objects'][0]
+        self.assertEqual(len(win.page()['objects']), 1, 'the undo removed the object')
+        self.assertEqual(back['id'], o['id'], 'the undo changed the id')
+        self.assertIsNot(back, o, 'restore reused the dict — this case no longer tests anything')
+        self.assertIsNone(win.view.node_owner(), 'the node editor is holding an orphaned object')
+        self.assertIsNone(win.view.nodes)
+        win.set_tool('pointer')
+
+    def test_a_hotspot_drawn_over_a_picture_publishes_a_real_map_and_area(self):
+        """Guide ch. 4 -- hotspots / image maps, gap 4's own box. Drawn with
+        the real tool over a real picture and then read out of the published
+        page: a ``<map>`` whose ``<area>`` carries the href the link dialog was
+        given, and an ``<img usemap>`` pointing at it.
+
+        Two things beyond "it emitted some markup". First the tool REFUSES off
+        a picture, because an image map with no image is nothing. Second the
+        coordinates: an ``<area>``'s coords are rendered pixels, and browsers
+        do not rescale them when the image does -- which is why image maps have
+        a reputation for breaking on phones -- so each area also carries its
+        nodes normalised, and the published page carries the ten lines that
+        recompute one from the other."""
+        win = window()
+        site = W.tpl_blank('Spots')
+        about = W.add_page(site, 'About')
+        key = W.add_asset(site, _PIXEL)
+        site['pages'][0]['objects'] = [W.mk('picture', 50, 50, 300, 200, src=key)]
+        win.set_site(site)
+        win.goto_page(site['pages'][0]['id'])
+        picked = []
+        real_ask = W.MainWindow.ask_link
+        W.MainWindow.ask_link = lambda self, L, title='': (
+            picked.append(title) or {'type': 'page', 'target': about['id']})
+        try:
+            win.tool_actions['hotspot'].trigger()
+            self.assertEqual(win.tool, 'hotspot')
+            click_canvas(win, 10, 10)             # off the picture entirely
+            self.assertIsNone(win.view.pen, 'a hotspot started with no picture under it')
+            self.assertIn('Click on a picture', win.hint_bar.text())
+            for x, y in ((100, 100), (200, 100), (200, 180)):
+                click_canvas(win, x, y)
+            self.assertEqual(len(win.view.pen['pts']), 3)
+            click_canvas(win, 100, 100)           # close the region
+        finally:
+            W.MainWindow.ask_link = real_ask
+        self.assertEqual(len(picked), 1, 'closing the region never asked for a link')
+        pic = win.page()['objects'][0]
+        spots = pic.get('hotspots') or []
+        self.assertEqual(len(spots), 1, spots)
+        self.assertEqual(spots[0]['link']['target'], about['id'])
+        self.assertTrue(spots[0]['alt'], 'the area got no alt text')
+        self.assertEqual([[round(u, 4), round(v, 4)] for u, v in spots[0]['pts']],
+                         [[0.1667, 0.25], [0.5, 0.25], [0.5, 0.65]], spots[0]['pts'])
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(win.site, folder)
+        html = open(os.path.join(folder, 'index.html'), encoding='utf-8').read()
+        area = re.search(r'<area [^>]*>', html)
+        self.assertIsNotNone(area, 'no <area> published')
+        self.assertIn('shape="poly"', area.group(0))
+        self.assertIn('href="about.html"', area.group(0))
+        self.assertIn('coords="50,50,150,50,150,130"', area.group(0))
+        mapname = re.search(r'<map name="([^"]*)"', html).group(1)
+        self.assertIn(f'usemap="#{mapname}"', html, 'the picture never pointed at its map')
+        self.assertIn('data-coords=', html, 'the area carries no scalable coordinates')
+        self.assertIn('as[i].setAttribute("coords"', html, 'nothing rescales the map')
+        # the hotspot's link is a link, so the link checker has to see it
+        rows = [r for r in win.all_links() if r['kind'] == 'hotspot']
+        self.assertEqual(len(rows), 1, [r['label'] for r in win.all_links()])
+        self.assertEqual(win.describe_link(rows[0]['link'])[1], True)
+        win.set_tool('pointer')
+
+    def test_a_picture_with_a_link_and_a_hotspot_publishes_both_and_nests_neither(self):
+        """An ``<area>`` inside an ``<a>`` is nested interactive content and the
+        outer link swallows every click, so a picture carrying both cannot keep
+        its ``<a>`` wrapper. The picture's own link becomes the map's
+        ``shape="default"`` region instead -- which is what that region is for
+        -- and the case asserts the wrapper went back to a plain div rather
+        than the link being quietly dropped."""
+        site = W.tpl_blank('Both')
+        about = W.add_page(site, 'About')
+        key = W.add_asset(site, _PIXEL)
+        site['pages'][0]['objects'] = [W.mk(
+            'picture', 0, 0, 200, 100, src=key,
+            link={'type': 'url', 'target': 'https://example.org'},
+            hotspots=[dict(pts=[[0, 0], [0.5, 0], [0.5, 1]],
+                           link={'type': 'page', 'target': about['id']}, alt='To About')])]
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(site, folder)
+        html = open(os.path.join(folder, 'index.html'), encoding='utf-8').read()
+        self.assertIn('href="about.html"', html, 'the hotspot lost its link')
+        self.assertIn('shape="default"', html, "the picture's own link was dropped")
+        self.assertIn('href="https://example.org"', html)
+        self.assertIsNone(re.search(r'<a [^>]*class="obj obj-picture', html),
+                          'an <area> was published inside an <a>')
 
     def test_a_lightbox_image_publishes_the_overlay_and_its_script_once(self):
         """p. 62. The overlay is emitted per page and not per image, which is
@@ -2794,7 +3018,7 @@ class PreviewingAndPublishing(unittest.TestCase):
         phone media query emits its ``order``/``max-width`` against that id.
         An object whose markup puts ``id=`` in between is skipped by the
         rewrite, keeps a long inline style, and has its mobile override written
-        against an id that is not on the page. Thirty-eight types, each one
+        against an id that is not on the page. Thirty-nine types, each one
         placed, published and looked for."""
         missing = []
         for kind in sorted(W.DEF):
@@ -3617,13 +3841,22 @@ class TheInertCensus(unittest.TestCase):
 
     #: Controls deliberately shipped inert, each a label the user can see.
     #: Changing this list without changing the register is what the case below
-    #: is for -- JAN-689 took the photo bar's two off it by building them, and
-    #: this case failed until section **M** said three.
-    KNOWN_INERT = {
-        'Node Edit', 'Pen / Curve', 'Hotspot',          # tool rail, hint stub
-    }
+    #: is for.
+    #:
+    #: It is empty, and two cards emptied it. It was five; JAN-689 built the
+    #: photo bar's ``serif_stub`` pair -- **Edit Properties** and **Position
+    #: Image** -- which left three, and JAN-653 built those: **Node Edit**,
+    #: **Pen / Curve** and **Hotspot** were all waiting on the same missing
+    #: thing, an editor for a path of nodes on the canvas, so one editor turned
+    #: all three on at once and they came off in one change and not three.
+    #:
+    #: Empty is the interesting state, not the end of the case. Nothing on this
+    #: window is shipped inert now, so anything this census finds is a control
+    #: that went in with a hint saying it is not built -- which is the one gap
+    #: a parity list cannot catch, and the only reason this class exists.
+    KNOWN_INERT = set()
 
-    def test_the_inert_controls_are_exactly_the_three_the_register_names(self):
+    def test_no_control_on_the_window_is_shipped_inert(self):
         win = window()
         inert = set()
         for a in every_action(win):
@@ -3654,12 +3887,45 @@ class TheInertCensus(unittest.TestCase):
     def test_every_tool_on_the_rail_is_a_type_the_publisher_knows(self):
         """The rail and ``DEF`` are two lists that must stay the same list: a
         tool that inserts a type the renderer has no branch for is a tool that
-        drops an invisible object on the page."""
+        drops an invisible object on the page.
+
+        The exemptions are read off ``W.MODAL_TOOLS`` rather than written out
+        here, so a new tool that works on what is already on the page declares
+        itself beside the tools instead of being excused by the test."""
         win = window()
         unknown = [tid for tid in win.tool_actions
-                   if tid not in ('pointer', 'hand', 'zoom', 'rotate', 'crop', 'imgpos')
+                   if tid not in W.MODAL_TOOLS
                    and {'rect': 'shape', 'ellipse': 'shape'}.get(tid, tid) not in W.DEF]
         self.assertEqual(unknown, [])
+        # and the exemption list is not a place to hide a stub: each of them
+        # has to be a tool the rail actually built.
+        self.assertTrue(set(W.MODAL_TOOLS) <= set(win.tool_actions),
+                        set(W.MODAL_TOOLS) - set(win.tool_actions))
+
+    def test_every_object_type_has_a_name_the_window_can_show(self):
+        """``TYPE_NAMES`` and ``DEF`` are a third pair of lists that must stay
+        one list, and this is a crash and not a cosmetic gap: the status row,
+        the context bar and ``Check Links`` all index ``TYPE_NAMES`` by the
+        selected object's type, so a type with no name raises ``KeyError`` the
+        moment one is clicked on.
+
+        Found while adding ``poly`` (JAN-653): ``hitcounter`` had been missing
+        since the Visitor Counter shipped, so selecting one on the page threw.
+        Every census in this section exists because a list was kept in two
+        places; this is the one that was already out of step."""
+        self.assertEqual(sorted(set(W.DEF) - set(W.TYPE_NAMES)), [])
+        # and selecting one really does read the name, for every type there is
+        win = window()
+        win.set_site(W.tpl_blank('Names'))
+        win.goto_page(win.site['pages'][0]['id'])
+        for kind in sorted(W.DEF):
+            o = W.mk(kind, 20, 20)
+            win.page()['objects'] = [o]
+            win.refresh()
+            win.select([o['id']])
+            win.update_hint(); win.build_ctx()
+            self.assertIn(W.TYPE_NAMES[kind], win.sel_label.text() + ' ' + win.hint_bar.text(), kind)
+        win.select([])
 
     def test_every_insert_menu_entry_has_a_tool_or_a_command_behind_it(self):
         win = window()
@@ -3696,12 +3962,16 @@ class BeyondX8(unittest.TestCase):
 
     def test_the_fourteen_object_types_x8_never_had_are_exactly_these(self):
         """Set equality and not a count: section L's census proves each of the
-        38 types publishes *something*, which a build that quietly dropped the
+        39 types publishes *something*, which a build that quietly dropped the
         page-flip and gained a replacement would still pass. This asserts which
         fourteen they are, and publishes each one."""
         self.assertTrue(self.BEYOND_X8 <= set(W.DEF),
                         f'gone from DEF: {self.BEYOND_X8 - set(W.DEF)}')
-        self.assertEqual(len(W.DEF), 38, sorted(W.DEF))
+        # 39 since JAN-653 added `poly`, which is NOT in the fourteen: X8's own
+        # Pen / Curve tool drew exactly this and it was a stub here, so a
+        # register that claimed it as an extra would be claiming credit for
+        # catching up.
+        self.assertEqual(len(W.DEF), 39, sorted(W.DEF))
         for kind in sorted(self.BEYOND_X8):
             html, _ = published([W.mk(kind, 40, 40)])
             self.assertIsNotNone(element(html, kind), kind)
