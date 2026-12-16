@@ -1110,9 +1110,75 @@ from another service &mdash; drop in an <b>HTML Code</b> object and paste the co
   'Click <b>OK</b>. The fragment is published exactly as written, inside your layout.')}
 {fig(dlg('Edit HTML Fragment'), 'The HTML fragment editor accepts any markup and publishes it verbatim.')}"""),
       ("Embeds: comments, sign-ups and forms", f"""
-<p><b>Insert &#9656; Embed&hellip;</b> is a shortcut to the most common third-party blocks &mdash; a comments
-thread, a newsletter sign-up, an external form &mdash; so you do not have to find the embed code yourself.</p>
+<p><b>Insert &#9656; Embed&hellip;</b> is a shortcut to the most common third-party blocks &mdash; a blog link, a
+forum, a comments thread, members-only pages, a newsletter sign-up, an external form &mdash; so you do not have
+to find the embed code yourself. Pick the service, type in your address or username, and WEBcreator writes that
+provider's own markup into an HTML fragment for you.</p>
 {fig(dlg('Insert Embed', 'Embed'), 'The Embed helper offers ready-made blocks for comments, sign-ups and forms.')}"""),
+      ("The five things WebPlus hosted for you", f"""
+<p>If you came from WebPlus you will be looking for the <b>Site Membership Manager</b>, and for the blog, the
+forum, the login form and the mailing list that sat beside it. They are not here, and that is a decision rather
+than an oversight &mdash; so here is the decision, and what to use instead.</p>
+<p>WebPlus ran all five on Serif's own servers. You got an account there, your members' names and your
+subscribers' addresses lived there, and when Serif closed, all of it stopped. <b>WEBcreator publishes plain
+files</b> &mdash; HTML, CSS and your pictures, and nothing else. That is the whole reason a site you build here
+costs nothing to host, can go on any host in the world, needs no account with us, and keeps working whatever
+happens to this program. Putting a login or a subscriber list on <i>our</i> server would take all four of those
+away and put you back exactly where WebPlus left everybody.</p>
+<p>So each of the five has a service of <b>your own</b> instead &mdash; one you hold directly, can leave, and can
+swap for another by editing one fragment. These are the ones to start with:</p>
+<dl class="gloss">
+<dt>Blog &rarr; Bear Blog (bearblog.dev)</dt>
+<dd><b>Why this one:</b> you write in a browser, it gives you a feed, and it carries no trackers, ads or
+  scripts of its own.</dd>
+<dd><b>How:</b> <b>Insert &#9656; Embed&#8230; &#9656; Blog (Bear Blog)</b>, type your blog's address, and put
+  the fragment on a <b>master page</b> so the link is on every page. Add the feed's
+  <code>&lt;link rel="alternate"&gt;</code> under <b>Publish &#9656; Custom head code / Google Analytics &#9656; Options&#8230;</b>.
+  You may not need it at all: dated child pages plus a <b>News Feed</b> object already make a blog's reading
+  side, right here &mdash; Bear is for writing when you are away from this program.</dd>
+<dd><b>Cost:</b> <b>free</b> on a bearblog.dev address. A custom domain, media uploads and email subscriptions
+  need the paid tier &mdash; $6 a month, $49 a year, or $189 once.</dd>
+<dt>Forum &rarr; Discourse</dt>
+<dd><b>Why this one:</b> it is the forum people actually run, and the only serious one with a tier that costs
+  nothing to start.</dd>
+<dd><b>How:</b> <b>Insert &#9656; Embed&#8230; &#9656; Forum (Discourse)</b> puts a forum topic's replies on a
+  page here. The forum itself lives at its own address, and a <b>Navigation Bar</b> entry or a link reaches
+  it.</dd>
+<dd><b>Cost:</b> the <b>free tier</b> is a discourse.group address, 10 categories and 2 staff seats &mdash; no
+  custom domain. The first paid plan is <b>$100 a month</b>, by a distance the dearest of the five.</dd>
+<dt>Login and password-protected pages &rarr; Cloudflare Access</dt>
+<dd><b>Why this one:</b> it is free for a small site, and it emails your visitor a one-time code, so they need
+  an account nowhere &mdash; not with Cloudflare, not with anybody.</dd>
+<dd><b>How:</b> this is the one that is not a block you paste. The gate goes in front of the whole published
+  folder: publish as usual, serve the site through Cloudflare, and write the rule in its dashboard. Nothing
+  goes in the page, which is the point &mdash; a gate written into a page is a gate the visitor has already
+  downloaded.</dd>
+<dd><b>Cost:</b> <b>free for up to 50 people</b>, then $7 each a month. Needs a Cloudflare account and your
+  domain's DNS there.</dd>
+<dt>Site Membership Manager &rarr; Cloudflare Access, or Memberstack</dt>
+<dd><b>Why two:</b> WebPlus's one feature was really two. If you just need <i>these people may read these
+  pages</i>, Cloudflare Access is the whole answer and it is free: the member list is the rule's list of email
+  addresses, and &ldquo;apply to join&rdquo; is an ordinary contact form landing in your inbox.</dd>
+<dd><b>If members must sign themselves up and pay</b>, use Memberstack. Its loader goes in
+  <b>Publish &#9656; Custom head code / Google Analytics &#9656; Options&#8230;</b>, its login form comes from
+  <b>Insert &#9656; Embed&#8230; &#9656; Members only</b>, and you hold any object back by typing
+  <code>data-ms-content=members</code> into the <b>Advanced HTML</b> dialog (the <code>{{ }}</code> button on the object’s properties bar), under <b>Attributes</b>.</dd>
+<dd><b>Cost:</b> Access is free to 50 people. Memberstack is free to build and test, but <b>$29 a month plus 4%
+  of what your members pay, from the day you launch</b>. If the free route covers what you need, take it.</dd>
+<dt>Mailing list and newsletter &rarr; Buttondown</dt>
+<dd><b>Why this one:</b> the sign-up is a plain form with no scripts at all, which is the simplest and most
+  durable thing a page can carry, and open- and click-tracking is an extra rather than the default.</dd>
+<dd><b>How:</b> <b>Insert &#9656; Embed&#8230; &#9656; Mailing list (Buttondown)</b> and type your username. On
+  a <b>master page</b> the sign-up sits in every page's footer.</dd>
+<dd><b>Cost:</b> <b>free</b> for your first 100 subscribers, paid above that.</dd>
+</dl>
+{note('Every one of these needs an account with that provider, and two of them cost real money once you pass '
+      'the free tier — the table says which, because a guide that sends you to a paywall without mentioning it '
+      'is worse than no guide. Prices were checked in December 2026 and do change.')}
+<p>The one thing WEBcreator does have is <b>Format &#9656; Page Properties&#8230; &#9656; Access &#9656; Protect this
+page&#8230;</b>, which keeps a page out
+of the way of a casual visitor. Be clear about what it is: the page is still a file on your host, so anyone who
+knows the address can fetch it. For something that genuinely must not be read, use the gate at the host.</p>"""),
       ("Custom CSS", f"""
 <p>For a site-wide tweak &mdash; a web font, a hover effect, a rule that applies to every page &mdash; add your
 own <b>Custom CSS</b>.</p>
@@ -1754,7 +1820,7 @@ site; your original is never altered.</p>""")]))
 <tr><td>Share Buttons / HTML Code / Custom CSS…</td><td>Social sharing; a raw HTML block; site-wide CSS</td></tr>
 <tr><td>YouTube / Vimeo / Audio / Google Map</td><td>Embedded media and a map</td></tr>
 <tr><td>News Feed</td><td>A self-building list of sub-pages as cards</td></tr>
-<tr><td>Embed… / Contact details ▸</td><td>Third-party blocks; a field from Site Properties</td></tr>
+<tr><td>Embed (blog, forum, members, forms…)… / Contact details ▸</td><td>Third-party blocks, each a named provider; a field from Site Properties</td></tr>
 <tr><td>Import Text… / Hyperlink…</td><td>Pour in a text file; link the selection</td></tr></table>"""),
       ("Format", f"""<table class="ref"><tr><th>Command</th><th>What it does</th></tr>
 <tr><td>Bold / Italic / Underline</td><td>Character styling for selected text</td></tr>
@@ -1860,6 +1926,7 @@ site; your original is never altered.</p>""")]))
     ch.append(("Appendix E — Troubleshooting", "<p class='lede'>Quick answers to common snags.</p>", [
       ("Common questions", """<dl class="gloss">
 <dt>My navigation bar is empty or missing a page.</dt><dd>A page only appears in navigation if its Page Properties has it ticked to show, so check there; and the nav lists pages at its own level — sub-pages appear as drop-downs under their parent.</dd>
+<dt>Where is the Site Membership Manager? And the blog, forum, login form and mailing list?</dt><dd>They are not here, on purpose. WebPlus ran all five on Serif's servers, and they stopped when Serif did; WEBcreator publishes plain files, which is why a site built here can be hosted anywhere for nothing and needs no account with us. Each of the five has a service of your own to use instead &mdash; see <b>Tables and HTML &#9656; The five things WebPlus hosted for you</b> for the one to start with, how to add it, and what it costs.</dd>
 <dt>My contact form does not send anything.</dt><dd>A form needs a server-side handler to deliver its messages. Publish the site, then point the form at a free form service (the published HTML is ready for one); a purely local preview cannot send mail.</dd>
 <dt>My site-search finds nothing.</dt><dd>Site-only search needs your site's web address set in SEO ▸ Site-wide SEO, so the search engine knows which site to look within. Set it, then re-publish.</dd>
 <dt>A picture looks fuzzy on the live site.</dt><dd>The image is smaller than the frame you stretched it into. Use a larger original, or make the frame smaller.</dd>
