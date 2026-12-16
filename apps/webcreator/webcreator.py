@@ -2257,6 +2257,80 @@ UPDATE_PATH = "apps/webcreator/webcreator.py"
 def uid():
     return uuid.uuid4().hex[:8]
 
+#: X8's four Picture Frame scaling modes (guide p. 38, video `2CG_d6bOx30`),
+#: keyed by what this file stores and valued as the CSS `object-fit` each one
+#: publishes as. Serif's words are *maximum fit* (fill the frame and crop),
+#: *minimum fit* (fit the whole picture inside it), *stretch*, and *the original
+#: image's size with no scaling* — that fourth one is `none`.
+FITS = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill', 'none': 'none'}
+FIT_KEYS = ['cover', 'contain', 'stretch', 'none']
+FIT_NAMES = ['Fill frame (crop)', 'Fit inside frame', 'Stretch', 'Original size (no scaling)']
+
+
+def fit_css(o, default='cover'):
+    return FITS.get(o.get('fit', default), FITS[default])
+
+
+def img_pos(o):
+    """A picture's frame alignment / pan, clamped, as two percentages.
+
+    50/50 is centred, which is both X8's default and the CSS default.
+    """
+    return (max(0, min(100, int(o.get('posx', 50)))),
+            max(0, min(100, int(o.get('posy', 50)))))
+
+
+def img_zoom(o):
+    """The in-frame zoom factor, clamped to the range the buttons can reach."""
+    try:
+        return max(0.1, min(8.0, float(o.get('izoom', 1) or 1)))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def framed_image_rect(o, w, h, pw, ph):
+    """Where a picture's image lands inside its frame, in frame coordinates.
+
+    The same arithmetic a browser does for ``object-fit`` + ``object-position``,
+    so the canvas and the published page agree: the fit decides the drawn size,
+    the in-frame zoom multiplies it, and the two percentages share out whatever
+    room is left over on each axis — or, when the image is bigger than the
+    frame, how much of the overflow is hidden on each side. That is what panning
+    a photo inside a fixed frame *is*, which is why one pair of numbers drives
+    both the Position Image drag and the dialog's two alignments.
+    """
+    fit = o.get('fit', 'cover')
+    if fit == 'stretch':
+        sw, sh = float(w), float(h)
+    elif fit == 'none':
+        sw, sh = float(pw), float(ph)
+    else:
+        sc = (min if fit == 'contain' else max)(w / pw, h / ph)
+        sw, sh = pw * sc, ph * sc
+    z = img_zoom(o)
+    sw, sh = sw * z, sh * z
+    px, py = img_pos(o)
+    return QRectF((w - sw) * px / 100.0, (h - sh) * py / 100.0, sw, sh)
+
+
+def img_style_css(o, default='cover'):
+    """How one image sits in one frame, as inline CSS for its ``<img>``.
+
+    Only ``object-fit`` is unconditional: a picture nobody has positioned
+    publishes the same bytes it published before any of this existed.
+    """
+    st = f'object-fit:{fit_css(o, default)}'
+    px, py = img_pos(o)
+    if (px, py) != (50, 50):
+        st += f';object-position:{px}% {py}%'
+    z, rot = img_zoom(o), float(o.get('irot', 0) or 0)
+    if z != 1.0 or rot:
+        bits = (f'rotate({rot:g}deg) ' if rot else '') + (f'scale({z:g})' if z != 1.0 else '')
+        # The origin is the point being panned to, so zooming magnifies what the
+        # user has dragged into view rather than the middle of the frame.
+        st += f';transform:{bits.strip()};transform-origin:{px}% {py}%'
+    return st
+
 DEF = {
     'text':     dict(w=320, h=120, font='Noto Sans', size=16, color='#2b2b2b', html='<p>Type your text here. Frame text wraps inside the frame.</p>',
                      align='left', lh=1.5, pad=8, fill='', stroke='#333333', strokeW=0, radius=0, bold=False, italic=False, underline=False),
@@ -2264,8 +2338,11 @@ DEF = {
                      bold=True, italic=False, underline=False, fill='', stroke='#333333', strokeW=0, radius=0),
     'shape':    dict(w=200, h=140, shape='rect', fill='#9fc3d6', stroke='#2b3a42', strokeW=0, radius=0, dash='solid'),
     'line':     dict(w=240, h=2, stroke='#2b3a42', strokeW=2, flip=False, dash='solid'),
+    # posx/posy are the frame alignment and the Position Image pan, as the two
+    # percentages CSS `object-position` takes; izoom and irot are the in-frame
+    # zoom and rotation, which turn into a `transform` on the <img>.
     'picture':  dict(w=320, h=220, src=None, fit='cover', radius=0, strokeW=0, stroke='#333333', fill='',
-                     rollover=None, popup=None, popuptext=''),
+                     rollover=None, popup=None, popuptext='', posx=50, posy=50, izoom=1.0, irot=0),
     'lightbox': dict(w=320, h=220, src=None, full=None, fit='cover', radius=0, strokeW=0, stroke='#333333', fill='', caption=''),
     'nav':      dict(w=420, h=40, style='pills', orient='h', align='left', font='Noto Sans', size=15, bold=False, color='#1f2a30',
                      accent='#2a7d6b', accentInk='#ffffff', fill=''),
@@ -4639,6 +4716,46 @@ def anim_attr(o):
         return ''
     return f' data-animate="{esc(a)}"'
 
+def draw_framed_image(p, site, o, r, w, h):
+    """Draw a picture frame's image the way the published page will draw it.
+
+    One function for the canvas side of ``img_style_css``: the caller has
+    already clipped to the frame, so the fit, the pan, the in-frame zoom and the
+    in-frame rotation are all just a rectangle and a turn. Returns True when
+    there was an image to draw.
+    """
+    pm = pixmap_for(site, o.get('src')) if o.get('src') else None
+    if not pm or pm.isNull():
+        return False
+    pw_, ph_ = pm.width(), pm.height()
+    dst = framed_image_rect(o, w, h, pw_, ph_)
+    # The frame's own fill shows wherever the image does not reach -- which used
+    # to be `contain` only and is now any mode that can leave a gap.
+    if o.get('fill') and not dst.contains(r):
+        p.fillRect(r, QColor(o['fill']))
+    rot = float(o.get('irot', 0) or 0)
+    if rot:
+        # A turned image has no axis-aligned visible region to sample from, so
+        # the whole pixmap goes down and the frame's clip does the cropping.
+        c = dst.center()
+        p.save(); p.translate(c.x(), c.y()); p.rotate(rot); p.translate(-c.x(), -c.y())
+        p.drawPixmap(dst, pm, QRectF(0, 0, pw_, ph_))
+        p.restore()
+        return True
+    # Otherwise only the part of the image the frame can see is drawn, and only
+    # the part of the pixmap it comes from is sampled -- the arithmetic the
+    # three fits have always used, with the pan and the zoom folded into `dst`.
+    # Scaling the whole photo and leaving the clip to hide the overhang would
+    # look the same and resample pixels nobody will ever see.
+    vis = dst.intersected(r)
+    if vis.isEmpty():
+        return True
+    sx, sy = dst.width() / pw_, dst.height() / ph_
+    p.drawPixmap(vis, pm, QRectF((vis.x() - dst.x()) / sx, (vis.y() - dst.y()) / sy,
+                                 vis.width() / sx, vis.height() / sy))
+    return True
+
+
 # ---------------------------------------------------------------- Lines & arrowheads
 def _line_ends(o):
     """The two endpoints (x1,y1,x2,y2) of a line object within its box."""
@@ -4732,19 +4849,7 @@ def _paint_obj_body(p, o, site, page, hide_text=False, edit=True):
     elif t == 'picture':
         path = QPainterPath(); path.addRoundedRect(r, rad, rad)
         p.save(); p.setClipPath(path)
-        pm = pixmap_for(site, o.get('src')) if o.get('src') else None
-        if pm and not pm.isNull():
-            pw_, ph_ = pm.width(), pm.height(); fit = o.get('fit', 'cover')
-            if fit == 'stretch':
-                p.drawPixmap(r, pm, QRectF(0, 0, pw_, ph_))
-            elif fit == 'contain':
-                sc = min(w / pw_, h / ph_); tw, th = pw_ * sc, ph_ * sc
-                if o.get('fill'): p.fillRect(r, QColor(o['fill']))
-                p.drawPixmap(QRectF((w - tw) / 2, (h - th) / 2, tw, th), pm, QRectF(0, 0, pw_, ph_))
-            else:
-                sc = max(w / pw_, h / ph_); sw_, sh_ = w / sc, h / sc
-                p.drawPixmap(r, pm, QRectF((pw_ - sw_) / 2, (ph_ - sh_) / 2, sw_, sh_))
-        else:
+        if not draw_framed_image(p, site, o, r, w, h):
             p.fillRect(r, QColor('#dde2e5')); p.setPen(QPen(QColor('#b5bdc2'), 1))
             p.drawLine(r.topLeft(), r.bottomRight()); p.drawLine(r.topRight(), r.bottomLeft())
             if edit:
@@ -4764,19 +4869,7 @@ def _paint_obj_body(p, o, site, page, hide_text=False, edit=True):
         # Same frame as a picture, plus a magnifier badge so it reads as "click to enlarge".
         path = QPainterPath(); path.addRoundedRect(r, rad, rad)
         p.save(); p.setClipPath(path)
-        pm = pixmap_for(site, o.get('src')) if o.get('src') else None
-        if pm and not pm.isNull():
-            pw_, ph_ = pm.width(), pm.height(); fit = o.get('fit', 'cover')
-            if fit == 'stretch':
-                p.drawPixmap(r, pm, QRectF(0, 0, pw_, ph_))
-            elif fit == 'contain':
-                sc = min(w / pw_, h / ph_); tw, th = pw_ * sc, ph_ * sc
-                if o.get('fill'): p.fillRect(r, QColor(o['fill']))
-                p.drawPixmap(QRectF((w - tw) / 2, (h - th) / 2, tw, th), pm, QRectF(0, 0, pw_, ph_))
-            else:
-                sc = max(w / pw_, h / ph_); sw_, sh_ = w / sc, h / sc
-                p.drawPixmap(r, pm, QRectF((pw_ - sw_) / 2, (ph_ - sh_) / 2, sw_, sh_))
-        else:
+        if not draw_framed_image(p, site, o, r, w, h):
             p.fillRect(r, QColor('#dde2e5')); p.setPen(QPen(QColor('#b5bdc2'), 1))
             p.drawLine(r.topLeft(), r.bottomRight()); p.drawLine(r.topRight(), r.bottomLeft())
             if edit:
@@ -6219,15 +6312,19 @@ def obj_html(o, site, page, img):
                  f'{heads}</svg>')
     elif t == 'picture':
         st += box_css(o) + 'overflow:hidden;'
-        fit = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}[o.get('fit', 'cover')]
+        # The scaling mode, the frame alignment / pan, and the in-frame zoom and
+        # rotation, in one inline style. The frame is overflow:hidden, so an
+        # image zoomed or panned past an edge is cropped by the frame and not by
+        # the page — which is the whole point of positioning inside a frame.
+        ist = img_style_css(o)
         roll = o.get('rollover'); pop = o.get('popup'); poptxt = (o.get('popuptext') or '').strip()
         has_pop = bool(pop or poptxt)
         if o.get('src'):
-            inner = f'<img src="{img(o["src"])}" alt="" style="object-fit:{fit}">'
+            inner = f'<img src="{img(o["src"])}" alt="" style="{ist}">'
             # Rollover image: a second <img> stacked on top that fades in on hover/focus
             # (pure CSS, self-contained — see .obj-picture.has-rollover rules in PUBLISH_CSS).
             if roll:
-                inner += f'<img class="roll" src="{img(roll)}" alt="" style="object-fit:{fit}">'
+                inner += f'<img class="roll" src="{img(roll)}" alt="" style="{ist}">'
             # Pop-up rollover: a small caption / image panel revealed when the picture is hovered.
             if has_pop:
                 pbits = ''
@@ -6249,11 +6346,11 @@ def obj_html(o, site, page, img):
         # o['full'] if set, otherwise the thumbnail itself. The shared overlay markup,
         # CSS and JS are added once per page (see page_html / PUBLISH_CSS).
         st += box_css(o) + 'overflow:hidden;cursor:zoom-in;'
-        fit = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}[o.get('fit', 'cover')]
+        ist = img_style_css(o)
         full_key = o.get('full') or o.get('src')
         cap = esc(o.get('caption') or '')
         if o.get('src'):
-            thumb = f'<img src="{img(o["src"])}" alt="{cap}" style="object-fit:{fit}">'
+            thumb = f'<img src="{img(o["src"])}" alt="{cap}" style="{ist}">'
             return (f'<a class="obj obj-lightbox" style="{st}" href="{img(full_key)}" '
                     f'data-lightbox="1"' + (f' data-caption="{cap}"' if cap else '') + f'>{thumb}</a>')
         st += 'background:#dde2e5;'
@@ -6437,7 +6534,7 @@ def obj_html(o, site, page, img):
     elif t == 'gallery':
         st += box_css(o) + 'overflow:hidden;'
         fade = o.get('fade', .5)
-        fit = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}.get(o.get('fit', 'cover'), 'cover')
+        fit = fit_css(o)
         keys = [k for k in o.get('images', []) if k in site.get('assets', {})]
         inner = ''.join(f'<img src="{img(k)}" alt="" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:{fit};'
                         f'opacity:{1 if i == 0 else 0};transition:opacity {fade}s">' for i, k in enumerate(keys))
@@ -6469,7 +6566,7 @@ def obj_html(o, site, page, img):
         # Self-contained CSS/JS carousel: a track of slides (image + heading/caption/button),
         # prev/next arrows, dots, optional auto-advance, swipe-friendly (touch handlers in JS).
         st += box_css(o) + 'overflow:hidden;'
-        fit = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}.get(o.get('fit', 'cover'), 'cover')
+        fit = fit_css(o)
         ov = max(0, min(100, o.get('overlay', 40)))
         st += (f"--slacc:{o.get('accent', '#2a7d6b')};--slink:{o.get('ink', '#ffffff')};"
                f"--slov:{ov / 100:g};--slfont:{css_font(o.get('font', 'Noto Sans'))};")
@@ -6640,7 +6737,7 @@ def obj_html(o, site, page, img):
         # following the pointer; zoom mode scales the whole image under the cursor. A scoped
         # script positions the background; it degrades to a plain picture with no JS.
         st += box_css(o) + 'overflow:hidden;'
-        fit = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}.get(o.get('fit', 'cover'), 'cover')
+        fit = fit_css(o)
         mode = o.get('mode', 'lens')
         if o.get('src'):
             src = img(o['src'])
@@ -6669,7 +6766,7 @@ def obj_html(o, site, page, img):
         # All frames are in the markup (stacked, one visible); the script shows the frame
         # matching the drag offset. No frames → a hint box.
         st += box_css(o) + 'overflow:hidden;position:absolute;'
-        fit = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}.get(o.get('fit', 'contain'), 'contain')
+        fit = fit_css(o, 'contain')
         frames = [k for k in (o.get('frames') or []) if k in site.get('assets', {})]
         if frames:
             imgs = ''.join(f'<img class="sp-f" src="{img(k)}" alt="" style="object-fit:{fit};opacity:{1 if i == 0 else 0}">'
@@ -6792,7 +6889,7 @@ def obj_html(o, site, page, img):
         # optional auto-play. Fully self-contained — no library, no external references.
         st += box_css(o) + 'overflow:hidden;position:absolute;'
         st += (f"--pffill:{o.get('fill', '#2b2b2b')};--pfacc:{o.get('accent', '#2a7d6b')};"
-               f"--pffit:{ {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}.get(o.get('fit', 'contain'), 'contain') };")
+               f"--pffit:{fit_css(o, 'contain')};")
         pages = [k for k in (o.get('pages') or []) if k in site.get('assets', {})]
         double = o.get('spread', 'double') == 'double'
         cls = 'obj-pageflip' + (' pf-double' if double else ' pf-single')
@@ -6860,7 +6957,7 @@ def obj_html(o, site, page, img):
         # No-JS fallback: the 'after' image fills the frame (the before-wrap sits above it).
         st += box_css(o) + 'overflow:hidden;position:absolute;'
         vertical = o.get('orient', 'horizontal') == 'vertical'
-        fit = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}.get(o.get('fit', 'cover'), 'cover')
+        fit = fit_css(o)
         start = max(0, min(100, int(o.get('start', 50))))
         st += f"--bapos:{start}%;--baacc:{o.get('accent', '#ffffff')};--bafit:{fit};"
         bsrc = img(o['before']) if (o.get('before') and o['before'] in site.get('assets', {})) else ''
@@ -6904,7 +7001,7 @@ def obj_html(o, site, page, img):
         # each thumb is a plain <a> link to the full image, so it still opens.
         st += box_css(o) + 'position:absolute;'
         cols = max(1, int(o.get('cols', 3))); gap = int(o.get('gap', 8))
-        fit = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}.get(o.get('fit', 'cover'), 'cover')
+        fit = fit_css(o)
         st += f"--lgcols:{cols};--lggap:{gap}px;--lgfit:{fit};--lgrad:{o.get('radius', 4)}px;--lgacc:{o.get('accent', '#2a7d6b')};"
         keys = [k for k in (o.get('images') or []) if k in site.get('assets', {})]
         if not keys:
@@ -7044,7 +7141,7 @@ def obj_html(o, site, page, img):
         # link out, or open in the shared lightbox overlay. No-JS fallback: all items shown.
         st += text_css(o) + box_css(o) + 'position:absolute;'
         cols = max(1, int(o.get('cols', 3))); gap = int(o.get('gap', 10))
-        fit = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}.get(o.get('fit', 'cover'), 'cover')
+        fit = fit_css(o)
         st += f"--pgcols:{cols};--pggap:{gap}px;--pgfit:{fit};--pgrad:{o.get('radius', 6)}px;--pgacc:{o.get('accent', '#2a7d6b')};"
         items = [it for it in (o.get('items') or []) if it.get('image') in site.get('assets', {})]
         if not items:
@@ -10432,6 +10529,20 @@ class Canvas(QGraphicsView):
             else:
                 win.hint('Click an object, then drag to turn it.')
             return
+        if win.tool == 'imgpos':
+            # Position Image: the frame stays put and the photo moves inside it.
+            it = self.obj_at(vpos)
+            if it and it.master:
+                win.hint('That picture is on the master page — edit the master to position it.'); return
+            if it and it.o['type'] in ('picture', 'lightbox') and it.o.get('src') and not it.o.get('locked'):
+                win.select([it.o['id']])
+                self.drag = dict(mode='imgpos', item=it, start=dict(it.o), pt=sp,
+                                 snap=win.snapshot(), moved=False)
+            elif it and it.o['type'] in ('picture', 'lightbox'):
+                win.hint('That picture frame has no image yet — double-click it to choose one first.')
+            else:
+                win.hint('Click a picture, then drag to move the photo around inside its frame.')
+            return
         if win.tool == 'crop':
             it = self.obj_at(vpos)
             if it and it.o['type'] == 'picture' and not it.o.get('locked') and it.o.get('src'):
@@ -10490,7 +10601,8 @@ class Canvas(QGraphicsView):
                    'n': Qt.SizeVerCursor, 's': Qt.SizeVerCursor, 'e': Qt.SizeHorCursor, 'w': Qt.SizeHorCursor}.get(hk)
             if hk == 'rot': cur = Qt.CrossCursor
             if cur is None:
-                cur = {'pointer': Qt.ArrowCursor, 'hand': Qt.OpenHandCursor, 'zoom': Qt.PointingHandCursor}.get(win.tool, Qt.CrossCursor)
+                cur = {'pointer': Qt.ArrowCursor, 'hand': Qt.OpenHandCursor, 'zoom': Qt.PointingHandCursor,
+                       'imgpos': Qt.SizeAllCursor}.get(win.tool, Qt.CrossCursor)
                 if win.tool == 'pointer':
                     it = self.obj_at(vpos)
                     if it and not it.master and not it.o.get('locked'): cur = Qt.SizeAllCursor
@@ -10541,6 +10653,31 @@ class Canvas(QGraphicsView):
             if o['type'] == 'artistic':
                 o['size'] = max(4, round(s0['size'] * o['h'] / s0['h']))
             it.sync(); win.live_update()
+        elif d['mode'] == 'imgpos':
+            it, s0 = d['item'], d['start']
+            if not d['moved']: win.push_undo(d['snap']); d['moved'] = True
+            if e.modifiers() & Qt.ShiftModifier:
+                if abs(dx) > abs(dy): dy = 0
+                else: dx = 0
+            o = it.o
+            pm = pixmap_for(win.site, o.get('src'))
+            if not pm or pm.isNull(): return
+            # How far the image can travel on each axis before it runs out: the
+            # same slack `object-position`'s percentages divide up. Dragging by
+            # one page pixel must move the photo by one page pixel, so the pixels
+            # are converted into a share of that slack. With `stretch` -- and on
+            # the axis a `contain` fit has exactly filled -- there is no slack and
+            # no pan, which is what a browser does with those too.
+            dst = framed_image_rect(s0, o['w'], o['h'], pm.width(), pm.height())
+            slack_x, slack_y = o['w'] - dst.width(), o['h'] - dst.height()
+            px, py = img_pos(s0)
+            if abs(slack_x) > 0.5: px = px + dx / slack_x * 100
+            if abs(slack_y) > 0.5: py = py + dy / slack_y * 100
+            o['posx'] = max(0, min(100, round(px)))
+            o['posy'] = max(0, min(100, round(py)))
+            it.sync(); win.live_update()
+            win.hint(f'Position image: {o["posx"]}% across, {o["posy"]}% down. '
+                     '(Hold Shift to pan along one axis only.)')
         elif d['mode'] == 'rot':
             it = d['item']; c = it.mapToScene(QPointF(it.o['w'] / 2, it.o['h'] / 2))
             if not d['moved']: win.push_undo(d['snap']); d['moved'] = True
@@ -11948,20 +12085,32 @@ class MainWindow(QMainWindow):
         photo.addAction(cut_a)
         w = photo.widgetForAction(cut_a)
         if w: w.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        # Edit Properties and Position Image are X8's two picture controls
+        # (video `2CG_d6bOx30`, ten minutes on exactly these) and were this
+        # clone's only two `serif_stub`s until JAN-689. Now: the frame-properties
+        # dialog, and a pan tool that drags the photo inside its frame.
+        prop_a = QAction(ticon(['document-properties', 'document-edit'], '≡'), 'Edit Properties', self)
+        prop_a.setToolTip('Edit Properties\nThe selected picture frame — scaling mode, '
+                          'alignment, zoom and rotation inside the frame.')
+        prop_a.triggered.connect(lambda _=False: self.picture_frame_dialog())
+        photo.addAction(prop_a); self.a['picframe'] = prop_a
         for name, icons, glyph in (
-            ('Edit Properties', ['document-properties', 'document-edit'], '≡'),
             ('PhotoLab (PAINTcanvas)', ['darktable', 'applications-graphics'], '◉'),
-            ('Cutout (PAINTcanvas)', ['edit-cut', 'gimp-tool-scissors'], '✂'),
-            ('Position Image', ['transform-move', 'object-align-horizontal-center'], '✥')):
-            is_photo = 'PAINTcanvas' in name
+            ('Cutout (PAINTcanvas)', ['edit-cut', 'gimp-tool-scissors'], '✂')):
             pa = QAction(ticon(icons, glyph), name, self)
-            pa.setToolTip(('Edit the selected picture in just a… PAINTcanvas' if is_photo
-                           else f'{name} — part of the Serif suite, not available in this clone'))
-            pa.triggered.connect((lambda _=False: self.edit_in_paint()) if is_photo
-                                 else (lambda _=False, n=name: self.serif_stub(n)))
+            pa.setToolTip('Edit the selected picture in just a… PAINTcanvas')
+            pa.triggered.connect(lambda _=False: self.edit_in_paint())
             photo.addAction(pa)
-            w = photo.widgetForAction(pa)
-            if w: w.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        pos_a = QAction(ticon(['transform-move', 'object-align-horizontal-center'], '✥'),
+                        'Position Image', self)
+        pos_a.setCheckable(True)
+        pos_a.setToolTip('Position Image\nDrag a photo around inside its frame. '
+                         '(Hold Shift to pan along one axis only.)')
+        pos_a.triggered.connect(lambda _=False: self.set_tool('imgpos'))
+        self.tool_group.addAction(pos_a); photo.addAction(pos_a)
+        self.tool_actions['imgpos'] = pos_a
+        for w_ in (photo.widgetForAction(a_) for a_ in photo.actions()):
+            if w_: w_.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.addToolBar(Qt.TopToolBarArea, photo)
         # Graphic tools for a clicked object: Rotate and Crop are live; the rest mirror
         # WebPlus's fuller tool set but aren't built yet.
@@ -13254,7 +13403,13 @@ class MainWindow(QMainWindow):
                 self.hint(f'{len(os_)} objects selected. Drag to move them together.')
         else:
             t = next((x for x in TOOLS if x[0] == self.tool), None)
-            self.hint(t[4] if t else '')
+            if t:
+                self.hint(t[4])
+            else:
+                # Rotate, Crop Picture and Position Image are built outside
+                # TOOLS; their hint is the second line of their own tooltip.
+                a = self.tool_actions.get(self.tool)
+                self.hint(a.toolTip().split('\n', 1)[-1] if a else '')
 
     # ------------------------------------------------------------ context toolbar
     def build_ctx(self):
@@ -13339,15 +13494,32 @@ class MainWindow(QMainWindow):
             if t == 'text':
                 btn(['format-text-dropcap', 'format-text-direction-ltr'], 'Drop cap — large first letter',
                     lambda: self.set_prop('dropcap', not o.get('dropcap')), checked=bool(o.get('dropcap')), glyph='¶')
-            if t == 'picture':
-                btn(['insert-image', 'document-open'], 'Replace Picture…', lambda: self.pick_picture(o))
-                cb = QComboBox(); cb.addItems(['Fill frame (crop)', 'Fit inside frame', 'Stretch'])
-                cb.setCurrentIndex(['cover', 'contain', 'stretch'].index(o.get('fit', 'cover')))
-                cb.activated.connect(lambda i: self.set_prop('fit', ['cover', 'contain', 'stretch'][i])); add(cb)
+            if t in ('picture', 'lightbox'):
+                if t == 'picture':
+                    btn(['insert-image', 'document-open'], 'Replace Picture…', lambda: self.pick_picture(o))
+                # X8's four Picture Frame scaling modes, and the control bar it
+                # put beside them: pan, zoom and rotate the photo in its frame.
+                cb = QComboBox(); cb.addItems(FIT_NAMES)
+                cur_f = o.get('fit', 'cover')
+                cb.setCurrentIndex(FIT_KEYS.index(cur_f) if cur_f in FIT_KEYS else 0)
+                cb.setToolTip('How the picture is scaled inside its frame')
+                cb.activated.connect(lambda i: self.set_prop('fit', FIT_KEYS[i])); add(cb)
+                btn(['transform-move', 'object-align-horizontal-center'], 'Position Image — drag the photo inside its frame',
+                    lambda: self.set_tool('imgpos'), glyph='✥')
+                btn(['zoom-out'], 'Zoom the photo out inside its frame',
+                    lambda: self.zoom_in_frame(1 / 1.25), glyph='−')
+                btn(['zoom-in'], 'Zoom the photo in inside its frame',
+                    lambda: self.zoom_in_frame(1.25), glyph='+')
+                btn(['object-rotate-left'], 'Rotate the photo 90° left inside its frame',
+                    lambda: self.rotate_in_frame(-90), glyph='⟲')
+                btn(['object-rotate-right'], 'Rotate the photo 90° right inside its frame',
+                    lambda: self.rotate_in_frame(90), glyph='⟳')
+                btn(['document-properties'], 'Picture Frame properties — scaling, alignment, zoom and rotation…',
+                    lambda: self.picture_frame_dialog(o), glyph='≡')
                 # Embedded or linked (guide p. 38), where the picture is placed:
                 # a picture that came in by one route can go out by the other, and
                 # a broken link says so here rather than only in the dialog.
-                if o.get('src') in (self.site.get('assets') or {}):
+                if t == 'picture' and o.get('src') in (self.site.get('assets') or {}):
                     lk = asset_is_link(self.site['assets'][o['src']])
                     mb_ = QComboBox(); mb_.setObjectName('picsource')
                     mb_.addItems(['Embedded', 'Linked' + (' — MISSING' if lk and asset_missing(self.site, o['src']) else '')])
@@ -13419,12 +13591,108 @@ class MainWindow(QMainWindow):
             self.d_assets.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable | QDockWidget.DockWidgetClosable)
             self.hint('Assets panel unpinned.')
 
-    def serif_stub(self, name):
-        self.hint(f'{name} is part of the Serif suite and isn’t available in this clone.')
-        QMessageBox.information(self, name,
-                               f'{name} is part of the Serif suite (PhotoPlus / PhotoLab / Cutout Studio).\n\n'
-                               'Those are separate Serif programs with no Linux equivalent, so this button '
-                               'is here for parity with WebPlus but does not do anything.')
+    # --------------------------------------------- the picture frame (X8 p. 38)
+    def frame_pictures(self):
+        """The selected picture frames — what X8's picture controls act on.
+
+        A lightbox image is the same frame with a click behaviour on it, and it
+        publishes through the same ``img_style_css``, so it positions the same way.
+        """
+        return [q for q in self.sel_objs()
+                if q['type'] in ('picture', 'lightbox') and not q.get('locked')]
+
+    def zoom_in_frame(self, factor):
+        """X8's in-frame zoom buttons: scale the photo while the frame holds still.
+
+        The frame is ``overflow:hidden`` on the page and clipped on the canvas,
+        so whatever grows past an edge is simply hidden — which is what makes
+        this a crop control and not a resize.
+        """
+        objs = [q for q in self.frame_pictures() if q.get('src')]
+        if not objs:
+            self.hint('Select a picture, then zoom the photo inside its frame.'); return
+        self.commit()
+        for q in objs:
+            q['izoom'] = round(max(0.1, min(8.0, img_zoom(q) * factor)), 3)
+        self.refresh()
+        self.hint(f'Photo at {round(img_zoom(objs[0]) * 100)}% inside its frame. '
+                  'Use Position Image to drag it around.')
+
+    def rotate_in_frame(self, deg):
+        """Turn the photo inside its frame, leaving the frame where it is.
+
+        Not the same command as Rotate on the rail: that turns the object and
+        its frame together (``rot``), this turns only what is inside (``irot``).
+        """
+        objs = [q for q in self.frame_pictures() if q.get('src')]
+        if not objs:
+            self.hint('Select a picture, then rotate the photo inside its frame.'); return
+        self.commit()
+        for q in objs:
+            q['irot'] = round((float(q.get('irot', 0) or 0) + deg) % 360, 1)
+        self.refresh()
+        self.hint(f'Photo turned to {objs[0]["irot"]:g}° inside its frame.')
+
+    def picture_frame_dialog(self, o=None):
+        """Edit Properties ▸ Picture Frame — X8's four scaling modes and the two
+        alignments, plus the in-frame zoom and rotation its control bar carried.
+
+        The alignment and the Position Image drag are the same two numbers
+        (``posx`` / ``posy``, published as ``object-position``): this dialog is
+        where you type them, the drag is where you feel them.
+        """
+        o = o or next(iter(self.frame_pictures()), None)
+        if o is None:
+            self.hint('Select a picture frame first, then Edit Properties.')
+            QMessageBox.information(self, 'Picture Frame',
+                                    'Select a picture frame on the page first — Edit Properties '
+                                    'shows that frame’s scaling, alignment, zoom and rotation.')
+            return
+        dlg = QDialog(self); dlg.setWindowTitle('Picture Frame Properties'); dlg.setMinimumWidth(420)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel('<b>Picture Frame</b> — how the picture sits inside the frame '
+                             'you placed. The frame itself does not move.'))
+        form = QFormLayout(); lay.addLayout(form)
+        fit = QComboBox(); fit.addItems(FIT_NAMES); fit.setObjectName('fit')
+        cur_f = o.get('fit', 'cover')
+        fit.setCurrentIndex(FIT_KEYS.index(cur_f) if cur_f in FIT_KEYS else 0)
+        form.addRow('Scaling:', fit)
+        px0, py0 = img_pos(o)
+        hal = QComboBox(); hal.addItems(['Left', 'Centre', 'Right', 'Custom']); hal.setObjectName('halign')
+        val = QComboBox(); val.addItems(['Top', 'Middle', 'Bottom', 'Custom']); val.setObjectName('valign')
+        hs = QSpinBox(); hs.setRange(0, 100); hs.setSuffix(' %'); hs.setValue(px0); hs.setObjectName('posx')
+        vs = QSpinBox(); vs.setRange(0, 100); vs.setSuffix(' %'); vs.setValue(py0); vs.setObjectName('posy')
+        hal.setCurrentIndex({0: 0, 50: 1, 100: 2}.get(px0, 3))
+        val.setCurrentIndex({0: 0, 50: 1, 100: 2}.get(py0, 3))
+        hrow = QHBoxLayout(); hrow.addWidget(hal, 1); hrow.addWidget(hs)
+        vrow = QHBoxLayout(); vrow.addWidget(val, 1); vrow.addWidget(vs)
+        form.addRow('Horizontal alignment:', hrow)
+        form.addRow('Vertical alignment:', vrow)
+        hal.activated.connect(lambda i: i < 3 and hs.setValue((0, 50, 100)[i]))
+        val.activated.connect(lambda i: i < 3 and vs.setValue((0, 50, 100)[i]))
+        hs.valueChanged.connect(lambda v: hal.setCurrentIndex({0: 0, 50: 1, 100: 2}.get(v, 3)))
+        vs.valueChanged.connect(lambda v: val.setCurrentIndex({0: 0, 50: 1, 100: 2}.get(v, 3)))
+        zm = QSpinBox(); zm.setRange(10, 800); zm.setSuffix(' %'); zm.setObjectName('izoom')
+        zm.setValue(round(img_zoom(o) * 100))
+        form.addRow('Zoom inside frame:', zm)
+        rt = QSpinBox(); rt.setRange(0, 359); rt.setSuffix('°'); rt.setObjectName('irot')
+        rt.setValue(int(round(float(o.get('irot', 0) or 0))) % 360)
+        form.addRow('Rotate inside frame:', rt)
+        note = QLabel('Stretch ignores the alignment — it fills the frame on both axes, so '
+                      'there is nothing left over to align. Original size takes the picture '
+                      'at its own pixel size, no scaling.')
+        note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); lay.addWidget(note)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); lay.addWidget(bb)
+        if not dlg.exec(): return
+        self.commit()
+        o['fit'] = FIT_KEYS[fit.currentIndex()]
+        o['posx'], o['posy'] = hs.value(), vs.value()
+        o['izoom'] = round(zm.value() / 100.0, 3)
+        o['irot'] = rt.value()
+        self.select([o['id']]); self.refresh()
+        self.hint(f'Picture frame: {FIT_NAMES[fit.currentIndex()].lower()}, '
+                  f'{hs.value()}% across, {vs.value()}% down, {zm.value()}% zoom, {rt.value()}°.')
 
     def launch_imagepainter(self):
         self.edit_in_paint()
@@ -13772,7 +14040,8 @@ class MainWindow(QMainWindow):
     def set_tool(self, tid):
         if self.editor: self.finish_edit()
         self.tool = tid; self.tool_actions[tid].setChecked(True)
-        self.view.viewport().setCursor({'pointer': Qt.ArrowCursor, 'hand': Qt.OpenHandCursor, 'zoom': Qt.PointingHandCursor}.get(tid, Qt.CrossCursor))
+        self.view.viewport().setCursor({'pointer': Qt.ArrowCursor, 'hand': Qt.OpenHandCursor, 'zoom': Qt.PointingHandCursor,
+                                        'imgpos': Qt.SizeAllCursor}.get(tid, Qt.CrossCursor))
         if tid in ('artistic', 'text') and getattr(self, 'd_fonts', None):
             self.d_fonts.show(); self.d_fonts.raise_()   # bring the Fonts panel forward when a text tool is picked
         self.update_hint()
