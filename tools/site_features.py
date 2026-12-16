@@ -61,6 +61,7 @@ FEATURES = {
             "Character studio tab (font, size, colour, tracking, baseline shift)",
             "Paragraph studio tab (line spacing, space before/after, indents)",
             "Drop caps",
+            "Writing window: one frame's text in a resizable window, for long pages",
             "Grouped font chooser with bundled web fonts",
             "Spell check (F7)",
             "Import text from .txt, .html or Markdown files",
