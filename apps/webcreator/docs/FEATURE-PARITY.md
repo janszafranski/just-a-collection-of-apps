@@ -63,7 +63,11 @@ The suite needs nothing installed beyond PySide6 and runs headless under
 absent and say so (`Pillow` for the picture adjustments, `BeautifulSoup` for the
 folder import); on this machine both are present and both ran.
 
-Every case is cited by name below, so every case belongs to a box.
+Every case is cited by name below, so every case belongs to a box — and
+from JAN-694 that is *checked* rather than asserted: the set of `def test_`
+in `test_parity.py` and the set of names cited in this file were compared
+both ways round, and nothing is cited that does not exist and nothing is
+defined that no box claims.
 **Four ticked boxes name no case of their own**
 and each says where its evidence is instead: section **A**'s installer line
 (shell, not Python, and the only tick in this document resting on something
@@ -118,6 +122,12 @@ about measurement and not about luck: JAN-691's untyped form field closed exactl
 along the line its entry had drawn, and it is the one in the run that was closed
 from a description rather than from a reading. A box is a hypothesis until
 somebody publishes a page and looks at it.
+
+**One thing neither count can catch, and JAN-694 added the check for it.** A case
+name cited in this file that no longer exists in `test_parity.py` is a box resting
+on nothing, and a case defined there that no box claims is evidence nobody is
+reading. Neither shows up in a total, so both sets are compared *both ways round*.
+They came back equal.
 
 **And `offscreen` cannot refuse anything.** With no compositor, `move()` and
 `setGeometry()` on a top-level always appear to work, so no line below claims
@@ -251,12 +261,37 @@ Serif's own paid service is declined in section **N** rather than left blank.
       footer's `top` has to move with the page's own height, so the case
       publishes a 600px page and a 2400px page and subtracts. Evidence:
       `PreviewingAndPublishing.test_an_object_anchored_to_the_bottom_stays_there_on_a_taller_page`.
-- [ ] **A favicon, set in Site Properties** — video `rh5tpbqz0is` sets *"the
+- [x] **A favicon, set in Site Properties** — video `rh5tpbqz0is` sets *"the
       site's favourites icon"* in the site properties dialog, next to the
-      search-engine description. There is no favicon here at all: no field, and
-      no `<link rel="icon">` in any published page — measured, not assumed.
-      Small, cheap, and the one thing a visitor sees on every tab of a site
-      built with this app. **Open**, and the smallest open box in the document.
+      search-engine description. **Help ▸ Settings… ▸ Site ▸ Favourites icon (favicon)**
+      is the field; `picture_uri` passes PNG/JPEG/GIF/WebP straight through and
+      re-encodes everything else — including a `.ico` — as PNG, so any picture
+      file works. The asset is copied into the published folder through the same
+      `img()` every other picture goes through, and one `<link rel="icon">` with
+      the right `type` goes into **every** page's head, not just the home page's.
+      <br>Three things have to be true together or the tab stays blank, and the
+      third is the one that rots: a link naming a file that was never copied out
+      is exactly as blank as no link at all and looks right in the source. So
+      the case asserts the link, asserts it on every page, and `os.path.isfile`s
+      the thing it points at. A second case pins the empty case — no icon
+      chosen emits no `<link>`, so a site that never set one keeps the head it
+      had and no browser is sent after a 404. Evidence:
+      `SitesAndPages.test_a_favicon_is_copied_out_and_linked_in_the_head_of_every_page`,
+      `…test_a_site_with_no_favicon_publishes_no_icon_link_at_all`.
+      <br>**One bug came out with it.** `asset_refs()` — the one rule that
+      decides both the Resource Manager's *Used* column and what a save writes
+      out, unified by JAN-652 — counted references from *objects*, plus
+      `bgimage` and the watermark. A favicon is pointed at by the **site**, so
+      the first save after choosing one would have deleted the picture and left
+      the field still naming it. Three lines in `asset_refs()` fix it —
+      `…test_a_favicon_survives_being_saved_and_is_not_pruned_as_unused` — and
+      **the same hole was open on social-preview images**, which are referenced
+      from `seo.og_image`, per-site and per-page, and nowhere else. Those are
+      counted there too now. That one predates this card and was never in this
+      register; JAN-652's rewrite of the rule widened it from four reference
+      kinds to a dozen and still did not reach it, because every one of the
+      twelve is a picture an *object* points at. A rule about what a document
+      references has to be read from the document down, not from the objects up.
 - [ ] **Backing up your site to web (p. 30) / Maintain Web Site** — *declined, not deferred.* The whole feature is "download your `.wpp` back off the Serif FTP account you published it to". The account is WebPlus.net's, the service was retired with the product, and the general case — get a file back off an FTP server — is a file manager's job and not a web designer's. The thing the feature was really for, not losing the project, is `.wcr` files on disk and whatever Jan's machine already backs up. This is the same shape of refusal as GRAPHICartist's Flash SWF line.
 
 ## C. Layout items  (guide ch. 3, p. 33)
@@ -510,7 +545,7 @@ Serif's own paid service is declined in section **N** rather than left blank.
       a name"*, which is the part of the map object people actually use.
       Evidence:
       `InteractiveObjects.test_a_google_map_publishes_an_embed_for_the_place_and_no_api_key`.
-- [ ] **Street view on the map object** — videos `CdhBO4vrkAc`, `VNk5KHv1ziI` and `7IDqx3ra9VQ`, all three of which advertise *"an interactive Google map with street view if you want it"*, and `7IDqx3ra9VQ` shows the setting. The map here has a place, a pin and a zoom level, and no street-view mode. **Open and small** — it is one more `?layer=` shape on an embed URL that already needs no key — and it is here because three separate Serif videos thought it was worth naming.
+- [x] **Street view on the map object** — videos `CdhBO4vrkAc`, `VNk5KHv1ziI` and `7IDqx3ra9VQ`, all three of which advertise *"an interactive Google map with street view if you want it"*, and `7IDqx3ra9VQ` shows the setting. A tick in the map's own dialog; `layer=c` is the keyless embed's own panorama mode, so **the one thing that made X8's map need an API key is still not needed here**. That pairing is the case, and it is asserted both ways round — off emits no `layer=c`, on emits it and still emits no `key=` — because a build that turned street view on unconditionally would pass either assertion alone. The editor placeholder says *"Street view · …"* instead of *"Map · …"* so the canvas does not claim to be showing the thing it is not. Evidence: `InteractiveObjects.test_the_map_can_open_in_street_view_and_still_needs_no_api_key`.
 - [x] Rollover graphics (p. 75): both images published, and the swap
       <br>The hover image has to be published as a file of its own or the swap
       points at nothing, so the case counts the `<img>` elements. Evidence:
@@ -1003,11 +1038,23 @@ and the thing that happened to WebPlus.
       a user installing Bitvise as an FTP-to-SFTP bridge). `ftplib.FTP_TLS` is
       here, the remote folder is created rather than assumed, the saved password
       sticks when asked to, and Quick Publish is the fast manifest. **SFTP/SSH
-      is the other half and is the box below.** Two details of X8's dialog are
-      not here and are not worth boxes of their own: a *list* of named accounts
-      rather than one remembered set, and a **Test** button that checks the
-      login before a publish rather than failing into the upload. Both are in
-      the build list as one small card.
+      is the other half and is the box below.**
+      <br>**The two details of X8's dialog that were missing are here** (JAN-694).
+      *One:* a **list of named accounts**, so a staging host and a live host are
+      a drop-down apart instead of a retype — Save as… / Forget, and the one
+      remembered set stays beside them as "whatever was typed last", so an
+      install that never names an account behaves exactly as it did.
+      *Two:* a **Test** button that signs in, checks the remote folder and
+      leaves, for all three protocols. The thing it buys is learning the
+      password is wrong, or `public_html` is spelt differently here, *before* an
+      upload starts writing half a site. The case asserts the whole transcript —
+      `connect, login, pasv, cwd, quit` — because a test that writes is not a
+      test, and asserts that a refused login comes back carrying the server's own
+      words rather than as a silent success. Evidence:
+      `PreviewingAndPublishing.test_a_named_publish_account_round_trips_and_carries_no_password`,
+      `…test_the_test_button_signs_in_and_checks_the_folder_without_uploading`.
+      <br>**Three:** the saved password no longer goes into `QSettings` as plain
+      text wherever a keyring exists — see the §4b row in the triage table.
 - [x] **Publishing over SFTP (SSH) — the other half of §4b, and the thread that closes it**
       <br>Not an X8 box: X8 could not do this, which is the whole point. The
       opening quote of the forum's largest cluster is the error itself —
@@ -1176,7 +1223,7 @@ and the thing that happened to WebPlus.
       sides of that condition. Evidence:
       `PreviewingAndPublishing.test_a_base_url_turns_on_the_sitemap_and_robots_points_at_it`.
 - [ ] **Publishing to WebPlus.net (p. 156)** — *declined.* Serif's own paid hosting, retired with the product, and three of the 31 videos are about setting it up. There is nothing to build: the destination does not exist. Publishing to a folder and publishing over FTP are both ticked above and between them reach every host that does.
-- [ ] **`<meta name="keywords">`** — *declined, and the first thing to say is that the SEO dialog's **focus keyword** is a different thing and does exist.* Video `rh5tpbqz0is` sets *"the search engine description and keywords"* in X8's site properties, so this is a real X8 field; it is refused because Google stopped reading the tag in 2009 and the others followed, which makes it a box whose only effect is to tell a competitor what you are targeting. **One correction belongs with the refusal**: the Auto-generate SEO command's tooltip says it fills in *"titles, descriptions and keywords"*, and what it actually fills in is a title, a description and a single focus keyword that no tag carries. The tooltip overpromises by one word and should be fixed; see the build list.
+- [ ] **`<meta name="keywords">`** — *declined, and the first thing to say is that the SEO dialog's **focus keyword** is a different thing and does exist.* Video `rh5tpbqz0is` sets *"the search engine description and keywords"* in X8's site properties, so this is a real X8 field; it is refused because Google stopped reading the tag in 2009 and the others followed, which makes it a box whose only effect is to tell a competitor what you are targeting. **The correction that belonged with the refusal is made** (JAN-694): the Auto-generate SEO command's tooltip said it fills in *"titles, descriptions and keywords"*, and what it fills in is a title, a description and a single **focus keyword** that no tag carries. The refusal was right and the tooltip was wrong, so the tooltip now says *"the title, description and focus keyword"*. A one-line edit with no case of its own — there is no behaviour under it to drive, and a case asserting the text of a tooltip is the kind of case this register is written to avoid.
 - [x] **Deleting a page on the server, and pruning what the site no longer has** — *was the one open box in this chapter with a correctness argument rather than a convenience one; closed by JAN-690*
       <br>The forum's §4h (t1179). Publishing wrote and overwrote and never
       deleted: no unlink, no orphan sweep, no record of what went out last time
@@ -1382,10 +1429,10 @@ transcripts are at `~/.local/share/paperclip-tools/serif-transcripts/raw/`
 | `2CG_d6bOx30` | X7/X8 — Pictures 2: Positioning | **moved, and it is the finding that mattered.** Cited by **C** for *the three fits*; watched, it is almost entirely **Position Image** and **Edit Properties ▸ Picture Frame** — which were then section **M**'s two inert controls — with **four** scaling modes and vertical/horizontal alignment. It became **C**'s own box and **JAN-689 built it**, which is how a mis-cited video ended up closing two census lines |
 | `_Fjpc1A7SCQ` | X7/X8 — Pictures 3: Cutout Studio | **confirmed → C**, control for control: discard brush, keep brush, erase, grow tolerance, zoom slider — all present here. Serif additionally has *show tinted* and a preview whose background colour changes; the **C** line says why ours does not need them |
 | `9x4WTj519Mc` | X7/X8 — Cookie Control Scripts | **confirmed → L**, exactly: a Civic UK script pasted into *View ▸ Page HTML Source* with a second file added through *Site Manager ▸ File Manager*. Ours is emitted, which is the **L** line. Also shows that every X8 template ships a privacy-policy page |
-| `hhrhh9802Tk` | X7/X8 — Setting up third party hosting | **confirmed → L**, and the source of two small gaps now named on that line: a *list* of named FTP accounts, and a **Test** button that checks the login before publishing. Also: publish selected pages vs all pages |
+| `hhrhh9802Tk` | X7/X8 — Setting up third party hosting | **confirmed → L**. It was the source of two small gaps on that line — a *list* of named FTP accounts, and a **Test** button that checks the login before publishing — and **both were built on JAN-694**. Still outstanding from it: publish selected pages vs all pages |
 | `EQadNJNWNr8` | X7 — Design Your Own Website with Drag and Drop Simplicity | **moved.** Not the Assets panel: 153 words of advert for X7 generally — custom layouts, *"even add your own code"*, ready-made graphics, nav bars, social gadgets, forms, the site manager for SEO, **a dedicated video player** (**H**, and the reason `videoplayer` is parity and not an extra), HTML5, 64-bit. **K**'s assets line now cites `xW3Kro_gUqE`'s asset-browser search instead |
 | `fq1Goq_AVqc` | X7 Tutorial — Quick Start! | **confirmed → B**, the same arc as X8's quick start. Its one feature nothing here has: the **Objects tab**, a tree of every object on the page with thumbnails, used to reach a slider's third panel. Our Layers panel is the near relative |
-| `rh5tpbqz0is` | X6 Tutorial — Creating a Site From Scratch | **confirmed → B** (p. 18). Source of two new **B** lines: **attach an object to the bottom of the page** (ticked) and **a favicon in Site Properties** (open). Also: page *name* vs *title* vs *file name* as three fields, and site-properties keywords (declined in **L**) |
+| `rh5tpbqz0is` | X6 Tutorial — Creating a Site From Scratch | **confirmed → B** (p. 18). Source of two new **B** lines: **attach an object to the bottom of the page** and **a favicon in Site Properties** — both now ticked, the favicon on JAN-694. Also: page *name* vs *title* vs *file name* as three fields, and site-properties keywords (declined in **L**) |
 | `ec9tYm2u2ag` | X6 Tutorial — QuickStart! | **confirmed → B**, and adds *autofit text to frame*, dynamic guides, and dragging a **page-layout asset** onto the page edge to create a sibling or child page |
 | `CdhBO4vrkAc` | X6 — Create a Website Now! | **moved** from *"design templates"*: 486 words sweeping the whole product — Flickr-linked galleries, 40 import file types, Button Studio / PhotoLab / Cutout Studio, smart guides, mobile pages with device detection, blog, forums, **surveys**, e-commerce with **product options** (→ **F**'s product box, closed by JAN-692), **a Google map with street view** (→ **E**'s new open box), Site Checker, analytics, mailing lists, password-protected pages |
 | `xv5jjwyypyY` | Customizing a Website is So Easy with WebPlus X6 | **confirmed → B** — 97 words, and it is precisely templates and their colour schemes: *"over 60 templates… choose from a hundred colour schemes"* |
@@ -1451,7 +1498,7 @@ exactly why the corpus is kept.
 | **4a** | *page size is fixed and cannot be made fluid* | **satisfied** | The design width is still what you draw against, and it is no longer what a visitor gets: below it the page is fluid, above it it grows to fill the window to 150% and then centres |
 | **4b** | `FTP has been disabled, use SFTP`; TLS required on the control channel (t892, t1014, t882, t866, t727 …) | **satisfied — the second half by JAN-678** | FTPS/TLS was already here (`ftplib.FTP_TLS`). SFTP/SSH is now here too, over OpenSSH's own `sftp`, so the Bitvise bridge of t727 has nothing left to bridge. Two boxes in **L**; the sixth-control question in **M** is answered by deletion. `PreviewingAndPublishing.test_the_sftp_upload_puts_the_whole_published_tree_on_the_far_side` |
 | **4b** | *"the remote folder public_html does not exist"* (t882) | **already satisfied** | `ftp_upload_tree` creates every folder on the way down rather than assuming it. `PreviewingAndPublishing.test_the_ftp_walker_sends_every_file_and_makes_every_folder` |
-| **4b** | *the saved password is silently discarded every session* | **already satisfied** | A "Remember password" tick, persisted in `QSettings`. **One honesty note**: it is stored in plain text there, which is what WebPlus did too and what a desktop keyring exists to stop. A small card, not an open box |
+| **4b** | *the saved password is silently discarded every session* | **satisfied — and the honesty note is closed too (JAN-694)** | A "Remember password" tick, which is the wish. It used to stick in `QSettings` **in plain text with nothing on screen saying so** — what WebPlus did, which is not a defence. It now goes to the **desktop keyring** through libsecret's own `secret-tool` (no new dependency: WEBcreator's only import is PySide6, and `secret-tool` is what GNOME Keyring and KWallet both answer to), and when the keyring takes it any `QSettings` copy is removed, so turning a keyring on does not leave yesterday's plaintext behind. On a desktop with no keyring the old fallback is still the behaviour **and the dialog says so in as many words**, which is the part that was missing. Both branches are driven, against a stand-in rather than Jan's real keyring: `PreviewingAndPublishing.test_a_remembered_password_goes_to_the_keyring_and_leaves_no_plain_copy` |
 | **4b** | *a ten-minute hang at the "remote manifest update" stage* | **already satisfied** | There is no remote manifest: Quick Publish diffs locally off `publish_site.last_stats`. `PreviewingAndPublishing.test_a_second_publish_rewrites_only_the_page_that_changed` |
 | **4b** | *resumable uploads* | **declined** | A resume needs server-side state about a part-sent file. Re-publishing is incremental already, so the thing a resume saves is one large file's worth of bytes on a dropped connection |
 | **4c** | **the Description box emits no `<meta name="description">` at all** (t1017, t823, t837, t878, t1173, t713, t239) | **already satisfied — the claim was false here before this pass** | Emitted on every page, configured or auto-derived, with Open Graph and Twitter beside it. New **L** line. `SocialMedia.test_a_meta_description_is_emitted_whether_or_not_seo_is_configured` |
@@ -1470,7 +1517,7 @@ exactly why the corpus is kept.
 | **4e** | secure contact form with no first-party gateway left alive (t1053, t605) | **already satisfied** | Netlify, Formspree and `mailto:`, all three driven. `Forms.test_each_of_the_three_submission_routes_publishes_its_own_markup` |
 | **4e** | a styled file-upload button (t724) | **was a real gap; closed by JAN-691** | A field has a type now — eleven of them plus `required`, set in a field editor — and the upload button is CSS over `input[type=file]` in the form's accent colour. The care went on the routes: Netlify and Formspree get `enctype="multipart/form-data"`, `mailto:` cannot carry an attachment and says so instead of dropping the field. **I**. `Forms.test_one_of_every_field_type_publishes_its_own_control`, `…test_a_file_field_says_what_each_of_the_three_routes_does_with_it` |
 | **4e** | a store: PayPal / Stripe / Square, downloadable goods, and a handling charge that **cannot be changed** (t1127, t473) | **was a real gap — medium; closed by JAN-692** | Was one item, one price, one currency, PayPal only. Now a product with options, postage and a handling charge in PayPal's own parameter names, and Stripe Payment Links and Square checkout links as the other two targets. Downloadable goods are the digital flag (`no_shipping=1`, no postage). t473's handling charge is read, and read under the name the mode needs. **F**, eight cases |
-| **4e** | date-aware event lists that auto-expire past events (t848) | **real gap — small** | The News Feed sorts by date, newest first, and nothing drops a past one. The sort is the hard half and it is done; "hide entries older than today" is a filter on it. Open, in **O** |
+| **4e** | date-aware event lists that auto-expire past events (t848) | **satisfied by JAN-694** | *Hide entries dated before today* on the News Feed, a filter over the sort that was already there. Today itself stays and undated entries stay; `news.json` and the RSS get the same filter. t848's author's method was *"to delete and re-stack by hand"*, and that is the thing that is gone. Ticked in **O**. `BeyondX8.test_the_news_feed_can_drop_entries_whose_date_has_passed` |
 | **4e** | auto-updating index/link page (t274) | **already satisfied** | Insert ▸ Index Page, grouped and linked, updatable in place. `BeyondX8.test_the_index_page_links_to_every_other_page_in_the_site` |
 | **4e** | a blog (t888), a comments thread (t970) | **answered on both, by JAN-700** | A comment thread is a Disqus or Discourse embed. A blog's *reading* side — dated child pages rendered as cards — is section **O**'s News Feed; its *posting* side is Bear Blog, named with its route and its price in **F**. Neither needs a server of ours, which was the open half of this row |
 | **4f** | superscripts add leading and half the digits are missing (t1091, 21 posts) | **already satisfied** | A character format, driven on a real editor and read out of the published CSS. New **J** line. `Text.test_superscript_and_subscript_reach_the_published_page` |
@@ -1513,8 +1560,9 @@ server-side delete) and three small (§4e's field types, §4e's event expiry,
 delete and §4h's clean URLs were closed together by JAN-690, in that order and
 not the other, because turning clean URLs on is itself the largest orphan a
 site can produce; §4e's field types by JAN-691; and §4e's store by JAN-692,
-which is the only medium one left after JAN-690's. So **one of the five is
-still open** — §4e's event expiry, small. The sixth is cross-cutting item
+which is the only medium one left after JAN-690's. **The fifth and last is
+§4e's event expiry, closed by JAN-694**, so all five are ticks now and the
+column above no longer says *real gap* for any of them. The sixth is cross-cutting item
 **X-5**, crash recovery on next launch, which belongs to the suite and not to
 this app. One more — the drop-down running off the right edge — is a CSS fix
 on the last nav item that `offscreen` cannot witness, so it is in the build list
@@ -1582,7 +1630,9 @@ siblings had never happened here, so there is nothing to port. The risk is that
       silently rots is the order — newest first, by the page's own date and not
       by authoring order — so that is what the case reads. Evidence:
       `BeyondX8.test_the_news_feed_publishes_a_card_per_child_page_newest_first`.
-- [ ] **The News Feed keeps entries whose date has passed** — the forum's §4e (t848), whose author's current method for an events list is *"to delete and re-stack by hand"*. The feed sorts by date, newest first, and nothing drops yesterday's event: for news that is correct, for events it is not. **Open and small** — the sort is the hard half and it is already done, so this is a flag (*hide entries older than today*) and a filter over it. It is in **O** rather than **E** because the News Feed is ours; X8 never had one of these to get wrong.
+- [x] **The News Feed can drop entries whose date has passed** — the forum's §4e (t848), whose author's method for an events list was *"to delete and re-stack by hand"*. *Hide entries dated before today* turns the feed into a what's-on list; left off — which is the default — an old news story is still worth reading and nothing changes. `news_drop_past` filters over the existing sort, which was the hard half and was already done.
+      <br>**Two edges are the feature, and both are cases.** *Today stays*: an event is on all day, and a list that drops this morning's talk at 00:01 is the same bug pointing the other way. *Undated entries stay*: no date is not a past date, and dropping them would make the flag delete half of an ordinary hub. Driven against real dates either side of a real `date.today()` rather than a frozen clock, because the thing being tested is a date comparison and a frozen clock is the one thing that cannot catch it going stale.
+      <br>**And the cards are not the only copy of the list.** `news.json` and the per-hub RSS are built from the same items, so the flag reaches them too — a feed reader showing last month's talk is the same bug one file over. The editor canvas honours it as well, and pays for the byline scan it normally skips only when the flag is on. Evidence: `BeyondX8.test_the_news_feed_can_drop_entries_whose_date_has_passed`, `…test_the_events_flag_reaches_news_json_and_the_rss_feed_too`. It is in **O** rather than **E** because the News Feed is ours; X8 never had one of these to get wrong.
 - [x] **Publishing to GitHub Pages**
       <br>X8 published to a folder, to FTP, or to Serif's own hosting. This is a
       third route and it is ours, per-site, configured on the document rather
@@ -1712,10 +1762,13 @@ the box in its own section, and touch nothing else in this file.
 5. ~~**C** — Linked pictures and the Resource Manager.~~ **Closed by JAN-652.** Additive, as the open entry asked: embedded stays the default, a linked asset is the same content-addressed entry holding a path, and no existing document converts. Six cases, listed on the box.
 7. ~~**F** — Blog, forum, login, membership, mailing lists. *Open on three of five*: it is a server.~~ **Closed by JAN-700**, and it is the one box in this list that closed without anything being built. Jan's decision of 2026-12-15 was to stay static, so all five now name a provider, a route through the app, a case that drives it and the price: Bear Blog, Discourse, Cloudflare Access, Cloudflare Access or Memberstack, Buttondown. Two of those prices are not small and section **F** says so — Discourse is $100/month past its free tier and Memberstack is $29/month plus 4% from launch. The open box was never *"this cannot be done"*; it was *"a backend is a decision somebody could make"*, and this is the decision, written down with what it buys: free hosting anywhere, no account with us, no server to keep running.
 10. ~~**C** — Position Image, Edit Properties, the fourth scaling mode and frame alignment.~~ **Closed by JAN-689**, and it closed section **M**'s two photo-bar stubs with it, which is what being the one box where the stub census and a parity gap were the same gap meant. The output side was the two CSS properties this line predicted — `object-fit:none` and `object-position` — and the work was the editor it predicted too: a pan tool on the canvas, in-frame zoom and rotate, and the Picture Frame properties dialog. The census is three and they are all the polygon editor's (item 6).
+11. ~~**B** — a favicon in Site Properties.~~ **Closed by JAN-694.** It was the smallest open box in this document and the one thing a visitor sees on every tab of every site built here: a field in Settings ▸ Site, the asset copied out through the same `img()` as every other picture, and one `<link rel="icon">` in the head of **every** page. The case `os.path.isfile`s the thing the link points at, because a link naming a file that was never copied out is exactly as blank as no link at all and looks right in the source.
+13. ~~**E** — street view on the map object.~~ **Closed by JAN-694**: a tick in the map's dialog and `layer=c` on the embed — the keyless embed's own panorama mode, so the one thing that made X8's map need an API key is still not needed here. Three separate Serif videos named it, which is why a one-parameter gap was a box at all.
 14. ~~**F** — a product rather than a button: options, shipping, a second processor.~~ **Closed by JAN-692**, as one feature and not three: the object is a product with option pairs, postage, a handling charge, a quantity and a digital-goods flag, published under PayPal's own parameter names, and Stripe Payment Links and Square checkout links as the second and third targets. The two link processors are deliberately *not* sent a price or a postage charge of ours — neither reads one, and a figure a processor ignores is t473 again. It also found a defect in the ticked box above it: Add to Cart published `cmd=_cart` with no `add=1`, which is PayPal's instruction to show the cart rather than put the item in it.
 15. ~~**I** — a form field is a label with no type: no dropdown, no date, no required, no file upload.~~ **Closed by JAN-691.** Eleven types and a `required` tick, set in a real field editor — which was the work, as this line said it would be. The output was the easy half; the half worth the care was that **only two of the three submission routes can carry a file**, so `mailto:` now publishes an upload field switched off with a line saying why, rather than taking the field and dropping it. t724's styled upload button was the last ten minutes. A field left on **Automatic** is still stored as a plain string and still guessed from its label, so no site built before this changes shape (§4e, t724).
 16. ~~**L** — clean URLs without the `.html`.~~ **Closed by JAN-690** (§4h, t1219), and deliberately not before it: switching an indexed site to `/about` orphans a file on the server for every page at once, which is item 17's defect, so this half rode with that one rather than shipping the bug before the fix.
 17. ~~**L** — deleting a page on the server, and pruning what the site no longer has.~~ **Closed by JAN-690** (§4h, t1179) — this was *the one with a correctness argument rather than a convenience one*, and it is a manifest and a diff rather than a sweep, shown rather than acted on, because the way to get this wrong is to delete somebody's files.
+19. ~~**O** — the News Feed keeps entries whose date has passed.~~ **Closed by JAN-694**: *hide entries dated before today*, off by default, a filter over the sort that was already the hard half. Today itself stays and undated entries stay, and `news.json` and the RSS get the same filter (§4e, t848).
 
 **From JAN-619's pass, unchanged:**
 
@@ -1726,14 +1779,11 @@ the box in its own section, and touch nothing else in this file.
 
 **New, from the captions:**
 
-11. **B** — a favicon in Site Properties. *Open, smallest in the document.*
 12. **D** — a target window per link, and anchors on the navigation bar. *Open, both small.*
-13. **E** — street view on the map object. *Open, small*: three separate Serif videos name it.
 
 **New, from the forum:**
 
-18. **L** — `<meta name="keywords">`. *Declined*: dead since 2009, and the focus keyword that does exist is a different thing. One tooltip overpromises by a word and is in the build list.
-19. **O** — the News Feed keeps entries whose date has passed. *Open, small* (§4e, t848): the sort is the hard half and it is done.
+18. **L** — `<meta name="keywords">`. *Declined*: dead since 2009, and the focus keyword that does exist is a different thing. The tooltip that overpromised by a word was corrected on JAN-694.
 
 **Not boxed here, and why:** cross-cutting items **X-3** (defaults that do not
 persist) and **X-5** (crash recovery on next launch) are suite-wide mechanisms

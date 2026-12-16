@@ -438,6 +438,65 @@ class SitesAndPages(unittest.TestCase):
         items = [p['title'] for p, _kids in W.nav_items(site)]
         self.assertEqual(items, ['Home', 'About'])
 
+    def test_a_favicon_is_copied_out_and_linked_in_the_head_of_every_page(self):
+        """p. 18's site properties, and video ``rh5tpbqz0is`` ("the site's
+        favourites icon"). Three things have to be true together or the tab
+        stays blank: the ``<link rel="icon">`` is in the head, it is in *every*
+        page's head and not only the home page's, and the file it names was
+        actually written into the published folder. The last one is the half
+        that rots -- a link to an icon that was never copied is exactly as blank
+        as no link at all, and looks right in the source."""
+        site = W.tpl_blank('Icon')
+        site['favicon'] = W.add_asset(site, _PIXEL)
+        site['assetnames'] = {site['favicon']: 'crest.png'}
+        W.add_page(site, 'About')
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(site, folder)
+        hrefs = set()
+        for p in site['pages']:
+            html = open(os.path.join(folder, p['file']), encoding='utf-8').read()
+            m = re.search(r'<link rel="icon"([^>]*)href="([^"]+)"', html)
+            self.assertIsNotNone(m, f'no favicon link in {p["file"]}')
+            self.assertIn('type="image/png"', m.group(1))
+            hrefs.add(m.group(2))
+        self.assertEqual(len(hrefs), 1, hrefs)
+        self.assertTrue(os.path.isfile(os.path.join(folder, hrefs.pop())))
+
+    def test_a_site_with_no_favicon_publishes_no_icon_link_at_all(self):
+        """The other half of the same box: an empty field writes nothing, so a
+        site that never set one keeps the head it had before this existed and a
+        browser is never sent after a 404."""
+        html, _ = published()
+        self.assertNotIn('rel="icon"', html)
+
+    def test_a_favicon_survives_being_saved_and_is_not_pruned_as_unused(self):
+        """``asset_refs`` decides what ``write`` keeps, and it counted the
+        pictures *objects* point at. The favicon is pointed at by the **site**,
+        so without being counted there it was written out of the file on the
+        next save -- the field would still read 'crest.png' and the picture
+        behind it would be gone.
+
+        The **social-preview images are the same hole** and it predates this
+        card: ``seo.og_image`` is set per site and per page and is referenced
+        nowhere else, so both go in here beside the favicon. All three are one
+        assertion each on one saved file, because the bug is the same bug and a
+        case per field would not catch a fourth."""
+        import json
+        win = window()
+        site = W.tpl_blank('Keep')
+        site['favicon'] = W.add_asset(site, _PIXEL)
+        site.setdefault('seo', {})['og_image'] = W.add_asset(site, _PIXEL2)
+        site['pages'][0].setdefault('seo', {})['og_image'] = W.add_asset(site, _PIXEL3)
+        win.set_site(site)
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        path = os.path.join(folder, 'keep.webc')
+        self.assertTrue(win.write(path))
+        with open(path, encoding='utf-8') as fh:
+            saved = json.load(fh)['site']
+        self.assertIn(saved['favicon'], saved['assets'])
+        self.assertIn(saved['seo']['og_image'], saved['assets'])
+        self.assertIn(saved['pages'][0]['seo']['og_image'], saved['assets'])
+
 
 # --------------------------------------------------------------------------
 # C. Layout items  (guide ch. 3, p. 33)
@@ -1230,6 +1289,21 @@ class InteractiveObjects(unittest.TestCase):
         self.assertIn('<iframe', html)
         self.assertIn('Woldingham', html)
         self.assertNotIn('key=', html)
+
+    def test_the_map_can_open_in_street_view_and_still_needs_no_api_key(self):
+        """Named by three separate Serif videos (``CdhBO4vrkAc``,
+        ``VNk5KHv1ziI``, ``7IDqx3ra9VQ``) and demonstrated in the third. The
+        point of the case is the *pair*: street view is one more parameter on
+        the keyless embed, so turning it on must not reintroduce the API key the
+        case above exists to prove we do without. Asserted both ways round, or a
+        build that emitted ``layer=c`` unconditionally would pass."""
+        plain, _ = published([W.mk('map', 10, 10, place='Dover')])
+        self.assertNotIn('layer=c', plain)
+        street, _ = published([W.mk('map', 10, 10, place='Dover', street=True)])
+        self.assertIn('layer=c', street)
+        self.assertIn('Dover', street)
+        self.assertNotIn('key=', street)
+        self.assertIsNotNone(element(street, 'map'))
 
     def test_a_rollover_picture_publishes_both_images_and_the_swap(self):
         """p. 75. The hover image has to be published as a file of its own, or
@@ -2932,6 +3006,163 @@ class PreviewingAndPublishing(unittest.TestCase):
         self.assertTrue(any(p.startswith('public_html/images/') for p in sent), sent)
         self.assertEqual(len(rec.files), len(sent))
 
+    def test_a_named_publish_account_round_trips_and_carries_no_password(self):
+        """X8 kept a *list* of named accounts (video ``hhrhh9802Tk``); this app
+        kept one remembered set, so anyone with a staging host and a live host
+        retyped everything between them. Asserted on the store rather than
+        through the dialog, because what breaks is the round trip and the one
+        rule the shape has: an account holds the protocol, host, port, user and
+        folder, and it does **not** hold the password -- which is what makes the
+        account list itself safe to read, copy or back up."""
+        from PySide6.QtCore import QSettings
+
+        s = QSettings(os.path.join(tempfile.mkdtemp(prefix='wc-parity-'), 's.ini'),
+                      QSettings.IniFormat)
+        self.assertEqual(W.publish_accounts_load(s), [])
+        live = dict(name='Live', proto=1, host='ftp.example.org', port=21,
+                    user='web', dir='/public_html', passive=True)
+        stage = dict(name='Staging', proto=2, host='ssh.example.net', port=2222,
+                     user='deploy', dir='/srv/staging', passive=False)
+        W.publish_accounts_save(s, W.publish_accounts_put(W.publish_accounts_put([], live), stage))
+        back = W.publish_accounts_load(s)
+        self.assertEqual([a['name'] for a in back], ['Live', 'Staging'])
+        self.assertEqual(back[0], live)
+        self.assertEqual(back[1]['port'], 2222)
+        for a in back:
+            self.assertEqual(set(a), set(W.PUBLISH_ACCOUNT_FIELDS))
+        # Saving a name again replaces that account instead of making a second
+        # one with the same name, which is the bug a list invites.
+        W.publish_accounts_save(s, W.publish_accounts_put(back, dict(live, host='ftp2.example.org')))
+        again = W.publish_accounts_load(s)
+        self.assertEqual(sorted(a['name'] for a in again), ['Live', 'Staging'])
+        self.assertEqual(next(a for a in again if a['name'] == 'Live')['host'], 'ftp2.example.org')
+        # A settings file somebody hand-edited must not be able to stop a publish.
+        s.setValue(W.PUBLISH_ACCOUNTS_KEY, '{not json')
+        self.assertEqual(W.publish_accounts_load(s), [])
+
+    def test_a_remembered_password_goes_to_the_keyring_and_leaves_no_plain_copy(self):
+        """The other half of granting §4b's wish. The password *sticks*, which
+        the forum asked for twice -- and it stuck in ``QSettings`` as plain text
+        with nothing on screen saying so, which WebPlus also did and which is
+        not a defence. ``secret-tool`` is stood in for, because a case that
+        wrote to Jan's real keyring is a case that leaves something behind.
+
+        Both branches are driven, and the second is the point: with a keyring the
+        settings file ends up holding nothing, and *without* one the old
+        plaintext fallback is still exactly there. That fallback is what the
+        dialog now confesses to, and this is the case that stops the confession
+        from becoming a lie."""
+        from PySide6.QtCore import QSettings
+
+        class _Ran:
+            def __init__(self, code=0, out=''):
+                self.returncode, self.stdout, self.stderr = code, out, ''
+
+        class Keyring:
+            """``secret-tool`` over a dict: store reads stdin, lookup prints,
+            clear forgets. ``working=False`` is a desktop with no keyring."""
+
+            def __init__(self, working=True):
+                self.box, self.working = {}, working
+
+            def __call__(self, argv, input=None, **kw):
+                if not self.working:
+                    return _Ran(1)
+                verb, who = argv[1], argv[-1]
+                if verb == 'store':
+                    self.box[who] = (input or '').rstrip('\n'); return _Ran(0)
+                if verb == 'lookup':
+                    return _Ran(0, self.box[who] + '\n') if who in self.box else _Ran(1)
+                self.box.pop(who, None); return _Ran(0)
+
+        s = QSettings(os.path.join(tempfile.mkdtemp(prefix='wc-parity-'), 's.ini'),
+                      QSettings.IniFormat)
+        ring = Keyring()
+        self.assertEqual(W.publish_password_save(s, 'Live', 'hunter2', run=ring, tool='secret-tool'),
+                         'keyring')
+        self.assertEqual(s.value(W.publish_pw_key('Live'), ''), '',
+                         'the password was also left in the settings file')
+        self.assertEqual(W.publish_password_load(s, 'Live', run=ring, tool='secret-tool'), 'hunter2')
+        # Two accounts are two entries, not one overwritten.
+        W.publish_password_save(s, 'Staging', 'other', run=ring, tool='secret-tool')
+        self.assertEqual(W.publish_password_load(s, 'Live', run=ring, tool='secret-tool'), 'hunter2')
+        # Unticking "remember" clears the keyring entry too, not just the field.
+        self.assertEqual(W.publish_password_save(s, 'Live', '', run=ring, tool='secret-tool'),
+                         'cleared')
+        self.assertEqual(W.publish_password_load(s, 'Live', run=ring, tool='secret-tool'), '')
+
+        # No keyring: the documented fallback, and the unnamed set still uses the
+        # original `ftp/pw` key, so an install that upgrades into this finds the
+        # password it already had rather than asking for it again.
+        none = Keyring(working=False)
+        self.assertEqual(W.publish_pw_key(''), 'ftp/pw')
+        self.assertEqual(W.publish_password_save(s, '', 'hunter2', run=none, tool='secret-tool'),
+                         'settings')
+        self.assertEqual(s.value('ftp/pw', ''), 'hunter2')
+        self.assertEqual(W.publish_password_load(s, '', run=none, tool='secret-tool'), 'hunter2')
+
+    def test_the_test_button_signs_in_and_checks_the_folder_without_uploading(self):
+        """X8 had a **Test** button (video ``hhrhh9802Tk``) and the first thing
+        that tested the credentials here was the upload itself -- which is how
+        you learn the password is wrong with half a site already on the server.
+
+        Driven against a recording stand-in, the same bargain the walker's cases
+        make. Three things: the test logs in, looks at the remote folder and
+        leaves (no ``storbinary``, no ``mkd`` -- a test that writes is not a
+        test); a refused login comes back as a failure carrying the server's own
+        words and not as a silent success; and the SFTP batch is a ``cd`` and a
+        ``pwd``, with nothing in it that puts a file."""
+        class Fake:
+            def __init__(self, refuse=''):
+                self.refuse, self.log = refuse, []
+
+            def connect(self, host, port, timeout=None):
+                self.log.append('connect')
+
+            def login(self, user, pw):
+                self.log.append('login')
+                if self.refuse: raise RuntimeError(self.refuse)
+
+            def set_pasv(self, on):
+                self.log.append('pasv')
+
+            def cwd(self, path):
+                self.log.append('cwd')
+
+            def quit(self):
+                self.log.append('quit')
+
+        good = Fake()
+        ok, msg = W.ftp_test_login('ftp.example.org', 21, 'web', 'hunter2', '/public_html',
+                                   factory=lambda: good)
+        self.assertTrue(ok, msg)
+        self.assertIn('/public_html', msg)
+        self.assertEqual(good.log, ['connect', 'login', 'pasv', 'cwd', 'quit'])
+
+        bad = Fake(refuse='530 Login incorrect')
+        ok, msg = W.ftp_test_login('ftp.example.org', 21, 'web', 'wrong', factory=lambda: bad)
+        self.assertFalse(ok)
+        self.assertIn('530', msg)
+        self.assertEqual(bad.log[-1], 'quit', 'a refused test left the connection open')
+
+        self.assertEqual(W.sftp_test_script('/srv/www'), ['cd "/srv/www"', 'pwd'])
+        seen = {}
+
+        def fake_sftp(argv, input=None, **kw):
+            seen['argv'], seen['batch'] = argv, input
+            class R:
+                returncode, stderr = 0, ''
+                stdout = 'sftp> pwd\nRemote working directory: /srv/www\n'
+            return R()
+
+        ok, msg = W.sftp_test_login('ssh.example.net', 2222, 'deploy', '', '/srv/www',
+                                    sftp_bin='/bin/true', run=fake_sftp)
+        self.assertTrue(ok, msg)
+        self.assertIn('/srv/www', msg)
+        self.assertNotIn('put ', seen['batch'])
+        self.assertNotIn('-mkdir', seen['batch'])
+        self.assertIn('-b', seen['argv'])
+
     def test_the_sftp_script_walks_the_tree_with_the_same_code_as_the_ftp_walker(self):
         """JAN-678's "shared or mirrored, not forked", asked of the two walkers
         rather than of the diff. Both go through ``upload_tree``, so the file
@@ -3494,6 +3725,69 @@ class BeyondX8(unittest.TestCase):
         self.assertEqual(titles, ['Newer story', 'Older story'], titles)
         self.assertIn(new['file'], html)
 
+    def test_the_news_feed_can_drop_entries_whose_date_has_passed(self):
+        """The forum's §4e (t848), whose author's method for a what's-on list
+        was *"to delete and re-stack by hand"*. Driven against real dates either
+        side of a real today, not a frozen clock, because the bug this fixes is
+        a date comparison and a frozen clock is the one thing that cannot catch
+        it going stale. Three things are asserted: yesterday goes, tomorrow
+        stays, and **today stays** -- an event is on all day, and a list that
+        drops this morning's talk at 00:01 is the same bug the other way up.
+        Undated pages stay too: no date is not a past date."""
+        import datetime
+        today = datetime.date.today()
+        site = W.tpl_blank('What’s on')
+        hub = site['pages'][0]
+        gone = W.add_page(site, 'Last week’s talk')
+        gone['level'] = 1; gone['date'] = (today - datetime.timedelta(days=7)).isoformat()
+        now = W.add_page(site, 'Today’s talk')
+        now['level'] = 1; now['date'] = today.isoformat()
+        soon = W.add_page(site, 'Next week’s talk')
+        soon['level'] = 1; soon['date'] = (today + datetime.timedelta(days=7)).isoformat()
+        undated = W.add_page(site, 'Standing invitation')
+        undated['level'] = 1
+
+        def titles_of(**kw):
+            hub['objects'] = [W.mk('newsfeed', 0, 0, 420, 420, **kw)]
+            folder = tempfile.mkdtemp(prefix='wc-parity-')
+            W.publish_site(site, folder)
+            with open(os.path.join(folder, hub['file']), encoding='utf-8') as fh:
+                return re.findall(r'class="nf-title">([^<]*)<', fh.read())
+
+        # Off (the default, and right for news): every entry, newest first.
+        self.assertEqual(titles_of(), ['Next week’s talk', 'Today’s talk',
+                                       'Last week’s talk', 'Standing invitation'])
+        # On: an events list. Last week is gone; today, next week and the
+        # undated page are not, and the sort underneath is untouched.
+        self.assertEqual(titles_of(hidepast=True),
+                         ['Next week’s talk', 'Today’s talk', 'Standing invitation'])
+
+    def test_the_events_flag_reaches_news_json_and_the_rss_feed_too(self):
+        """The cards are not the only copy of the list: ``news.json`` and the
+        per-hub RSS are built from the same items, and a feed reader showing
+        last month's talk is the same bug one file over. Needs a base URL,
+        because that is the condition the RSS itself is written under."""
+        import datetime, json
+        today = datetime.date.today()
+        site = W.tpl_blank('Diary')
+        site['seo'] = {'base_url': 'https://example.org'}
+        hub = site['pages'][0]
+        gone = W.add_page(site, 'Finished')
+        gone['level'] = 1; gone['date'] = (today - datetime.timedelta(days=3)).isoformat()
+        soon = W.add_page(site, 'Coming up')
+        soon['level'] = 1; soon['date'] = (today + datetime.timedelta(days=3)).isoformat()
+        hub['objects'] = [W.mk('newsfeed', 0, 0, 420, 420, hidepast=True)]
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(site, folder)
+        with open(os.path.join(folder, 'news.json'), encoding='utf-8') as fh:
+            feed = json.load(fh)['feeds'][hub['file']]
+        self.assertEqual([it['title'] for it in feed], ['Coming up'])
+        stem = os.path.splitext(hub['file'])[0]
+        with open(os.path.join(folder, f'{stem}-feed.xml'), encoding='utf-8') as fh:
+            rss = fh.read()
+        self.assertIn('<title>Coming up</title>', rss)
+        self.assertNotIn('<title>Finished</title>', rss)
+
     def test_publishing_to_github_pages_writes_nojekyll_cname_and_pushes(self):
         """X8 published to a folder, to FTP, or to Serif's own hosting. This is
         the third route and it is ours. Driven with the shell stood in for, so
@@ -3671,6 +3965,11 @@ _PIXEL = ('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ'
           'AAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
 _PIXEL2 = ('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ'
            'AAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
+#: A third distinct pixel. Assets are content-addressed, so two references to
+#: the same bytes are one key -- a case that wants to prove three *separate*
+#: references survive a save needs three different pictures or it proves one.
+_PIXEL3 = ('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1Pe'
+           'AAAADElEQVR4nGPgFlMEAAByAEMwyWmKAAAAAElFTkSuQmCC')
 
 
 if __name__ == '__main__':
