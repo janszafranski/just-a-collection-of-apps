@@ -1143,7 +1143,15 @@ class SmartObjects(unittest.TestCase):
     def test_a_paypal_button_publishes_paypals_own_hosted_form(self):
         """p. 7's e-commerce and video `t-_lrAm6PKA`. Three modes, each the
         ``cmd`` value PayPal expects; a wrong one is a button that takes money
-        to the wrong kind of checkout."""
+        to the wrong kind of checkout.
+
+        JAN-692 added the last two lines and changed nothing else here.
+        ``cmd=_cart`` is not a complete instruction: PayPal's cart wants
+        ``add=1`` to put the item *in* the cart and ``display=1`` to *show* the
+        cart, and given neither it shows the cart. An Add to Cart button
+        publishing ``_cart`` alone sent the customer to an empty one -- this
+        case's own subject, the wrong kind of checkout, inside the line that
+        claims to guard it."""
         for mode, _label, cmd in W.PAYPAL_MODES:
             html, _ = published([W.mk('paypal', 10, 10, mode=mode,
                                       business='jan@example.org', amount='9.99')])
@@ -1151,6 +1159,211 @@ class SmartObjects(unittest.TestCase):
             self.assertIsNotNone(el, mode)
             self.assertIn('paypal.com/cgi-bin/webscr', el)
             self.assertIn(f'value="{cmd}"', html, mode)
+            if cmd == '_cart':
+                self.assertIn('name="add" value="1"', html, mode)
+
+    def test_a_product_writes_every_field_under_the_name_paypal_reads_it_by(self):
+        """JAN-692, and the half of it that makes this a *product* rather than
+        a button. The object carried one item, one price and one currency; it
+        now carries postage, a handling charge and a quantity too, and each is
+        only worth having if it arrives under the name PayPal looks for. Driven
+        mode by mode because the names are not the same in a cart as they are
+        on a Buy Now button."""
+        for mode in ('buynow', 'cart'):
+            html, _ = published([W.mk('paypal', 10, 10, mode=mode, business='jan@example.org',
+                                      item='Mug', amount='9.99', currency='USD',
+                                      shipping='3.95', shipping2='1.50', handling='3.00',
+                                      quantity=2)])
+            self.assertIsNotNone(element(html, 'paypal'), mode)
+            for name, value in (('business', 'jan@example.org'), ('currency_code', 'USD'),
+                                ('item_name', 'Mug'), ('amount', '9.99'),
+                                ('shipping', '3.95'), ('shipping2', '1.50'),
+                                ('quantity', '2')):
+                self.assertIn(f'name="{name}" value="{value}"', html, f'{mode}/{name}')
+            # The one that differs, and the reason this loops: a cart reads the
+            # handling charge as `handling_cart`, and plain `handling` in a cart
+            # is dropped without a word.
+            want, wrong = ('handling_cart', 'handling') if mode == 'cart' else ('handling', 'handling_cart')
+            self.assertIn(f'name="{want}" value="3.00"', html, mode)
+            self.assertNotIn(f'name="{wrong}"', html, mode)
+            # Donate is the third mode and takes none of them: there is no
+            # postage on a donation and no quantity either.
+        html, _ = published([W.mk('paypal', 10, 10, mode='donate', business='jan@example.org',
+                                  amount='', shipping='3.95', handling='3.00', quantity=2)])
+        for absent in ('shipping', 'handling', 'quantity', 'amount'):
+            self.assertNotIn(f'name="{absent}"', html, absent)
+
+    def test_an_option_name_and_its_chosen_value_arrive_as_a_pair(self):
+        """`CdhBO4vrkAc`'s *"options like size, colour or model"*. PayPal takes
+        the option's name in ``on<i>`` and the buyer's answer in ``os<i>``, and
+        the pair has to arrive together: a dropdown whose value never reaches
+        ``os0`` is somebody who ordered a large and is charged for a small. Two
+        slots is PayPal's limit, so a third option is dropped rather than
+        written into a parameter PayPal has no name for."""
+        html, _ = published([W.mk('paypal', 10, 10, business='jan@example.org', amount='9.99',
+                                  options=[dict(name='Size', choices=['Small', 'Large']),
+                                           dict(name='Colour', choices=['Red', 'Blue']),
+                                           dict(name='Engraving', choices=['Yes', 'No'])])])
+        self.assertIn('name="on0" value="Size"', html)
+        self.assertIn('name="on1" value="Colour"', html)
+        for i, choices in ((0, ('Small', 'Large')), (1, ('Red', 'Blue'))):
+            sel = re.search(r'<select name="os%d">(.*?)</select>' % i, html, re.S)
+            self.assertIsNotNone(sel, f'no os{i} dropdown')
+            for c in choices:
+                self.assertIn(f'<option value="{c}">', sel.group(1))
+        self.assertEqual(2, W.PAYPAL_MAX_OPTIONS)
+        self.assertNotIn('Engraving', html)
+        self.assertNotIn('name="on2"', html)
+        # Half a pair is published as neither half: a name with no choices is a
+        # dropdown with nothing in it, and choices with no name are an answer to
+        # a question PayPal was never asked.
+        html, _ = published([W.mk('paypal', 10, 10, business='jan@example.org', amount='9.99',
+                                  options=[dict(name='Size', choices=[]),
+                                           dict(name='', choices=['Red'])])])
+        self.assertNotIn('name="on0"', html)
+        self.assertNotIn('<select name="os', html)
+
+    def test_digital_goods_ask_for_no_address_and_post_no_postage(self):
+        """The forum's §4e asks for downloadable goods (t1127). A download has
+        nowhere to be posted, so PayPal is told not to ask for an address --
+        and the postage fields are left out altogether rather than sent as
+        zero, because ``shipping=0.00`` is a charge of nothing and
+        ``no_shipping`` is the absence of the question."""
+        html, _ = published([W.mk('paypal', 10, 10, business='jan@example.org', item='Album',
+                                  amount='4.50', digital=True, shipping='3.95', shipping2='1.50')])
+        self.assertIn('name="no_shipping" value="1"', html)
+        self.assertNotIn('name="shipping"', html)
+        self.assertNotIn('name="shipping2"', html)
+
+    def test_letting_the_buyer_choose_how_many_is_paypals_own_undefined_quantity(self):
+        """Two settings that cannot both be sent: a fixed number is
+        ``quantity``, and letting the buyer pick is ``undefined_quantity``,
+        which makes PayPal ask. Sending both leaves it to PayPal which one it
+        honours, so exactly one is written."""
+        html, _ = published([W.mk('paypal', 10, 10, business='jan@example.org', amount='9.99',
+                                  quantity=3, qtyedit=True)])
+        self.assertIn('name="undefined_quantity" value="1"', html)
+        self.assertNotIn('name="quantity"', html)
+        html, _ = published([W.mk('paypal', 10, 10, business='jan@example.org', amount='9.99',
+                                  quantity=3)])
+        self.assertIn('name="quantity" value="3"', html)
+        self.assertNotIn('name="undefined_quantity"', html)
+
+    def test_a_hosted_button_id_still_supersedes_every_field_a_product_now_has(self):
+        """The hosted route keeps the price on PayPal's own side, where the
+        page cannot tamper with it, and that is the whole point of it. Every
+        field JAN-692 added is a new way to contradict it, so the case drives
+        them all and reads back a form with nothing in it but the button id."""
+        html, _ = published([W.mk('paypal', 10, 10, hosted='ABC123XYZ', business='jan@example.org',
+                                  item='Mug', amount='9.99', shipping='3.95', handling='3.00',
+                                  quantity=4, options=[dict(name='Size', choices=['Large'])])])
+        self.assertIn('name="cmd" value="_s-xclick"', html)
+        self.assertIn('name="hosted_button_id" value="ABC123XYZ"', html)
+        for leaked in ('item_name', 'amount', 'shipping', 'handling', 'quantity', 'on0', 'business'):
+            self.assertNotIn(f'name="{leaked}"', html, leaked)
+
+    def test_a_stripe_payment_link_is_published_without_a_price_of_our_own(self):
+        """The forum's §4e wants a second processor (t1127: *PayPal / Stripe /
+        Square*). A Stripe Payment Link is one URL per product and its price,
+        postage and variants were set in Stripe's own dashboard, so this page
+        must not send its own: ``amount=9.99`` posted at a ``buy.stripe.com``
+        address is a figure Stripe does not read, which is t473's defect -- a
+        charge the owner edited and nobody applied -- rebuilt somewhere new.
+        What Stripe *does* document as worth adding is
+        ``client_reference_id``, which it shows against the payment, and
+        anything already on the pasted link survives beside it."""
+        html, _ = published([W.mk('paypal', 10, 10, processor='stripe', item='Mug of Tea',
+                                  checkout='https://buy.stripe.com/test_abc',
+                                  amount='9.99', shipping='3.95', handling='3.00',
+                                  options=[dict(name='Size', choices=['Large'])])])
+        el = element(html, 'paypal')
+        self.assertIsNotNone(el)
+        self.assertIn('obj-paypal-stripe', el)
+        self.assertIn('href="https://buy.stripe.com/test_abc?client_reference_id=Mug-of-Tea"', html)
+        self.assertNotIn('paypal.com', html)
+        for leaked in ('amount', 'shipping', 'handling', 'on0', 'os0', 'cmd', 'business'):
+            self.assertNotIn(f'name="{leaked}"', html, leaked)
+        html, _ = published([W.mk('paypal', 10, 10, processor='stripe', item='Mug',
+                                  checkout='https://buy.stripe.com/t?prefilled_promo_code=TEN')])
+        self.assertIn('prefilled_promo_code=TEN&amp;client_reference_id=Mug', html)
+
+    def test_a_square_checkout_link_is_published_with_no_invented_parameters(self):
+        """Square, the third of t1127's three. Square documents no parameter
+        for pushing a price or a postage charge at a checkout link from a
+        static page, so none is invented: the button is the link the merchant
+        pasted and nothing else. A parameter Square ignores would make the
+        product look configured when it is not."""
+        html, _ = published([W.mk('paypal', 10, 10, processor='square', item='Mug',
+                                  checkout='https://square.link/u/AbCd1234',
+                                  amount='9.99', shipping='3.95', handling='3.00')])
+        el = element(html, 'paypal')
+        self.assertIsNotNone(el)
+        self.assertIn('obj-paypal-square', el)
+        self.assertIn('href="https://square.link/u/AbCd1234"', html)
+        self.assertNotIn('paypal.com', html)
+        self.assertNotIn('client_reference_id', html)
+        for leaked in ('amount', 'shipping', 'handling', 'cmd', 'business'):
+            self.assertNotIn(f'name="{leaked}"', html, leaked)
+
+    def test_the_handling_charge_the_dialog_was_given_is_the_one_published(self):
+        """The WebPlus forum's t473, which is not a missing feature but a value
+        that was edited and ignored: *"changed it to £3 and it still charges
+        £2"*. So this case does not hand the publisher a dict -- it types into
+        the real dialog, accepts it, and reads the charge back out of the
+        published form.
+
+        It reads which boxes that dialog switches off, too. Picking Stripe
+        disables the fields a Payment Link owns rather than offering them and
+        dropping what is typed, because an enabled box that changes nothing is
+        exactly how t473 happens."""
+        from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QLineEdit
+
+        win = window()
+        o = W.mk('paypal', 10, 10, business='jan@example.org', item='Mug', amount='9.99',
+                 handling='2.00')
+        seen = {}
+        real_exec, real_commit, real_refresh = QDialog.exec, win.commit, win.refresh
+
+        def fake_exec(dlg):
+            edits = [w for w in dlg.findChildren(QLineEdit) if w.parent() is dlg]
+            hand = next(w for w in edits if 'handling' in w.placeholderText())
+            hand.setText('3.00')
+            seen['handling on PayPal'] = hand.isEnabled()
+            # Switch to Stripe and look again. Nothing is typed after this; the
+            # dialog is accepted back on PayPal, with the charge typed above.
+            proc = next(c for c in dlg.findChildren(QComboBox)
+                        if 'Stripe' in [c.itemText(i) for i in range(c.count())])
+            proc.setCurrentIndex(proc.findText('Stripe'))
+            seen['handling on Stripe'] = hand.isEnabled()
+            seen['options on Stripe'] = next(w for w in edits
+                                             if w.placeholderText().startswith('Size:')).isEnabled()
+            seen['digital on Stripe'] = next(w for w in dlg.findChildren(QCheckBox)
+                                             if 'Digital' in w.text()).isEnabled()
+            seen['link on Stripe'] = next(w for w in edits
+                                          if 'stripe.com' in w.placeholderText()).isEnabled()
+            proc.setCurrentIndex(proc.findText('PayPal'))
+            return QDialog.Accepted
+
+        QDialog.exec = fake_exec
+        win.commit = lambda *a, **k: None
+        win.refresh = lambda *a, **k: None
+        try:
+            win.product_dialog(o)
+        finally:
+            QDialog.exec = real_exec
+            win.commit = real_commit
+            win.refresh = real_refresh
+
+        self.assertTrue(seen['handling on PayPal'])
+        self.assertFalse(seen['handling on Stripe'],
+                         'the dialog offers a handling charge Stripe will never read')
+        self.assertFalse(seen['options on Stripe'])
+        self.assertFalse(seen['digital on Stripe'])
+        self.assertTrue(seen['link on Stripe'])
+        self.assertEqual('3.00', o['handling'])
+        html, _ = published([o])
+        self.assertIn('name="handling" value="3.00"', html)
+        self.assertNotIn('value="2.00"', html)
 
 
 # --------------------------------------------------------------------------
