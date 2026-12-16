@@ -25,7 +25,7 @@ try:
                                    QRadioButton, QButtonGroup, QListWidget, QListWidgetItem,
                                    QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator,
                                    QStackedWidget, QFileDialog, QTabWidget, QScrollArea,
-                                   QMessageBox, QColorDialog, QSlider, QPlainTextEdit,
+                                   QMessageBox, QColorDialog, QSlider, QPlainTextEdit, QTextEdit,
                                    QTableWidget, QTableWidgetItem, QMenu, QFrame, QSizePolicy,
                                    QGroupBox, QAbstractItemView, QStyle, QInputDialog)
 except ImportError:
@@ -4067,20 +4067,17 @@ def _frag_iter(blk):
         it += 1
 
 
-def make_doc(o):
-    doc = QTextDocument(); doc.setDocumentMargin(0); doc.setDefaultFont(qfont(o))
-    opt = QTextOption(); opt.setAlignment(ALIGN.get(o.get('align', 'left'), Qt.AlignLeft))
-    if o['type'] == 'artistic': opt.setWrapMode(QTextOption.NoWrap)
-    doc.setDefaultTextOption(opt)
-    if o.get('dropcap') and o['type'] == 'text':
-        cap_img, dhtml = _dropcap_image(o)
-        if cap_img is not None:
-            doc.addResource(QTextDocument.ImageResource, QUrl('dropcap://cap'), cap_img)
-            doc.setHtml(dhtml)
-        else:
-            doc.setHtml(o.get('html', ''))
-    else:
-        doc.setHtml(o.get('html', ''))
+def restyle_blocks(doc, o):
+    """Give every paragraph of `doc` the frame's own spacing, alignment and heading look.
+
+    Pulled out of ``make_doc`` because the writing window (``story_window``) has to
+    run it a second time, over the document it is about to hand back. The bottom
+    margin depends on *which* paragraph is last, and a paragraph typed on the end of
+    the text inherits the no-gap format of the one that used to be last -- Qt copies
+    the block format forward on Return. The published page reads those inline margins
+    (``clean_html`` only strips the ``-qt-`` properties), so an inherited zero would
+    reach the page as a missing blank line between the last two paragraphs.
+    """
     cur = QTextCursor(doc); blk = doc.begin(); gap = round(o.get('size', 16) * o.get('pgap', .6))
     while blk.isValid():
         cur.setPosition(blk.position())
@@ -4101,6 +4098,23 @@ def make_doc(o):
         cur.setBlockFormat(bf)
         if lvl: heading_look(doc, blk, lvl, o)
         blk = blk.next()
+
+
+def make_doc(o):
+    doc = QTextDocument(); doc.setDocumentMargin(0); doc.setDefaultFont(qfont(o))
+    opt = QTextOption(); opt.setAlignment(ALIGN.get(o.get('align', 'left'), Qt.AlignLeft))
+    if o['type'] == 'artistic': opt.setWrapMode(QTextOption.NoWrap)
+    doc.setDefaultTextOption(opt)
+    if o.get('dropcap') and o['type'] == 'text':
+        cap_img, dhtml = _dropcap_image(o)
+        if cap_img is not None:
+            doc.addResource(QTextDocument.ImageResource, QUrl('dropcap://cap'), cap_img)
+            doc.setHtml(dhtml)
+        else:
+            doc.setHtml(o.get('html', ''))
+    else:
+        doc.setHtml(o.get('html', ''))
+    restyle_blocks(doc, o)
     pad = o.get('pad', 8) if o['type'] == 'text' else 0
     doc.setTextWidth(max(10, o['w'] - 2 * pad))
     return doc
@@ -12657,6 +12671,13 @@ class MainWindow(QMainWindow):
             self.a[f'head{n}'] = self.act(f'Heading &{n}', lambda _=False, k=n: self.text_heading(k), f'Ctrl+Alt+{n}',
                                           [f'format-text-heading-h{n}', 'format-text-bold'],
                                           tip=f'Make the selected paragraphs a level-{n} heading — publishes as <h{n}>')
+        # The writing window (register section C, p. 35): WritePlus's editor, on one
+        # frame's text, with none of its story/overflow model behind it.
+        # (a lambda, not the bound method: QAction.triggered would hand its `checked`
+        # bool straight into `o` and the window would open on a bool)
+        self.a['story'] = self.act('&Writing Window…', lambda: self.story_window(), 'Ctrl+Shift+E',
+                                   ['accessories-text-editor', 'document-edit', 'text-editor'],
+                                   tip='Write the selected text frame’s text in a resizable window instead of on the canvas')
         self.a['rulers'].setChecked(self.settings.value('rulers', True, type=bool))
         self.a['grid'].setChecked(self.show_grid); self.a['snap'].setChecked(self.snap_grid)
         for k in ('cut', 'copy', 'paste', 'undo', 'redo', 'selall', 'bold', 'italic', 'underline'):
@@ -12712,6 +12733,7 @@ class MainWindow(QMainWindow):
         head_sub = [a['head_none'], None] + [a[f'head{n}'] for n in range(1, 7)]
         menu('F&ormat', [a['bold'], a['italic'], a['underline'], None, a['aleft'], a['acenter'], a['aright'], a['ajust'],
                          None, ('Heading', head_sub), ('Lists / Bullets', list_sub), None,
+                         a['story'],
                          self.act('Chec&k Spelling…', lambda: self.spell_dialog(), 'F7', ['tools-check-spelling', 'gtk-spell-check']),
                          a['pageprops']])
         al = [self.act(n, lambda _=False, k=k: self.align(k), None, ic) for k, n, ic in (
@@ -15139,9 +15161,12 @@ class MainWindow(QMainWindow):
         if not ed: return
         self.editor = None
         o = self.find(self.edit_id); it = self.items.get(self.edit_id)
-        html = ed.document().toHtml()
-        m = re.search(r'<body[^>]*>(.*)</body>', html, re.S)
-        frag = m.group(1).strip() if m else html
+        # Same second pass over the blocks the writing window does, and for the same
+        # reason: a paragraph typed on the end of the text inherits the no-gap format
+        # of the one that used to be last, and the inline margin it stores beats
+        # `.obj-text p` on the published page (JAN-679).
+        if o: restyle_blocks(ed.document(), o)
+        frag = _doc_body(ed.document())
         if o and frag != o.get('html'):
             plain = ed.document().toPlainText().strip()
             self.push_undo(self.edit_snap)
@@ -15155,6 +15180,90 @@ class MainWindow(QMainWindow):
         if it: it.editing = False
         try: ed.setParentItem(None); self.view.scene().removeItem(ed)
         except RuntimeError: pass
+        self.refresh()
+
+    # ------------------------------------------------------- writing window
+    # WritePlus's good half, and only that half (register section C, p. 35).
+    #
+    # X8 put a text frame's text in a separate writing window, which is a real
+    # thing to want: 2,000 words typed into a box on a canvas, at whatever zoom
+    # the canvas happens to be at, is worse than 2,000 words typed in a window.
+    # That is what this is.
+    #
+    # It is NOT X8's story model, and the three parts of that model have nothing
+    # to hold here. There are no linked frames: the window edits exactly one
+    # frame. There is no overflow area: a web text frame grows to fit its text,
+    # so nothing is ever left over to hide. And with nothing to flow to there is
+    # no AutoFlow. Section C says the same, so nobody re-opens the question.
+
+    def story_window(self, o=None):
+        """Open the selected text frame's text in a resizable writing window.
+
+        The document is the same ``make_doc`` the canvas and the on-page editor
+        build, and the write-back is the same ``_doc_body`` → ``o['html']`` that
+        ``finish_edit`` does. So every format the text model actually carries --
+        font, size, colour, bold, italic, underline, super/subscript, alignment,
+        heading level, bulleted and numbered lists, and hyperlinks -- survives the
+        round trip without this window having to know the list.
+
+        The drop cap is the exception, and it is not text: ``make_doc`` swaps the
+        first letter for a floated image when ``dropcap`` is on, which would be
+        written back as an ``<img>`` where the letter used to be. The window asks
+        for a document without it, so you write the real first letter and the cap
+        is still drawn on the page and in the published HTML.
+
+        Returns the dialog (or None if there was no text frame to open), which is
+        what lets ``test_parity`` drive Apply and Cancel without an event loop.
+        """
+        if o is None:
+            o = next((q for q in self.sel_objs() if q['type'] == 'text'), None)
+        if o is None or o['type'] != 'text':
+            self.hint('Select a text frame first — the writing window edits one frame’s text.')
+            return None
+        if self.editor: self.finish_edit()        # one editor on a frame at a time
+        o = self.find(o['id'])
+        if o is None: return None                 # the on-page editor was closed empty, and the frame went with it
+
+        doc = make_doc({**o, 'dropcap': False})
+        ed = QTextEdit(); ed._doc = doc; ed.setDocument(doc)
+        ed.setAcceptRichText(True)
+        pal = ed.palette(); pal.setColor(QPalette.Text, QColor(o.get('color', '#222')))
+        if o.get('fill') and not o.get('grad'): pal.setColor(QPalette.Base, QColor(o['fill']))
+        ed.setPalette(pal)
+        cur = ed.textCursor(); cur.movePosition(QTextCursor.End); ed.setTextCursor(cur)
+
+        dlg = QDialog(self); dlg.setWindowTitle('Writing Window'); dlg.resize(820, 620)
+        dlg.setSizeGripEnabled(True)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel('The text of this one frame, in a window. Apply writes it back to the frame; '
+                             'the frame grows to fit it when the page is published.'))
+        lay.addWidget(ed)
+        count = QLabel(); count.setStyleSheet('color:palette(placeholder-text)')
+        def recount():
+            txt = doc.toPlainText()
+            count.setText(f'{len(txt.split())} words, {len(txt)} characters')
+        doc.contentsChanged.connect(recount); recount()
+        lay.addWidget(count)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText('&Apply')
+        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); lay.addWidget(bb)
+        dlg.accepted.connect(lambda: self.apply_story(o['id'], doc))
+        dlg.finished.connect(dlg.deleteLater)     # ...and do not stack one up per opening
+        self.story_win = dlg                      # keep it alive; open() does not block
+        ed.setFocus()
+        dlg.open()
+        return dlg
+
+    def apply_story(self, oid, doc):
+        """Write the writing window's document back to the frame it was opened on.
+        Cancel never reaches here, so the frame is left untouched."""
+        o = self.find(oid)
+        if o is None: return                      # the frame was deleted while the window was open
+        restyle_blocks(doc, o)                    # a paragraph typed on the end needs the frame's own gap
+        frag = _doc_body(doc)
+        if frag == o.get('html'): return
+        self.commit()
+        o['html'] = frag
         self.refresh()
 
     def text_style(self, key):
@@ -18850,6 +18959,7 @@ class MainWindow(QMainWindow):
             m.addAction(self.a['lock'])
             o = self.sel_objs()[0]
             if o['type'] in ('text', 'artistic', 'button'): m.addAction('Edit Text', lambda: self.start_edit(o))
+            if o['type'] == 'text': m.addAction(self.a['story'])
             if o['type'] in ('text', 'artistic', 'button') and o.get('html'):
                 m.addAction(ticon(['insert-table', 'table'], ''), 'Convert to Table…', self.text_to_table)
             if o['type'] == 'picture':
