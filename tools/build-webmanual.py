@@ -1001,6 +1001,25 @@ category and drop a photo straight onto the page — no hunting through folders.
 {fig(dlg('Picture from Library'), 'The Image Library picker: browse your stock-photo collections by category and click a thumbnail to drop it in.')}
 {note('Thumbnails are decoded small and fast, so even a library of thousands of high-resolution photos scrolls smoothly. The library is read straight from disk and never copied wholesale — only the photo you pick is embedded into the site.')}
 {tip('No library yet? The same dialog has a <b>Browse for an image…</b> button to pick any image file on your computer.')}"""),
+      ("Embedded or linked, and the Resource Manager", f"""
+<p>A picture comes into a site one of two ways, and you can change your mind at any time.</p>
+<ul>
+<li><b>Embedded</b> (the normal way) &mdash; the photo itself is kept inside the <code>.webc</code> file.
+The site is self-contained: move it to another computer, or delete the original photo, and everything
+still works. The file is as big as the photos in it.</li>
+<li><b>Linked</b> &mdash; the site keeps only the <i>path</i> to the file on your disk. The
+<code>.webc</code> stays tiny, and re-exporting the photo from your photo editor updates the site with no
+work at all. The catch is that the file has to stay where it is.</li>
+</ul>
+<p>The box under a selected picture says which it is and switches between them. Publishing is identical
+either way: a linked photo is written into the published <code>images/</code> folder exactly like an
+embedded one, so what visitors get does not depend on your choice.</p>
+{proc('see and repair every picture the site uses',
+  'Choose <b>File ▸ Resource Manager…</b>.',
+  'Every resource is listed with how it came in, how many places use it, how big it is, and where it lives.',
+  'A linked file that has moved shows as <b>missing</b> in red. Select it and click <b>Relink…</b> to point it at the file’s new home.',
+  'Or click <b>Embed</b> (one) or <b>Embed All Linked</b> (the lot) to read the photos in and stop depending on the files.')}
+{note('WEBcreator tells you about missing linked pictures when you open the site and again before you publish, rather than quietly leaving holes in the page. They also appear in the Site Checker panel.')}"""),
       ("Fitting, cropping and borders", f"""
 <p>A picture either <b>fills</b> its frame (cropping to the edges) or sits <b>inside</b> it. To show only
 part of a photo, use the <b>Crop</b> tool:</p>
@@ -1749,7 +1768,9 @@ site; your original is never altered.</p>""")]))
 <tr><td>Open WebPlus Site…</td><td>Import a Serif WebPlus <code>.wpp</code> publication</td></tr>
 <tr><td>Import…</td><td>Import a website folder, or a page from its URL</td></tr>
 <tr><td>Save / Save As…</td><td>Save the site, or save a copy under a new name</td></tr>
+<tr><td>Export As Picture…</td><td>Save the current page (or selection) as an image</td></tr>
 <tr><td>Check Links…</td><td>List every link on the site and flag broken ones</td></tr>
+<tr><td>Resource Manager…</td><td>Every picture the site uses — embedded or linked, which are missing, relink or embed them</td></tr>
 <tr><td>Preview (window / page / site)</td><td>Preview in the app, or in your browser</td></tr>
 <tr><td>Publish</td><td>Write the site files and help you put it online</td></tr>
 <tr><td>Quit</td><td>Close the program (prompts to save)</td></tr></table>"""),
