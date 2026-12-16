@@ -221,7 +221,7 @@ actually emitted, and a site-wide snippet injector.
 
 | Want / problem | Evidence | Note |
 | --- | --- | --- |
-| **Codecs must ship free and built-in.** H.264, AAC, MP4, MTS, MOV and AVI are all gated behind a feature-unlock server that no longer exists. Users with valid licences cannot import footage from their own phones. | t154, t374, t464, t660, t666, t738, t429, t532 | **The single biggest MoviePlus finding.** t429 catalogues exactly which exports survive out of the box (MOV, WMV, WMA, WAV) and which do not (MP4, MPG, AVI). Ship an ffmpeg-backed pipeline and never gate a format. |
+| **Codecs must ship free and built-in.** H.264, AAC, MP4, MTS, MOV and AVI are all gated behind a feature-unlock server that no longer exists. Users with valid licences cannot import footage from their own phones. | t154, t374, t464, t660, t666, t738, t429, t532 | **The single biggest MoviePlus finding.** t429 catalogues exactly which exports survive out of the box (MOV, WMV, WMA, WAV) and which do not (MP4, MPG, AVI). Ship an ffmpeg-backed pipeline and never gate a format. **Done — JAN-685, and proved end to end; see the note at the foot of this file.** |
 | **Type a duration** to extend a still/photo clip instead of dragging for minutes | t416 | *"there has got to be a quicker way"* |
 | **Keyframe colour** — cycle a still through the spectrum. The chroma control line is locked where opacity is not; Windows Movie Maker could do this. | t1019 | |
 | **Deleting a title preset from the gallery crashes the project** — a bug Serif acknowledged and shipped anyway. | t388 | Known-unfixed; must not be reproduced. |
@@ -337,3 +337,40 @@ partly or wholly answered in **ours** already, which changes the work from *buil
   (747) and `.smf` metafiles (328); `identify.py:325` already *recognises* `.dpp`/`.dpa`
   without parsing them. So "full round-trip" is a smaller ask than it sounded: the gaps
   are `.dpp`, CraftArtist `.pack`, and the write direction.
+
+---
+
+## §5 row 1, closed and measured — JAN-685, 2026-12-15
+
+The correction above was right: the pipeline was already ffmpeg-backed and ungated. What
+was missing was the camcorder half and the proof. Both are now done.
+
+**The promise, now stated where users read it** — on the app page, in the feature
+register and in the manual's *Bringing in Media* chapter:
+
+> **Every format works out of the box — no key, no unlock, no activation, ever.**
+
+**What changed in the app** (`apps/movie/movie.py`):
+
+- `.mts`, `.m2ts` and `.ts` added — AVCHD, what every Sony/Panasonic/Canon camcorder
+  writes. They decoded before; the Import dialog simply never listed them, so a folder
+  of `.MTS` files looked empty.
+- The three file-dialog filters are now **derived** from the extension tuples rather
+  than hand-typed beside them. They had already drifted: `.flv`, `.3gp`, `.tif`,
+  `.tiff` and `.wma` all opened by path and were invisible in Import media.
+- **AVI and MPG export presets added.** t429 names MP4, MPG and AVI as exactly the
+  exports the original could not do, and only MP4 was offered here.
+- A second, accurate seek when the cheap one grabs no frame. MPEG-TS carries no index,
+  so ffmpeg's pre-input `-ss` seeks by byte estimate and lands past the last keyframe —
+  measured on a 6 s AVCHD sample, **no frame at all from 5.5 s onward**, which is a
+  black preview whenever you scrub near the end of camcorder footage.
+
+**Proof.** All eight formats were driven through the real window offscreen — import,
+onto the timeline, four scrub positions, export, and the result decoded in full. Every
+one passed; the table is on JAN-685. `apps/movie/test_formats.py` (16 tests) holds the
+extension set, the dialog filters, the export presets and the absence of any licence,
+unlock, activation or network call in `movie.py`.
+
+**One thing deliberately not done:** t429 says WMV and WMA *export* survived in the
+original. They are importable here and there is no WMV export preset. Out of scope for
+this card, which named MP4/MPG/AVI; worth a line in the register rather than a silent gap.

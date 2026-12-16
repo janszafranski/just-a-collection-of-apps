@@ -46,14 +46,15 @@ make impossible.
 cd ~/.local/share/webcreator && python3 -m unittest -v test_parity
 ```
 
-**94 cases, one skip** (the spell-checker's, on a machine with no system
-dictionary) — 67 from JAN-619, 21 added by JAN-677 and 6 by JAN-652. The suite needs nothing
+**103 cases, one skip** (the spell-checker's, on a machine with no system
+dictionary) — 67 from JAN-619, 21 added by JAN-677, 5 by JAN-678, 4 by JAN-684
+and 6 by JAN-652. The suite needs nothing
 installed beyond PySide6 and runs headless under `QT_QPA_PLATFORM=offscreen`.
 Two cases step aside when an optional library is absent and say so
 (`Pillow` for the picture adjustments, `BeautifulSoup` for the folder import);
 on this machine both are present and both ran.
 
-**94 ticked, 18 open or declined.** All 94 cases are cited by name below, so
+**99 ticked, 17 open or declined.** All 103 cases are cited by name below, so
 every case belongs to a box. **Four ticked boxes name no case of their own**
 and each says where its evidence is instead: section **A**'s installer line
 (shell, not Python, and the only tick in this document resting on something
@@ -64,10 +65,16 @@ every other case in the file is built on), section **L**'s Task Monitor line
 four are listed here rather than left to be noticed.
 
 **The open count went from 7 to 19 and that is the pass working, not the app
-getting worse.** Twelve of the nineteen are new and every one of them was found
+getting worse.** Twelve of the nineteen were new and every one of them was found
 by watching a video or re-reading a forum post; nothing regressed and nothing
 was lost. Seven of the twelve are small, one is declined outright, and the two
-that matter are named first in the summary at the foot of this document.
+that mattered were named first in the summary at the foot of this document.
+**JAN-684 then closed the larger of those two** — §4a's tablet band. It did it
+by publishing a page and measuring what came back, which is a third source
+again: the band turned out not to be the one this register had described, and
+two defects nothing had reported were sitting in it. **JAN-652 closed section
+C's linked pictures**, the box this document called the one an X8 user would
+notice first, so the count is seventeen.
 
 **And `offscreen` cannot refuse anything.** With no compositor, `move()` and
 `setGeometry()` on a top-level always appear to work, so no line below claims
@@ -575,18 +582,74 @@ that cannot.
       a recording stand-in rather than a server: the walk and the `mkd` order
       are the part that breaks, and they need no network to check. Evidence:
       `PreviewingAndPublishing.test_the_ftp_walker_sends_every_file_and_makes_every_folder`.
-      <br>**FTPS is the half the forum's largest cluster is about** (§4b, ~12
+      <br>**FTPS is one half of the forum's largest cluster** (§4b, ~12
       topics: `550 SSL/TLS required on the control channel`, *"the remote folder
       public_html does not exist"*, a ten-minute hang at the manifest stage, and
       a user installing Bitvise as an FTP-to-SFTP bridge). `ftplib.FTP_TLS` is
       here, the remote folder is created rather than assumed, the saved password
       sticks when asked to, and Quick Publish is the fast manifest. **SFTP/SSH
-      is not here**, is refused where the user picks it (section **M**), and is
-      JAN-678's, not this register's. Two details of X8's dialog are also not
-      here and are not worth boxes of their own: a *list* of named accounts
+      is the other half and is the box below.** Two details of X8's dialog are
+      not here and are not worth boxes of their own: a *list* of named accounts
       rather than one remembered set, and a **Test** button that checks the
       login before a publish rather than failing into the upload. Both are in
       the build list as one small card.
+- [x] **Publishing over SFTP (SSH) — the other half of §4b, and the thread that closes it**
+      <br>Not an X8 box: X8 could not do this, which is the whole point. The
+      opening quote of the forum's largest cluster is the error itself —
+      `FTP has been disabled, use SFTP instead` — and the community's answer
+      (t727) was to install **Bitvise as an FTP-to-SFTP bridge**, a third-party
+      SSH daemon, to upload a web page. Choosing **SFTP (SSH)** in the publish
+      dialog now uploads the site, so there is nothing to bridge.
+      <br>**It drives OpenSSH's own `sftp -b -`, not paramiko** (JAN-678 chose
+      between the two). The deciding fact is `install.sh`: the app installs
+      either into the system interpreter — where it cannot add a Python
+      package — or into a private venv, so a hard paramiko dependency works on
+      one of the two paths and turns into *"run `sudo pacman -S
+      python-paramiko` first"* on the other. That would have moved the refusal
+      box from the dialog to the terminal. Driving `sftp` also honours the
+      person's `~/.ssh/config`, keys and agent, which is what anybody already
+      publishing over SSH has set up.
+      <br>**The walker is shared, not mirrored.** `ftp_upload_tree` and
+      `sftp_batch_script` both go through one `upload_tree`, so the file set,
+      the parents-first directory order and the relative remote paths are one
+      implementation — and the case *proves* that by running both transports
+      over the same published tree and comparing the transcripts, rather than by
+      saying so. Evidence:
+      `PreviewingAndPublishing.test_the_sftp_script_walks_the_tree_with_the_same_code_as_the_ftp_walker`.
+      <br>**Three things about this route can be got wrong silently, so all
+      three are pinned.** *One:* `sftp -b` appends its own `-obatchmode yes` as
+      it parses `-b`, and the first ssh option on a command line wins — so
+      `-o BatchMode=no`, which is what lets `SSH_ASKPASS` hand over a password
+      at all, only works if it comes **before** `-b`. Put it after and the
+      askpass helper is never called, auth dies as `Permission denied`, and
+      nothing says why. *Two:* `sftp` splits its batch lines on whitespace and
+      glob-expands `put`'s local argument, so `my pics/shot[1].png` is two
+      broken arguments and a file that never arrives while sftp reports
+      success. *Three:* host keys. `StrictHostKeyChecking` is `yes` and never
+      `accept-new`, because an unknown host is scanned and its **fingerprint
+      shown to the person to accept** first, and a key that later changes under
+      a known host must stay a hard stop — no `AutoAddPolicy` and no trust
+      without a line in `known_hosts` afterwards. Evidence:
+      `PreviewingAndPublishing.test_the_sftp_arguments_let_a_password_through_and_never_auto_trust`,
+      `…test_a_path_with_a_space_or_a_glob_in_it_survives_the_sftp_script`,
+      `…test_an_unknown_host_key_is_shown_and_written_down_rather_than_auto_added`.
+      <br>**Key auth, password auth and a non-default port all work**, and the
+      password never lands in a file: `SSH_ASKPASS` points at a throwaway
+      three-line helper that echoes an environment variable, which is no more
+      exposed than the copy QSettings already keeps for FTP. Credentials persist
+      in the same `ftp/*` QSettings keys as the FTP ones — §4b asks twice for
+      *"saved credentials that stick"*. Driven end to end against a stand-in
+      `sftp` binary that keeps OpenSSH's side of the contract (asks
+      `$SSH_ASKPASS`, parses the quoted batch script off stdin, echoes each
+      command back) and then compared tree-to-tree, byte for byte — the same
+      bargain the FTP recorder makes, for the same reason. Evidence:
+      `PreviewingAndPublishing.test_choosing_sftp_in_the_dialog_uploads_instead_of_apologising`,
+      `…test_the_sftp_upload_puts_the_whole_published_tree_on_the_far_side`.
+      <br>**What this box does not claim.** Progress is per file and comes from
+      sftp's own `sftp> put` echo, which is coarser than `ftplib`'s — that is
+      the price of route 2 and it is written down rather than hidden. The rest
+      of §4b — `550 SSL/TLS required` diagnostics and retry/resume on a dropped
+      upload — is not this box and is JAN-677's to triage.
 - [x] Quick Publish (p. 159): a second publish rewrites only the page that changed
       <br>Measured off `publish_site.last_stats` rather than mtimes, because a
       filesystem with second granularity cannot tell. Evidence:
@@ -599,17 +662,53 @@ that cannot.
       the phone column must follow the design's top-to-bottom reading order and
       not the DOM.
       Evidence: `PreviewingAndPublishing.test_the_responsive_publish_reflows_every_object_by_its_design_order`.
-- [x] **One phone breakpoint, and the hamburger is a real sidebar**
+- [x] **Two breakpoints, and the hamburger is a real sidebar**
       <br>The measured answer to the loudest thing in the WebPlus forum (§4a,
       7 topics: *"there is no responsive layout"*, people hand-building a second
-      site at 375px and uploading `m.index.html`). There is one, it is opt-in via
-      `site['responsive']`, and this box says exactly how much of one: a single
-      `@media (max-width:760px)` block that makes every object full-width in one
-      column, and a burger that is a real `:checked`-driven slide-in sidebar
+      site at 375px and uploading `m.index.html`). There are two layout
+      breakpoints and this box says exactly where: `@media (max-width:760px)`
+      makes every object full-width in one column, and
+      `@media (min-width:761px) and (max-width:<design width − 1>px)` is the
+      tablet band below. The burger is a real `:checked`-driven slide-in sidebar
       rather than three decorative lines. Both sides are asserted, because a
-      non-responsive publish growing a media query is the same bug backwards.
-      Evidence: `PreviewingAndPublishing.test_the_responsive_publish_has_one_phone_breakpoint_and_a_real_burger`.
-- [ ] **Nothing happens between 761px and the design width** — the honest other half of the line above, and the one thing §4a asks for that is still missing: *breakpoints* plural and *fluid frames*. One breakpoint means a 960px design on an 800px tablet is the desktop layout, slightly too wide, with a horizontal scrollbar — and then at 760px it snaps to a single column. There is no tablet band and no object whose width is a percentage of anything. **Open**, and the most-wanted of the open boxes: the forum's own standard for it is a user being told *"95% of web traffic is on mobiles"*.
+      static publish growing a media query is the same bug backwards.
+      Evidence: `PreviewingAndPublishing.test_the_responsive_publish_has_both_breakpoints_and_a_real_burger`.
+- [x] **The tablet band is fluid, not scaled** — *was this register's largest open box; closed by JAN-684*
+      <br>§4a asks for *breakpoints* plural and *fluid frames*, and this is the
+      half that was missing. Between the phone column and the design width the
+      page used to be **scaled**, which is why a 960px design in an 800px window
+      put 16px body text on screen at **13.08px** — measured in Chromium, before
+      the change. It is fluid instead now: `.pf-page` becomes a flow column at
+      100%, every object's `width` and `margin-left` become percentages of the
+      design width, heights go to `auto`, and the design's own vertical gaps are
+      carried over as margins. Remeasured across 761–959px: the text stays at
+      **16px** at every width, the frames narrow with the window, and nothing
+      scrolls sideways. Scaling now owns one band, the design width and up.
+      Evidence: `PreviewingAndPublishing.test_the_tablet_band_goes_fluid_rather_than_shrinking_the_text`.
+- [x] **The phone breakpoint is the author's**
+      <br>The other half of *breakpoints* plural is being able to say where one
+      is. Publish ▸ Responsive carries **One column below**, stored as
+      `site['breakpoint']`, and moving it moves the tablet band's floor with it
+      so the two can neither overlap nor leave a gap. 760px by default, which is
+      what every responsive site published before it was settable used.
+      Evidence: `PreviewingAndPublishing.test_the_phone_breakpoint_is_the_users_and_moves_both_bands`.
+- [x] **Responsive is the default, and an existing site is left alone**
+      <br>§4a is in a register of *our* app partly because the machinery was here
+      and nobody found it: the New Site checkbox started clear and the Publish
+      dialog pre-selected Static. Both start on Responsive now, and `base_site`
+      writes the flag. A document saved before that carries no flag and publishes
+      exactly as it always did — upgrading the app does not change what an
+      existing site puts on a server.
+      Evidence: `PreviewingAndPublishing.test_a_new_site_is_responsive_and_one_saved_without_the_flag_is_not`.
+- [x] **A reflowed headline wraps instead of being cut off**
+      <br>§4a's *"text overflows and gets clipped on phones"* was true of our own
+      output, and only measuring found it: artistic text is one unwrappable line
+      under `overflow:hidden`, so a headline whose `scrollWidth` was **739px**
+      lost half of itself in a 360px phone column. Both reflow bands let it wrap
+      and let the frame grow. A button was the same bug inverted — `height:auto`
+      collapsed a 44px button onto its own 18px line box — so a button and a nav
+      keep their drawn height as a floor.
+      Evidence: `PreviewingAndPublishing.test_a_reflowed_headline_wraps_instead_of_being_cut_off`.
 - [x] **A meta description on every page, configured or not**
       <br>The forum's §4c (t1017, t823, t837, t878, t1173, t713, t239) reports
       that WebPlus's Page Properties *Description* box **emits no
@@ -702,35 +801,25 @@ The three rail stubs are one gap and not three: **Node Edit**, **Pen / Curve**
 and **Hotspot** all want a polygon editor on the canvas that does not exist.
 Section **D**'s hotspot line is where that is written down.
 
-### Is the FTP dialog's SFTP option a sixth?
+### The FTP dialog's SFTP option was the sixth question, and it is answered
 
-It is not, and the rule the census is using is written here so the next reader
-does not have to derive it again:
+It was asked here because the combo is not a `QAction` and the census walks
+`QAction`s, so *"is the protocol combo's third entry a sixth inert control?"*
+could not be answered by the census itself. **JAN-678 answered it by deletion:
+SFTP/SSH uploads now, so there is no inert control and no refusal to judge.**
+The rule that was being derived to judge it is worth keeping, because the next
+control like it will need it:
 
 > **A control that refuses at the point of use, naming the cause, is not a
 > stub. A stub is a control that looks live and says nothing.**
 
-The FTP dialog's protocol combo offers *FTP (plain)*, *FTPS (TLS/SSL)* and
-**SFTP (SSH)**, and this build does not speak SSH. Picking the third paints a
-red note under the form — *"SFTP (SSH) is not supported here — only FTP and
-FTPS (TLS). Pick FTP or FTPS, or use your host's file manager for SFTP"* —
-**before** the user has filled anything in, and pressing Upload with it still
-picked stops at a message box without opening a connection. It fails the
-definition twice over: it is loud, and it is early. The five above are the
-opposite — *Node Edit* looks like a tool until you click it, *Edit Properties*
-looks like a properties dialog — which is exactly why they are counted.
-
-**That is a decision, so it is pinned rather than asserted.** The combo is not a
-`QAction` and the census walks `QAction`s, so this would otherwise have been
-prose with nothing behind it. The case stands in for `QDialog.exec`, reaches
-into the dialog the real `publish_ftp` just built, sets the combo to SFTP, reads
-back what the dialog says, then accepts — and asserts that no connection was
-opened and that the refusal was shown. If somebody drops the red note, or wires
-SFTP to nothing, or quietly lets it fall through to plain FTP, the suite fails.
-Evidence: `TheInertCensus.test_the_sftp_option_refuses_at_the_point_of_use_rather_than_silently`.
-
-The gap itself — actual SFTP/SSH upload — is **JAN-678's**, and is a line in
-chapter **L** rather than a sixth row here.
+Where the behaviour is now asserted is chapter **L**'s secure-publish box, and
+the case that used to pin the refusal is replaced by its inverse —
+`PreviewingAndPublishing.test_choosing_sftp_in_the_dialog_uploads_instead_of_apologising`
+picks SFTP in the real dialog and asserts there is no refusal in what it says
+back and no message box, and that the typed host, port, user, password and
+remote folder reach the upload. Dropping the transport and putting the red note
+back would fail it.
 
 ## N. Serif's 31 WebPlus videos — watched, not listed
 
@@ -834,9 +923,11 @@ exactly why the corpus is kept.
 
 | § | the forum's claim | verdict | evidence |
 | --- | --- | --- | --- |
-| **4a** | *"There is no responsive layout"* — no breakpoints, no fluid frames, no hamburger (t849, t445, t1128, t391, t695, t1141, t387) | **already satisfied, in part** | Opt-in via `site['responsive']`: one `@media (max-width:760px)` block, single-column reflow in design reading order, and a real `:checked`-driven slide-in burger. **L**, two lines. `PreviewingAndPublishing.test_the_responsive_publish_has_one_phone_breakpoint_and_a_real_burger` |
-| **4a** | …*breakpoints* plural and *fluid frames* | **real gap — large** | Nothing between 761px and the design width. Open box in **L**; the most-wanted of them |
-| **4b** | `FTP has been disabled, use SFTP`; TLS required on the control channel (t892, t1014, t882, t866, t727 …) | **half satisfied, half JAN-678** | FTPS/TLS is here (`ftplib.FTP_TLS`); SFTP/SSH is not and is refused where it is picked. **L** and **M**. Owned by JAN-678, not re-scoped here |
+| **4a** | *"There is no responsive layout"* — no breakpoints, no fluid frames, no hamburger (t849, t445, t1128, t391, t695, t1141, t387) | **satisfied — the hamburger and the phone column were already here, the rest by JAN-684** | Single-column reflow in design reading order and a real `:checked`-driven slide-in burger were here and opt-in. **L**, five lines. `PreviewingAndPublishing.test_the_responsive_publish_has_both_breakpoints_and_a_real_burger` |
+| **4a** | …*breakpoints* plural and *fluid frames* | **was the largest gap; closed by JAN-684** | A second breakpoint — the tablet band, 761px to one under the design width — where the design goes fluid (percentage widths and insets, `height:auto`) instead of being scaled down. Breakpoint settable. The band it replaced put 16px text on screen at 13.08px. **L**. `…test_the_tablet_band_goes_fluid_rather_than_shrinking_the_text` |
+| **4a** | *text overflows and gets clipped on phones* | **was true here too; closed by JAN-684** | Found by measuring, not by reading: artistic text is `white-space:nowrap` under `overflow:hidden`, so a 739px headline kept 360px of itself in a phone column. Both reflow bands wrap it. **L**. `…test_a_reflowed_headline_wraps_instead_of_being_cut_off` |
+| **4a** | *page size is fixed and cannot be made fluid* | **satisfied** | The design width is still what you draw against, and it is no longer what a visitor gets: below it the page is fluid, above it it grows to fill the window to 150% and then centres |
+| **4b** | `FTP has been disabled, use SFTP`; TLS required on the control channel (t892, t1014, t882, t866, t727 …) | **satisfied — the second half by JAN-678** | FTPS/TLS was already here (`ftplib.FTP_TLS`). SFTP/SSH is now here too, over OpenSSH's own `sftp`, so the Bitvise bridge of t727 has nothing left to bridge. Two boxes in **L**; the sixth-control question in **M** is answered by deletion. `PreviewingAndPublishing.test_the_sftp_upload_puts_the_whole_published_tree_on_the_far_side` |
 | **4b** | *"the remote folder public_html does not exist"* (t882) | **already satisfied** | `ftp_upload_tree` creates every folder on the way down rather than assuming it. `PreviewingAndPublishing.test_the_ftp_walker_sends_every_file_and_makes_every_folder` |
 | **4b** | *the saved password is silently discarded every session* | **already satisfied** | A "Remember password" tick, persisted in `QSettings`. **One honesty note**: it is stored in plain text there, which is what WebPlus did too and what a desktop keyring exists to stop. A small card, not an open box |
 | **4b** | *a ten-minute hang at the "remote manifest update" stage* | **already satisfied** | There is no remote manifest: Quick Publish diffs locally off `publish_site.last_stats`. `PreviewingAndPublishing.test_a_second_publish_rewrites_only_the_page_that_changed` |
@@ -883,27 +974,37 @@ exactly why the corpus is kept.
 | **4h** | target a specific PHP version — hosts are forcing 8.2 (t396) | **declined** | Nothing published here is PHP. A static site has no server-side version to target, which is the point of publishing static |
 | **4h** | HTTPS/SSL as a first-class concern — visitors warned the site is unsafe (t252, t366, t428) | **already satisfied** | Certificates are the host's, and all three hosting routes the app guides you to (GitHub Pages, Netlify, the guided hosts) are HTTPS by default. What the app owns is not emitting anything that breaks the padlock: no `http://` asset, no outside script, no third-party widget. **G** and **L** |
 
-**Count.** Forty-eight items, forty-eight verdicts: **31 already satisfied** (of
-which four are satisfied *differently* from the way WebPlus did it and say how),
-**9 real gaps**, **5 declined with a reason**, and **3 that are none of those** —
-one split with JAN-678, one true of the posting half of a blog and false of the
-reading half, and one (the slow editor) that this architecture cannot reproduce
-because nothing on the canvas fetches anything.
+**Count.** Fifty items, fifty verdicts: **35 satisfied** (of which four are
+satisfied *differently* from the way WebPlus did it and say how, and three were
+gaps when this table was written and were closed before it had been read twice
+— §4b's SFTP by JAN-678, §4a's tablet band and §4a's clipped headline by
+JAN-684), **7 real gaps**, **5 declined with a reason**, and **3 that are none
+of those** — one true of the posting half of a blog and false of the reading
+half, one (the slow editor) that this architecture cannot reproduce because
+nothing on the canvas fetches anything, and §4a's fixed page size, which the
+tablet band answered on its way past.
 
-Of the nine gaps: **seven became an open box above** — one large (§4a's tablet
-band), two medium (§4e's store, §4h's server-side delete) and four small
-(§4e's field types, §4e's event expiry, §4f's headings, §4h's clean URLs).
-The eighth is cross-cutting item **X-5**, crash recovery on next launch, which
-belongs to the suite and not to this app. The ninth — the drop-down running off
-the right edge — is a CSS fix on the last nav item that `offscreen` cannot
-witness, so it is in the build list and *not* ticked or boxed here, for the same
-reason no line in this document claims anything about where a window lands.
+Of the seven gaps: **five became an open box above** — two medium (§4e's store,
+§4h's server-side delete) and three small (§4e's field types, §4e's event
+expiry, §4f's headings, §4h's clean URLs). The sixth is cross-cutting item
+**X-5**, crash recovery on next launch, which belongs to the suite and not to
+this app. The seventh — the drop-down running off the right edge — is a CSS fix
+on the last nav item that `offscreen` cannot witness, so it is in the build list
+and *not* ticked or boxed here, for the same reason no line in this document
+claims anything about where a window lands.
 
 **Three of the forum's loudest claims were already false here before this pass
 started**, and they are the reason the corpus is kept rather than the summary:
 there *is* a responsive publish, the description meta *is* emitted, and FTP over
 TLS *does* work. Had this pass trusted the wishlist, three build cards would
 have been opened to rebuild things that already exist.
+
+**And one of its claims was true here, which is the reason the corpus is not
+enough on its own.** §4a's *"text overflows and gets clipped"* was reported of
+WebPlus and reproduced in our own output — a headline keeping 360px of its 739px
+— and no amount of re-reading the forum would have found it. JAN-684 found it by
+publishing a real multi-object page both ways and measuring what came back, which
+is the method §4a's row above now rests on rather than a read-through.
 
 ## Chapters 13 and 14
 
@@ -1044,24 +1145,28 @@ to ship it.
 
 ## What is open, in one place
 
-**Eighteen boxes**, every one with a reason written above. Six are from
-JAN-619's guide pass; twelve were found by JAN-677 watching the captions and
-reading the forum. The nineteenth — **C**'s linked pictures and Resource
-Manager, JAN-619's own *"the shortfall is real and it is the one X8 users will
-notice"* — is **closed by JAN-652** and is now a ticked box with six cases
-behind it. The numbering below is unchanged so that the cards that cite a
-number still point at the same box; number **5** is where it was and says so.
+**Seventeen boxes**, every one with a reason written above. Six are from
+JAN-619's guide pass; eleven were found by JAN-677 watching the captions and
+reading the forum. Two of the original nineteen are ticks now: **L**'s tablet
+band, which was the largest of them, closed by JAN-684; and **C**'s linked
+pictures and Resource Manager — JAN-619's own *"the shortfall is real and it is
+the one X8 users will notice"* — closed by JAN-652, with six cases behind it.
+The numbering below is unchanged so that the cards that cite a number still
+point at the same box; numbers **2** and **5** are where they were and say so.
 
-**The two that matter:**
+**The one that matters:**
 
 1. **J** — **no text frame publishes an `<h1>`–`<h6>`.** *Open, measured.* A heading here is a styled paragraph, so a screen reader hears a paragraph and a search engine finds no outline. Small fix, large consequence. (Forum §4f, t1172.)
-2. **L** — **nothing happens between 761px and the design width.** *Open.* One breakpoint means a tablet gets the desktop layout, slightly too wide. The forum's loudest single theme (§4a, 7 topics), and its own standard for it is *"95% of web traffic is on mobiles"*.
+
+**Closed since this list was written:**
+
+2. ~~**L** — nothing happens between 761px and the design width.~~ **Closed by JAN-684**, which measured the band rather than reasoning about it: the page was not unscaled there as this line said, it was *scaled*, which took 16px body text to 13.08px on an 800px window and left a 15px-wide band where neither the script nor a media query was laying the page out at all. There is a fluid tablet band now, the breakpoint is settable, and responsive is the default. The forum's loudest single theme (§4a, 7 topics), and its own standard for it was *"95% of web traffic is on mobiles"*.
 
 **From JAN-619's pass, unchanged:**
 
 3. **B** — Backing up your site to web / Maintain Web Site. *Declined*: Serif's FTP account, and a file manager's job.
 4. **C** — WritePlus and the story overflow model. *Open*: the editor is a day's work; the overflow model is not wanted.
-5. **C** — Linked pictures and the Resource Manager. **Closed by JAN-652** — the one box on this list that has moved. Additive, as the open entry asked: embedded stays the default, a linked asset is the same content-addressed entry holding a path, and no existing document converts. Six cases, listed on the box.
+5. ~~**C** — Linked pictures and the Resource Manager.~~ **Closed by JAN-652.** Additive, as the open entry asked: embedded stays the default, a linked asset is the same content-addressed entry holding a path, and no existing document converts. Six cases, listed on the box.
 6. **D** — Hotspots. *Open*: waiting on a polygon editor, which **M**'s three rail stubs all wait on too.
 7. **F** — Blog, forum, login, membership, mailing lists. *Open on three of five*: it is a server; two have an embed answer today.
 8. **G** — Facebook, Twitter and Google +1 widgets. *Declined*: one is shut down, two are visitor profiling, and the purpose is met by the Open Graph line.

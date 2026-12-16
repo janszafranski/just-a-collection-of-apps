@@ -399,6 +399,8 @@ APPS_META = [
          blurb="A vector editor — shapes, lines, freehand and polylines, a QuickShapes gallery "
                "and drop-shadow/glow effects — saved as scalable SVG it can re-open and keep editing.",
          feats=["Shapes, lines, Bézier pen, B-Spline, freehand, QuickShapes, artistic & frame text",
+                "A punch well: drop a transparent PNG on it and punch its shape through a "
+                "picture — without converting the picture to curves",
                 "Full node editing (add/delete/convert); Blend tool; AutoTrace a bitmap to vectors",
                 "Perspective & Envelope (mesh warp); Roughen; Knife; Instant 3D extrude",
                 "Brushes, Pressure, Align and Navigator studio tabs; natural-media brush library",
@@ -458,7 +460,8 @@ APPS_META = [
          banner="banner-movie.png", tag="Home-video editor", ext=".movp",
          shot="shot-movie.png",
          blurb="Edit home video on a multi-track timeline — trim and split clips, cross-fade between "
-               "shots, add titles, slow-motion, picture-in-picture and chroma key — then render an MP4.",
+               "shots, add titles, slow-motion, picture-in-picture and chroma key — then render an MP4. "
+               "Every format works out of the box: no key, no unlock, no activation, ever.",
          feats=["Multi-track timeline with per-track Mute/Solo/Lock; trim/split, ripple & roll edits",
                 "Keyframe/envelope animation of opacity, position, scale, zoom and volume",
                 "Transitions, titles (animations, styles, rolling/crawling credits), CG & gradient clips",
@@ -466,7 +469,10 @@ APPS_META = [
                 "Adjustments — exposure, shadows/highlights, clarity, vibrance, noise reduction, stabilise",
                 "Audio mixer with buses, a live levels meter, EQ/reverb/compressor and auto-ducking",
                 "QuickMovie theme gallery, Video groups, Storyboard, markers & chapters, disc authoring",
-                "Exports MP4/WebM/MOV/MKV with YouTube & Instagram presets — rendered with ffmpeg"],
+                "Imports MP4, MOV, AVI, MKV, WebM, WMV, MPG and camcorder AVCHD (MTS/M2TS/TS)",
+                "Exports MP4/WebM/MOV/MKV/AVI/MPG with YouTube & Instagram presets — ffmpeg does the work",
+                "Every format works out of the box, H.264 and AAC included — no key, no unlock, "
+                "no activation, ever"],
          based="MoviePlus",
          # Not "a real recording", which the shot it captioned did not show
          # either: that frame had an empty Media bin and a black preview.
