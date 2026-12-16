@@ -1365,6 +1365,141 @@ class SmartObjects(unittest.TestCase):
         self.assertIn('name="handling" value="3.00"', html)
         self.assertNotIn('value="2.00"', html)
 
+    # ----------------------------------------------------------------------
+    # The five things X8 hosted on serif.com, each with a named provider
+    # (JAN-700). One case per line of the register, and each drives the real
+    # route: `embed_snippet` makes the provider's own markup, the publisher
+    # puts it where the register says it goes, and the case reads it back out
+    # of the file. A provider renamed in `EMBED_PRESETS` without its snippet
+    # following fails here, which is the point.
+    # ----------------------------------------------------------------------
+
+    def test_the_five_hosted_features_each_name_a_provider_in_the_embed_dialog(self):
+        """The register's section F says Insert ▸ Embed offers a provider by
+        name for each of the five. The preset list is the thing it says that
+        about, so this reads the list rather than trusting the prose -- and
+        asserts each one makes markup, so a label with no snippet behind it
+        cannot pass."""
+        by_id = {k: (label, ph) for label, k, ph, _ex in W.EMBED_PRESETS}
+        for k in ('bearblog', 'discourse', 'memberstack', 'buttondown'):
+            self.assertIn(k, by_id, 'preset dropped from Insert ▸ Embed')
+            label, ph = by_id[k]
+            self.assertTrue(W.embed_snippet(k, 'example.org' if ph else ''),
+                            f'{label} offers a name and generates nothing')
+
+    def test_a_hosted_blog_publishes_its_link_and_its_feed_on_every_page(self):
+        """Register **F**, blog (p. 81) -> Bear Blog. A blog is a section of a
+        site and not a widget: nothing embeds it, so the route is the link and
+        the feed. On a master page the link reaches every page, and the feed's
+        ``<link rel="alternate">`` goes in Site ▸ Publish options ▸ Custom head
+        code, which ``head_extra`` writes into every page's ``<head>``."""
+        snip = W.embed_snippet('bearblog', 'janexample.bearblog.dev')
+        feed = ('<link rel="alternate" type="application/rss+xml" title="Blog" '
+                'href="https://janexample.bearblog.dev/feed/">')
+        site = W.tpl_blank('Blog')
+        W.add_page(site, 'About')
+        site['head_code'] = feed
+        site['masters'][0]['objects'].append(W.mk('html', 10, 900, 400, 60, code=snip))
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(site, folder)
+        for name in ('index.html', 'about.html'):
+            with open(os.path.join(folder, name), encoding='utf-8') as fh:
+                html = fh.read()
+            self.assertIn(snip, html, f'the blog link did not reach {name}')
+            self.assertIn('https://janexample.bearblog.dev/feed/', html)
+            self.assertIn(feed, html.split('</head>')[0], f'the feed is not in {name}’s head')
+
+    def test_a_hosted_forum_publishes_discourses_own_embed_pointing_at_the_forum(self):
+        """Register **F**, forum (p. 84) -> Discourse. Its documented embed
+        puts a forum topic's replies on a page here; the forum itself lives at
+        its own address, which the snippet must carry exactly -- ``embed.js``
+        is loaded off ``discourseUrl``, so a mangled address is a forum that
+        never appears."""
+        snip = W.embed_snippet('discourse', 'janforum.discourse.group/')
+        html, _ = published([W.mk('html', 10, 10, 480, 320, code=snip)])
+        self.assertIsNotNone(element(html, 'html'))
+        self.assertIn(snip, html, 'publishing mangled the forum embed')
+        self.assertIn("discourseUrl: 'https://janforum.discourse.group/'", html)
+        self.assertIn("javascripts/embed.js", html)
+
+    def test_a_members_only_gate_publishes_its_loader_in_the_head_and_its_attribute_on_the_object(self):
+        """Register **F**, Site Membership Manager (p. 99) -> Memberstack, for
+        the half where members sign themselves up. Three places and all three
+        are driven: the loader in Custom head code (every page's ``<head>``),
+        the login form in an HTML fragment, and ``data-ms-content`` typed into
+        Properties ▸ HTML ▸ Attributes, which publishes onto the gated
+        object's own tag."""
+        loader = ('<script data-memberstack-app="app_example" '
+                  'src="https://static.memberstack.com/scripts/v2/memberstack.js" '
+                  'type="text/javascript"></script>')
+        site = W.tpl_blank('Members')
+        W.add_page(site, 'Members')
+        site['head_code'] = loader
+        site['pages'][0]['objects'] = [
+            W.mk('html', 10, 10, 480, 220, code=W.embed_snippet('memberstack')),
+            W.mk('text', 10, 260, 480, 80, html='<p>Members only.</p>',
+                 htmlattrs='data-ms-content=members'),
+        ]
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(site, folder)
+        for name in ('index.html', 'members.html'):
+            with open(os.path.join(folder, name), encoding='utf-8') as fh:
+                page = fh.read()
+            self.assertIn(loader, page.split('</head>')[0], f'no loader in {name}’s head')
+        with open(os.path.join(folder, 'index.html'), encoding='utf-8') as fh:
+            html = fh.read()
+        self.assertIn('data-ms-form="login"', html)
+        self.assertIn('data-ms-content="!members"', html)
+        self.assertRegex(html, r'<div[^>]*class="obj obj-text[^"]*"[^>]*data-ms-content="members"')
+
+    def test_a_mailing_list_signup_publishes_the_providers_own_form_intact(self):
+        """Register **F**, mailing lists (p. 104) -> Buttondown. The whole of
+        it is one ``<form action>`` at somebody else's endpoint and no
+        JavaScript at all, which is the cheapest thing a static page can carry
+        -- so the two things this case keeps true are that the action survives
+        publish byte for byte, and that the page did not wrap it in a form of
+        its own. A nested ``<form>`` submits to the wrong place."""
+        snip = W.embed_snippet('buttondown', 'janexample')
+        site = W.tpl_blank('List')
+        W.add_page(site, 'About')
+        site['masters'][0]['objects'].append(W.mk('html', 10, 1000, 400, 70, code=snip))
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(site, folder)
+        for name in ('index.html', 'about.html'):
+            with open(os.path.join(folder, name), encoding='utf-8') as fh:
+                html = fh.read()
+            self.assertIn(snip, html, f'publishing mangled the signup form on {name}')
+            self.assertIn('action="https://buttondown.com/api/emails/embed-subscribe/janexample"', html)
+            self.assertEqual(1, html.count('<form'), f'{name} nested the signup inside another form')
+            self.assertNotIn('<script', html.split('class="obj obj-html"')[1].split('</div>')[0])
+
+    def test_a_published_site_is_plain_files_an_edge_gate_can_sit_in_front_of(self):
+        """Register **F**, login / password-protected pages (p. 80) ->
+        Cloudflare Access. That answer is not a snippet and the register does
+        not pretend it is: the gate lives at the host, in front of the folder
+        this app publishes. What has to stay true here is the precondition --
+        that publishing writes *only* files any static host can serve, with
+        nothing of ours behind them. A password-protected page is in the site
+        on purpose: its own gate is a deterrent over a file anybody can
+        download, which is exactly why the real one belongs at the edge."""
+        site = W.tpl_blank('Gated')
+        gated = W.add_page(site, 'Members')
+        gated['protect'] = {'enabled': True, 'password': 'swordfish'}
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(site, folder)
+        STATIC = {'.html', '.css', '.js', '.txt', '.xml', '.json', '.ico', '.png', '.jpg',
+                  '.jpeg', '.gif', '.svg', '.webp', '.woff', '.woff2', '.ttf', '.mp4',
+                  '.webm', '.mp3', '.ogg', '.pdf', '.zip'}
+        found = []
+        for root, _dirs, files in os.walk(folder):
+            for n in files:
+                found.append(n)
+                self.assertIn(os.path.splitext(n)[1].lower(), STATIC,
+                              f'{n} is not a file a static host can serve')
+        self.assertIn('members.html', found)
+        with open(os.path.join(folder, 'members.html'), encoding='utf-8') as fh:
+            self.assertNotIn('swordfish', fh.read())
+
 
 # --------------------------------------------------------------------------
 # G. Social media  (guide ch. 7, p. 105)
