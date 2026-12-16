@@ -1223,10 +1223,27 @@ sub-pages beneath.</p>
 <p>A <b>Form</b> lets visitors send you an enquiry without revealing your email address to spammers.</p>
 {proc('add a contact form',
   'Choose the <b>Form</b> tool and drag out its size.',
-  'In the <b>Edit Form</b> editor, list the fields you want (one per line) — for example Name, Email, Message.',
+  'In the <b>Edit Form</b> editor, click <b>Add field</b> for each thing you want to ask — for example Name, Email, Message.',
+  'Give each field a <b>label</b>, and a <b>type</b> if it is anything other than plain text (see below).',
   'Set the <b>submit button</b> text.',
   'Choose <b>When submitted</b> — how the form actually sends (see below) — then click <b>OK</b>.')}
-{fig(dlg('Edit Form', 'Form'), 'The form editor: list the fields, name the submit button and choose how the form sends.')}
+{fig(dlg('Edit Form', 'Form'), 'The form editor: one row per field, with its type and whether it is required, then how the form sends.')}
+<h3>Field types</h3>
+<p>Each field has a <b>type</b>, which decides the control a visitor sees. Leave it on
+<b>Automatic</b> and WEBcreator picks from the label &mdash; a field called “Message”,
+“Comment”, “Enquiry”, “Help” or “Details” gets a multi-line box, one with “email” in it gets an
+email box, and anything else gets a single line. Set it yourself for anything else:</p>
+<ul>
+<li><b>Single line</b>, <b>Paragraph</b>, <b>Email address</b>, <b>Telephone number</b>,
+<b>Number</b>, <b>Date</b>, <b>Time</b> and <b>Web address</b> &mdash; the visitor's browser
+offers the right keyboard and the right picker, and checks the answer looks like one.</li>
+<li><b>Drop-down list</b> &mdash; type the choices in the <b>Choices</b> column, separated by
+commas.</li>
+<li><b>Tick box</b> &mdash; a yes/no, with its words beside the box.</li>
+<li><b>File upload</b> &mdash; a styled <b>Choose file</b> button in your accent colour. Read
+the next section before you use one.</li>
+</ul>
+<p>Tick <b>Required</b> and the browser will not let the form be sent with that field empty.</p>
 <h3>Making the form actually send</h3>
 <p>A published form needs somewhere to deliver its answers. WEBcreator writes the correct code for whichever
 of these three you pick in <b>When submitted</b> &mdash; all three work on a plain static host, with no server
@@ -1242,7 +1259,18 @@ publish somewhere other than Netlify.</li>
 <li><b>Email (mailto)</b> &mdash; opens the <i>visitor's own</i> email program with the answers filled in.
 It works anywhere and needs no account, but relies on the visitor having email set up on their device.</li>
 </ul>
-{note('Each field is published with a proper <code>name</code> so the service knows which answer is which. If you leave the handler unconfigured, the form stays inert (it shows a reminder) rather than silently losing messages.')}"""),
+{note('Each field is published with a proper <code>name</code> so the service knows which answer is which. If you leave the handler unconfigured, the form stays inert (it shows a reminder) rather than silently losing messages.')}
+<h3>File uploads and the three routes</h3>
+<p>Only two of the three routes can carry a file, so the editor tells you what the one you have
+chosen will do with a <b>File upload</b> field the moment you add one:</p>
+<ul>
+<li><b>Netlify Forms</b> &mdash; stores the uploaded file with the submission. Nothing else to set up.</li>
+<li><b>Formspree</b> &mdash; accepts uploads on its <b>paid plans only</b>; on a free form the
+submission arrives without the file.</li>
+<li><b>Email (mailto)</b> &mdash; <b>cannot carry an attachment at all.</b> The field is still
+published, but switched off and with a line asking the visitor to attach the file to the email
+that opens, so nobody chooses a file and watches it vanish.</li>
+</ul>"""),
       ("Search box", f"""
 <p>A <b>Search Box</b> lets a visitor find anything on your site.</p>
 {proc('add a search box',
