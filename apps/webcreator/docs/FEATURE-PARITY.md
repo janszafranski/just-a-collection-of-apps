@@ -46,15 +46,15 @@ make impossible.
 cd ~/.local/share/webcreator && python3 -m unittest -v test_parity
 ```
 
-**103 cases, one skip** (the spell-checker's, on a machine with no system
-dictionary) — 67 from JAN-619, 21 added by JAN-677, 5 by JAN-678, 4 by JAN-684
-and 6 by JAN-652. The suite needs nothing
+**109 cases, one skip** (the spell-checker's, on a machine with no system
+dictionary) — 67 from JAN-619, 21 from JAN-677, 5 from JAN-678, 4 from JAN-684,
+6 from JAN-688 and 6 from JAN-652. The suite needs nothing
 installed beyond PySide6 and runs headless under `QT_QPA_PLATFORM=offscreen`.
 Two cases step aside when an optional library is absent and say so
 (`Pillow` for the picture adjustments, `BeautifulSoup` for the folder import);
 on this machine both are present and both ran.
 
-**99 ticked, 17 open or declined.** All 103 cases are cited by name below, so
+**100 ticked, 16 open or declined.** All 109 cases are cited by name below, so
 every case belongs to a box. **Four ticked boxes name no case of their own**
 and each says where its evidence is instead: section **A**'s installer line
 (shell, not Python, and the only tick in this document resting on something
@@ -69,12 +69,18 @@ getting worse.** Twelve of the nineteen were new and every one of them was found
 by watching a video or re-reading a forum post; nothing regressed and nothing
 was lost. Seven of the twelve are small, one is declined outright, and the two
 that mattered were named first in the summary at the foot of this document.
-**JAN-684 then closed the larger of those two** — §4a's tablet band. It did it
-by publishing a page and measuring what came back, which is a third source
-again: the band turned out not to be the one this register had described, and
-two defects nothing had reported were sitting in it. **JAN-652 closed section
-C's linked pictures**, the box this document called the one an X8 user would
-notice first, so the count is seventeen.
+**JAN-684 then closed the larger of those two** — §4a's tablet band — so the
+count went to eighteen. It did it by publishing a page and measuring what came
+back, which is a third source again: the band turned out not to be the one this
+register had described, and two defects nothing had reported were sitting in it.
+**JAN-688 closed the other** — §4f's headings — and it did the same thing: it
+published a page and read what came out, and **two of the three sentences this
+register used to argue that box were wrong**. Both corrections are written into
+**J**'s line rather than quietly dropped. The pattern is now three for three:
+every box this register has closed by measurement has also corrected the
+register's description of it. **JAN-652 closed section C's linked pictures**,
+the box this document called the one an X8 user would notice first, so the
+count is sixteen.
 
 **And `offscreen` cannot refuse anything.** With no compositor, `move()` and
 `setGeometry()` on a top-level always appear to work, so no line below claims
@@ -519,7 +525,53 @@ that cannot.
       command on a real editor and then publishes — a case that only checked the
       markup survives the publisher would pass against a button that formatted
       nothing. Evidence: `Text.test_superscript_and_subscript_reach_the_published_page`.
-- [ ] **No text frame ever publishes an `<h1>`–`<h6>`** — *measured, and the largest of JAN-677's new open boxes.* The Styles panel has a **Heading** style and it sets size, weight and font: the published result is a `<p>` that looks like a heading. A screen reader reads it as a paragraph, a search engine finds no outline, and `seo_head`'s own `<h1>` lookup — which exists, at `webcreator.py:5809` — can never match anything this app produced. The forum reports the same thing from the X8 end (§4f, t1172: *H1–H6 heading styles cannot be found or configured; users resize body text instead*) and §4f, t822 reports the uglier version of it — *tables publish as images, so their text is not readable by accessibility software* — which **is** fixed here (chapter **C**'s table line publishes a real `<table>`, cell by cell). Headings are the half of the same complaint that is still true in this build. The fix is small and the consequence is not: it is the difference between a site that is readable and one that only looks readable.
+- [x] **A heading is a level, not a look: Format ▸ Heading publishes a real `<h1>`–`<h6>`** — *was JAN-677's largest new open box; closed by JAN-688*
+      <br>The forum's §4f (t1172): *H1–H6 heading styles cannot be found or
+      configured; users resize body text instead.* That was true here too. The
+      Styles panel's **Heading** entry set a size, a weight, a font and a colour,
+      and the frame it was applied to still published
+      `<p style="font-size:34px;font-weight:700">` — a paragraph that looks like
+      a heading, which a screen reader reads as a paragraph and a search engine
+      finds no outline in. §4f, t822 reports the uglier version of the same
+      complaint — *tables publish as images, so their text is not readable by
+      accessibility software* — and that half **is** fixed here (chapter **C**'s
+      table line publishes a real `<table>`, cell by cell). This was the half
+      still true in this build.
+      <br>**Two things JAN-677 got wrong, both measured on JAN-688 before the
+      work started, and both worth keeping written down.** (1) The publisher has
+      *always* passed an `<h1>` through — `clean_html` strips Qt's editor-only
+      properties and nothing else — and `news_from_link` has always built text
+      frames holding one. The gap was never the publisher; it was that **no
+      control in the app could put a level on a paragraph**, and that the
+      importers threw away the levels they read. (2) The `<h1>` lookup this
+      register called dead is in `parse_article`, which reads *other people's*
+      pages for the news importer. `seo_head` never had one. JAN-688 added it,
+      which is a different claim from reviving it.
+      <br>**What is built.** `Format ▸ Heading` sets a level on the selected
+      paragraphs (Normal, 1–6, `Ctrl+Alt+0`–`6`), carried as the Qt block's
+      heading level and published as the tag. The look that comes with a level is
+      the frame's own size times `HEADING_SCALE`, not a fixed pixel count, so the
+      same Heading 1 is 32px on a 16px frame and 48px on a 24px one, and
+      `PUBLISH_CSS` carries the same ratios as `em` so a heading still looks like
+      one after the inline size is cleared. The **Heading** style sets level 1 as
+      well as the look. Both importers keep the level they read, and `seo_head`
+      now prefers the page's own `<h1>` to its name in the Site tree for the
+      search title.
+      <br>**One Qt fact the design turns on**, measured over three round-trips:
+      `setHtml` overwrites any pixel size stored inside an `<h1>` with its own
+      keyword (`xx-large`), every load. A heading's look therefore *cannot* be
+      baked into the markup and survive; it has to be re-derived from the level,
+      which is what `heading_look` does.
+      <br>Evidence: `Text.test_a_heading_level_set_in_the_editor_publishes_as_a_real_h1`
+      (the real command on a real editor, then the real publisher, then
+      `seo_head`'s title), and beside it
+      `Text.test_format_holds_a_heading_control_for_every_level_and_for_normal`,
+      `Text.test_every_heading_level_one_to_six_publishes_its_own_tag`,
+      `Text.test_a_heading_is_sized_from_the_frames_own_type_and_survives_reopening`,
+      `Text.test_the_styles_panels_heading_entry_sets_a_level_and_not_just_a_look`
+      and `Text.test_an_imported_heading_keeps_the_level_it_came_in_with`. All six
+      fail on `main` at `d9c20c4`; the last of them fails there with
+      `'<p>Type your text here…</p>'`, which is the defect in one line.
 - [x] Spell check
       <br>Not in X8's chapter 10 — it is ours, carried from the Python build's
       Format menu — but it is on Jan's menu, so it is in the register and it is
@@ -952,7 +1004,7 @@ exactly why the corpus is kept.
 | **4e** | auto-updating index/link page (t274) | **already satisfied** | Insert ▸ Index Page, grouped and linked, updatable in place. `BeyondX8.test_the_index_page_links_to_every_other_page_in_the_site` |
 | **4e** | a blog (t888), a comments thread (t970) | **open on one, satisfied on the other** | Both are **F**'s standing answer: a comment thread is an embed today; a blog's *posting* needs a server, which is **F**'s open box. A blog's *reading* side — dated child pages rendered as cards — is section **O**'s News Feed |
 | **4f** | superscripts add leading and half the digits are missing (t1091, 21 posts) | **already satisfied** | A character format, driven on a real editor and read out of the published CSS. New **J** line. `Text.test_superscript_and_subscript_reach_the_published_page` |
-| **4f** | **H1–H6 heading styles cannot be found or configured; users resize body text instead** (t1172) | **real gap — and the same is true here** | No text frame publishes an `<h1>`–`<h6>`; the Heading style sets size and weight on a `<p>`. New open box in **J**, measured |
+| **4f** | **H1–H6 heading styles cannot be found or configured; users resize body text instead** (t1172) | **was a real gap here too — closed by JAN-688** | `Format ▸ Heading` sets a level on the selected paragraphs and it publishes as `<h1>`–`<h6>`; the **Heading** style sets level 1 as well as a look. **J**'s line, and six cases |
 | **4f** | **tables publish as images, so their text is not readable by accessibility software** (t822) | **already satisfied** | A real `<table>`, every cell, with a head row. `LayoutItems.test_a_table_publishes_every_cell_with_a_head_row` |
 | **4f** | the Paragraph Styles toolbar vanished and cannot be restored (t646) | **already satisfied** | Every toolbar's View-menu toggle *is* its own `toggleViewAction`, so a bar that is put away comes back from the menu it went to. `TheWindow.test_every_toolbar_in_the_register_is_built_and_can_be_hidden` |
 | **4f** | default font not settable (t514) | **declined as stated, open as meant** | This is cross-cutting item **X-3** (*defaults that do not persist*), reported in all five Serif apps, and it belongs to a suite-wide mechanism rather than to WEBcreator's register. Noted, not boxed |
@@ -974,24 +1026,27 @@ exactly why the corpus is kept.
 | **4h** | target a specific PHP version — hosts are forcing 8.2 (t396) | **declined** | Nothing published here is PHP. A static site has no server-side version to target, which is the point of publishing static |
 | **4h** | HTTPS/SSL as a first-class concern — visitors warned the site is unsafe (t252, t366, t428) | **already satisfied** | Certificates are the host's, and all three hosting routes the app guides you to (GitHub Pages, Netlify, the guided hosts) are HTTPS by default. What the app owns is not emitting anything that breaks the padlock: no `http://` asset, no outside script, no third-party widget. **G** and **L** |
 
-**Count.** Fifty items, fifty verdicts: **35 satisfied** (of which four are
-satisfied *differently* from the way WebPlus did it and say how, and three were
+**Count.** Fifty items, fifty verdicts: **36 satisfied** (of which four are
+satisfied *differently* from the way WebPlus did it and say how, and four were
 gaps when this table was written and were closed before it had been read twice
 — §4b's SFTP by JAN-678, §4a's tablet band and §4a's clipped headline by
-JAN-684), **7 real gaps**, **5 declined with a reason**, and **3 that are none
+JAN-684, §4f's headings by JAN-688), **6 real gaps**, **5 declined with a
+reason**, and **3 that are none
 of those** — one true of the posting half of a blog and false of the reading
 half, one (the slow editor) that this architecture cannot reproduce because
 nothing on the canvas fetches anything, and §4a's fixed page size, which the
 tablet band answered on its way past.
 
-Of the seven gaps: **five became an open box above** — two medium (§4e's store,
+Of the six gaps: **five are an open box above** — two medium (§4e's store,
 §4h's server-side delete) and three small (§4e's field types, §4e's event
-expiry, §4f's headings, §4h's clean URLs). The sixth is cross-cutting item
+expiry, §4h's clean URLs). The sixth is cross-cutting item
 **X-5**, crash recovery on next launch, which belongs to the suite and not to
-this app. The seventh — the drop-down running off the right edge — is a CSS fix
+this app. One more — the drop-down running off the right edge — is a CSS fix
 on the last nav item that `offscreen` cannot witness, so it is in the build list
 and *not* ticked or boxed here, for the same reason no line in this document
-claims anything about where a window lands.
+claims anything about where a window lands. (This paragraph's arithmetic did not
+add up before JAN-688 either: it said *five* open boxes and then named six, and
+said *three small* and then named four. It names what it counts now.)
 
 **Three of the forum's loudest claims were already false here before this pass
 started**, and they are the reason the corpus is kept rather than the summary:
@@ -1145,28 +1200,29 @@ to ship it.
 
 ## What is open, in one place
 
-**Seventeen boxes**, every one with a reason written above. Six are from
-JAN-619's guide pass; eleven were found by JAN-677 watching the captions and
-reading the forum. Two of the original nineteen are ticks now: **L**'s tablet
-band, which was the largest of them, closed by JAN-684; and **C**'s linked
-pictures and Resource Manager — JAN-619's own *"the shortfall is real and it is
-the one X8 users will notice"* — closed by JAN-652, with six cases behind it.
-The numbering below is unchanged so that the cards that cite a number still
-point at the same box; numbers **2** and **5** are where they were and say so.
-
-**The one that matters:**
-
-1. **J** — **no text frame publishes an `<h1>`–`<h6>`.** *Open, measured.* A heading here is a styled paragraph, so a screen reader hears a paragraph and a search engine finds no outline. Small fix, large consequence. (Forum §4f, t1172.)
+**Sixteen boxes**, every one with a reason written above. Six are from
+JAN-619's guide pass; ten were found by JAN-677 watching the captions and
+reading the forum; three of the original nineteen are ticks now. Two of those
+were **L**'s tablet band and **J**'s headings, which were the two this list
+called the ones that mattered, closed by JAN-684 and JAN-688 — and **neither of
+them turned out to be the box this register had described**, which is the
+standing argument for closing a box by publishing a page rather than by reading
+the line again. The third is **C**'s linked pictures and Resource Manager —
+JAN-619's own *"the shortfall is real and it is the one X8 users will notice"* —
+closed by JAN-652 with six cases behind it. The numbering below is unchanged so
+that the cards that cite a number still point at the same box; numbers **1**,
+**2** and **5** are where they were and say so.
 
 **Closed since this list was written:**
 
+1. ~~**J** — no text frame publishes an `<h1>`–`<h6>`.~~ **Closed by JAN-688.** There is a `Format ▸ Heading` control now — Normal and levels 1–6 — and a level publishes as the tag, carries the frame's own type scale as its look, is kept by both importers, and gives `seo_head` a page headline to use as the search title. **Two of the three sentences this line used to make its case were wrong**, both measured before anything was built: the publisher had always passed an `<h1>` through (nothing could *make* one), and the "dead `<h1>` lookup" was in `parse_article`, which reads other people's pages — `seo_head` never had one to revive. (Forum §4f, t1172.)
 2. ~~**L** — nothing happens between 761px and the design width.~~ **Closed by JAN-684**, which measured the band rather than reasoning about it: the page was not unscaled there as this line said, it was *scaled*, which took 16px body text to 13.08px on an 800px window and left a 15px-wide band where neither the script nor a media query was laying the page out at all. There is a fluid tablet band now, the breakpoint is settable, and responsive is the default. The forum's loudest single theme (§4a, 7 topics), and its own standard for it was *"95% of web traffic is on mobiles"*.
+5. ~~**C** — Linked pictures and the Resource Manager.~~ **Closed by JAN-652.** Additive, as the open entry asked: embedded stays the default, a linked asset is the same content-addressed entry holding a path, and no existing document converts. Six cases, listed on the box.
 
 **From JAN-619's pass, unchanged:**
 
 3. **B** — Backing up your site to web / Maintain Web Site. *Declined*: Serif's FTP account, and a file manager's job.
 4. **C** — WritePlus and the story overflow model. *Open*: the editor is a day's work; the overflow model is not wanted.
-5. ~~**C** — Linked pictures and the Resource Manager.~~ **Closed by JAN-652.** Additive, as the open entry asked: embedded stays the default, a linked asset is the same content-addressed entry holding a path, and no existing document converts. Six cases, listed on the box.
 6. **D** — Hotspots. *Open*: waiting on a polygon editor, which **M**'s three rail stubs all wait on too.
 7. **F** — Blog, forum, login, membership, mailing lists. *Open on three of five*: it is a server; two have an embed answer today.
 8. **G** — Facebook, Twitter and Google +1 widgets. *Declined*: one is shut down, two are visitor profiling, and the purpose is met by the Open Graph line.
