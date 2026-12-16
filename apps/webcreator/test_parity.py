@@ -928,6 +928,133 @@ class Text(unittest.TestCase):
             html, _ = published([win.page()['objects'][-1]])
             self.assertIn(css, html, which)
 
+    def test_format_holds_a_heading_control_for_every_level_and_for_normal(self):
+        """A level the publisher can emit and no menu can set is not a feature,
+        so the control is read off the real Format menu rather than off
+        ``self.a``. Seven entries: Normal Paragraph and Heading 1 to 6."""
+        win = window()
+        sub = next((a.menu() for a in menu_named(win, 'F&ormat').actions()
+                    if a.menu() and a.text().replace('&', '') == 'Heading'), None)
+        self.assertIsNotNone(sub, 'no Format ▸ Heading submenu')
+        self.assertEqual(labels([a for a in sub.actions() if not a.isSeparator()]),
+                         ['Normal Paragraph'] + [f'Heading {n}' for n in range(1, 7)])
+
+    def test_a_heading_level_set_in_the_editor_publishes_as_a_real_h1(self):
+        """The forum's §4f (t1172): *'H1-H6 heading styles cannot be found or
+        configured; users resize body text instead'* -- true of this build until
+        JAN-688, where the Styles panel's **Heading** entry set a size and a
+        weight and the frame still published a ``<p>``.
+
+        Driven the way the superscript case is, through the real Format ▸ Heading
+        command on a real editor and out through the real publisher. That matters
+        more here than anywhere: the publisher has *always* passed an ``<h1>``
+        through if one was handed to it, so a case that fed ready-made markup to
+        ``published()`` would have passed on ``main`` before a line was written.
+        What was missing was any control that could put a level on a paragraph.
+
+        The second half is ``seo_head``: a page's own headline is a better search
+        title than its name in the Site tree, and until there was an ``<h1>`` to
+        read there was nothing for it to prefer."""
+        win = window()
+        win.set_site(W.tpl_blank('Ladywell'))
+        win.goto_page(win.site['pages'][0]['id'])
+        win.insert_default('text')
+        o = win.page()['objects'][-1]
+        o['html'] = '<p>Ladywell Joinery</p><p>Bespoke staircases since 1974.</p>'
+        win.start_edit(o)
+        self.assertIsNotNone(win.editor, 'no editor opened on the text frame')
+        cur = win.editor.textCursor(); cur.setPosition(0); win.editor.setTextCursor(cur)
+        win.text_heading(1)
+        win.finish_edit()
+        o = win.page()['objects'][-1]
+        html, _ = published([o], site_kw={'name': 'Ladywell Joinery'})
+        m = re.search(r'<h1[^>]*>(.*?)</h1>', html, re.S)
+        self.assertIsNotNone(m, f'no <h1> on the published page: {html[-1200:]}')
+        self.assertIn('Ladywell Joinery', m.group(1))
+        # Only the paragraph the cursor was in: the second one is still a paragraph.
+        self.assertIn('Bespoke staircases since 1974.',
+                      re.search(r'<p[^>]*>(.*?)</p>', html, re.S).group(1))
+        # ...and seo_head reads that <h1> for the page title.
+        self.assertEqual('Ladywell Joinery', W.page_h1({'objects': [o]}))
+        self.assertIn('<title>Ladywell Joinery | Ladywell Joinery</title>', html)
+
+    def test_every_heading_level_one_to_six_publishes_its_own_tag(self):
+        """One level is a tag; six levels are an outline, which is the thing a
+        screen reader's heading navigation and a search engine's page outline are
+        both actually built on. Level 0 is Format ▸ Heading ▸ Normal Paragraph and
+        has to give the paragraph back."""
+        for level in range(1, 7):
+            o = W.mk('text', 10, 10, 400, 120, html='<p>Ladywell Joinery</p>')
+            o['html'] = W.set_heading_html(o['html'], level, o)
+            html, _ = published([o])
+            self.assertRegex(html, f'<h{level}[^>]*>(<[^>]+>)*Ladywell Joinery', f'level {level}')
+            back = W.set_heading_html(o['html'], 0, o)
+            self.assertNotIn(f'<h{level}', back, f'Normal left a level-{level} heading behind')
+            self.assertIn('Ladywell Joinery', back)
+
+    def test_a_heading_is_sized_from_the_frames_own_type_and_survives_reopening(self):
+        """A level carries a look, and the look is the frame's own size times
+        ``HEADING_SCALE`` rather than a fixed pixel count -- so the same Heading 1
+        is 32px on a 16px frame and 48px on a 24px one.
+
+        The reopening half is not decoration. Qt renders a heading block at its
+        own keyword size and overwrites any pixel size stored inside an ``<h1>``
+        every time the HTML is loaded, which is why ``heading_look`` re-derives
+        the size instead of trusting the markup. Without that, a heading frame
+        drifts to ``xx-large`` on the first edit after a save and changes size
+        again on the next open."""
+        for size, want in ((16, 32), (24, 48)):
+            o = W.mk('text', 10, 10, 400, 160, size=size, html='<p>Ladywell Joinery</p>')
+            o['html'] = W.set_heading_html(o['html'], 1, o)
+            self.assertIn(f'font-size:{want}px', o['html'], f'{size}px frame')
+            for _ in range(3):                     # three editor round-trips
+                o['html'] = W._doc_body(W.make_doc(o))
+                self.assertIn(f'font-size:{want}px', o['html'], f'{size}px frame drifted')
+                self.assertNotIn('xx-large', o['html'])
+        # The published CSS carries the same ratios as em, so a heading still looks
+        # like one after clear_text_format has taken the inline size off it.
+        _, folder = published([o])
+        with open(os.path.join(folder, 'style.css'), encoding='utf-8') as fh:
+            self.assertIn('.obj-text h1', fh.read())
+
+    def test_the_styles_panels_heading_entry_sets_a_level_and_not_just_a_look(self):
+        """JAN-688's third consequence, and the one the register's section J was
+        written against: the built-in **Heading** style set a size, a weight, a
+        font and a colour, and the frame it was applied to still published a
+        paragraph. It now sets level 1 as well."""
+        win = window()
+        win.set_site(W.tpl_blank('Styled'))
+        win.goto_page(win.site['pages'][0]['id'])
+        win.insert_default('text')
+        o = win.page()['objects'][-1]
+        win.select([o['id']])
+        win.apply_style(('builtin', 'Heading'))
+        o = win.page()['objects'][-1]
+        self.assertIn('<h1', o['html'], 'the Heading style did not set a heading level')
+        self.assertNotIn('level', o, 'a heading level leaked onto the object as a property')
+        html, _ = published([o])
+        self.assertIn('<h1', html)
+
+    def test_an_imported_heading_keeps_the_level_it_came_in_with(self):
+        """The importers read ``h1``-``h6`` and threw the level away -- the HTML
+        reader turned one into a 32px span and Import Text flattened every heading
+        in a file to a single ``<h3>``. What a page said was a level-2 heading is
+        now a level-2 heading when it publishes again."""
+        win = window()
+        self.assertIn('<h2>Services</h2>', win._text_to_html(
+            '<body><h1>Ladywell Joinery</h1><h2>Services</h2><p>Body</p></body>', '.html'))
+        self.assertIn('<h1>Ladywell Joinery</h1>', win._text_to_html(
+            '# Ladywell Joinery\n\nBespoke staircases.', '.md'))
+        self.assertIn('<h3>Staircases</h3>', win._text_to_html('### Staircases', '.md'))
+        blocks = W.HtmlToBlocks(lambda s: (None, 0, 0), lambda h: (h, None))
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup('<body><h1 style="font-size:40px">Ladywell Joinery</h1>'
+                             '<p>Bespoke staircases.</p></body>', 'html.parser')
+        blocks.walk(soup.body); blocks.flush_text()
+        text = ''.join(h for kind, h in blocks.blocks if kind == 'text')
+        self.assertIn('<h1>Ladywell Joinery</h1>', text)
+        self.assertNotIn('font-size', text, 'the source heading size outranked the frame type scale')
+
     def test_all_eight_list_styles_publish_their_css_list_style_type(self):
         """p. 139's on-page editing, the half of it that has to survive the
         trip to HTML."""
