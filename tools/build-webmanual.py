@@ -791,7 +791,8 @@ Site</b>.</p>
   'Choose a <b>page width</b> in pixels (960 suits most sites; 1000 or 1200 give a wider canvas).',
   'Pick a <b>column layout</b> — full width, two columns or three — to lay guide frames you can drop content into.',
   'Leave <b>Responsive</b> ticked (see below) unless you want a fixed-width site, then click <b>Create Site</b>.')}
-{note('A website page has a fixed width but grows as tall as its content — you drag the page’s bottom edge to make it longer, so there is no fixed “paper size” as there would be in a print program.')}"""),
+{note('A website page has a fixed width but grows as tall as its content — you drag the page’s bottom edge to make it longer, so there is no fixed “paper size” as there would be in a print program.')}
+{tip('Set the site’s <b>favourites icon</b> early: <b>Help ▸ Settings…</b> (or the Settings button on the Site toolbar), under <b>Site ▸ Favourites icon (favicon)</b>, takes any picture file, and the little square it makes appears on the browser tab of every page you publish. A site with none shows the browser’s blank page icon instead.')}"""),
       ("Fixed-width or responsive", f"""
 <p>A website can be laid out two ways, and you choose which at the start (and again when you publish):</p>
 <ul>
@@ -1410,7 +1411,8 @@ that opens, so nobody chooses a file and watches it vanish.</li>
   'Choose the <b>Google Map</b> tool and drag out its size.',
   'In the <b>Google Map</b> editor, type an address or place name and a label for the pin.',
   'Set the zoom level, then click <b>OK</b>.')}
-{fig(dlg('Google Map'), 'The map editor: type an address, label the pin and choose a zoom level.')}"""),
+{fig(dlg('Google Map'), 'The map editor: type an address, label the pin and choose a zoom level.')}
+{tip('Tick <b>Street view</b> to open the map at street level instead, so visitors can look around the address. It still needs no API key.')}"""),
       ("The News Feed", f"""
 <p>A <b>News Feed</b> builds itself: it lists the sub-pages of the page it sits on, newest first, each as a
 card that links to the full story. Add a news story simply by adding a page under the News page &mdash; the
@@ -1420,7 +1422,11 @@ feed updates automatically.</p>
   'On the News page, choose the <b>News Feed</b> tool and drag out a column.',
   'In the <b>News Feed</b> editor, choose the source page and how many stories to show, and whether to show each story’s date and picture.',
   'Click <b>OK</b>. Every story appears as a card, newest first.')}
-{fig(dlg('News Feed'), 'The News Feed editor: source page, maximum stories, and whether to show dates and thumbnails.')}
+{fig(dlg('News Feed'), 'The News Feed editor: source page, maximum stories, whether to show dates and thumbnails, and whether to hide entries whose date has passed.')}
+<p><b>For a what’s-on list rather than a news page</b>, tick <b>Hide entries dated before today</b>. Each
+event then drops off the page by itself the day after it happens, so nothing has to be deleted and re-stacked
+by hand. Today’s own events stay all day, and a page with no date set is never hidden. The feed’s RSS and
+<code>news.json</code> are filtered the same way, so a feed reader does not show last month’s talk either.</p>
 {tip('<b>Insert ▸ News from a Link…</b> can create a story page straight from a web article’s address — handy for a press or blog section.')}"""),
       ("Sliders and carousels", f"""
 <p>A <b>Slider</b> (or carousel) rotates through a sequence of full-width <b>slides</b>, each with its own
@@ -1717,7 +1723,7 @@ link &mdash; a ready-made sitemap for visitors. It keeps itself up to date as yo
 <p>If filling in a title and description for every page sounds like a chore, let the program do it.</p>
 {proc('fill in SEO for every page at once',
   'Choose <b>SEO ▸ Auto-generate SEO for all pages…</b>.',
-  'WEBcreator reads the text on each page and writes a sensible title, description and keywords from it.',
+  'WEBcreator reads the text on each page and writes a sensible title, a description and one <b>focus keyword</b> from it.',
   'Review the result — it is a starting point you can refine — and publish.')}
 {fig(dlg('Auto-generate SEO'), 'Auto-generate SEO fills in titles, descriptions and keywords for every page from its own content.')}"""),
       ("What WEBcreator does automatically", """
@@ -1943,7 +1949,13 @@ and update it again on each publish.</li>
 offered: plain <b>FTP</b>, <b>FTPS (TLS)</b>, and <b>SFTP (SSH)</b> for the hosts that have turned plain FTP
 off.</li>
 </ul>
-{note('Netlify and GitHub Pages are remembered <i>per site</i>: once a site has gone online by one of those two routes, publishing again just updates the live site and shows a short “updated” confirmation. An FTP host is remembered differently — the connection details are saved for the program rather than attached to the site, so nothing is ever sent without you asking: choose <b>Upload via FTP / SFTP…</b> again and you find the box already filled in.')}"""),
+{note('Netlify and GitHub Pages are remembered <i>per site</i>: once a site has gone online by one of those two routes, publishing again just updates the live site and shows a short “updated” confirmation. An FTP host is remembered differently — the connection details are saved for the program rather than attached to the site, so nothing is ever sent without you asking: choose <b>Upload via FTP / SFTP…</b> again and you find the box already filled in.')}
+<p><b>Your own web host.</b> <b>Upload via FTP / SFTP…</b> takes the protocol, host, port, username, password
+and remote folder. If you publish to more than one place — a staging host and the live one, say — use
+<b>Save as…</b> to remember each as a <b>named account</b> and pick between them from the drop-down, rather
+than retyping everything each time; <b>Forget</b> removes one.</p>
+{tip('Click <b>Test</b> before a big upload. It signs in, checks that the remote folder is there, and signs out again without writing anything — so a wrong password or a <code>public_html</code> that is spelt differently on this host turns up in a second, instead of halfway through a site.')}
+{note('<b>Remember password</b> stores the password in your desktop keyring (GNOME Keyring, KWallet or whatever your desktop provides). On a desktop with no keyring there is nowhere safe to put it, so it is saved in WEBcreator’s own settings file as plain text instead — and the dialog says so, under the tick, rather than leaving you to guess.')}"""),
       ("Updating a live site", """
 <p>A website is never finished. When you change something, choose <b>Publish</b> again: WEBcreator rewrites
 the files and, for a site it has already put online, pushes the update straight to the live address and tells
