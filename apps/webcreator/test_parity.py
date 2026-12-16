@@ -30,6 +30,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -2147,6 +2148,130 @@ class PreviewingAndPublishing(unittest.TestCase):
             log = fh.read().splitlines()
         self.assertEqual(log[0], 'hunter2', 'the password never reached ssh through SSH_ASKPASS')
         self.assertIn('-P 2222', ' '.join(log[1:]), f'the non-default port was dropped: {log[1:]}')
+
+    @unittest.skipUnless(shutil.which('git'), 'needs git, which is what the Pages route drives')
+    def test_a_github_publish_that_worked_says_so_instead_of_going_quiet(self):
+        """JAN-698. ``QProgressDialog::close()`` emits ``canceled()`` -- measured
+        offscreen on this machine, not assumed -- so a helper that closes its
+        'please wait' dialog and *then* reads its cancelled flag reads True on
+        every run, cancelled or not. ``publish_github`` returns silently on that
+        word, so before this change a push that genuinely reached GitHub showed
+        nothing at all: no 'Live site updated', no error, a live site and a
+        window that said nothing had happened.
+
+        Driven against a bare repository on disk as the remote, so the real
+        ``_run_shell`` runs the real git commands with no network. The two
+        halves are the two things the flag was eating: a push that worked must
+        reach the success dialog, and a push that failed must carry git's own
+        complaint rather than a cancellation nobody asked for."""
+        from PySide6.QtWidgets import QDialog, QLabel, QPlainTextEdit
+
+        work = tempfile.mkdtemp(prefix='wc-parity-pages-')
+        bare = os.path.join(work, 'pages.git')
+        subprocess.run(['git', 'init', '-q', '--bare', '-b', 'main', bare], check=True)
+
+        win = window()
+        win.set_site(W.tpl_blank('Pages'))
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(win.site, folder)
+
+        seen = []
+        real_exec, real_warn = QDialog.exec, W.QMessageBox.warning
+        warned = []
+
+        def fake_exec(dlg):
+            seen.append((dlg.windowTitle(),
+                         ' '.join(w.text() for w in dlg.findChildren(QLabel) if w.text())
+                         + ' ' + ' '.join(w.toPlainText() for w in dlg.findChildren(QPlainTextEdit))))
+            return QDialog.Accepted
+
+        def run(remote):
+            del seen[:], warned[:]
+            win.site['github'] = {'repo': 'janszafranski/pages', 'remote': remote, 'branch': 'main'}
+            QDialog.exec = fake_exec
+            W.QMessageBox.warning = staticmethod(lambda *a, **k: warned.append(a[2] if len(a) > 2 else ''))
+            try:
+                win.publish_github(folder)
+            finally:
+                QDialog.exec = real_exec
+                W.QMessageBox.warning = real_warn
+            return list(seen)
+
+        got = run(bare)
+        self.assertEqual(warned, [], f'the publish was refused before it ran: {warned}')
+        self.assertEqual(len(got), 1,
+                         'a GitHub publish that reached the remote showed no dialog at all -- '
+                         'the cancelled flag was read after the progress dialog closed')
+        title, text = got[0]
+        self.assertEqual(title, 'Live site updated', f'the publish that worked reported: {text}')
+        self.assertNotIn('cancel', text.lower(), f'a finished publish called itself cancelled: {text}')
+        # And it really pushed: the bare repo has the published page on `main`.
+        listing = subprocess.run(['git', 'ls-tree', '--name-only', 'main'], cwd=bare,
+                                 capture_output=True, text=True, check=True).stdout.split()
+        self.assertIn('index.html', listing, f'nothing arrived on the remote: {listing}')
+        self.assertIn('.nojekyll', listing, f'Pages would serve this through Jekyll: {listing}')
+
+        # The other half: a push that cannot work must say why.
+        got = run(os.path.join(work, 'no-such-repo.git'))
+        self.assertEqual(len(got), 1, 'a failed publish said nothing')
+        title, text = got[0]
+        self.assertEqual(title, 'GitHub publish', f'a failed publish claimed success: {text}')
+        self.assertNotIn('Publishing was cancelled', text,
+                         f"git's own error was replaced by a cancellation: {text}")
+        self.assertIn('no-such-repo', text, f'the log does not say what went wrong: {text}')
+
+    def test_a_netlify_deploy_that_worked_says_so_instead_of_going_quiet(self):
+        """The same JAN-698 fault in ``_run_netlify``, the other helper that
+        closed its progress dialog before reading its cancelled flag, and the
+        one the person meets first -- Netlify is the app's default host.
+
+        The CLI is a stand-in that prints what ``netlify deploy`` prints, so no
+        account and no Node are needed; what is being asked is only whether a
+        run that exited 0 arrives at ``publish_netlify`` as a success, and
+        before this change it did not: the deploy went out and the window said
+        nothing."""
+        from PySide6.QtWidgets import QDialog, QLabel
+
+        work = tempfile.mkdtemp(prefix='wc-parity-netlify-')
+        stub = os.path.join(work, 'netlify-stub')
+        with open(stub, 'w', encoding='utf-8') as fh:
+            fh.write('#!/usr/bin/env python3\n'
+                     'print("Website URL: https://janssite.netlify.app")\n')
+        os.chmod(stub, 0o700)
+
+        win = window()
+        win.set_site(W.tpl_blank('Netlify'))
+        win.site['netlify'] = {'site_id': 'abc123', 'name': 'janssite'}
+        folder = tempfile.mkdtemp(prefix='wc-parity-')
+        W.publish_site(win.site, folder)
+
+        seen, asked = [], []
+        real_exec, real_cmd = QDialog.exec, win._netlify_cmd
+        real_q, real_tok = W.QMessageBox.question, win.netlify_token
+        QDialog.exec = lambda dlg: (seen.append((dlg.windowTitle(),
+                                                 ' '.join(w.text() for w in dlg.findChildren(QLabel) if w.text()))),
+                                    QDialog.Accepted)[1]
+        win._netlify_cmd = lambda: [sys.executable, stub]
+        # A token the case supplies itself, so `netlify_ready` does not go
+        # looking at Jan's real ~/.config and the sign-in question never fires.
+        win.netlify_token = lambda: 'parity-token'
+        W.QMessageBox.question = staticmethod(
+            lambda *a, **k: (asked.append(a[2] if len(a) > 2 else ''), W.QMessageBox.No)[1])
+        try:
+            win.publish_netlify(folder)
+        finally:
+            QDialog.exec = real_exec
+            win._netlify_cmd = real_cmd
+            win.netlify_token = real_tok
+            W.QMessageBox.question = real_q
+
+        self.assertEqual(asked, [], f'a token was supplied and it still asked to sign in: {asked}')
+        self.assertEqual(len(seen), 1,
+                         'a Netlify deploy that exited 0 showed no dialog at all -- '
+                         'the cancelled flag was read after the progress dialog closed')
+        title, text = seen[0]
+        self.assertEqual(title, 'Live site updated', f'the deploy that worked reported: {text}')
+        self.assertIn('janssite.netlify.app', text, f'the live URL was not offered: {text}')
 
     def test_the_device_preview_offers_website_phone_and_tablet(self):
         """p. 155, and the half of X8's mobile story that survives: not a

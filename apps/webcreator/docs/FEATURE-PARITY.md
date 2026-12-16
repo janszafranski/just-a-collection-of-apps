@@ -1156,6 +1156,20 @@ siblings had never happened here, so there is nothing to port. The risk is that
       underscore, and `CNAME`, without which a custom domain is lost on the next
       push. Evidence:
       `BeyondX8.test_publishing_to_github_pages_writes_nojekyll_cname_and_pushes`.
+      <br>**What standing the shell in could not see, and JAN-698 did.**
+      `QProgressDialog::close()` emits `canceled()` — measured offscreen, not
+      assumed. Both publish helpers closed their 'please wait' dialog and *then*
+      read the flag that signal sets, so every run came back cancelled, and both
+      `publish_github` and `publish_netlify` return silently on that word: a push
+      that genuinely reached GitHub showed no dialog at all, and a push that
+      failed had git's own complaint replaced by a cancellation nobody asked for.
+      The case above never met it because it replaces `_run_shell` wholesale.
+      The two cases that would have are now here, driving the real helpers — git
+      against a bare repository on disk, the Netlify CLI against a stand-in that
+      prints what `netlify deploy` prints — and both fail on the old code.
+      Evidence:
+      `PreviewingAndPublishing.test_a_github_publish_that_worked_says_so_instead_of_going_quiet`,
+      `…test_a_netlify_deploy_that_worked_says_so_instead_of_going_quiet`.
 - [x] **Auto-generated SEO for every page, with AI as the optional half**
       <br>The SEO menu is ours (section **A**): X8 had no notion of a meta
       description it could write for you. The generator runs with no key and no
