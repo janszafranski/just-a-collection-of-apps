@@ -2370,9 +2370,16 @@ DEF = {
     'slider':   dict(w=720, h=380, slides=[], interval=5, auto=True, fit='cover', radius=0,
                      strokeW=0, stroke='#333333', fill='', accent='#2a7d6b', ink='#ffffff',
                      overlay=40, font='Noto Sans', arrows=True, dots=True, full=False, trans='slide'),
-    # PayPal buy / donate button — publishes PayPal's own hosted-button form (no server).
-    'paypal':   dict(w=200, h=60, mode='buynow', business='', hosted='', item='Item', amount='9.99',
-                     currency='GBP', font='Noto Sans'),
+    # A PRODUCT, published as a payment button: PayPal's own hosted-button form, or a Stripe
+    # Payment Link / Square checkout link. None of the three needs a server of ours.
+    # `options` is up to two {name, choices[]} pairs — PayPal's on0/os0 and on1/os1.
+    # shipping/shipping2/handling/quantity/digital are PayPal's money fields beyond the price;
+    # `checkout` is the one URL Stripe and Square work by. `pay_product_fields` is where the
+    # question of which field reaches which processor is answered, and why.
+    'paypal':   dict(w=200, h=60, processor='paypal', mode='buynow', business='', hosted='',
+                     item='Item', amount='9.99', currency='GBP', font='Noto Sans',
+                     options=[], shipping='', shipping2='', handling='', quantity=1,
+                     qtyedit=False, digital=False, checkout=''),
     # --- Interactive add-ons (v1.18) ----------------------------------------
     # Text Rotator — a headline that cycles a list of phrases (fade or slide).
     'rotator':  dict(w=460, h=70, phrases=['Design', 'Build', 'Publish'], interval=2.2, effect='fade',
@@ -2456,6 +2463,21 @@ SLIDE_DEF = dict(image=None, heading='', caption='', btn='', link='')
 PAYPAL_MODES = [('buynow', 'Buy Now', '_xclick'), ('cart', 'Add to Cart', '_cart'),
                 ('donate', 'Donate', '_donations')]
 PAYPAL_CURRENCIES = ['GBP', 'USD', 'EUR', 'AUD', 'CAD', 'JPY', 'NZD', 'CHF', 'SEK', 'PLN']
+# Where a product button can send the money. id, wordmark, and how the product reaches it:
+#   'form' — an itemised form POSTed to the processor, so every field on the product is a
+#            named parameter the processor reads (PayPal).
+#   'link' — one checkout URL per product, created in the processor's own dashboard, which is
+#            where its price, postage, variants and quantity rules live (Stripe, Square).
+# The distinction is the whole reason the publisher does not treat the three alike: writing our
+# `amount` or `shipping` into a 'link' processor's URL would be a value it silently ignores.
+PROCESSORS = [('paypal', 'PayPal', 'form'), ('stripe', 'Stripe', 'link'), ('square', 'Square', 'link')]
+PROCESSOR_NAME = {pid: name for pid, name, _kind in PROCESSORS}
+PROCESSOR_KIND = {pid: kind for pid, _name, kind in PROCESSORS}
+# Stripe Payment Links and Square checkout links: the address each one lives at, for the dialog.
+PROCESSOR_HINT = {'stripe': 'https://buy.stripe.com/…  (a Stripe Payment Link)',
+                  'square': 'https://square.link/u/…  (a Square checkout link)'}
+# PayPal takes at most two option pairs on a Buy Now / Add to Cart button: on0/os0 and on1/os1.
+PAYPAL_MAX_OPTIONS = 2
 # Scroll-into-view animations: id, menu label, the CSS the shared observer toggles.
 SCROLL_ANIMS = [('', 'None (no animation)'), ('fade-in', 'Fade in'), ('fade-up', 'Fade up'),
                 ('fade-down', 'Fade down'), ('slide-left', 'Slide in from left'),
@@ -2475,7 +2497,7 @@ SHARE_NETS = [  # id, label, button colour, share address ({u} = page address, {
 NET = {n[0]: n for n in SHARE_NETS}
 
 TYPE_NAMES = dict(text='Text frame', artistic='Artistic text', shape='QuickShape', line='Line', picture='Picture',
-                  nav='Navigation bar', button='Button', table='Table', html='HTML fragment', form='Form', gallery='Photo gallery', share='Share buttons', search='Search box', youtube='YouTube video', map='Google Map', audio='Audio', vimeo='Vimeo video', lightbox='Lightbox image', newsfeed='News feed', slider='Slider / carousel', paypal='PayPal button',
+                  nav='Navigation bar', button='Button', table='Table', html='HTML fragment', form='Form', gallery='Photo gallery', share='Share buttons', search='Search box', youtube='YouTube video', map='Google Map', audio='Audio', vimeo='Vimeo video', lightbox='Lightbox image', newsfeed='News feed', slider='Slider / carousel', paypal='Product (payment button)',
                   rotator='Text rotator', accordion='Accordion (FAQs)', skills='Skills chart', imgzoom='Image zoom', spin360='360° viewer', bgvideo='Background video', popupform='Popup form', backtotop='Back to top', pageflip='Page flip',
                   beforeafter='Before / after', lbgallery='Lightbox gallery', tabs='Feature tabs', ticker='News ticker', videoplayer='Video player', portfolio='Portfolio grid',
                   panel='Panel')
@@ -4957,18 +4979,33 @@ def _paint_obj_body(p, o, site, page, hide_text=False, edit=True):
             p.setPen(obj_pen(o)); p.setBrush(Qt.NoBrush); p.drawRoundedRect(r, rad, rad)
     elif t == 'paypal':
         mode = o.get('mode', 'buynow')
+        proc = o.get('processor', 'paypal')
         label = dict((m[0], m[1]) for m in PAYPAL_MODES).get(mode, 'Buy Now')
-        col = QColor('#ffc439') if mode != 'donate' else QColor('#0070ba')
-        fg = QColor('#111111') if mode != 'donate' else QColor('#ffffff')
-        p.setPen(QPen(QColor('#e0a800'), 1) if mode != 'donate' else Qt.NoPen)
-        p.setBrush(col); p.drawRoundedRect(r.adjusted(.5, .5, -.5, -.5), min(rad or 8, h / 2), min(rad or 8, h / 2))
+        # Each processor's own button colour, so the canvas says which one the money goes to
+        # without the properties dialog having to be open.
+        fill = {'stripe': '#635bff', 'square': '#006aff'}.get(proc, '#ffc439')
+        edge = {'stripe': '#4f46e5', 'square': '#0057d1'}.get(proc, '#e0a800')
+        if mode == 'donate' and proc == 'paypal': fill, edge = '#0070ba', ''
+        light = QColor(fill).lightnessF() > 0.6
+        p.setPen(QPen(QColor(edge), 1) if edge else Qt.NoPen)
+        p.setBrush(QColor(fill)); p.drawRoundedRect(r.adjusted(.5, .5, -.5, -.5), min(rad or 8, h / 2), min(rad or 8, h / 2))
         f = QFont(o.get('font', 'Noto Sans')); f.setPixelSize(max(12, int(h * 0.34))); f.setBold(True); p.setFont(f)
-        p.setPen(fg)
-        txt = 'PayPal  ' + label
-        p.drawText(r, Qt.AlignCenter, txt)
-        if edit and not o.get('business') and not o.get('hosted'):
-            f2 = QFont(); f2.setPixelSize(10); p.setFont(f2); p.setPen(QColor(0, 0, 0, 160))
-            p.drawText(QRectF(0, h - 14, w, 14), Qt.AlignCenter, 'double-click to set PayPal')
+        p.setPen(QColor('#111111') if light else QColor('#ffffff'))
+        p.drawText(r, Qt.AlignCenter, PROCESSOR_NAME.get(proc, 'PayPal') + '  ' + label)
+        if edit:
+            # What is missing differs by processor: PayPal wants an account, Stripe and
+            # Square want the one checkout link their dashboard made.
+            if PROCESSOR_KIND.get(proc) == 'link':
+                hint = '' if (o.get('checkout') or '').strip() else f'double-click to paste the {PROCESSOR_NAME.get(proc, "")} link'
+            else:
+                hint = '' if (o.get('business') or o.get('hosted')) else 'double-click to set PayPal'
+            if not hint:
+                nopt = len([x for x in (o.get('options') or []) if (x.get('name') or '').strip()])
+                if nopt: hint = f'{nopt} option' + ('' if nopt == 1 else 's')
+            if hint:
+                f2 = QFont(); f2.setPixelSize(10); p.setFont(f2)
+                p.setPen(QColor(0, 0, 0, 160) if light else QColor(255, 255, 255, 190))
+                p.drawText(QRectF(0, h - 14, w, 14), Qt.AlignCenter, hint)
     elif t in ('text', 'artistic', 'button'):
         box()
         if not hide_text:
@@ -5965,15 +6002,31 @@ background:rgba(0,0,0,.4);color:#fff;font-size:26px;line-height:1;cursor:pointer
 .obj-portfolio .pg-item:hover img{transform:scale(1.05)}
 .obj-portfolio .pg-title{padding:8px 4px 2px;font-weight:600}
 @media(prefers-reduced-motion:reduce){.obj-portfolio .pg-item,.obj-portfolio .pg-item img{transition:none}}
-/* PayPal buy / donate button — PayPal's own hosted-button form, posted to paypal.com. */
-.obj-paypal{display:flex;align-items:center;justify-content:center}
-.obj-paypal .pp-btn{display:inline-flex;align-items:center;gap:7px;cursor:pointer;border:0;border-radius:6px;
-font:inherit;font-weight:700;font-size:16px;padding:11px 22px;line-height:1;width:100%;height:100%;justify-content:center}
-.obj-paypal .pp-btn .pp-logo{font-style:italic;font-weight:800}
-.obj-paypal .pp-buy{background:#ffc439;color:#111;border:1px solid #e0a800}
-.obj-paypal .pp-buy:hover{background:#f5bb2e}
-.obj-paypal .pp-donate{background:#0070ba;color:#fff}
-.obj-paypal .pp-donate:hover{background:#005ea6}
+/* Product / payment button — PayPal's own hosted-button form posted to paypal.com, or a
+   Stripe Payment Link / Square checkout link. The option dropdowns sit above the button
+   and wrap, so a product with a size and a colour is taller than a bare button.
+   The container class is `obj-paypal` on all three because the publisher derives it from
+   the object's type id, and that is still `paypal`: renaming the type would orphan the
+   object in every site saved before it grew a processor choice. Which processor it is
+   shows in the modifier class beside it, and in the wordmark on the button itself. */
+.obj-paypal{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;align-content:center;gap:8px}
+.obj-paypal .pay-btn{display:inline-flex;align-items:center;gap:7px;cursor:pointer;border:0;border-radius:6px;
+font:inherit;font-weight:700;font-size:16px;padding:11px 22px;line-height:1;width:100%;height:100%;
+justify-content:center;text-decoration:none}
+/* With option dropdowns the button shares the box with them, so it stops filling the height. */
+.obj-paypal.pay-rows .pay-btn{height:auto;flex:0 0 100%}
+.obj-paypal .pay-btn .pay-mark{font-style:italic;font-weight:800}
+.obj-paypal .pay-buy{background:#ffc439;color:#111;border:1px solid #e0a800}
+.obj-paypal .pay-buy:hover{background:#f5bb2e}
+.obj-paypal .pay-donate{background:#0070ba;color:#fff}
+.obj-paypal .pay-donate:hover{background:#005ea6}
+.obj-paypal .pay-opt{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:14px}
+.obj-paypal .pay-opt select{font:inherit;padding:5px 7px;border:1px solid #c9d1d6;border-radius:5px;background:#fff}
+.obj-paypal .pay-optname{font-weight:600}
+.obj-paypal-stripe .pay-buy{background:#635bff;color:#fff;border:1px solid #4f46e5}
+.obj-paypal-stripe .pay-buy:hover{background:#564fd8}
+.obj-paypal-square .pay-buy{background:#006aff;color:#fff;border:1px solid #0057d1}
+.obj-paypal-square .pay-buy:hover{background:#0059d6}
 /* Scroll-into-view animations (opt-in per object). A shared IntersectionObserver adds
    .in when the element scrolls into view; prefers-reduced-motion disables all of it. */
 [data-animate]{opacity:0;transition:opacity .7s ease,transform .7s ease;will-change:opacity,transform}
@@ -6189,6 +6242,105 @@ def form_controls_html(o, send):
             ctl = f'<input name="{nm}" type="{t}"{req}>'
         out += f'<label>{esc(f["label"])}{ctl}</label>'
     return out, multipart
+
+
+# ------------------------------------------------------- Product / payment button
+# A product object publishes to one of three processors and the three do not take the
+# same thing, so the parameter names live here rather than inline in obj_html.
+#
+# PayPal reads an itemised form, so every field of the product is a named input it looks
+# for -- and the names differ by button type, which is the trap: a handling charge is
+# `handling` on a Buy Now button and `handling_cart` in a cart, and the wrong one is
+# silently dropped. That is the WebPlus forum's t473 ("edited to GBP 3, still charges
+# GBP 2") from the inside.
+#
+# Stripe and Square work the other way round: the merchant creates one checkout link per
+# product in their own dashboard and the price, postage, variants and quantity rules are
+# attached to the link there. There is no documented parameter for pushing ours in, so
+# none is written -- a `shipping=4.50` on a square.link URL is not postage, it is a value
+# nobody reads. `pay_product_fields` therefore returns PayPal's fields only, and the
+# `link` processors get `pay_link_href`.
+
+def pay_option_rows(o):
+    """PayPal's option pairs as real markup: a hidden ``on<i>`` naming the option and a
+    ``<select name="os<i>">`` the buyer picks from. The pair has to arrive together --
+    an ``os0`` with no ``on0`` is an order that says "Large" about nothing, and a
+    dropdown whose value never reaches ``os0`` at all is somebody charged for a small."""
+    out = []
+    for i, opt in enumerate((o.get('options') or [])[:PAYPAL_MAX_OPTIONS]):
+        name = (opt.get('name') or '').strip()
+        choices = [str(c).strip() for c in (opt.get('choices') or []) if str(c).strip()]
+        if not name or not choices:
+            continue
+        opts = ''.join(f'<option value="{esc(c)}">{esc(c)}</option>' for c in choices)
+        # The name is in a classed span because the publisher strips attribute-less ones.
+        out.append(f'<label class="pay-opt"><span class="pay-optname">{esc(name)}</span>'
+                   f'<input type="hidden" name="on{i}" value="{esc(name)}">'
+                   f'<select name="os{i}">{opts}</select></label>')
+    return out
+
+
+def pay_product_fields(o):
+    """Every input PayPal's form carries for this product, in order. Returns the list so
+    the caller can assert over it; a hosted-button id short-circuits the lot, because
+    PayPal then holds the item details itself and an itemised field beside it is ignored."""
+    mode = o.get('mode', 'buynow')
+    hosted = (o.get('hosted') or '').strip()
+    if hosted:
+        return ['<input type="hidden" name="cmd" value="_s-xclick">',
+                f'<input type="hidden" name="hosted_button_id" value="{esc(hosted)}">']
+    cmd = dict((m[0], m[2]) for m in PAYPAL_MODES).get(mode, '_xclick')
+    f = [f'<input type="hidden" name="cmd" value="{esc(cmd)}">']
+    if cmd == '_cart':
+        # `_cart` on its own means "show me the cart". Adding the item takes add=1, and
+        # without it an Add to Cart button posts the customer at an empty cart.
+        f.append('<input type="hidden" name="add" value="1">')
+    f.append(f'<input type="hidden" name="business" value="{esc((o.get("business") or "").strip())}">')
+    f.append(f'<input type="hidden" name="currency_code" value="{esc((o.get("currency") or "GBP").upper())}">')
+    if o.get('item'):
+        f.append(f'<input type="hidden" name="item_name" value="{esc(o["item"])}">')
+    amt = (o.get('amount') or '').strip()
+    if mode == 'donate':
+        # A blank amount on Donate is deliberate: PayPal then lets the donor choose.
+        if amt: f.append(f'<input type="hidden" name="amount" value="{esc(amt)}">')
+    else:
+        f.append(f'<input type="hidden" name="amount" value="{esc(amt or "0.00")}">')
+    if o.get('digital'):
+        # A download has no postage and needs no address, so PayPal is told not to ask
+        # for one -- and the shipping fields below are skipped rather than sent as zero.
+        f.append('<input type="hidden" name="no_shipping" value="1">')
+    elif mode != 'donate':
+        for key in ('shipping', 'shipping2'):
+            v = str(o.get(key) or '').strip()
+            if v: f.append(f'<input type="hidden" name="{key}" value="{esc(v)}">')
+    hand = str(o.get('handling') or '').strip()
+    if hand and mode != 'donate':
+        f.append(f'<input type="hidden" name="{"handling_cart" if mode == "cart" else "handling"}" '
+                 f'value="{esc(hand)}">')
+    if mode != 'donate':
+        if o.get('qtyedit'):
+            # Let the buyer set the number on PayPal's page; `quantity` is then PayPal's to ask.
+            f.append('<input type="hidden" name="undefined_quantity" value="1">')
+        else:
+            qty = max(1, int(o.get('quantity') or 1))
+            if qty != 1: f.append(f'<input type="hidden" name="quantity" value="{qty}">')
+    return f + pay_option_rows(o)
+
+
+def pay_link_href(o):
+    """The address a Stripe or Square button opens. Stripe documents one query parameter
+    worth adding from a static page -- ``client_reference_id``, which it shows against the
+    payment so the merchant can tell which product it was -- and restricts it to
+    ``[A-Za-z0-9_-]``. Square documents none, so none is invented. Anything already on the
+    pasted URL is kept, which is why this is built here and not left to a GET form: a GET
+    submit throws the action's own query string away."""
+    import urllib.parse as _up
+    href = (o.get('checkout') or '').strip()
+    if o.get('processor') == 'stripe' and href:
+        ref = re.sub(r'[^A-Za-z0-9_-]+', '-', o.get('item') or '').strip('-')[:200]
+        if ref:
+            href += ('&' if '?' in href else '?') + 'client_reference_id=' + _up.quote(ref, safe='-_')
+    return href
 
 
 def clean_html(fragment, site=None, asset=None):
@@ -6767,35 +6919,30 @@ def obj_html(o, site, page, img):
         return (f'<div class="obj{slide_cls}" style="{st}"{anim_attr(o)}>'
                 f'{track}{arrows}{dots}{script}</div>')
     elif t == 'paypal':
-        # PayPal's own hosted-button form — posts to PayPal, no server of ours needed.
+        # A product. PayPal gets an itemised form posted to its own checkout; Stripe and
+        # Square get the one checkout link their dashboard made for this product. No
+        # server of ours in any of the three. See pay_product_fields for which is which.
+        proc = o.get('processor', 'paypal')
         mode = o.get('mode', 'buynow')
-        cmd = dict((m[0], m[2]) for m in PAYPAL_MODES).get(mode, '_xclick')
         label = dict((m[0], m[1]) for m in PAYPAL_MODES).get(mode, 'Buy Now')
-        cur = (o.get('currency') or 'GBP').upper()
+        mark = PROCESSOR_NAME.get(proc, 'PayPal')
         st += (f"display:flex;align-items:center;justify-content:center;"
                f"font-family:{css_font(o.get('font', 'Noto Sans'))};")
-        hosted = (o.get('hosted') or '').strip()
-        biz = (o.get('business') or '').strip()
-        fields = [f'<input type="hidden" name="cmd" value="{esc(cmd)}">']
-        if hosted:
-            # A hosted button id supersedes the itemised fields (PayPal stores the item server-side).
-            fields = ['<input type="hidden" name="cmd" value="_s-xclick">',
-                      f'<input type="hidden" name="hosted_button_id" value="{esc(hosted)}">']
-        else:
-            fields.append(f'<input type="hidden" name="business" value="{esc(biz)}">')
-            fields.append(f'<input type="hidden" name="currency_code" value="{esc(cur)}">')
-            if o.get('item'):
-                fields.append(f'<input type="hidden" name="item_name" value="{esc(o["item"])}">')
-            amt = (o.get('amount') or '').strip()
-            if mode == 'donate':
-                if amt: fields.append(f'<input type="hidden" name="amount" value="{esc(amt)}">')
-            else:
-                fields.append(f'<input type="hidden" name="amount" value="{esc(amt or "0.00")}">')
-        btn_cls = 'pp-donate' if mode == 'donate' else 'pp-buy'
+        btn_cls = 'pay-donate' if mode == 'donate' else 'pay-buy'
+        # PayPal is the default the stylesheet already describes, so only the other two
+        # carry a modifier -- and a PayPal button publishes the class it always did.
+        cls = 'obj obj-paypal' + ('' if proc == 'paypal' else f' obj-paypal-{esc(proc)}')
+        if PROCESSOR_KIND.get(proc) == 'link':
+            return (f'<div class="{cls}" style="{st}"{anim_attr(o)}>'
+                    f'<a class="pay-btn {btn_cls}" href="{esc(pay_link_href(o))}" '
+                    f'target="_blank" rel="noopener">'
+                    f'<span class="pay-mark">{esc(mark)}</span> {esc(label)}</a></div>')
+        fields = pay_product_fields(o)
+        if any('class="pay-opt"' in f for f in fields): cls += ' pay-rows'
         inner = (''.join(fields) +
-                 f'<button type="submit" class="pp-btn {btn_cls}">'
-                 f'<span class="pp-logo">PayPal</span> {esc(label)}</button>')
-        return (f'<form class="obj obj-paypal" style="{st}" '
+                 f'<button type="submit" class="pay-btn {btn_cls}">'
+                 f'<span class="pay-mark">{esc(mark)}</span> {esc(label)}</button>')
+        return (f'<form class="{cls}" style="{st}" '
                 f'action="https://www.paypal.com/cgi-bin/webscr" method="post" '
                 f'target="_blank" rel="noopener"{anim_attr(o)}>{inner}</form>')
     elif t == 'rotator':
@@ -10555,7 +10702,7 @@ TOOLS = [
     ('map', 'Google Map', ['map', 'applications-geography', 'mark-location', 'find-location'], '📍', 'Drag to place an interactive Google Map, then type an address — no API key needed. Shows a pin where you are based.'),
     ('newsfeed', 'News Feed', ['application-rss+xml', 'view-list-details', 'rss'], '📰', 'Drag to place a scrolling News feed. It lists the sub-pages of the page it sits on automatically — every news story, newest first, each a card linking to its page.'),
     ('slider', 'Slider / Carousel', ['view-presentation', 'slideshow', 'view-preview'], '▦', 'Drag to place a slider, then add slides — each with a heading, caption, picture and an optional button. It publishes as a prev/next carousel with dots and auto-advance.'),
-    ('paypal', 'PayPal Button', ['emblem-money', 'wallet-open', 'bookmark-new'], '💳', 'Drag to place a PayPal Buy Now, Add to Cart or Donate button. Set your PayPal email or hosted-button ID, the item and the price — it publishes PayPal’s own hosted-button form, no server needed.'),
+    ('paypal', 'Product / Payment Button', ['emblem-money', 'wallet-open', 'bookmark-new'], '💳', 'Drag to place a product: a name, price and currency, up to two option dropdowns (size, colour), postage, a handling charge and a quantity. It publishes as PayPal’s own Buy Now, Add to Cart or Donate form, or as a Stripe Payment Link or Square checkout link — no server needed either way.'),
     (None,),
     ('rotator', 'Text Rotator', ['format-text-bold', 'draw-text', 'view-refresh'], '↻', 'Drag to place a rotating headline that cycles through a list of phrases — great for “We Design / We Build / We Publish”. Set the phrases, speed and fade or slide.'),
     ('accordion', 'Accordion (FAQs)', ['view-list-details', 'application-menu', 'view-list-tree'], '▸', 'Drag to place an expand/collapse list of questions and answers (FAQs). Choose one-open or multi-open; it is fully keyboard-accessible when published.'),
@@ -13913,7 +14060,7 @@ class MainWindow(QMainWindow):
                         ' It updates automatically when you add or rename pages.' if o['type'] == 'nav' else \
                         ' Double-click to choose which page’s stories it lists. New stories appear automatically.' if o['type'] == 'newsfeed' else \
                         ' Double-click to add and edit its slides.' if o['type'] == 'slider' else \
-                        ' Double-click to set the PayPal account, item and price.' if o['type'] == 'paypal' else ''
+                        ' Double-click to set the processor, item, price, options and postage.' if o['type'] == 'paypal' else ''
                 self.hint(f'{TYPE_NAMES[o["type"]]} selected.{extra}' + (' (Locked)' if o.get('locked') else ''))
             else:
                 self.hint(f'{len(os_)} objects selected. Drag to move them together.')
@@ -14598,7 +14745,7 @@ class MainWindow(QMainWindow):
         elif kind == 'lightbox': self.lightbox_dialog(o)
         elif kind == 'gallery': self.gallery_dialog(o)
         elif kind == 'slider': self.slider_dialog(o)
-        elif kind == 'paypal': self.paypal_dialog(o)
+        elif kind == 'paypal': self.product_dialog(o)
 
     def insert_quickshape(self, key):
         c = self.view.mapToScene(self.view.viewport().rect().center())
@@ -14623,7 +14770,7 @@ class MainWindow(QMainWindow):
         elif kind == 'audio': self.audio_dialog(o)
         elif kind == 'map': self.map_dialog(o)
         elif kind == 'slider': self.slider_dialog(o)
-        elif kind == 'paypal': self.paypal_dialog(o)
+        elif kind == 'paypal': self.product_dialog(o)
         elif kind == 'rotator': self.rotator_dialog(o)
         elif kind == 'accordion': self.accordion_dialog(o)
         elif kind == 'skills': self.skills_dialog(o)
@@ -14848,7 +14995,7 @@ class MainWindow(QMainWindow):
         elif t == 'nav': self.nav_dialog(o)
         elif t == 'newsfeed': self.newsfeed_dialog(o)
         elif t == 'slider': self.slider_dialog(o)
-        elif t == 'paypal': self.paypal_dialog(o)
+        elif t == 'paypal': self.product_dialog(o)
         elif t == 'rotator': self.rotator_dialog(o)
         elif t == 'accordion': self.accordion_dialog(o)
         elif t == 'skills': self.skills_dialog(o)
@@ -16182,30 +16329,98 @@ class MainWindow(QMainWindow):
                      full=full.isChecked(), trans='blind' if trans.currentIndex() == 1 else 'slide')
             self.refresh()
 
-    def paypal_dialog(self, o):
-        from PySide6.QtWidgets import QComboBox
+    def product_dialog(self, o):
+        from PySide6.QtWidgets import QCheckBox, QComboBox, QSpinBox
+        proc = QComboBox(); [proc.addItem(name, pid) for pid, name, _k in PROCESSORS]
+        proc.setCurrentIndex(max(0, next((i for i, (pid, *_) in enumerate(PROCESSORS)
+                                          if pid == o.get('processor', 'paypal')), 0)))
         mode = QComboBox(); [mode.addItem(lbl, mid) for mid, lbl, _ in PAYPAL_MODES]
         mode.setCurrentIndex(max(0, next((i for i, (mid, *_) in enumerate(PAYPAL_MODES) if mid == o.get('mode', 'buynow')), 0)))
         biz = QLineEdit(o.get('business', '')); biz.setPlaceholderText('you@example.com  (your PayPal account email)')
         hosted = QLineEdit(o.get('hosted', '')); hosted.setPlaceholderText('optional — a PayPal hosted button ID')
+        checkout = QLineEdit(o.get('checkout', ''))
         item = QLineEdit(o.get('item', 'Item'))
         amount = QLineEdit(o.get('amount', '9.99')); amount.setPlaceholderText('e.g. 9.99  (blank on Donate = let the donor choose)')
         cur = QComboBox(); cur.addItems(PAYPAL_CURRENCIES)
         cur.setCurrentIndex(max(0, PAYPAL_CURRENCIES.index(o.get('currency', 'GBP')) if o.get('currency', 'GBP') in PAYPAL_CURRENCIES else 0))
-        note = QLabel('Enter either your PayPal email (with an item and price) or a PayPal hosted-button ID. '
-                      'The button publishes as PayPal’s own secure hosted form — payments go straight to '
-                      'PayPal, with no server of your own.'); note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)')
+        # One box per option, `Size: Small, Medium, Large`. Two of them and not a list,
+        # because two is PayPal's own limit (on0/os0 and on1/os1) -- a box that silently
+        # ignored a third line would be a dropdown the buyer sees and PayPal never hears.
+        saved = [x for x in (o.get('options') or []) if (x.get('name') or '').strip()]
+        opts = []
+        for i, hint in enumerate(('Size: Small, Medium, Large', 'Colour: Red, Blue')[:PAYPAL_MAX_OPTIONS]):
+            x = saved[i] if i < len(saved) else None
+            w = QLineEdit(f"{x['name']}: " + ', '.join(x.get('choices') or []) if x else '')
+            w.setPlaceholderText(hint)
+            opts.append(w)
+        ship = QLineEdit(str(o.get('shipping', ''))); ship.setPlaceholderText('postage on the first item, e.g. 3.95')
+        ship2 = QLineEdit(str(o.get('shipping2', ''))); ship2.setPlaceholderText('postage on each additional item')
+        hand = QLineEdit(str(o.get('handling', ''))); hand.setPlaceholderText('handling / packing charge per order')
+        qty = QSpinBox(); qty.setRange(1, 9999); qty.setValue(max(1, int(o.get('quantity') or 1)))
+        qtyedit = QCheckBox('Let the buyer choose how many'); qtyedit.setChecked(bool(o.get('qtyedit')))
+        digital = QCheckBox('Digital / downloadable — do not ask for a postal address')
+        digital.setChecked(bool(o.get('digital')))
+        note = QLabel(); note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)')
         def upd():
-            has_hosted = bool(hosted.text().strip())
-            for w in (biz, item, amount, cur): w.setEnabled(not has_hosted)
-        hosted.textChanged.connect(lambda *_: upd()); upd()
-        dlg = form_dialog(self, 'PayPal Button',
-                          [('Button type:', mode), ('PayPal email:', biz), ('Hosted button ID:', hosted),
-                           ('Item name:', item), ('Price / amount:', amount), ('Currency:', cur)], note)
+            pid = proc.currentData()
+            link = PROCESSOR_KIND.get(pid) == 'link'
+            has_hosted = bool(hosted.text().strip()) and not link
+            donate = mode.currentData() == 'donate'
+            # PayPal reads an itemised form, so every field below is one of its own named
+            # parameters. Stripe and Square work from one checkout link whose price,
+            # postage, variants and quantity rules were set in their dashboard, so those
+            # boxes are switched off rather than offered and then ignored.
+            itemised = not link and not has_hosted      # we write the fields, not the processor
+            per_order = itemised and not donate         # postage and a quantity make no sense on a donation
+            checkout.setEnabled(link)
+            checkout.setPlaceholderText(PROCESSOR_HINT.get(pid, ''))
+            for w in (biz, hosted): w.setEnabled(not link)
+            for w in (amount, cur, digital, *opts): w.setEnabled(itemised)
+            item.setEnabled(not has_hosted)             # Stripe sends it as the payment's reference
+            for w in (ship, ship2): w.setEnabled(per_order and not digital.isChecked())
+            for w in (hand, qtyedit): w.setEnabled(per_order)
+            qty.setEnabled(per_order and not qtyedit.isChecked())
+            if link:
+                note.setText(f'Create the product in your {PROCESSOR_NAME[pid]} dashboard and paste its '
+                             'checkout link here. The price, options, postage and quantity rules belong '
+                             'to that link — this program does not send its own, because a figure '
+                             f'{PROCESSOR_NAME[pid]} does not read is a charge nobody applies. The item '
+                             'name is still used: on Stripe it rides along as the payment’s reference.')
+            elif has_hosted:
+                note.setText('A hosted button ID supersedes the item details — PayPal keeps the price, '
+                             'options and postage on its own side, where they cannot be tampered with '
+                             'in the page. Clear the ID to set them here instead.')
+            else:
+                note.setText('Enter your PayPal email with an item and a price. Everything here is '
+                             'published as PayPal’s own secure hosted form, under the names PayPal '
+                             'reads — payments go straight to PayPal, with no server of your own.')
+        for sig in (proc.currentIndexChanged, mode.currentIndexChanged):
+            sig.connect(lambda *_: upd())
+        hosted.textChanged.connect(lambda *_: upd())
+        for cb in (qtyedit, digital): cb.toggled.connect(lambda *_: upd())
+        upd()
+        dlg = form_dialog(self, 'Product / Payment Button',
+                          [('Pay through:', proc), ('Button type:', mode), ('PayPal email:', biz),
+                           ('Hosted button ID:', hosted), ('Checkout link:', checkout),
+                           ('Item name:', item), ('Price / amount:', amount), ('Currency:', cur)] +
+                          [(f'Option {i + 1}:', w) for i, w in enumerate(opts)] +
+                          [('Postage, first item:', ship), ('Postage, each extra:', ship2),
+                           ('Handling charge:', hand), ('Quantity:', qty),
+                           ('', qtyedit), ('', digital)], note)
         if dlg.exec():
             self.commit()
-            o.update(mode=mode.currentData(), business=biz.text().strip(), hosted=hosted.text().strip(),
-                     item=item.text().strip() or 'Item', amount=amount.text().strip(), currency=cur.currentText())
+            parsed = []
+            for w in opts:
+                name, _sep, rest = w.text().partition(':')
+                choices = [c.strip() for c in rest.split(',') if c.strip()]
+                if name.strip() and choices:
+                    parsed.append(dict(name=name.strip(), choices=choices))
+            o.update(processor=proc.currentData(), mode=mode.currentData(), business=biz.text().strip(),
+                     hosted=hosted.text().strip(), checkout=checkout.text().strip(),
+                     item=item.text().strip() or 'Item', amount=amount.text().strip(),
+                     currency=cur.currentText(), options=parsed, shipping=ship.text().strip(),
+                     shipping2=ship2.text().strip(), handling=hand.text().strip(),
+                     quantity=qty.value(), qtyedit=qtyedit.isChecked(), digital=digital.isChecked())
             self.refresh()
 
     # ----------------------------------------------- Interactive add-ons (v1.18)
