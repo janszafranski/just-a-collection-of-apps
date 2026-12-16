@@ -37,8 +37,8 @@ import unittest
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from PySide6.QtCore import QMetaMethod, QPointF                      # noqa: E402
-from PySide6.QtGui import QColor, QImage                             # noqa: E402
+from PySide6.QtCore import QEvent, QMetaMethod, QPointF, Qt          # noqa: E402
+from PySide6.QtGui import QColor, QImage, QMouseEvent                # noqa: E402
 from PySide6.QtWidgets import (QApplication, QDockWidget, QMessageBox,  # noqa: E402
                                QToolBar, QWidgetAction)
 
@@ -449,11 +449,14 @@ class LayoutItems(unittest.TestCase):
         self.assertIsNotNone(element(html, 'text'))
         self.assertIn('Frame text', html)
 
-    def test_a_picture_frame_publishes_an_img_in_each_of_the_three_fits(self):
-        """p. 36 and video `2CG_d6bOx30` (Pictures 2: Positioning). The fit is
-        the whole content of that video and it has to survive publishing."""
+    def test_a_picture_frame_publishes_an_img_in_each_of_the_four_fits(self):
+        """p. 36 and p. 38. X8's Picture Frame tab offers **four** scaling
+        modes -- maximum fit, minimum fit, stretch, and the original image's own
+        size with no scaling -- and the fit has to survive publishing, so the
+        case reads `object-fit` out of the written file for each of the four.
+        `none` is the fourth and was missing until JAN-689."""
         for fit, css in (('cover', 'cover'), ('contain', 'contain'),
-                         ('stretch', 'fill')):
+                         ('stretch', 'fill'), ('none', 'none')):
             site = W.tpl_blank('Pics')
             k = W.add_asset(site, _PIXEL)
             site['pages'][0]['objects'] = [W.mk('picture', 10, 10, src=k, fit=fit)]
@@ -464,6 +467,149 @@ class LayoutItems(unittest.TestCase):
             self.assertIsNotNone(element(html, 'picture'), fit)
             self.assertIn('<img', html)
             self.assertIn(f'object-fit:{css}', html, fit)
+
+    def test_a_positioned_photo_publishes_object_position_and_a_frame_transform(self):
+        """p. 38 and video `2CG_d6bOx30` in full: the frame alignment, the pan,
+        the in-frame zoom and the in-frame rotation all have to reach the page,
+        and a picture nobody has touched must not pay for them.
+
+        The negative is the half that would rot silently -- emitting
+        `object-position:50% 50%` on every picture in every site ever published
+        is a diff nobody asked for, so the untouched frame asserts the property
+        is *absent*."""
+        def pub(**kw):
+            site = W.tpl_blank('Pos')
+            k = W.add_asset(site, _PIXEL)
+            site['pages'][0]['objects'] = [W.mk('picture', 10, 10, src=k, **kw)]
+            folder = tempfile.mkdtemp(prefix='wc-parity-')
+            W.publish_site(site, folder)
+            with open(os.path.join(folder, 'index.html'), encoding='utf-8') as fh:
+                return fh.read()
+
+        plain = pub()
+        # The whole inline style, matched exactly: the page's own CSS uses
+        # `transform` for the responsive scale, so "no transform anywhere" is
+        # not the question -- "nothing extra on this img" is.
+        self.assertIn('style="object-fit:cover"', plain,
+                      'an untouched picture grew extra inline CSS')
+        self.assertNotIn('object-position', plain)
+        html = pub(fit='none', posx=20, posy=80, izoom=1.5, irot=90)
+        self.assertIn('object-fit:none', html)
+        self.assertIn('object-position:20% 80%', html)
+        self.assertIn('rotate(90deg) scale(1.5)', html)
+        # The zoom magnifies the point being panned to, not the middle of the
+        # frame -- otherwise zooming in undoes the pan the user just made.
+        self.assertIn('transform-origin:20% 80%', html)
+
+    def test_the_position_image_tool_drags_the_photo_inside_a_frame_that_stays_put(self):
+        """Video `2CG_d6bOx30`, which is ten minutes of this one gesture --
+        *"the position image button is great for panning and moving your
+        pictures around inside the frame"*. Driven through the real canvas with
+        real mouse events, because the output side is two CSS properties and the
+        whole of the feature is the drag: a case that only asserted the button
+        was connected would pass against a tool that moved nothing.
+
+        A 200x200 picture in a 100x100 frame at `none` overhangs by 100px on
+        both axes, so one page pixel of drag is one percent of
+        `object-position` -- and the frame's own x/y must not move, which is
+        what separates this from dragging the object."""
+        win = window()
+        win.set_site(W.tpl_blank('Pan'))
+        win.goto_page(win.site['pages'][0]['id'])
+        big = QImage(200, 200, QImage.Format_ARGB32); big.fill(QColor('#3366aa'))
+        k = W.add_asset(win.site, _data_uri(big))
+        o = W.mk('picture', 40.0, 40.0, 100.0, 100.0, src=k, fit='none')
+        win.add_object(o)
+        win.select([o['id']])
+        win.set_tool('imgpos')
+        self.assertEqual(win.tool, 'imgpos')
+        view = win.view; view.resize(900, 700); view.set_zoom(1.0)
+        centre = QPointF(o['x'] + o['w'] / 2, o['y'] + o['h'] / 2)
+
+        def send(kind, scene_pt, button, buttons):
+            vp = QPointF(view.mapFromScene(scene_pt))
+            view_event = QMouseEvent(kind, vp, view.viewport().mapToGlobal(vp),
+                                     button, buttons, Qt.NoModifier)
+            {QEvent.MouseButtonPress: view.mousePressEvent,
+             QEvent.MouseMove: view.mouseMoveEvent,
+             QEvent.MouseButtonRelease: view.mouseReleaseEvent}[kind](view_event)
+
+        undo_before = len(win.undo)
+        send(QEvent.MouseButtonPress, centre, Qt.LeftButton, Qt.LeftButton)
+        self.assertEqual(view.drag and view.drag.get('mode'), 'imgpos',
+                         'Position Image did not arm a pan on the picture')
+        end = QPointF(centre.x() - 25, centre.y() + 25)
+        send(QEvent.MouseMove, end, Qt.NoButton, Qt.LeftButton)
+        send(QEvent.MouseButtonRelease, end, Qt.LeftButton, Qt.NoButton)
+        # Dragging the photo left shows more of its right-hand side, which is
+        # object-position moving *towards* 100% -- the browser's own sign.
+        self.assertEqual((o['posx'], o['posy']), (75, 25))
+        self.assertEqual((o['x'], o['y'], o['w'], o['h']), (40.0, 40.0, 100.0, 100.0),
+                         'the frame moved; only the photo inside it should have')
+        self.assertGreater(len(win.undo), undo_before, 'the pan left nothing to undo')
+        win.set_tool('pointer')
+        html, _ = published([dict(o)], site_kw={'assets': win.site['assets']})
+        self.assertIn('object-position:75% 25%', html)
+
+    def test_the_picture_frame_dialog_and_the_in_frame_zoom_and_rotate_are_live(self):
+        """X8's *Edit Properties ▸ Picture Frame* and the zoom/rotate buttons
+        beside Position Image -- the other half of video `2CG_d6bOx30`, and the
+        two controls this clone shipped as `serif_stub` until JAN-689. The
+        dialog is built against a real selected frame and read back through the
+        same keys the publisher uses; the two commands are driven, not opened."""
+        win = window()
+        win.set_site(W.tpl_blank('Frame'))
+        win.goto_page(win.site['pages'][0]['id'])
+        k = W.add_asset(win.site, _PIXEL)
+        o = W.mk('picture', 10.0, 10.0, 120.0, 90.0, src=k)
+        win.add_object(o); win.select([o['id']])
+        win.zoom_in_frame(1.25)
+        self.assertAlmostEqual(o['izoom'], 1.25, places=3)
+        win.rotate_in_frame(90)
+        self.assertEqual(o['irot'], 90)
+        win.rotate_in_frame(-90)
+        self.assertEqual(o['irot'], 0)
+        # The dialog carries all four modes and both alignments, reads the frame
+        # it was opened on rather than defaults, and writes back on OK. Found by
+        # object name rather than by position in `findChildren`, because a case
+        # that counts widgets passes the day somebody adds a row above them.
+        from PySide6.QtWidgets import QComboBox, QDialog, QSpinBox
+
+        o['fit'], o['posx'], o['posy'] = 'contain', 0, 100
+        seen = {}
+        real_exec = QDialog.exec
+
+        def fake_exec(dlg):
+            fit = dlg.findChild(QComboBox, 'fit')
+            seen['modes'] = [fit.itemText(i) for i in range(fit.count())]
+            seen['read_fit'] = fit.currentIndex()
+            seen['aligns'] = [dlg.findChild(QComboBox, n) is not None
+                              for n in ('halign', 'valign')]
+            seen['read_pos'] = [dlg.findChild(QSpinBox, n).value() for n in ('posx', 'posy')]
+            # The alignment combos and their percentages are one control: Left
+            # must put 0 in the box, or the two halves disagree about the frame.
+            dlg.findChild(QComboBox, 'halign').activated.emit(2)
+            seen['right_is'] = dlg.findChild(QSpinBox, 'posx').value()
+            fit.setCurrentIndex(W.FIT_KEYS.index('none'))
+            dlg.findChild(QSpinBox, 'posy').setValue(30)
+            dlg.findChild(QSpinBox, 'izoom').setValue(150)
+            dlg.findChild(QSpinBox, 'irot').setValue(45)
+            return QDialog.Accepted
+
+        QDialog.exec = fake_exec
+        try:
+            win.picture_frame_dialog(o)
+        finally:
+            QDialog.exec = real_exec
+        self.assertEqual(len(seen['modes']), 4, seen['modes'])
+        self.assertEqual(seen['read_fit'], W.FIT_KEYS.index('contain'),
+                         'the scaling combo did not read the frame')
+        self.assertEqual(seen['aligns'], [True, True], 'both alignments are there')
+        self.assertEqual(seen['read_pos'], [0, 100], 'the alignment spins did not read the frame')
+        self.assertEqual(seen['right_is'], 100, 'picking Right did not move the percentage')
+        self.assertEqual((o['fit'], o['posx'], o['posy']), ('none', 100, 30))
+        self.assertAlmostEqual(o['izoom'], 1.5, places=3)
+        self.assertEqual(o['irot'], 45)
 
     def test_the_cutout_studio_takes_the_background_off_and_keeps_the_subject(self):
         """Video `_Fjpc1A7SCQ` (Pictures 3: Cutout Studio). Driven rather than
@@ -2040,13 +2186,13 @@ class TheInertCensus(unittest.TestCase):
 
     #: Controls deliberately shipped inert, each a label the user can see.
     #: Changing this list without changing the register is what the case below
-    #: is for.
+    #: is for -- JAN-689 took the photo bar's two off it by building them, and
+    #: this case failed until section **M** said three.
     KNOWN_INERT = {
         'Node Edit', 'Pen / Curve', 'Hotspot',          # tool rail, hint stub
-        'Edit Properties', 'Position Image',            # photo bar, serif_stub
     }
 
-    def test_the_inert_controls_are_exactly_the_five_the_register_names(self):
+    def test_the_inert_controls_are_exactly_the_three_the_register_names(self):
         win = window()
         inert = set()
         for a in every_action(win):
@@ -2080,7 +2226,7 @@ class TheInertCensus(unittest.TestCase):
         drops an invisible object on the page."""
         win = window()
         unknown = [tid for tid in win.tool_actions
-                   if tid not in ('pointer', 'hand', 'zoom', 'rotate', 'crop')
+                   if tid not in ('pointer', 'hand', 'zoom', 'rotate', 'crop', 'imgpos')
                    and {'rect': 'shape', 'ellipse': 'shape'}.get(tid, tid) not in W.DEF]
         self.assertEqual(unknown, [])
 
