@@ -23,6 +23,14 @@ apps/*/pageplus-templates/
 apps/*/serif-reader/
 apps/*/theme-assets/
 dist/
+
+# build/ is also where a card's own rebuild of WEBcreator's guides lands:
+# `python3 tools/build-webmanual.py` writes build/webcreator/, and only
+# `--publish`, on main, writes the committed copies under apps/webcreator/.
+# Those four files are 8.4 MB of generated artefact, two of them PDFs printed by
+# QtWebEngine with its own timestamps in them, so a branch that commits a
+# rebuild conflicts with every other branch that did the same over bytes
+# nobody can merge by reading (JAN-715).
 build/
 
 # build scratch
