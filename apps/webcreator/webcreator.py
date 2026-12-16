@@ -2257,6 +2257,80 @@ UPDATE_PATH = "apps/webcreator/webcreator.py"
 def uid():
     return uuid.uuid4().hex[:8]
 
+#: X8's four Picture Frame scaling modes (guide p. 38, video `2CG_d6bOx30`),
+#: keyed by what this file stores and valued as the CSS `object-fit` each one
+#: publishes as. Serif's words are *maximum fit* (fill the frame and crop),
+#: *minimum fit* (fit the whole picture inside it), *stretch*, and *the original
+#: image's size with no scaling* — that fourth one is `none`.
+FITS = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill', 'none': 'none'}
+FIT_KEYS = ['cover', 'contain', 'stretch', 'none']
+FIT_NAMES = ['Fill frame (crop)', 'Fit inside frame', 'Stretch', 'Original size (no scaling)']
+
+
+def fit_css(o, default='cover'):
+    return FITS.get(o.get('fit', default), FITS[default])
+
+
+def img_pos(o):
+    """A picture's frame alignment / pan, clamped, as two percentages.
+
+    50/50 is centred, which is both X8's default and the CSS default.
+    """
+    return (max(0, min(100, int(o.get('posx', 50)))),
+            max(0, min(100, int(o.get('posy', 50)))))
+
+
+def img_zoom(o):
+    """The in-frame zoom factor, clamped to the range the buttons can reach."""
+    try:
+        return max(0.1, min(8.0, float(o.get('izoom', 1) or 1)))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def framed_image_rect(o, w, h, pw, ph):
+    """Where a picture's image lands inside its frame, in frame coordinates.
+
+    The same arithmetic a browser does for ``object-fit`` + ``object-position``,
+    so the canvas and the published page agree: the fit decides the drawn size,
+    the in-frame zoom multiplies it, and the two percentages share out whatever
+    room is left over on each axis — or, when the image is bigger than the
+    frame, how much of the overflow is hidden on each side. That is what panning
+    a photo inside a fixed frame *is*, which is why one pair of numbers drives
+    both the Position Image drag and the dialog's two alignments.
+    """
+    fit = o.get('fit', 'cover')
+    if fit == 'stretch':
+        sw, sh = float(w), float(h)
+    elif fit == 'none':
+        sw, sh = float(pw), float(ph)
+    else:
+        sc = (min if fit == 'contain' else max)(w / pw, h / ph)
+        sw, sh = pw * sc, ph * sc
+    z = img_zoom(o)
+    sw, sh = sw * z, sh * z
+    px, py = img_pos(o)
+    return QRectF((w - sw) * px / 100.0, (h - sh) * py / 100.0, sw, sh)
+
+
+def img_style_css(o, default='cover'):
+    """How one image sits in one frame, as inline CSS for its ``<img>``.
+
+    Only ``object-fit`` is unconditional: a picture nobody has positioned
+    publishes the same bytes it published before any of this existed.
+    """
+    st = f'object-fit:{fit_css(o, default)}'
+    px, py = img_pos(o)
+    if (px, py) != (50, 50):
+        st += f';object-position:{px}% {py}%'
+    z, rot = img_zoom(o), float(o.get('irot', 0) or 0)
+    if z != 1.0 or rot:
+        bits = (f'rotate({rot:g}deg) ' if rot else '') + (f'scale({z:g})' if z != 1.0 else '')
+        # The origin is the point being panned to, so zooming magnifies what the
+        # user has dragged into view rather than the middle of the frame.
+        st += f';transform:{bits.strip()};transform-origin:{px}% {py}%'
+    return st
+
 DEF = {
     'text':     dict(w=320, h=120, font='Noto Sans', size=16, color='#2b2b2b', html='<p>Type your text here. Frame text wraps inside the frame.</p>',
                      align='left', lh=1.5, pad=8, fill='', stroke='#333333', strokeW=0, radius=0, bold=False, italic=False, underline=False),
@@ -2264,8 +2338,11 @@ DEF = {
                      bold=True, italic=False, underline=False, fill='', stroke='#333333', strokeW=0, radius=0),
     'shape':    dict(w=200, h=140, shape='rect', fill='#9fc3d6', stroke='#2b3a42', strokeW=0, radius=0, dash='solid'),
     'line':     dict(w=240, h=2, stroke='#2b3a42', strokeW=2, flip=False, dash='solid'),
+    # posx/posy are the frame alignment and the Position Image pan, as the two
+    # percentages CSS `object-position` takes; izoom and irot are the in-frame
+    # zoom and rotation, which turn into a `transform` on the <img>.
     'picture':  dict(w=320, h=220, src=None, fit='cover', radius=0, strokeW=0, stroke='#333333', fill='',
-                     rollover=None, popup=None, popuptext=''),
+                     rollover=None, popup=None, popuptext='', posx=50, posy=50, izoom=1.0, irot=0),
     'lightbox': dict(w=320, h=220, src=None, full=None, fit='cover', radius=0, strokeW=0, stroke='#333333', fill='', caption=''),
     'nav':      dict(w=420, h=40, style='pills', orient='h', align='left', font='Noto Sans', size=15, bold=False, color='#1f2a30',
                      accent='#2a7d6b', accentInk='#ffffff', fill=''),
@@ -2570,6 +2647,200 @@ def add_asset(site, data_uri):
     key = hashlib.sha1(data_uri.encode()).hexdigest()[:12]
     site.setdefault('assets', {})[key] = data_uri
     return key
+
+# ---- embedded and linked pictures (guide ch. 3, p. 38) ----------------------
+# A picture comes into a site one of two ways. **Embedded** is the default and
+# is what every version up to here did: the bytes are a data: URI in
+# site['assets'] under a content-addressed key, so the document is the asset
+# store and a site with forty photos in it is forty photos big. **Linked** puts
+# this scheme plus the file's path on disk in that same slot and leaves the
+# bytes where they are, which is what X8 did by default.
+#
+# The two share one dictionary deliberately: every `key in site['assets']` test
+# in the renderer, the save-time prune, the Assets panel, delete-asset and the
+# usage count treat them alike, and only the handful of places that read the
+# *value* have to know the difference. Those all go through asset_data_uri().
+# Nothing converts an existing document -- a `.webc` with no links in it loads,
+# saves and publishes byte for byte as before.
+LINK_SCHEME = 'wcrlink:'
+
+#: Linked files read off disk: abs path -> (mtime, size, data URI).
+_LINK_URI = {}
+
+
+def asset_is_link(src):
+    """True for an asset *value* that names a file rather than carrying it."""
+    return isinstance(src, str) and src.startswith(LINK_SCHEME)
+
+
+def asset_link_path(src):
+    """The path a linked asset value points at ('' for an embedded one)."""
+    return src[len(LINK_SCHEME):] if asset_is_link(src) else ''
+
+
+def add_asset_link(site, path):
+    """Register `path` as a *linked* asset and return its key. Content-addressed
+    on the path, so linking the same file twice is one entry -- the same
+    property add_asset has on the bytes."""
+    return add_asset(site, LINK_SCHEME + os.path.abspath(path))
+
+
+def link_data_uri(path):
+    """Read a linked file off disk as a data: URI, '' if it is not there or is
+    not an image. Re-read whenever the file's mtime or size changes, which is
+    what makes re-exporting a photo update the site -- the thing an embedded
+    copy cannot do."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return ''
+    hit = _LINK_URI.get(path)
+    if hit and hit[0] == st.st_mtime and hit[1] == st.st_size:
+        return hit[2]
+    ext = os.path.splitext(path)[1].lower().lstrip('.')
+    mime = {'jpg': 'jpeg', 'jpeg': 'jpeg', 'png': 'png', 'gif': 'gif', 'webp': 'webp'}.get(ext)
+    try:
+        with open(path, 'rb') as fh: data = fh.read()
+    except OSError:
+        return ''
+    if not mime:
+        # Anything else (SVG, BMP, TIFF…) goes through QImage to PNG, exactly as
+        # the embedding path does, so a linked picture draws and publishes the
+        # same as the same file embedded.
+        img = QImage(path)
+        if img.isNull(): return ''
+        ba = QByteArray(); buf = QBuffer(ba); buf.open(QIODevice.WriteOnly); img.save(buf, 'PNG')
+        data = bytes(ba); mime = 'png'
+    uri = f'data:image/{mime};base64,' + base64.b64encode(data).decode()
+    _LINK_URI[path] = (st.st_mtime, st.st_size, uri)
+    return uri
+
+
+def asset_data_uri(site, key):
+    """The bytes behind an asset key as a data: URI, whichever way the picture
+    came in. '' when a linked file has moved or cannot be read, which every
+    caller already treats as "no picture"."""
+    src = (site.get('assets') or {}).get(key)
+    if not isinstance(src, str): return ''
+    return link_data_uri(asset_link_path(src)) if asset_is_link(src) else src
+
+
+def asset_stamp(site, key):
+    """What a cached pixmap for `key` was built from: '' for an embedded asset
+    -- the two things that rewrite one (a picture adjustment, and switching to
+    embedded) drop its ``_PIX`` entry themselves -- and the linked file's
+    (mtime, size) for a linked one, because nothing in this app is told when a
+    file on disk changes. None when the link is broken."""
+    src = (site.get('assets') or {}).get(key)
+    if not asset_is_link(src): return ''
+    try:
+        st = os.stat(asset_link_path(src))
+    except OSError:
+        return None
+    return (st.st_mtime, st.st_size)
+
+
+def asset_missing(site, key):
+    """True for a linked asset whose file is not where the document says."""
+    src = (site.get('assets') or {}).get(key)
+    return asset_is_link(src) and not os.path.isfile(asset_link_path(src))
+
+
+def asset_refs(site):
+    """asset key -> how many places in the site reference it.
+
+    One rule, two readers: the Resource Manager's *Used* column and the set
+    MainWindow.write() keeps on save. Those were two rules, and the save-time one
+    was the shorter -- it knew ``src``, ``images``, file links and ``wcfile:``,
+    and not rollover/pop-up images, video posters, slider slides, timeline items
+    or the watermark logo -- so saving a site could drop an asset that was still
+    on a page. ``pages`` is counted only on a pageflip, because on a navigation
+    bar the same field holds page ids."""
+    n = {}
+    def bump(k):
+        if isinstance(k, str) and k: n[k] = n.get(k, 0) + 1
+    for layer in ([p.get('objects') or [] for p in site.get('pages') or []] +
+                  [m.get('objects') or [] for m in site.get('masters') or []]):
+        for o in layer:
+            for fld in ('src', 'rollover', 'popup', 'poster', 'before', 'after'):
+                bump(o.get(fld))
+            for fld in ('images', 'frames') + (('pages',) if o.get('type') == 'pageflip' else ()):
+                for k in o.get(fld) or []: bump(k)
+            for it in (o.get('slides') or []) + (o.get('items') or []):
+                if isinstance(it, dict): bump(it.get('image'))
+            L = o.get('link') or {}
+            if L.get('type') == 'file': bump(L.get('target'))
+            for k in re.findall(r'wcfile:([0-9a-f]+)', o.get('html') or ''): bump(k)
+    bump(site.get('bgimage'))
+    bump((site.get('watermark') or {}).get('src'))
+    return n
+
+
+def retarget_asset(site, key, value):
+    """Give the asset `key` a new value -- a data: URI or a ``wcrlink:``. Returns
+    the key (unchanged), '' if `key` is not here.
+
+    **In place, deliberately, and this is the one point where embedding and
+    linking step outside the content-addressed rule.** Moving the entry to the
+    key its new value hashes to would be tidier, but the references would have to
+    move with it, and the undo stack deliberately does not snapshot
+    ``site['assets']`` -- a photo per undo step is not a trade worth making -- so
+    the store has to stay append-only for undo to be correct. Keeping the key
+    means a relink or an embed cannot strand a single reference, and the worst it
+    can do is leave two entries with the same bytes under different keys. Nothing
+    re-derives a key from its value: ``add_asset`` coins them and nothing checks
+    them, so the property that matters -- the same photo dragged in twice is one
+    entry -- is untouched."""
+    assets = site.setdefault('assets', {})
+    if key not in assets: return ''
+    assets[key] = value
+    if asset_is_link(value):
+        site.setdefault('assetnames', {})[key] = os.path.basename(asset_link_path(value))
+    _PIX.pop(key, None)
+    return key
+
+
+def embed_asset(site, key):
+    """Read a linked picture in and keep it: the document stops depending on the
+    file. '' when the file could not be read -- a broken link stays a link,
+    because relinking it is still the thing to do."""
+    src = (site.get('assets') or {}).get(key)
+    if not asset_is_link(src): return key
+    uri = link_data_uri(asset_link_path(src))
+    return retarget_asset(site, key, uri) if uri else ''
+
+
+def link_asset(site, key, path):
+    """Point an asset at a file on disk instead of carrying it -- the *link* half
+    of the embedded/linked choice, and the *relink* button of the Resource
+    Manager, which are the same operation."""
+    return retarget_asset(site, key, LINK_SCHEME + os.path.abspath(path))
+
+
+def site_resources(site):
+    """Every asset the site holds, as the Resource Manager shows them: one row
+    per key with its name, how it came in, where it lives, whether it is still
+    there and how many places use it. Newest-first is meaningless for a dict, so
+    the order is by name, which is the order the dialog lists."""
+    refs = asset_refs(site)
+    names = site.get('assetnames') or {}
+    rows = []
+    for key, src in (site.get('assets') or {}).items():
+        linked = asset_is_link(src)
+        path = asset_link_path(src)
+        rows.append(dict(key=key, linked=linked, path=path,
+                         name=names.get(key) or (os.path.basename(path) if linked else key),
+                         missing=linked and not os.path.isfile(path),
+                         used=refs.get(key, 0),
+                         bytes=0 if linked or not isinstance(src, str)
+                               else (len(src.split(',', 1)[-1]) * 3) // 4))
+    rows.sort(key=lambda r: (r['name'] or '').lower())
+    return rows
+
+
+def missing_links(site):
+    """The linked assets whose files have moved, as Resource Manager rows."""
+    return [r for r in site_resources(site) if r['missing']]
 
 # Dragging a thumbnail OUT of the Assets panel onto the page carries just the asset key
 # under this private MIME type; dragging a picture file IN from another app carries file
@@ -3436,12 +3707,18 @@ def serif_site(row, scheme=None):
 _PIX = {}
 _YT_THUMBS = {}   # YouTube video id -> QPixmap poster (for the editor canvas; None while in-flight/failed)
 def pixmap_for(site, key):
-    src = site.get('assets', {}).get(key)
-    if not src: return None
-    if key not in _PIX:
-        pm = QPixmap(); pm.loadFromData(QByteArray.fromBase64(src.split(',', 1)[1].encode()))
-        _PIX[key] = pm
-    return _PIX[key]
+    """The picture behind an asset key, embedded or linked alike. Cached under
+    the key *and* what it was built from, so a linked file edited outside the
+    app redraws here instead of showing the copy we first read."""
+    src = asset_data_uri(site, key)
+    if not src or ',' not in src: return None
+    stamp = asset_stamp(site, key)
+    hit = _PIX.get(key)
+    if isinstance(hit, tuple) and hit[0] == stamp:
+        return hit[1]
+    pm = QPixmap(); pm.loadFromData(QByteArray.fromBase64(src.split(',', 1)[1].encode()))
+    _PIX[key] = (stamp, pm)
+    return pm
 
 
 # ---- image watermarking on publish (WebPlus "Watermarking") -----------------
@@ -3461,7 +3738,7 @@ def watermark_applies(img):
 def _wm_logo_image(wm, site):
     """Decode the logo asset (if any) referenced by wm['src'] into a QImage, else None."""
     if not site: return None
-    src = (site.get('assets', {}) or {}).get(wm.get('src'))
+    src = asset_data_uri(site, wm.get('src'))
     if not src or ',' not in src: return None
     im = QImage()
     im.loadFromData(QByteArray.fromBase64(src.split(',', 1)[1].encode()))
@@ -3565,6 +3842,16 @@ PIC_ADJUST = [
 
 ALIGN = {'left': Qt.AlignLeft, 'center': Qt.AlignHCenter, 'right': Qt.AlignRight, 'justify': Qt.AlignJustify}
 DASH = {'solid': Qt.SolidLine, 'dashed': Qt.DashLine, 'dotted': Qt.DotLine}
+
+#: A heading *level* is a property of the paragraph, not a look: level 1 is an
+#: <h1> on the published page, which is what a screen reader navigates by and
+#: what a search engine builds its outline from (JAN-688). The look that comes
+#: with the level is this type scale, applied to the frame's own font size, so
+#: a 16px frame gets a 32px h1 and a 34px frame gets a 68px one -- the page's
+#: own scale rather than a fixed pixel size. ``PUBLISH_CSS`` carries the same
+#: ratios as ``em``, so a heading still looks like a heading after
+#: ``clear_text_format`` has taken the inline size off it.
+HEADING_SCALE = {1: 2.0, 2: 1.6, 3: 1.35, 4: 1.15, 5: 1.0, 6: 0.9}
 
 def qfont(o):
     f = QFont(o.get('font', SANS)); f.setPixelSize(max(1, int(o.get('size', 16))))
@@ -3707,6 +3994,57 @@ def _replace_word_in_html(html_src, old, new):
         out.append(seg if seg.startswith('<') else re.sub(r'\b' + re.escape(old) + r'\b', new, seg))
     return ''.join(out)
 
+def heading_look(doc, blk, level, o):
+    """Draw one block as a heading of `level`, or as ordinary text for 0.
+
+    The look a level brings with it is the frame's own size times
+    ``HEADING_SCALE`` and bold -- the page's own type scale rather than a fixed
+    pixel size -- and level 0 takes both back off, so Format ▸ Heading ▸ Normal
+    really does return a paragraph to the frame's own type (JAN-688).
+
+    Qt sizes a heading with ``FontSizeAdjustment`` (the old +3..-1 scheme), and
+    that property wins over a pixel size in both the layout and ``toHtml``, so
+    merging a size in is not enough: the adjustment has to be *cleared*, which
+    needs ``setCharFormat`` fragment by fragment rather than a merge. The block's
+    own char format is set as well, so an empty heading still types at the right
+    size."""
+    P = QTextFormat.Property
+    hs = HEADING_SCALE.get(level)
+    px = max(1, round(o.get('size', 16) * hs)) if hs else None
+
+    def relook(cf):
+        cf.clearProperty(P.FontSizeAdjustment)
+        if px is None:
+            cf.clearProperty(P.FontPixelSize); cf.clearProperty(P.FontPointSize)
+            if not o.get('bold'): cf.clearProperty(P.FontWeight)
+        else:
+            cf.setProperty(P.FontPixelSize, px); cf.setFontWeight(QFont.Bold)
+        return cf
+
+    cur = QTextCursor(doc); cur.setPosition(blk.position())
+    cur.setBlockCharFormat(relook(blk.charFormat()))
+    frags = [(f.position(), f.length(), f.charFormat()) for f in
+             (it.fragment() for it in _frag_iter(blk))]
+    for pos, ln, cf in frags:
+        cur.setPosition(pos); cur.setPosition(pos + ln, QTextCursor.KeepAnchor)
+        cur.setCharFormat(relook(cf))
+    # The line height is set from the frame's size in make_doc, so a heading whose
+    # level has just changed needs it re-derived at the new scale or the bigger
+    # type is published inside the old, smaller line box.
+    lh = o.get('lh', 1.4)
+    if lh != 'normal':
+        bf = blk.blockFormat(); bf.setLineHeight(float(lh) * o.get('size', 16) * (hs or 1.0), 3)
+        cur.setPosition(blk.position()); cur.setBlockFormat(bf)
+
+
+def _frag_iter(blk):
+    """The block's fragments, as an ordinary iterable."""
+    it = blk.begin()
+    while not it.atEnd():
+        yield it
+        it += 1
+
+
 def make_doc(o):
     doc = QTextDocument(); doc.setDocumentMargin(0); doc.setDefaultFont(qfont(o))
     opt = QTextOption(); opt.setAlignment(ALIGN.get(o.get('align', 'left'), Qt.AlignLeft))
@@ -3726,12 +4064,21 @@ def make_doc(o):
         cur.setPosition(blk.position())
         bf = blk.blockFormat(); bf.setTopMargin(0)
         bf.setBottomMargin(0 if not blk.next().isValid() or o['type'] != 'text' else gap)
+        # A heading paragraph is drawn at the frame's own type scale. Qt renders a
+        # heading block at its own keyword size (xx-large and friends) and will
+        # overwrite any pixel size stored inside an <h1> every time the HTML is
+        # reloaded, so the scale has to be re-applied here rather than baked into
+        # the markup -- measured on JAN-688.
+        lvl = bf.headingLevel()
+        hs = HEADING_SCALE.get(lvl, 1.0)
         lh = o.get('lh', 1.4)
         if lh != 'normal':
-            bf.setLineHeight(float(lh) * o.get('size', 16), 3)  # 3 = MinimumHeight, like CSS line-height
+            bf.setLineHeight(float(lh) * o.get('size', 16) * hs, 3)  # 3 = MinimumHeight, like CSS line-height
         if not bf.hasProperty(QTextBlockFormat.BlockAlignment):
             bf.setAlignment(ALIGN.get(o.get('align', 'left'), Qt.AlignLeft))
-        cur.setBlockFormat(bf); blk = blk.next()
+        cur.setBlockFormat(bf)
+        if lvl: heading_look(doc, blk, lvl, o)
+        blk = blk.next()
     pad = o.get('pad', 8) if o['type'] == 'text' else 0
     doc.setTextWidth(max(10, o['w'] - 2 * pad))
     return doc
@@ -3780,6 +4127,24 @@ def clear_text_format(o, keys):
         cur.setPosition(pos); cur.setPosition(pos + ln, QTextCursor.KeepAnchor); cur.setCharFormat(cf)
     return _doc_body(doc)
 
+def set_heading_html(html, level, o=None):
+    """Put heading `level` (1-6, or 0 for an ordinary paragraph) on every
+    paragraph of a text frame's HTML, and return the new HTML.
+
+    The level lives on the paragraph, so it is carried by the ``<h1>``..``<h6>``
+    tag ``toHtml`` writes -- which is the tag the publisher then emits, and the
+    reason a screen reader hears a heading rather than a paragraph (JAN-688)."""
+    probe = dict(o or {}, html=html or '<p></p>')
+    probe.setdefault('type', 'text'); probe.setdefault('w', 400); probe.setdefault('h', 100)
+    doc = make_doc(probe)
+    cur = QTextCursor(doc); blk = doc.begin()
+    while blk.isValid():
+        cur.setPosition(blk.position())
+        bf = blk.blockFormat(); bf.setHeadingLevel(level); cur.setBlockFormat(bf)
+        heading_look(doc, blk, level, probe)
+        blk = blk.next()
+    return _doc_body(doc)
+
 def lift_text_format(o):
     """If every word shares one size / colour / font set on the words themselves, make it the frame's
     setting instead, so the toolbar shows and changes what you actually see."""
@@ -3789,12 +4154,17 @@ def lift_text_format(o):
     doc = make_doc(o); seen = {'size': set(), 'color': set(), 'font': set()}; n = 0
     blk = doc.begin()
     while blk.isValid():
+        # A heading's size is derived from the frame's size by HEADING_SCALE, so it is
+        # not evidence of what the frame's size should be -- lifting it would scale the
+        # heading again on the next open, and again on the one after (JAN-688).
+        head = bool(blk.blockFormat().headingLevel())
         it = blk.begin()
         while not it.atEnd():
             f = it.fragment(); cf = f.charFormat()
             if f.text().strip() and not cf.isAnchor():
                 n += 1
-                seen['size'].add(cf.intProperty(P.FontPixelSize) if cf.hasProperty(P.FontPixelSize) else
+                seen['size'].add(None if head else
+                                 cf.intProperty(P.FontPixelSize) if cf.hasProperty(P.FontPixelSize) else
                                  (round(cf.doubleProperty(P.FontPointSize) * 4 / 3) if cf.hasProperty(P.FontPointSize) else None))
                 seen['color'].add(cf.foreground().color().name() if cf.hasProperty(P.ForegroundBrush) else None)
                 fam = cf.fontFamilies() if cf.hasProperty(P.FontFamilies) else None
@@ -4446,6 +4816,46 @@ def anim_attr(o):
         return ''
     return f' data-animate="{esc(a)}"'
 
+def draw_framed_image(p, site, o, r, w, h):
+    """Draw a picture frame's image the way the published page will draw it.
+
+    One function for the canvas side of ``img_style_css``: the caller has
+    already clipped to the frame, so the fit, the pan, the in-frame zoom and the
+    in-frame rotation are all just a rectangle and a turn. Returns True when
+    there was an image to draw.
+    """
+    pm = pixmap_for(site, o.get('src')) if o.get('src') else None
+    if not pm or pm.isNull():
+        return False
+    pw_, ph_ = pm.width(), pm.height()
+    dst = framed_image_rect(o, w, h, pw_, ph_)
+    # The frame's own fill shows wherever the image does not reach -- which used
+    # to be `contain` only and is now any mode that can leave a gap.
+    if o.get('fill') and not dst.contains(r):
+        p.fillRect(r, QColor(o['fill']))
+    rot = float(o.get('irot', 0) or 0)
+    if rot:
+        # A turned image has no axis-aligned visible region to sample from, so
+        # the whole pixmap goes down and the frame's clip does the cropping.
+        c = dst.center()
+        p.save(); p.translate(c.x(), c.y()); p.rotate(rot); p.translate(-c.x(), -c.y())
+        p.drawPixmap(dst, pm, QRectF(0, 0, pw_, ph_))
+        p.restore()
+        return True
+    # Otherwise only the part of the image the frame can see is drawn, and only
+    # the part of the pixmap it comes from is sampled -- the arithmetic the
+    # three fits have always used, with the pan and the zoom folded into `dst`.
+    # Scaling the whole photo and leaving the clip to hide the overhang would
+    # look the same and resample pixels nobody will ever see.
+    vis = dst.intersected(r)
+    if vis.isEmpty():
+        return True
+    sx, sy = dst.width() / pw_, dst.height() / ph_
+    p.drawPixmap(vis, pm, QRectF((vis.x() - dst.x()) / sx, (vis.y() - dst.y()) / sy,
+                                 vis.width() / sx, vis.height() / sy))
+    return True
+
+
 # ---------------------------------------------------------------- Lines & arrowheads
 def _line_ends(o):
     """The two endpoints (x1,y1,x2,y2) of a line object within its box."""
@@ -4539,19 +4949,7 @@ def _paint_obj_body(p, o, site, page, hide_text=False, edit=True):
     elif t == 'picture':
         path = QPainterPath(); path.addRoundedRect(r, rad, rad)
         p.save(); p.setClipPath(path)
-        pm = pixmap_for(site, o.get('src')) if o.get('src') else None
-        if pm and not pm.isNull():
-            pw_, ph_ = pm.width(), pm.height(); fit = o.get('fit', 'cover')
-            if fit == 'stretch':
-                p.drawPixmap(r, pm, QRectF(0, 0, pw_, ph_))
-            elif fit == 'contain':
-                sc = min(w / pw_, h / ph_); tw, th = pw_ * sc, ph_ * sc
-                if o.get('fill'): p.fillRect(r, QColor(o['fill']))
-                p.drawPixmap(QRectF((w - tw) / 2, (h - th) / 2, tw, th), pm, QRectF(0, 0, pw_, ph_))
-            else:
-                sc = max(w / pw_, h / ph_); sw_, sh_ = w / sc, h / sc
-                p.drawPixmap(r, pm, QRectF((pw_ - sw_) / 2, (ph_ - sh_) / 2, sw_, sh_))
-        else:
+        if not draw_framed_image(p, site, o, r, w, h):
             p.fillRect(r, QColor('#dde2e5')); p.setPen(QPen(QColor('#b5bdc2'), 1))
             p.drawLine(r.topLeft(), r.bottomRight()); p.drawLine(r.topRight(), r.bottomLeft())
             if edit:
@@ -4571,19 +4969,7 @@ def _paint_obj_body(p, o, site, page, hide_text=False, edit=True):
         # Same frame as a picture, plus a magnifier badge so it reads as "click to enlarge".
         path = QPainterPath(); path.addRoundedRect(r, rad, rad)
         p.save(); p.setClipPath(path)
-        pm = pixmap_for(site, o.get('src')) if o.get('src') else None
-        if pm and not pm.isNull():
-            pw_, ph_ = pm.width(), pm.height(); fit = o.get('fit', 'cover')
-            if fit == 'stretch':
-                p.drawPixmap(r, pm, QRectF(0, 0, pw_, ph_))
-            elif fit == 'contain':
-                sc = min(w / pw_, h / ph_); tw, th = pw_ * sc, ph_ * sc
-                if o.get('fill'): p.fillRect(r, QColor(o['fill']))
-                p.drawPixmap(QRectF((w - tw) / 2, (h - th) / 2, tw, th), pm, QRectF(0, 0, pw_, ph_))
-            else:
-                sc = max(w / pw_, h / ph_); sw_, sh_ = w / sc, h / sc
-                p.drawPixmap(r, pm, QRectF((pw_ - sw_) / 2, (ph_ - sh_) / 2, sw_, sh_))
-        else:
+        if not draw_framed_image(p, site, o, r, w, h):
             p.fillRect(r, QColor('#dde2e5')); p.setPen(QPen(QColor('#b5bdc2'), 1))
             p.drawLine(r.topLeft(), r.bottomRight()); p.drawLine(r.topRight(), r.bottomLeft())
             if edit:
@@ -4763,12 +5149,38 @@ def _paint_obj_body(p, o, site, page, hide_text=False, edit=True):
     elif t == 'form':
         f = qfont(o); p.setFont(f); fm = QFontMetrics(f)
         y, col = 0, QColor(o.get('color', '#222'))
-        for fld in o.get('fields', []):
-            p.setPen(col); p.drawText(QRectF(0, y, w, fm.height()), Qt.AlignLeft, fld); y += fm.height() + 4
-            big = any(k in fld.lower() for k in ('message', 'help', 'comment', 'enquiry', 'details'))
-            fh = 84 if big else fm.height() + 16
+        for i, fld in enumerate(o.get('fields', [])):
+            f = form_field(fld, i)
+            lbl = f['label'] + (' *' if f['required'] else '')
+            if f['type'] == 'checkbox':
+                # Box first, words beside it, exactly as it publishes.
+                bx = QRectF(.5, y + .5, fm.height(), fm.height())
+                p.setPen(QPen(QColor('#c9d1d6'), 1)); p.setBrush(QColor('#ffffff'))
+                p.drawRoundedRect(bx, 3, 3)
+                p.setPen(col); p.setBrush(Qt.NoBrush)
+                p.drawText(QRectF(bx.right() + 8, y, w - bx.right() - 8, fm.height()), Qt.AlignLeft, lbl)
+                y += fm.height() + 10
+                continue
+            p.setPen(col); p.drawText(QRectF(0, y, w, fm.height()), Qt.AlignLeft, lbl); y += fm.height() + 4
+            fh = 84 if f['type'] == 'textarea' else fm.height() + 16
+            box = QRectF(.5, y + .5, w - 1, fh)
             p.setPen(QPen(QColor('#c9d1d6'), 1)); p.setBrush(QColor('#ffffff'))
-            p.drawRoundedRect(QRectF(.5, y + .5, w - 1, fh), 6, 6); y += fh + 10
+            p.drawRoundedRect(box, 6, 6)
+            if f['type'] == 'select':
+                # The drop-down's first choice, and the caret that says it is one.
+                p.setPen(QColor('#9aa0a6')); p.setBrush(Qt.NoBrush)
+                p.drawText(QRectF(10, y, w - 40, fh), Qt.AlignVCenter | Qt.AlignLeft,
+                           f['options'][0] if f['options'] else 'Please choose…')
+                cx, cy = w - 18, y + fh / 2 - 2
+                p.setPen(QPen(QColor('#6b7378'), 1.6))
+                p.drawLine(QPointF(cx - 4, cy), QPointF(cx, cy + 4)); p.drawLine(QPointF(cx, cy + 4), QPointF(cx + 4, cy))
+            elif f['type'] == 'file':
+                bw2 = fm.horizontalAdvance('Choose file') + 32
+                p.setPen(Qt.NoPen); p.setBrush(QColor(o.get('accent', '#2a7d6b')))
+                p.drawRoundedRect(QRectF(5, y + 5, min(bw2, w - 10), fh - 10), 5, 5)
+                p.setPen(QColor('#ffffff')); p.setBrush(Qt.NoBrush)
+                p.drawText(QRectF(5, y + 5, min(bw2, w - 10), fh - 10), Qt.AlignCenter, 'Choose file')
+            y += fh + 10
         bw = fm.horizontalAdvance(o.get('submit', 'Send')) + 40
         p.setPen(Qt.NoPen); p.setBrush(QColor(o.get('accent', '#2a7d6b')))
         br = QRectF(0, y, bw, fm.height() + 20); p.drawRoundedRect(br, 6, 6)
@@ -5397,6 +5809,18 @@ a.obj{color:inherit;text-decoration:none}
 /* Paragraph studio: space before/after, first-line and block indent (unset = 0, no change). */
 .obj-text p,.obj-text li{margin-top:var(--p-sb,0);padding-left:var(--p-pl,0);text-indent:var(--p-ti,0)}
 .obj-text p{margin-bottom:calc(var(--pg,.6)*1em + var(--p-sa,0px))}
+/* A heading level carries a default look: the frame's own size times the type
+   scale, as em so it follows the frame rather than a fixed pixel count. The
+   editor writes the same scale inline, so this is what a heading falls back to
+   once that inline size is cleared, and what an imported heading uses (JAN-688). */
+.obj-text :is(h1,h2,h3,h4,h5,h6),.obj-artistic :is(h1,h2,h3,h4,h5,h6),.obj-button :is(h1,h2,h3,h4,h5,h6){margin:0 0 calc(var(--pg,.6)*1em);font-weight:700;line-height:1.2}
+.obj-text h1,.obj-artistic h1,.obj-button h1{font-size:2em}
+.obj-text h2,.obj-artistic h2,.obj-button h2{font-size:1.6em}
+.obj-text h3,.obj-artistic h3,.obj-button h3{font-size:1.35em}
+.obj-text h4,.obj-artistic h4,.obj-button h4{font-size:1.15em}
+.obj-text h5,.obj-artistic h5,.obj-button h5{font-size:1em}
+.obj-text h6,.obj-artistic h6,.obj-button h6{font-size:.9em}
+.obj-text :is(h1,h2,h3,h4,h5,h6):last-child{margin-bottom:0}
 .obj-artistic{white-space:nowrap}
 .obj-button{display:flex;flex-direction:column;justify-content:center}
 .obj-picture img{width:100%;height:100%;display:block}
@@ -5530,7 +5954,7 @@ background:rgba(0,0,0,.4);color:#fff;font-size:26px;line-height:1;cursor:pointer
 .pf-overlay .pf-close{position:absolute;top:10px;right:14px;border:0;background:transparent;font-size:28px;line-height:1;cursor:pointer;color:#888}
 .pf-overlay .pf-close:hover{color:#222}
 .pf-overlay label{display:block;margin-bottom:4px}
-.pf-overlay input,.pf-overlay textarea{display:block;width:100%;font:inherit;padding:9px 11px;margin:4px 0 12px;border:1px solid #c9d1d6;border-radius:6px}
+.pf-overlay input,.pf-overlay textarea,.pf-overlay select{display:block;width:100%;font:inherit;padding:9px 11px;margin:4px 0 12px;border:1px solid #c9d1d6;border-radius:6px}
 .pf-overlay textarea{height:96px;resize:vertical}
 .pf-overlay button[type=submit]{font:inherit;font-weight:700;padding:11px 24px;border:0;border-radius:6px;background:var(--pfacc,#2a7d6b);color:#fff;cursor:pointer}
 /* --- Back to top floating button --- */
@@ -5665,8 +6089,16 @@ font:inherit;font-weight:700;font-size:16px;padding:11px 22px;line-height:1;widt
 .obj-table tr:first-child td{background:var(--th);font-weight:700}
 .obj-form{display:flex;flex-direction:column;gap:4px}
 .obj-form label{display:block}
-.obj-form input,.obj-form textarea{display:block;width:100%;font:inherit;padding:8px 10px;margin:4px 0 10px;border:1px solid #c9d1d6;border-radius:6px;background:#fff;color:#222}
+.obj-form input,.obj-form textarea,.obj-form select{display:block;width:100%;font:inherit;padding:8px 10px;margin:4px 0 10px;border:1px solid #c9d1d6;border-radius:6px;background:#fff;color:#222}
 .obj-form textarea{height:84px;resize:vertical}
+/* The styled upload button: the real input[type=file] keeps the click and the
+   keyboard, and ::file-selector-button is the part browsers let us paint. */
+.obj-form input[type=file],.pf-overlay input[type=file]{padding:6px;cursor:pointer}
+.obj-form input[type=file]::file-selector-button,.pf-overlay input[type=file]::file-selector-button{font:inherit;font-weight:700;margin-right:10px;padding:7px 16px;border:0;border-radius:5px;background:var(--na,var(--pfacc,#2a7d6b));color:#fff;cursor:pointer}
+.obj-form input[type=file]:disabled,.pf-overlay input[type=file]:disabled{opacity:.6;cursor:not-allowed}
+.obj-form .fm-note,.pf-overlay .fm-note{display:block;margin:-6px 0 10px;font-size:.82em;opacity:.75}
+.obj-form label.fm-check,.pf-overlay label.fm-check{display:flex;align-items:center;gap:8px;margin:4px 0 10px}
+.obj-form label.fm-check input,.pf-overlay label.fm-check input{display:inline-block;width:auto;margin:0;flex:none}
 .obj-form button{align-self:flex-start;font:inherit;font-weight:700;padding:10px 20px;border:0;border-radius:6px;background:var(--na);color:#fff;cursor:pointer}
 .obj-search{display:flex;gap:8px;align-items:stretch}
 .obj-search input{flex:1;min-width:0;font:inherit;padding:8px 12px;border:1px solid #c9d1d6;border-radius:6px;background:#fff;color:#222}
@@ -5757,6 +6189,107 @@ def box_css(o):
     if o.get('strokeW', 0) > 0 and o.get('stroke'): s += f"border:{o['strokeW']}px {o.get('dash', 'solid')} {o['stroke']};"
     if o.get('radius'): s += f"border-radius:{o['radius']}px;"
     return s
+
+#: What a form field can be. The first entry is the default and it is the old
+#: behaviour kept verbatim: with no type set the control is guessed from the
+#: words in the label, which is what every site built before field types has in
+#: it. The rest are the types X8 had, in the order the field editor lists them.
+FORM_FIELD_TYPES = [
+    ('',         'Automatic (guess from the label)'),
+    ('text',     'Single line of text'),
+    ('textarea', 'Paragraph of text'),
+    ('email',    'Email address'),
+    ('tel',      'Telephone number'),
+    ('number',   'Number'),
+    ('date',     'Date'),
+    ('time',     'Time'),
+    ('url',      'Web address'),
+    ('select',   'Drop-down list'),
+    ('checkbox', 'Tick box'),
+    ('file',     'File upload'),
+]
+
+#: The words that made a field a <textarea> before there were field types, and
+#: still do for a field whose type is Automatic.
+FORM_BIG_WORDS = ('message', 'help', 'comment', 'enquiry', 'details')
+
+#: What each submission route does with a file. Netlify takes multipart uploads
+#: as part of Forms; Formspree takes them on its paid plans; `mailto:` cannot
+#: carry an attachment at all, which is the one that has to say so rather than
+#: publishing a control that swallows the file.
+FORM_FILE_ROUTES = {
+    'netlify': 'Netlify Forms stores the uploaded file with the submission — nothing else to set up.',
+    'formspree': 'Formspree accepts file uploads on its paid plans only; on a free form the '
+                 'submission arrives without the file.',
+    'email': 'A mailto: form cannot carry an attachment, so an upload field is published '
+             'switched off, with a line asking the visitor to attach the file to the email '
+             'that opens. Choose Netlify or Formspree to take files properly.',
+}
+
+
+def form_field(fld, i=0):
+    """One form field, normalised to label/type/name/options/required.
+
+    A field is a plain string in every document written before field types --
+    and still is whenever the author left the type on Automatic -- so the
+    string shape stays first-class here and the control is guessed from the
+    words in the label exactly as it always was. A field with a type is a dict.
+    """
+    if isinstance(fld, dict):
+        d, label = fld, str(fld.get('label') or '')
+    else:
+        d, label = {}, str(fld or '')
+    t = (d.get('type') or '').strip().lower()
+    if t not in dict(FORM_FIELD_TYPES):
+        t = ''
+    if not t:
+        low = label.lower()
+        t = ('textarea' if any(k in low for k in FORM_BIG_WORDS)
+             else 'email' if 'email' in low else 'text')
+    return dict(label=label, type=t,
+                name=re.sub(r'[^a-z0-9]+', '_', label.lower()).strip('_') or f'field{i}',
+                options=[str(x) for x in (d.get('options') or []) if str(x).strip()],
+                required=bool(d.get('required')))
+
+
+def form_controls_html(o, send):
+    """The <label>+control markup for a form's fields, shared by the Form object
+    and the pop-up form.
+
+    Returns ``(html, multipart)``. ``multipart`` is True once a file field has
+    reached a route that can carry one, and the caller must then put
+    ``enctype="multipart/form-data"`` on the <form> or the bytes never leave
+    the browser. On the `mailto:` route a file field is published switched off
+    with a line saying why -- a route that cannot take a file says so where the
+    visitor is standing, rather than accepting the field and dropping it.
+    """
+    out, multipart = '', False
+    for i, fld in enumerate(o.get('fields', [])):
+        f = form_field(fld, i)
+        req = ' required' if f['required'] else ''
+        nm, t = esc(f['name']), f['type']
+        if t == 'textarea':
+            ctl = f'<textarea name="{nm}"{req}></textarea>'
+        elif t == 'select':
+            opts = ''.join(f'<option>{esc(x)}</option>' for x in f['options'])
+            ctl = f'<select name="{nm}"{req}><option value="">Please choose…</option>{opts}</select>'
+        elif t == 'checkbox':
+            # The box goes before its words, which is the only control here that reads that way.
+            out += (f'<label class="fm-check"><input name="{nm}" type="checkbox" value="yes"{req}>'
+                    f'<span>{esc(f["label"])}</span></label>')
+            continue
+        elif t == 'file' and send == 'email':
+            ctl = (f'<input name="{nm}" type="file" disabled>'
+                   f'<small class="fm-note">Files can’t be sent this way — please attach it '
+                   f'to the email that opens.</small>')
+        elif t == 'file':
+            multipart = True
+            ctl = f'<input name="{nm}" type="file"{req}>'
+        else:
+            ctl = f'<input name="{nm}" type="{t}"{req}>'
+        out += f'<label>{esc(f["label"])}{ctl}</label>'
+    return out, multipart
+
 
 def clean_html(fragment, site=None, asset=None):
     # Qt adds editor-only properties; drop them for the web.
@@ -6014,15 +6547,19 @@ def obj_html(o, site, page, img):
                  f'{heads}</svg>')
     elif t == 'picture':
         st += box_css(o) + 'overflow:hidden;'
-        fit = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}[o.get('fit', 'cover')]
+        # The scaling mode, the frame alignment / pan, and the in-frame zoom and
+        # rotation, in one inline style. The frame is overflow:hidden, so an
+        # image zoomed or panned past an edge is cropped by the frame and not by
+        # the page — which is the whole point of positioning inside a frame.
+        ist = img_style_css(o)
         roll = o.get('rollover'); pop = o.get('popup'); poptxt = (o.get('popuptext') or '').strip()
         has_pop = bool(pop or poptxt)
         if o.get('src'):
-            inner = f'<img src="{img(o["src"])}" alt="" style="object-fit:{fit}">'
+            inner = f'<img src="{img(o["src"])}" alt="" style="{ist}">'
             # Rollover image: a second <img> stacked on top that fades in on hover/focus
             # (pure CSS, self-contained — see .obj-picture.has-rollover rules in PUBLISH_CSS).
             if roll:
-                inner += f'<img class="roll" src="{img(roll)}" alt="" style="object-fit:{fit}">'
+                inner += f'<img class="roll" src="{img(roll)}" alt="" style="{ist}">'
             # Pop-up rollover: a small caption / image panel revealed when the picture is hovered.
             if has_pop:
                 pbits = ''
@@ -6044,11 +6581,11 @@ def obj_html(o, site, page, img):
         # o['full'] if set, otherwise the thumbnail itself. The shared overlay markup,
         # CSS and JS are added once per page (see page_html / PUBLISH_CSS).
         st += box_css(o) + 'overflow:hidden;cursor:zoom-in;'
-        fit = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}[o.get('fit', 'cover')]
+        ist = img_style_css(o)
         full_key = o.get('full') or o.get('src')
         cap = esc(o.get('caption') or '')
         if o.get('src'):
-            thumb = f'<img src="{img(o["src"])}" alt="{cap}" style="object-fit:{fit}">'
+            thumb = f'<img src="{img(o["src"])}" alt="{cap}" style="{ist}">'
             return (f'<a class="obj obj-lightbox" style="{st}" href="{img(full_key)}" '
                     f'data-lightbox="1"' + (f' data-caption="{cap}"' if cap else '') + f'>{thumb}</a>')
         st += 'background:#dde2e5;'
@@ -6096,25 +6633,22 @@ def obj_html(o, site, page, img):
         st += text_css(o) + f"--na:{o.get('accent')};"
         send = o.get('send', 'netlify')
         fname = re.sub(r'[^A-Za-z0-9_-]+', '-', (o.get('formname') or 'contact')).strip('-') or 'contact'
-        fl = ''
-        for i, fld in enumerate(o.get('fields', [])):
-            big = any(k in fld.lower() for k in ('message', 'help', 'comment', 'enquiry', 'details'))
-            nm = re.sub(r'[^a-z0-9]+', '_', fld.lower()).strip('_') or f'field{i}'
-            ctl = (f'<textarea name="{nm}"></textarea>' if big
-                   else f'<input name="{nm}" type="{"email" if "email" in fld.lower() else "text"}">')
-            fl += f'<label>{esc(fld)}{ctl}</label>'
+        fl, multipart = form_controls_html(o, send)
+        # A file field only reaches the wire as multipart; without this the browser posts
+        # the file's name and none of its bytes.
+        enc = ' enctype="multipart/form-data"' if multipart else ''
         btn = f'<button type="submit">{esc(o.get("submit", "Send"))}</button>'
         if send == 'netlify':
             # Netlify Forms: data-netlify="true" + a hidden form-name field is all Netlify needs
             # to capture submissions (it post-processes the static HTML at deploy time).
             hidden = f'<input type="hidden" name="form-name" value="{esc(fname)}">'
-            return (f'<form class="obj obj-form" style="{st}" name="{esc(fname)}" method="post" '
+            return (f'<form class="obj obj-form" style="{st}" name="{esc(fname)}" method="post"{enc} '
                     f'data-netlify="true" netlify-honeypot="bot-field">'
                     f'{hidden}<p hidden><label>Leave blank: <input name="bot-field"></label></p>'
                     f'{fl}{btn}</form>')
         if send == 'formspree' and (o.get('formspree') or '').strip():
             action = (o.get('formspree') or '').strip()
-            return (f'<form class="obj obj-form" style="{st}" action="{esc(action)}" method="post">'
+            return (f'<form class="obj obj-form" style="{st}" action="{esc(action)}" method="post"{enc}>'
                     f'{fl}{btn}</form>')
         if send == 'email' and (o.get('email') or '').strip():
             # mailto: opens the visitor's own mail client with the fields pre-filled.
@@ -6122,7 +6656,7 @@ def obj_html(o, site, page, img):
             return (f'<form class="obj obj-form" style="{st}" action="{esc(action)}" method="post" '
                     f'enctype="text/plain">{fl}{btn}</form>')
         # Fallback (no handler configured yet) — keep the old safe placeholder behaviour.
-        return (f'<form class="obj obj-form" style="{st}" method="post" action="#" '
+        return (f'<form class="obj obj-form" style="{st}" method="post" action="#"{enc} '
                 f'onsubmit="alert(\'Connect this form to a form handler (Form editor ▸ When submitted).\');return false">'
                 f'{fl}{btn}</form>')
     elif t == 'search':
@@ -6232,7 +6766,7 @@ def obj_html(o, site, page, img):
     elif t == 'gallery':
         st += box_css(o) + 'overflow:hidden;'
         fade = o.get('fade', .5)
-        fit = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}.get(o.get('fit', 'cover'), 'cover')
+        fit = fit_css(o)
         keys = [k for k in o.get('images', []) if k in site.get('assets', {})]
         inner = ''.join(f'<img src="{img(k)}" alt="" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:{fit};'
                         f'opacity:{1 if i == 0 else 0};transition:opacity {fade}s">' for i, k in enumerate(keys))
@@ -6264,7 +6798,7 @@ def obj_html(o, site, page, img):
         # Self-contained CSS/JS carousel: a track of slides (image + heading/caption/button),
         # prev/next arrows, dots, optional auto-advance, swipe-friendly (touch handlers in JS).
         st += box_css(o) + 'overflow:hidden;'
-        fit = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}.get(o.get('fit', 'cover'), 'cover')
+        fit = fit_css(o)
         ov = max(0, min(100, o.get('overlay', 40)))
         st += (f"--slacc:{o.get('accent', '#2a7d6b')};--slink:{o.get('ink', '#ffffff')};"
                f"--slov:{ov / 100:g};--slfont:{css_font(o.get('font', 'Noto Sans'))};")
@@ -6435,7 +6969,7 @@ def obj_html(o, site, page, img):
         # following the pointer; zoom mode scales the whole image under the cursor. A scoped
         # script positions the background; it degrades to a plain picture with no JS.
         st += box_css(o) + 'overflow:hidden;'
-        fit = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}.get(o.get('fit', 'cover'), 'cover')
+        fit = fit_css(o)
         mode = o.get('mode', 'lens')
         if o.get('src'):
             src = img(o['src'])
@@ -6464,7 +6998,7 @@ def obj_html(o, site, page, img):
         # All frames are in the markup (stacked, one visible); the script shows the frame
         # matching the drag offset. No frames → a hint box.
         st += box_css(o) + 'overflow:hidden;position:absolute;'
-        fit = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}.get(o.get('fit', 'contain'), 'contain')
+        fit = fit_css(o, 'contain')
         frames = [k for k in (o.get('frames') or []) if k in site.get('assets', {})]
         if frames:
             imgs = ''.join(f'<img class="sp-f" src="{img(k)}" alt="" style="object-fit:{fit};opacity:{1 if i == 0 else 0}">'
@@ -6499,7 +7033,7 @@ def obj_html(o, site, page, img):
         # data-URI when embedded, else guessed from the URL's extension).
         vtype = ''
         if o.get('src') and o['src'] in site.get('assets', {}):
-            _m = re.match(r'data:(video/[a-z0-9+.\-]+);base64,', site['assets'][o['src']])
+            _m = re.match(r'data:(video/[a-z0-9+.\-]+);base64,', asset_data_uri(site, o['src']))
             if _m: vtype = f' type="{_m.group(1)}"'
         elif vsrc:
             _ext = os.path.splitext(vsrc.split('?')[0])[1].lstrip('.').lower()
@@ -6532,25 +7066,20 @@ def obj_html(o, site, page, img):
         pid = 'pf-' + (o.get('id') or uid())
         send = o.get('send', 'netlify')
         fname = re.sub(r'[^A-Za-z0-9_-]+', '-', (o.get('formname') or 'popup-contact')).strip('-') or 'popup-contact'
-        fl = ''
-        for i, fld in enumerate(o.get('fields', [])):
-            big = any(k in fld.lower() for k in ('message', 'help', 'comment', 'enquiry', 'details'))
-            nm = re.sub(r'[^a-z0-9]+', '_', fld.lower()).strip('_') or f'field{i}'
-            ctl = (f'<textarea name="{nm}"></textarea>' if big
-                   else f'<input name="{nm}" type="{"email" if "email" in fld.lower() else "text"}">')
-            fl += f'<label>{esc(fld)}{ctl}</label>'
+        fl, multipart = form_controls_html(o, send)
+        enc = ' enctype="multipart/form-data"' if multipart else ''
         btn = f'<button type="submit">{esc(o.get("submit", "Send"))}</button>'
         if send == 'netlify':
             hidden = f'<input type="hidden" name="form-name" value="{esc(fname)}">'
-            formtag = (f'<form name="{esc(fname)}" method="post" data-netlify="true" netlify-honeypot="bot-field">'
+            formtag = (f'<form name="{esc(fname)}" method="post"{enc} data-netlify="true" netlify-honeypot="bot-field">'
                        f'{hidden}<p hidden><label>Leave blank: <input name="bot-field"></label></p>{fl}{btn}</form>')
         elif send == 'formspree' and (o.get('formspree') or '').strip():
-            formtag = f'<form action="{esc((o.get("formspree") or "").strip())}" method="post">{fl}{btn}</form>'
+            formtag = f'<form action="{esc((o.get("formspree") or "").strip())}" method="post"{enc}>{fl}{btn}</form>'
         elif send == 'email' and (o.get('email') or '').strip():
             formtag = (f'<form action="mailto:{esc((o.get("email") or "").strip())}" method="post" '
                        f'enctype="text/plain">{fl}{btn}</form>')
         else:
-            formtag = (f'<form method="post" action="#" '
+            formtag = (f'<form method="post" action="#"{enc} '
                        f'onsubmit="alert(\'Connect this form to a form handler (Popup form editor).\');return false">{fl}{btn}</form>')
         modal = (f'<div class="pf-overlay" id="{pid}" role="dialog" aria-modal="true" aria-label="{esc(o.get("title") or "Contact")}" style="--pfacc:{o.get("accent", "#2a7d6b")}">'
                  f'<div class="pf-panel"><button type="button" class="pf-close" aria-label="Close">&times;</button>'
@@ -6587,7 +7116,7 @@ def obj_html(o, site, page, img):
         # optional auto-play. Fully self-contained — no library, no external references.
         st += box_css(o) + 'overflow:hidden;position:absolute;'
         st += (f"--pffill:{o.get('fill', '#2b2b2b')};--pfacc:{o.get('accent', '#2a7d6b')};"
-               f"--pffit:{ {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}.get(o.get('fit', 'contain'), 'contain') };")
+               f"--pffit:{fit_css(o, 'contain')};")
         pages = [k for k in (o.get('pages') or []) if k in site.get('assets', {})]
         double = o.get('spread', 'double') == 'double'
         cls = 'obj-pageflip' + (' pf-double' if double else ' pf-single')
@@ -6655,7 +7184,7 @@ def obj_html(o, site, page, img):
         # No-JS fallback: the 'after' image fills the frame (the before-wrap sits above it).
         st += box_css(o) + 'overflow:hidden;position:absolute;'
         vertical = o.get('orient', 'horizontal') == 'vertical'
-        fit = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}.get(o.get('fit', 'cover'), 'cover')
+        fit = fit_css(o)
         start = max(0, min(100, int(o.get('start', 50))))
         st += f"--bapos:{start}%;--baacc:{o.get('accent', '#ffffff')};--bafit:{fit};"
         bsrc = img(o['before']) if (o.get('before') and o['before'] in site.get('assets', {})) else ''
@@ -6699,7 +7228,7 @@ def obj_html(o, site, page, img):
         # each thumb is a plain <a> link to the full image, so it still opens.
         st += box_css(o) + 'position:absolute;'
         cols = max(1, int(o.get('cols', 3))); gap = int(o.get('gap', 8))
-        fit = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}.get(o.get('fit', 'cover'), 'cover')
+        fit = fit_css(o)
         st += f"--lgcols:{cols};--lggap:{gap}px;--lgfit:{fit};--lgrad:{o.get('radius', 4)}px;--lgacc:{o.get('accent', '#2a7d6b')};"
         keys = [k for k in (o.get('images') or []) if k in site.get('assets', {})]
         if not keys:
@@ -6819,7 +7348,7 @@ def obj_html(o, site, page, img):
             return f'<div class="obj {cls}" style="{st}"{anim_attr(o)}></div>'
         vtype = ''
         if o.get('src') and o['src'] in site.get('assets', {}):
-            _m = re.match(r'data:(video/[a-z0-9+.\-]+);base64,', site['assets'][o['src']])
+            _m = re.match(r'data:(video/[a-z0-9+.\-]+);base64,', asset_data_uri(site, o['src']))
             if _m: vtype = f' type="{_m.group(1)}"'
         else:
             _ext = os.path.splitext(vsrc.split('?')[0])[1].lstrip('.').lower()
@@ -6839,7 +7368,7 @@ def obj_html(o, site, page, img):
         # link out, or open in the shared lightbox overlay. No-JS fallback: all items shown.
         st += text_css(o) + box_css(o) + 'position:absolute;'
         cols = max(1, int(o.get('cols', 3))); gap = int(o.get('gap', 10))
-        fit = {'cover': 'cover', 'contain': 'contain', 'stretch': 'fill'}.get(o.get('fit', 'cover'), 'cover')
+        fit = fit_css(o)
         st += f"--pgcols:{cols};--pggap:{gap}px;--pgfit:{fit};--pgrad:{o.get('radius', 6)}px;--pgacc:{o.get('accent', '#2a7d6b')};"
         items = [it for it in (o.get('items') or []) if it.get('image') in site.get('assets', {})]
         if not items:
@@ -6979,6 +7508,22 @@ def custom_obj_parts(o):
         attr_suffix += f' {name}="{esc(val)}"' if val else f' {name}'
     return id_attr, cls_suffix, css_suffix, attr_suffix
 
+def page_h1(page):
+    """The text of the page's first level-1 heading, or ''.
+
+    Before JAN-688 nothing this app produced carried an ``<h1>``, so the search
+    title could only ever be the page's name in the Site tree. Now that
+    Format ▸ Heading puts a real level on a paragraph, the page's own headline is
+    the better title -- and the one a search engine will show against the result,
+    because it is the one the visitor sees."""
+    for o in page.get('objects', []):
+        if o.get('type') not in ('text', 'artistic', 'button'): continue
+        m = re.search(r'<h1\b[^>]*>(.*?)</h1>', o.get('html', ''), re.I | re.S)
+        if m:
+            txt = re.sub(r'\s+', ' ', H.unescape(re.sub(r'<[^>]+>', ' ', m.group(1)))).strip()
+            if txt: return txt
+    return ''
+
 def _page_text(page):
     """Plain text of a page's text objects (tags stripped, whitespace tidied)."""
     return re.sub(r'\s+', ' ', H.unescape(re.sub(r'<[^>]+>', ' ',
@@ -7068,8 +7613,8 @@ def seo_head(site, page, img):
     sseo = site.get('seo', {}) or {}
     pseo = page.get('seo', {}) or {}
     base = (sseo.get('base_url') or '').strip().rstrip('/')
-    # Effective title: page override, else "{title} | {site name}"
-    title = (pseo.get('title') or '').strip() or f'{page["title"]} | {site["name"]}'
+    # Effective title: page override, else "{the page's own <h1>, or its name} | {site name}"
+    title = (pseo.get('title') or '').strip() or f'{page_h1(page) or page["title"]} | {site["name"]}'
     # Description: override, else auto from page words (same rule as before)
     desc = (pseo.get('description') or '').strip()
     if not desc:
@@ -7093,7 +7638,7 @@ def seo_head(site, page, img):
             og_abs = ogkey
         elif base and ogkey in site.get('assets', {}):
             og_abs = base + '/' + img(ogkey).lstrip('/')
-    page_url = (base + '/' + page['file']) if base else ''
+    page_url = (base + '/' + page_url_path(site, page['file'])) if base else ''
     # Open Graph
     out.append('<meta property="og:type" content="website">')
     out.append(f'<meta property="og:title" content="{esc(title)}">')
@@ -7727,14 +8272,276 @@ def font_faces(site, folder, write_if_changed, written):
     font_faces.skipped = skipped
     return '\n'.join(faces)
 
+
+# ---- what the site published last time, and what it no longer has ----------
+# Publishing used to only ever write and overwrite. Rename *About* to *About Us*
+# and `about.html` stayed on the host forever — still reachable, still in
+# anybody's index, still linked from any page that cached it — while
+# `sitemap.xml` had moved on to `about-us.html`, so the site and its own sitemap
+# disagreed and nothing on screen said so. Quick Publish made that worse rather
+# than better: it is the feature that stops a full rewrite, so the stale file was
+# never even passed over.
+#
+# The fix is a manifest and a diff, NOT a sweep of the output folder. A host
+# folder can hold things this app did not put there — a `.htaccess`, a
+# `favicon.ico` somebody uploaded by hand, a `webmail/` the host installed — and
+# a publisher that deletes whatever it does not recognise deletes those. So the
+# only files ever offered for removal are ones THIS site wrote and no longer
+# writes. A folder published before the manifest existed has no manifest, which
+# reads as "nothing known" and offers nothing: we never guess.
+#
+# And the diff is only ever *shown*. `publish_site` does not delete; the orphan
+# list lands in `publish_site.last_stats['orphans']` and a person decides.
+
+#: Written beside the output and uploaded with it, so the record travels with
+#: the site rather than living only on the machine that published it. Dotted so
+#: it sorts out of the way and most hosts hide it from a directory listing; it
+#: holds nothing but the file names, every one of which is public anyway.
+PUBLISH_MANIFEST = '.webcreator-publish.json'
+
+
+def read_manifest(folder):
+    """The set of site-relative paths `folder` was last told it published.
+    An absent, unreadable or malformed manifest reads as the empty set, never
+    as an error — not knowing has to mean "offer nothing", because the
+    alternative is a publisher that prunes on a corrupt JSON file."""
+    try:
+        with open(os.path.join(folder, PUBLISH_MANIFEST), encoding='utf-8') as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return []
+    files = data.get('files') if isinstance(data, dict) else data
+    if not isinstance(files, list):
+        return []
+    return sorted({str(f) for f in files if isinstance(f, str) and f})
+
+
+def write_manifest(folder, written):
+    """Record what this publish wrote. The manifest never lists itself, so it
+    can never turn up in its own orphan list."""
+    files = sorted({f for f in written if f != PUBLISH_MANIFEST})
+    body = json.dumps({'app': APP, 'version': VERSION, 'files': files}, indent=1) + '\n'
+    path = os.path.join(folder, PUBLISH_MANIFEST)
+    try:
+        with open(path, 'rb') as fh:
+            if fh.read() == body.encode('utf-8'): return files   # unchanged
+    except (OSError, ValueError):
+        pass
+    with open(path, 'w', encoding='utf-8') as fh:
+        fh.write(body)
+    return files
+
+
+def remember_orphans(folder, written, kept):
+    """Put the orphans somebody chose to leave back into the manifest.
+
+    The manifest means *what this site believes is out there*, and a file the
+    person declined to remove is still out there — so it goes back in and is
+    offered again at the next publish. Forgetting it instead would make `Leave
+    them` mean "and never mention this again", which turns one "not now" into a
+    stale page nothing can ever find for them. The cost is being asked twice;
+    the cost of the other way is a page nobody is ever told about again."""
+    return write_manifest(folder, list(written) + list(kept))
+
+
+def publish_orphans(previous, written):
+    """The files the last publish put out and this one does not: a pure set
+    difference over two lists of site-relative paths, with no filesystem in it,
+    so it is the same answer for a folder, an FTP host and an SFTP host."""
+    now = {f for f in written}
+    return sorted(f for f in set(previous) - now if f != PUBLISH_MANIFEST)
+
+
+def orphan_dirs(previous, written, orphans):
+    """Folders that held orphans and now hold nothing this site publishes,
+    deepest first — `images/` after a site drops its last photo, or `about/`
+    after a clean-URL page is renamed. Offered to the transport's "remove
+    directory", which every transport here refuses on a folder that still has
+    something in it; that refusal is the safety, not a check of ours."""
+    keep = {d for f in written for d in _ancestors(f)}
+    gone = {d for f in orphans for d in _ancestors(f)} - keep
+    return sorted(gone, key=lambda d: (-d.count('/'), d))
+
+
+def _ancestors(path):
+    """'images/thumbs/a.png' -> {'images', 'images/thumbs'}."""
+    parts = path.split('/')[:-1]
+    return {'/'.join(parts[:i + 1]) for i in range(len(parts))}
+
+
+def delete_tree(paths, remote_dir='', rm=None, rmdir=None, dirs=(), progress=None):
+    """Hand every path in `paths` to `rm(remote_path)` and every folder in
+    `dirs` to `rmdir(remote_path)`, beneath `remote_dir`. The mirror image of
+    `upload_tree` and deliberately its neighbour: the two must agree about what
+    `remote_dir` means and how a relative path is joined to it, or an upload and
+    a prune aimed at the same host would act on two different trees. Returns the
+    list of remote paths `rm` was asked for, in the order it was asked."""
+    remote_dir = (remote_dir or '').strip().strip('/')
+    def at(rel):
+        return (remote_dir + '/' + rel) if remote_dir else rel
+    done = []
+    total = len(paths)
+    for i, rel in enumerate(sorted(paths), 1):
+        rm(at(rel))
+        done.append(at(rel))
+        if progress: progress(i, total, rel)
+    for rel in dirs:
+        if rmdir: rmdir(at(rel))
+    return done
+
+
+def prune_folder(folder, orphans, dirs=()):
+    """Remove orphans from a published folder. `os.rmdir` is used for the
+    folders for the same reason FTP's RMD is: it refuses one that still holds
+    something, so a folder the person put their own file in survives."""
+    removed = []
+    def rm(rel):
+        try:
+            os.remove(os.path.join(folder, rel)); removed.append(rel)
+        except OSError:
+            pass            # already gone, or not ours to remove
+    def rmdir(rel):
+        try: os.rmdir(os.path.join(folder, rel))
+        except OSError: pass
+    delete_tree(orphans, '', rm=rm, rmdir=rmdir, dirs=dirs)
+    return removed
+
+
+def ftp_delete_tree(ftp, orphans, remote_dir='', dirs=(), progress=None):
+    """Delete orphans from an FTP/FTPS host. `ftp` is any object exposing
+    delete/rmd (ftplib.FTP/FTP_TLS or a mock). A file that is already gone
+    answers 550 and that is not a failure — the point of the sweep is that it is
+    gone, not that we were the one to remove it."""
+    def rm(path):
+        try: ftp.delete(path)
+        except Exception: pass
+    def rmdir(path):
+        try: ftp.rmd(path)
+        except Exception: pass
+    return delete_tree(orphans, remote_dir, rm=rm, rmdir=rmdir, dirs=dirs, progress=progress)
+
+
+def sftp_delete_script(orphans, remote_dir='', dirs=()):
+    """The `sftp -b` lines that delete orphans, through the same `delete_tree`
+    the FTP sweep uses. `-rm`/`-rmdir` carry sftp's own leading `-` — "ignore
+    this one's error" — the exact counterpart of swallowing FTP's 550."""
+    lines = []
+    def rm(path):
+        lines.append('-rm ' + sftp_quote(path))
+    def rmdir(path):
+        lines.append('-rmdir ' + sftp_quote(path))
+    delete_tree(orphans, remote_dir, rm=rm, rmdir=rmdir, dirs=dirs)
+    return lines
+
+
+# ---- clean URLs, without the .html (forum §4h, t1219) ----------------------
+# Every page publishes as `<name>.html` and every link points at it. A static
+# host serves `/about/index.html` at `/about` on its own, so the output shape was
+# always available; what was missing was anything in the app that could be told
+# to use it.
+#
+# This rides with the prune above and could not ship before it. Turning clean
+# URLs on orphans a file on the server for EVERY page at once — every
+# `about.html` becomes a stale copy of `about/index.html`, live, indexed and
+# contradicting the new sitemap. Shipping it first would have been shipping the
+# bug before the fix; shipping it after means the switch itself produces an
+# orphan list the person is shown.
+#
+# Off by default, and a site saved without the flag publishes byte-for-byte what
+# it always did: changing an indexed site's URLs breaks every inbound link, so it
+# is a decision and never an upgrade.
+
+def page_output_path(site, file):
+    """Where a page is written inside the published folder. Clean URLs put every
+    page but the home page in a folder of its own as `index.html`; the home page
+    stays at the root, because that is the one URL a host already serves clean."""
+    if not site.get('clean_urls') or file == 'index.html':
+        return file
+    return os.path.splitext(file)[0] + '/index.html'
+
+
+def page_url_path(site, file):
+    """How a page is addressed, as the path part of a URL: what goes in a link,
+    in `sitemap.xml`, in a canonical tag and in an RSS item. The home page is the
+    bare directory (`''`, i.e. the site root), every other page is `name/`."""
+    if not site.get('clean_urls'):
+        return file
+    if file == 'index.html':
+        return ''
+    return os.path.splitext(file)[0] + '/'
+
+
+#: The attributes whose value can be a relative URL in our own output. Measured
+#: across all 38 object types rather than remembered: `href`, `src` and CSS
+#: `url()` are the three that actually carry one, and `poster`/`action`/
+#: `data-src` are here because an object type that starts emitting one should
+#: not need this list edited to keep working.
+CLEAN_URL_ATTRS = ('href', 'src', 'poster', 'data-src', 'action')
+
+
+def _clean_url_one(url, hrefs, up):
+    """Rewrite one URL for a page that now sits `up` folders down. Anything with
+    a scheme, a protocol-relative `//`, a leading `/` or a bare `#fragment` is
+    left exactly as it was — those do not move when the page does."""
+    if not url or url[0] in '#/' or url.startswith('//') or re.match(r'^[A-Za-z][A-Za-z0-9+.\-]*:', url):
+        return url
+    path, sep, frag = url.partition('#')
+    out = up + hrefs.get(path, path)
+    # The home page's own address is the bare site root, which from the home
+    # page itself joins to nothing at all. `href=""` means "this URL" and is
+    # legal, but it is also what a half-written link looks like, so say `./`.
+    return (out or './') + sep + frag
+
+
+def clean_url_html(html, hrefs, depth):
+    """Rewrite one published page's relative URLs for the clean-URL shape.
+
+    Two things happen in one pass, and they have to happen in one pass because
+    they compose: a link to another page becomes that page's clean address
+    (`about.html` -> `about/`), and then EVERY surviving relative URL gains a
+    `../` for each folder the page has moved down (`style.css` ->
+    `../style.css`, `images/x.png` -> `../images/x.png`, so `about/` resolves
+    to `../about/`). Doing the first without the second is the version where a
+    clean-URL page loads no stylesheet and shows no pictures.
+
+    This is the "one place" the register's box asks for: the nav, a button, a
+    text frame's own `<a href>`, a hotspot and the lightbox all go through
+    `page_html` and all come out here, so none of them can be the one that was
+    forgotten. It is a rewrite of the emitted page rather than a parameter
+    threaded through forty call sites for exactly that reason.
+
+    A relative URL inside a raw HTML fragment the person pasted in is rewritten
+    too, which is right — it is a link on this page and this page has moved."""
+    up = '../' * depth
+    attrs = '|'.join(CLEAN_URL_ATTRS)
+    def one_attr(m):
+        return f'{m.group(1)}={m.group(2)}{_clean_url_one(m.group(3), hrefs, up)}{m.group(2)}'
+    html = re.sub(r'\b(' + attrs + r')=(["\'])([^"\']*)\2', one_attr, html)
+    def one_css(m):
+        return 'url(' + m.group(1) + _clean_url_one(m.group(2), hrefs, up) + m.group(1) + ')'
+    # A value with a bracket in it is a nested CSS function (`url(var(--x))`)
+    # and not a path, so it is excluded by the pattern rather than unpicked
+    # inside the replacement — the published CSS emits none today and this is
+    # what keeps that true if one ever appears.
+    return re.sub(r'url\((["\']?)([^)"\'\s(]*)\1\)', one_css, html)
+
+
 def publish_site(site, folder):
     os.makedirs(folder, exist_ok=True)
     written, imgs = [], {}
     def img(key):
         if key in imgs: return imgs[key]
-        src = site['assets'].get(key, '')
+        # Embedded or linked: asset_data_uri reads the linked file off disk, so
+        # everything below this line publishes the two the same way. A link whose
+        # file has moved resolves to '' -- it writes nothing and the page carries
+        # an empty src rather than the publisher dying on a half-decoded URI.
+        # MainWindow.publish_* calls warn_missing_links() before getting here.
+        src = asset_data_uri(site, key)
+        if not src:
+            imgs[key] = ''; return ''
         mt = re.match(r'data:image/([a-z0-9+]+);base64,', src)
-        orig = site.get('assetnames', {}).get(key)
+        orig = (site.get('assetnames', {}).get(key)
+                or os.path.basename(asset_link_path(site.get('assets', {}).get(key, ''))) or None)
         if mt:
             ext = {'jpeg': 'jpg', 'svg+xml': 'svg'}.get(mt.group(1), mt.group(1))
             sub = 'images'; base = re.sub(r'[^A-Za-z0-9._-]+', '-', os.path.splitext(orig)[0]).strip('-') if orig else key
@@ -7792,15 +8599,24 @@ def publish_site(site, folder):
     if write_if_changed(css_path, full_css): changed_files.append('style.css')
     written.append('style.css')
     pages_total = len(site['pages']); pages_changed = 0
+    # Clean URLs move where a page is written and what every link to it says.
+    # The map is built once, from the whole site, so a page can link to a page
+    # that comes after it in the list.
+    hrefs = ({p['file']: page_url_path(site, p['file']) for p in site['pages']}
+             if site.get('clean_urls') else {})
     for p in site['pages']:
-        fp = os.path.join(folder, p['file'])
-        if write_if_changed(fp, page_html(site, p, img)):
-            changed_files.append(p['file']); pages_changed += 1
-        written.append(p['file'])
+        out = page_output_path(site, p['file'])
+        fp = os.path.join(folder, out)
+        if out != p['file']: os.makedirs(os.path.dirname(fp), exist_ok=True)
+        html = page_html(site, p, img)
+        if hrefs: html = clean_url_html(html, hrefs, out.count('/'))
+        if write_if_changed(fp, html):
+            changed_files.append(out); pages_changed += 1
+        written.append(out)
     # --- SEO site files: sitemap.xml (only with a base URL) + robots.txt -----
     base = ((site.get('seo') or {}).get('base_url') or '').strip().rstrip('/')
     if base:
-        urls = ''.join(f'  <url><loc>{esc(base + "/" + p["file"])}</loc></url>\n' for p in site['pages'])
+        urls = ''.join(f'  <url><loc>{esc(base + "/" + page_url_path(site, p["file"]))}</loc></url>\n' for p in site['pages'])
         sm = ('<?xml version="1.0" encoding="UTF-8"?>\n'
               '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + urls + '</urlset>\n')
         if write_if_changed(os.path.join(folder, 'sitemap.xml'), sm): changed_files.append('sitemap.xml')
@@ -7822,7 +8638,7 @@ def publish_site(site, folder):
         feeds = {}
         for hub in hubs:
             feeds[hub['file']] = [
-                {'title': it['title'], 'url': it['file'], 'date': it['date'],
+                {'title': it['title'], 'url': page_url_path(site, it['file']), 'date': it['date'],
                  'excerpt': it['excerpt'], 'image': (img(it['image']) if it['image'] else None)}
                 for it in news_items_for(site, hub)]
         news = json.dumps({'feeds': feeds}, ensure_ascii=True, indent=1)
@@ -7847,7 +8663,7 @@ def publish_site(site, folder):
                 feed_url = f'{base}/{stem}-feed.xml'
                 rows = []
                 for it in news_items_for(site, hub):
-                    link = f'{base}/{it["file"]}'
+                    link = f'{base}/{page_url_path(site, it["file"])}'
                     pd = _rfc822(it['date'])
                     rows.append('  <item>\n'
                                 f'    <title>{esc(it["title"])}</title>\n'
@@ -7859,15 +8675,22 @@ def publish_site(site, folder):
                 rss = ('<?xml version="1.0" encoding="UTF-8"?>\n'
                        '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">\n<channel>\n'
                        f'  <title>{esc(hub.get("title") or site.get("name", ""))}</title>\n'
-                       f'  <link>{esc(base + "/" + hub["file"])}</link>\n'
+                       f'  <link>{esc(base + "/" + page_url_path(site, hub["file"]))}</link>\n'
                        f'  <description>{chan_desc}</description>\n'
                        f'  <atom:link href="{esc(feed_url)}" rel="self" type="application/rss+xml"/>\n'
                        + '\n'.join(rows) + '\n</channel>\n</rss>\n')
                 fn = f'{stem}-feed.xml'
                 if write_if_changed(os.path.join(folder, fn), rss): changed_files.append(fn)
                 written.append(fn)
+    # --- the manifest, and the diff against the last one --------------------
+    # Read BEFORE writing, or the diff would be against itself. Nothing is
+    # deleted here: the orphan list goes out in last_stats and a person decides.
+    previous = read_manifest(folder)
+    orphans = publish_orphans(previous, written)
+    write_manifest(folder, written)
     publish_site.last_stats = {'pages_total': pages_total, 'pages_changed': pages_changed,
-                               'changed_files': changed_files}
+                               'changed_files': changed_files, 'orphans': orphans,
+                               'orphan_dirs': orphan_dirs(previous, written, orphans)}
     return written
 
 
@@ -8144,7 +8967,7 @@ class HtmlToBlocks:
     def __init__(self, imgfn, linkfn):
         self.imgfn, self.linkfn = imgfn, linkfn
         self.blocks, self.paras, self.cur, self.stack, self.links = [], [], [], [], []
-        self.align = None; self.ol = []
+        self.align = None; self.ol = []; self.head = None
 
     def _open(self):
         if not self.cur: self.cur.append(''.join(o for o, _ in self.stack))
@@ -8165,17 +8988,18 @@ class HtmlToBlocks:
         h = ''.join(self.cur); self.cur = []
         h = re.sub(r'(?:\s*<br>)+\s*((?:</[a-z]+>\s*)*)$', r'\1', h)
         visible = re.sub(r'<[^>]+>|&nbsp;|\s', '', h)
-        self.paras.append((self.align, h if visible else ''))
+        self.paras.append((self.align, h if visible else '', self.head))
 
     def flush_text(self):
         self.flush_para()
         out, blank = [], True
-        for al, h in self.paras:
+        for al, h, tag in self.paras:
             if not h:
                 if not blank: out.append('<p>&nbsp;</p>')
                 blank = True; continue
             blank = False
-            out.append(f'<p align="{al}">{h}</p>' if al in ('center', 'right', 'justify') else f'<p>{h}</p>')
+            t = tag or 'p'
+            out.append(f'<{t} align="{al}">{h}</{t}>' if al in ('center', 'right', 'justify') else f'<{t}>{h}</{t}>')
         while out and out[-1] == '<p>&nbsp;</p>': out.pop()
         if out: self.blocks.append(('text', ''.join(out)))
         self.paras = []
@@ -8241,9 +9065,16 @@ class HtmlToBlocks:
         if al in ('left', 'center', 'right', 'justify'): self.align = None if al == 'left' else al
         if n == 'center': self.align = 'center'
         css = self.wrapper(el)
-        hsize = {'h1': 32, 'h2': 26, 'h3': 21, 'h4': 18, 'h5': 16, 'h6': 14}.get(n)
-        if hsize:
-            css = [c for c in css if not c.startswith('font-size')] + [f'font-size:{hsize}px', 'font-weight:700']
+        # An imported heading keeps its *level*: the paragraph comes out as an
+        # <h1>..<h6> rather than a <p> wearing a 32px span, so what the page it came
+        # from said was a heading is still a heading when this one publishes
+        # (JAN-688). The size then comes from the frame's own type scale, so a
+        # font-size the source set on the heading itself is dropped with it.
+        head = n if n in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6') else None
+        saved_head = self.head
+        if head:
+            self.head = head
+            css = [c for c in css if not c.startswith('font-size')]
         pushed = 0
         if css: self.stack.append((f'<span style="{";".join(css)}">', '</span>')); pushed = 1
         if n in ('ol', 'ul'): self.ol.append(0 if n == 'ol' else None)
@@ -8256,7 +9087,7 @@ class HtmlToBlocks:
         self.flush_para()
         if n in ('ol', 'ul'): self.ol.pop()
         for _ in range(pushed): self.stack.pop()
-        if hsize: self.paras.append((None, ''))
+        self.head = saved_head
         self.align = saved
 
     def image(self, el):
@@ -10195,6 +11026,20 @@ class Canvas(QGraphicsView):
             else:
                 win.hint('Click an object, then drag to turn it.')
             return
+        if win.tool == 'imgpos':
+            # Position Image: the frame stays put and the photo moves inside it.
+            it = self.obj_at(vpos)
+            if it and it.master:
+                win.hint('That picture is on the master page — edit the master to position it.'); return
+            if it and it.o['type'] in ('picture', 'lightbox') and it.o.get('src') and not it.o.get('locked'):
+                win.select([it.o['id']])
+                self.drag = dict(mode='imgpos', item=it, start=dict(it.o), pt=sp,
+                                 snap=win.snapshot(), moved=False)
+            elif it and it.o['type'] in ('picture', 'lightbox'):
+                win.hint('That picture frame has no image yet — double-click it to choose one first.')
+            else:
+                win.hint('Click a picture, then drag to move the photo around inside its frame.')
+            return
         if win.tool == 'crop':
             it = self.obj_at(vpos)
             if it and it.o['type'] == 'picture' and not it.o.get('locked') and it.o.get('src'):
@@ -10253,7 +11098,8 @@ class Canvas(QGraphicsView):
                    'n': Qt.SizeVerCursor, 's': Qt.SizeVerCursor, 'e': Qt.SizeHorCursor, 'w': Qt.SizeHorCursor}.get(hk)
             if hk == 'rot': cur = Qt.CrossCursor
             if cur is None:
-                cur = {'pointer': Qt.ArrowCursor, 'hand': Qt.OpenHandCursor, 'zoom': Qt.PointingHandCursor}.get(win.tool, Qt.CrossCursor)
+                cur = {'pointer': Qt.ArrowCursor, 'hand': Qt.OpenHandCursor, 'zoom': Qt.PointingHandCursor,
+                       'imgpos': Qt.SizeAllCursor}.get(win.tool, Qt.CrossCursor)
                 if win.tool == 'pointer':
                     it = self.obj_at(vpos)
                     if it and not it.master and not it.o.get('locked'): cur = Qt.SizeAllCursor
@@ -10304,6 +11150,31 @@ class Canvas(QGraphicsView):
             if o['type'] == 'artistic':
                 o['size'] = max(4, round(s0['size'] * o['h'] / s0['h']))
             it.sync(); win.live_update()
+        elif d['mode'] == 'imgpos':
+            it, s0 = d['item'], d['start']
+            if not d['moved']: win.push_undo(d['snap']); d['moved'] = True
+            if e.modifiers() & Qt.ShiftModifier:
+                if abs(dx) > abs(dy): dy = 0
+                else: dx = 0
+            o = it.o
+            pm = pixmap_for(win.site, o.get('src'))
+            if not pm or pm.isNull(): return
+            # How far the image can travel on each axis before it runs out: the
+            # same slack `object-position`'s percentages divide up. Dragging by
+            # one page pixel must move the photo by one page pixel, so the pixels
+            # are converted into a share of that slack. With `stretch` -- and on
+            # the axis a `contain` fit has exactly filled -- there is no slack and
+            # no pan, which is what a browser does with those too.
+            dst = framed_image_rect(s0, o['w'], o['h'], pm.width(), pm.height())
+            slack_x, slack_y = o['w'] - dst.width(), o['h'] - dst.height()
+            px, py = img_pos(s0)
+            if abs(slack_x) > 0.5: px = px + dx / slack_x * 100
+            if abs(slack_y) > 0.5: py = py + dy / slack_y * 100
+            o['posx'] = max(0, min(100, round(px)))
+            o['posy'] = max(0, min(100, round(py)))
+            it.sync(); win.live_update()
+            win.hint(f'Position image: {o["posx"]}% across, {o["posy"]}% down. '
+                     '(Hold Shift to pan along one axis only.)')
         elif d['mode'] == 'rot':
             it = d['item']; c = it.mapToScene(QPointF(it.o['w'] / 2, it.o['h'] / 2))
             if not d['moved']: win.push_undo(d['snap']); d['moved'] = True
@@ -10582,6 +11453,125 @@ class ColorButton(QToolButton):
         s = (s or '').strip()
         if not s.startswith('#'): s = '#' + s
         return s.lower() if re.fullmatch(r'#[0-9a-fA-F]{6}', s) else None
+
+
+class FormFieldsEditor(QWidget):
+    """The field editor: one row per field, the control type beside the label,
+    and the choices for the types that need them.
+
+    Shared by the Form object and the pop-up form, which have always carried
+    the same fields. ``fields()`` hands back a plain string for any field left
+    on Automatic with nothing else set, so a site that never touches this
+    editor round-trips to exactly the document it had before field types
+    existed -- which is the whole reason the keyword guess stays.
+    """
+
+    #: Which types take a list of choices, and which can carry a `required`.
+    WANTS_OPTIONS = ('select',)
+
+    changed = Signal()
+
+    def __init__(self, fields=(), parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self); lay.setContentsMargins(0, 0, 0, 0)
+        from PySide6.QtWidgets import QHeaderView
+        self.tbl = QTableWidget(0, 4)
+        self.tbl.setHorizontalHeaderLabels(['Field label', 'Type', 'Choices', 'Required'])
+        self.tbl.horizontalHeaderItem(2).setToolTip('The entries in a drop-down list, separated by commas.')
+        self.tbl.verticalHeader().setVisible(False)
+        hh = self.tbl.horizontalHeader(); hh.setStretchLastSection(False)
+        # The label and the choices take the slack; the type combo and the tick
+        # box are as wide as their longest entry and no wider.
+        for col, mode in ((0, QHeaderView.Stretch), (1, QHeaderView.ResizeToContents),
+                          (2, QHeaderView.Stretch), (3, QHeaderView.ResizeToContents)):
+            hh.setSectionResizeMode(col, mode)
+        self.tbl.setMinimumHeight(190)
+        self.tbl.cellChanged.connect(lambda *_: self.changed.emit())
+        lay.addWidget(self.tbl)
+        row = QHBoxLayout(); lay.addLayout(row)
+        for text, slot in (('Add field', self.add_row), ('Remove', self._remove),
+                           ('Move up', lambda: self._move(-1)), ('Move down', lambda: self._move(1))):
+            b = QPushButton(text); b.clicked.connect(slot); row.addWidget(b)
+        row.addStretch()
+        for f in (fields or []):
+            self.add_row(f)
+
+    # -- rows ---------------------------------------------------------------
+
+    def add_row(self, fld=None):
+        """Append a row. `fld` is a raw field (string or dict); with none, a
+        blank Automatic field, which is what the Add field button gives."""
+        f = form_field(fld if fld is not None else '', self.tbl.rowCount())
+        raw_type = (fld.get('type') or '') if isinstance(fld, dict) else ''
+        r = self.tbl.rowCount(); self.tbl.insertRow(r)
+        self.tbl.setItem(r, 0, QTableWidgetItem(f['label']))
+        combo = QComboBox(); [combo.addItem(lbl, k) for k, lbl in FORM_FIELD_TYPES]
+        combo.setCurrentIndex(max(0, next((i for i, (k, _) in enumerate(FORM_FIELD_TYPES)
+                                           if k == raw_type), 0)))
+        combo.currentIndexChanged.connect(lambda *_: self.changed.emit())
+        self.tbl.setCellWidget(r, 1, combo)
+        self.tbl.setItem(r, 2, QTableWidgetItem(', '.join(f['options'])))
+        chk = QCheckBox(); chk.setChecked(f['required'])
+        chk.stateChanged.connect(lambda *_: self.changed.emit())
+        # A bare checkbox in a cell sits hard against the left edge; centre it.
+        wrap = QWidget(); wl = QHBoxLayout(wrap); wl.setContentsMargins(0, 0, 0, 0)
+        wl.addStretch(); wl.addWidget(chk); wl.addStretch()
+        self.tbl.setCellWidget(r, 3, wrap)
+        self.changed.emit()
+        return r
+
+    def _remove(self):
+        r = self.tbl.currentRow()
+        if r >= 0:
+            self.tbl.removeRow(r); self.changed.emit()
+
+    def _move(self, step):
+        r, n = self.tbl.currentRow(), self.tbl.rowCount()
+        if r < 0 or not 0 <= r + step < n:
+            return
+        rows = self.raw_fields()
+        rows.insert(r + step, rows.pop(r))
+        self.tbl.setRowCount(0)
+        for f in rows:
+            self.add_row(f)
+        self.tbl.setCurrentCell(r + step, 0)
+
+    # -- reading back -------------------------------------------------------
+
+    def _cell(self, r, c):
+        it = self.tbl.item(r, c)
+        return it.text().strip() if it else ''
+
+    def raw_fields(self):
+        """Every row as it would be stored: a plain string when nothing beyond
+        the label was set, a dict otherwise. Rows with a blank label drop out,
+        the same way the one-per-line box dropped blank lines."""
+        out = []
+        for r in range(self.tbl.rowCount()):
+            label = self._cell(r, 0)
+            if not label:
+                continue
+            combo = self.tbl.cellWidget(r, 1)
+            t = combo.currentData() if combo else ''
+            wrap = self.tbl.cellWidget(r, 3)
+            req = bool(wrap and wrap.findChild(QCheckBox) and wrap.findChild(QCheckBox).isChecked())
+            opts = [x.strip() for x in self._cell(r, 2).split(',') if x.strip()] if t in self.WANTS_OPTIONS else []
+            if not t and not req:
+                out.append(label)
+            else:
+                d = dict(label=label, type=t)
+                if opts: d['options'] = opts
+                if req: d['required'] = True
+                out.append(d)
+        return out
+
+    def fields(self):
+        return self.raw_fields()
+
+    def types(self):
+        """The resolved type of every field, for a dialog that has to say what
+        a route will do with one of them."""
+        return [form_field(f, i)['type'] for i, f in enumerate(self.raw_fields())]
 
 
 def form_dialog(parent, title, rows, extra=None):
@@ -11511,6 +12501,15 @@ class MainWindow(QMainWindow):
                                      ['document-open', 'document-import'],
                                      tip='Open a WebPlus .wpp publication as an editable site')
         del self.a['import_']
+        # Format ▸ Heading: a heading *level* on the paragraph (JAN-688). Ctrl+Alt+1..6
+        # is what every other editor uses for this, and Ctrl+Alt+0 for ordinary text.
+        self.a['head_none'] = self.act('&Normal Paragraph', lambda: self.text_heading(0), 'Ctrl+Alt+0',
+                                       ['format-text-direction-ltr', 'text-x-generic'],
+                                       tip='Take the heading level off the selected paragraphs')
+        for n in range(1, 7):
+            self.a[f'head{n}'] = self.act(f'Heading &{n}', lambda _=False, k=n: self.text_heading(k), f'Ctrl+Alt+{n}',
+                                          [f'format-text-heading-h{n}', 'format-text-bold'],
+                                          tip=f'Make the selected paragraphs a level-{n} heading — publishes as <h{n}>')
         self.a['rulers'].setChecked(self.settings.value('rulers', True, type=bool))
         self.a['grid'].setChecked(self.show_grid); self.a['snap'].setChecked(self.snap_grid)
         for k in ('cut', 'copy', 'paste', 'undo', 'redo', 'selall', 'bold', 'italic', 'underline'):
@@ -11534,7 +12533,13 @@ class MainWindow(QMainWindow):
             return m
         self.a['exportpic'] = self.act('&Export As Picture…', self.export_picture, None, ['insert-image', 'image-x-generic', 'document-export'])
         self.a['exportpic'].setToolTip('Save the current page (or selection) as a PNG/JPEG/TIFF/BMP/WebP image')
-        menu('&File', [a['new'], a['open'], self.recent_menu_action(), a['openwpp'], a['import'], None, a['save'], a['saveas'], a['exportpic'], None, a['checklinks'], None,
+        # Resource Manager (guide p. 38) sits beside Check Links, which is the
+        # same question asked of hyperlinks rather than of pictures.
+        self.a['resources'] = self.act('&Resource Manager…', self.resource_manager, None,
+                                      ['folder-pictures', 'view-list-details', 'image-x-generic'])
+        self.a['resources'].setToolTip('Every picture and file the site uses — embedded or linked, which are '
+                                       'missing, and relink or embed them')
+        menu('&File', [a['new'], a['open'], self.recent_menu_action(), a['openwpp'], a['import'], None, a['save'], a['saveas'], a['exportpic'], None, a['checklinks'], a['resources'], None,
                        a['prevwin'], a['prevpage'], a['prevsite'], a['publish'], None, a['quit']])
         menu('&Edit', [a['undo'], a['redo'], None, a['cut'], a['copy'], a['paste'], a['dup'], a['delete'], None, a['selall']])
         self.view_menu = menu('&View', [a['rulers'], a['grid'], a['snap'], a['crosshair'], None, a['zin'], a['zout'], a['z100'], a['zfit'], None])
@@ -11557,8 +12562,9 @@ class MainWindow(QMainWindow):
         list_sub = [a['list_disc'], a['list_circle'], a['list_square'], None,
                     a['list_decimal'], a['list_loweralpha'], a['list_upperalpha'],
                     a['list_lowerroman'], a['list_upperroman'], None, a['list_none']]
+        head_sub = [a['head_none'], None] + [a[f'head{n}'] for n in range(1, 7)]
         menu('F&ormat', [a['bold'], a['italic'], a['underline'], None, a['aleft'], a['acenter'], a['aright'], a['ajust'],
-                         None, ('Lists / Bullets', list_sub), None,
+                         None, ('Heading', head_sub), ('Lists / Bullets', list_sub), None,
                          self.act('Chec&k Spelling…', lambda: self.spell_dialog(), 'F7', ['tools-check-spelling', 'gtk-spell-check']),
                          a['pageprops']])
         al = [self.act(n, lambda _=False, k=k: self.align(k), None, ic) for k, n, ic in (
@@ -11695,20 +12701,32 @@ class MainWindow(QMainWindow):
         photo.addAction(cut_a)
         w = photo.widgetForAction(cut_a)
         if w: w.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        # Edit Properties and Position Image are X8's two picture controls
+        # (video `2CG_d6bOx30`, ten minutes on exactly these) and were this
+        # clone's only two `serif_stub`s until JAN-689. Now: the frame-properties
+        # dialog, and a pan tool that drags the photo inside its frame.
+        prop_a = QAction(ticon(['document-properties', 'document-edit'], '≡'), 'Edit Properties', self)
+        prop_a.setToolTip('Edit Properties\nThe selected picture frame — scaling mode, '
+                          'alignment, zoom and rotation inside the frame.')
+        prop_a.triggered.connect(lambda _=False: self.picture_frame_dialog())
+        photo.addAction(prop_a); self.a['picframe'] = prop_a
         for name, icons, glyph in (
-            ('Edit Properties', ['document-properties', 'document-edit'], '≡'),
             ('PhotoLab (PAINTcanvas)', ['darktable', 'applications-graphics'], '◉'),
-            ('Cutout (PAINTcanvas)', ['edit-cut', 'gimp-tool-scissors'], '✂'),
-            ('Position Image', ['transform-move', 'object-align-horizontal-center'], '✥')):
-            is_photo = 'PAINTcanvas' in name
+            ('Cutout (PAINTcanvas)', ['edit-cut', 'gimp-tool-scissors'], '✂')):
             pa = QAction(ticon(icons, glyph), name, self)
-            pa.setToolTip(('Edit the selected picture in just a… PAINTcanvas' if is_photo
-                           else f'{name} — part of the Serif suite, not available in this clone'))
-            pa.triggered.connect((lambda _=False: self.edit_in_paint()) if is_photo
-                                 else (lambda _=False, n=name: self.serif_stub(n)))
+            pa.setToolTip('Edit the selected picture in just a… PAINTcanvas')
+            pa.triggered.connect(lambda _=False: self.edit_in_paint())
             photo.addAction(pa)
-            w = photo.widgetForAction(pa)
-            if w: w.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        pos_a = QAction(ticon(['transform-move', 'object-align-horizontal-center'], '✥'),
+                        'Position Image', self)
+        pos_a.setCheckable(True)
+        pos_a.setToolTip('Position Image\nDrag a photo around inside its frame. '
+                         '(Hold Shift to pan along one axis only.)')
+        pos_a.triggered.connect(lambda _=False: self.set_tool('imgpos'))
+        self.tool_group.addAction(pos_a); photo.addAction(pos_a)
+        self.tool_actions['imgpos'] = pos_a
+        for w_ in (photo.widgetForAction(a_) for a_ in photo.actions()):
+            if w_: w_.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.addToolBar(Qt.TopToolBarArea, photo)
         # Graphic tools for a clicked object: Rotate and Crop are live; the rest mirror
         # WebPlus's fuller tool set but aren't built yet.
@@ -12679,7 +13697,14 @@ class MainWindow(QMainWindow):
             ('Primary button', dict(fill='#2a7d6b', color='#ffffff', radius=6, bold=True, strokeW=0)),
             ('Outline', dict(fill='', stroke='#2a7d6b', strokeW=2, radius=6, color='#2a7d6b')),
             ('Soft panel', dict(fill='#f3f6f8', stroke='', strokeW=0, radius=10)),
-            ('Heading', dict(color='#1f2a30', size=34, bold=True, font='Montserrat', lh=1.15)),
+            # `level` is not a look, so it is not in STYLE_KEYS and Capture never
+            # records one; apply_style turns it into a real heading level on the
+            # text, which is what makes this style publish an <h1> (JAN-688). The
+            # size it used to carry has gone with it: level 1 is HEADING_SCALE's
+            # 2x of the frame's own size, so a default 16px text frame lands on
+            # 32px against the 34px this style used to set by hand -- and on any
+            # other frame it is that frame's type rather than a fixed pixel count.
+            ('Heading', dict(color='#1f2a30', bold=True, font='Montserrat', lh=1.15, level=1)),
             ('Subtle note', dict(color='#6b7378', size=14, italic=True)),
             ('Pill tag', dict(fill='#eef3f1', color='#2a7d6b', radius=40, bold=True, strokeW=0)),
         ]
@@ -12707,9 +13732,13 @@ class MainWindow(QMainWindow):
         self.commit()
         for o in objs:
             for k, v in props.items():
-                o[k] = copy.deepcopy(v)
+                if k != 'level': o[k] = copy.deepcopy(v)
             if o.get('html') and any(k in TEXT_PROPS for k in props):
                 o['html'] = clear_text_format(o, [k for k in props if k in TEXT_PROPS])
+            # A style may carry a heading *level* as well as a look; it goes onto the
+            # paragraphs rather than onto the object, so the frame publishes <h1>.
+            if 'level' in props and o.get('html') and o['type'] in ('text', 'artistic', 'button'):
+                o['html'] = set_heading_html(o['html'], int(props['level']), o)
         self.refresh()
         self.hint(f'Applied style “{ref[1]}”.')
 
@@ -12759,7 +13788,10 @@ class MainWindow(QMainWindow):
                     if not (o.get('alt') or '').strip():
                         findings.append(('todo', f"Picture on “{p.get('title') or p['file']}” has no alt text", p['id'], o['id']))
                     asset = self.site.get('assets', {}).get(o.get('src'))
-                    if isinstance(asset, str) and len(asset) > 1_400_000:
+                    if asset_missing(self.site, o.get('src')):
+                        findings.append(('warn', f"Linked picture on “{p.get('title') or p['file']}” is missing: "
+                                                 f"{asset_link_path(asset)}", p['id'], o['id']))
+                    elif isinstance(asset, str) and len(asset) > 1_400_000:
                         findings.append(('warn', f"Large image on “{p.get('title') or p['file']}” (~{len(asset)//1000}KB)", p['id'], o['id']))
                 if o['type'] in ('button', 'nav') and not o.get('link') and o['type'] == 'button':
                     findings.append(('todo', f"Button on “{p.get('title') or p['file']}” has no link", p['id'], o['id']))
@@ -12987,7 +14019,13 @@ class MainWindow(QMainWindow):
                 self.hint(f'{len(os_)} objects selected. Drag to move them together.')
         else:
             t = next((x for x in TOOLS if x[0] == self.tool), None)
-            self.hint(t[4] if t else '')
+            if t:
+                self.hint(t[4])
+            else:
+                # Rotate, Crop Picture and Position Image are built outside
+                # TOOLS; their hint is the second line of their own tooltip.
+                a = self.tool_actions.get(self.tool)
+                self.hint(a.toolTip().split('\n', 1)[-1] if a else '')
 
     # ------------------------------------------------------------ context toolbar
     def build_ctx(self):
@@ -13072,11 +14110,39 @@ class MainWindow(QMainWindow):
             if t == 'text':
                 btn(['format-text-dropcap', 'format-text-direction-ltr'], 'Drop cap — large first letter',
                     lambda: self.set_prop('dropcap', not o.get('dropcap')), checked=bool(o.get('dropcap')), glyph='¶')
-            if t == 'picture':
-                btn(['insert-image', 'document-open'], 'Replace Picture…', lambda: self.pick_picture(o))
-                cb = QComboBox(); cb.addItems(['Fill frame (crop)', 'Fit inside frame', 'Stretch'])
-                cb.setCurrentIndex(['cover', 'contain', 'stretch'].index(o.get('fit', 'cover')))
-                cb.activated.connect(lambda i: self.set_prop('fit', ['cover', 'contain', 'stretch'][i])); add(cb)
+            if t in ('picture', 'lightbox'):
+                if t == 'picture':
+                    btn(['insert-image', 'document-open'], 'Replace Picture…', lambda: self.pick_picture(o))
+                # X8's four Picture Frame scaling modes, and the control bar it
+                # put beside them: pan, zoom and rotate the photo in its frame.
+                cb = QComboBox(); cb.addItems(FIT_NAMES)
+                cur_f = o.get('fit', 'cover')
+                cb.setCurrentIndex(FIT_KEYS.index(cur_f) if cur_f in FIT_KEYS else 0)
+                cb.setToolTip('How the picture is scaled inside its frame')
+                cb.activated.connect(lambda i: self.set_prop('fit', FIT_KEYS[i])); add(cb)
+                btn(['transform-move', 'object-align-horizontal-center'], 'Position Image — drag the photo inside its frame',
+                    lambda: self.set_tool('imgpos'), glyph='✥')
+                btn(['zoom-out'], 'Zoom the photo out inside its frame',
+                    lambda: self.zoom_in_frame(1 / 1.25), glyph='−')
+                btn(['zoom-in'], 'Zoom the photo in inside its frame',
+                    lambda: self.zoom_in_frame(1.25), glyph='+')
+                btn(['object-rotate-left'], 'Rotate the photo 90° left inside its frame',
+                    lambda: self.rotate_in_frame(-90), glyph='⟲')
+                btn(['object-rotate-right'], 'Rotate the photo 90° right inside its frame',
+                    lambda: self.rotate_in_frame(90), glyph='⟳')
+                btn(['document-properties'], 'Picture Frame properties — scaling, alignment, zoom and rotation…',
+                    lambda: self.picture_frame_dialog(o), glyph='≡')
+                # Embedded or linked (guide p. 38), where the picture is placed:
+                # a picture that came in by one route can go out by the other, and
+                # a broken link says so here rather than only in the dialog.
+                if t == 'picture' and o.get('src') in (self.site.get('assets') or {}):
+                    lk = asset_is_link(self.site['assets'][o['src']])
+                    mb_ = QComboBox(); mb_.setObjectName('picsource')
+                    mb_.addItems(['Embedded', 'Linked' + (' — MISSING' if lk and asset_missing(self.site, o['src']) else '')])
+                    mb_.setCurrentIndex(1 if lk else 0)
+                    mb_.setToolTip('Embedded keeps the photo inside the site file; linked keeps only the '
+                                   'path to it on disk, so re-exporting the photo updates the site')
+                    mb_.activated.connect(lambda i, o=o: self.set_picture_linked(o, i == 1)); add(mb_)
             if t == 'line':
                 btn(['object-flip-vertical'], 'Flip line', lambda: self.set_prop('flip', not o.get('flip')), glyph='⇅')
                 acb = QComboBox(); acb.addItems(['No arrows', 'Arrow at end', 'Arrow at start', 'Arrows both ends'])
@@ -13141,12 +14207,108 @@ class MainWindow(QMainWindow):
             self.d_assets.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable | QDockWidget.DockWidgetClosable)
             self.hint('Assets panel unpinned.')
 
-    def serif_stub(self, name):
-        self.hint(f'{name} is part of the Serif suite and isn’t available in this clone.')
-        QMessageBox.information(self, name,
-                               f'{name} is part of the Serif suite (PhotoPlus / PhotoLab / Cutout Studio).\n\n'
-                               'Those are separate Serif programs with no Linux equivalent, so this button '
-                               'is here for parity with WebPlus but does not do anything.')
+    # --------------------------------------------- the picture frame (X8 p. 38)
+    def frame_pictures(self):
+        """The selected picture frames — what X8's picture controls act on.
+
+        A lightbox image is the same frame with a click behaviour on it, and it
+        publishes through the same ``img_style_css``, so it positions the same way.
+        """
+        return [q for q in self.sel_objs()
+                if q['type'] in ('picture', 'lightbox') and not q.get('locked')]
+
+    def zoom_in_frame(self, factor):
+        """X8's in-frame zoom buttons: scale the photo while the frame holds still.
+
+        The frame is ``overflow:hidden`` on the page and clipped on the canvas,
+        so whatever grows past an edge is simply hidden — which is what makes
+        this a crop control and not a resize.
+        """
+        objs = [q for q in self.frame_pictures() if q.get('src')]
+        if not objs:
+            self.hint('Select a picture, then zoom the photo inside its frame.'); return
+        self.commit()
+        for q in objs:
+            q['izoom'] = round(max(0.1, min(8.0, img_zoom(q) * factor)), 3)
+        self.refresh()
+        self.hint(f'Photo at {round(img_zoom(objs[0]) * 100)}% inside its frame. '
+                  'Use Position Image to drag it around.')
+
+    def rotate_in_frame(self, deg):
+        """Turn the photo inside its frame, leaving the frame where it is.
+
+        Not the same command as Rotate on the rail: that turns the object and
+        its frame together (``rot``), this turns only what is inside (``irot``).
+        """
+        objs = [q for q in self.frame_pictures() if q.get('src')]
+        if not objs:
+            self.hint('Select a picture, then rotate the photo inside its frame.'); return
+        self.commit()
+        for q in objs:
+            q['irot'] = round((float(q.get('irot', 0) or 0) + deg) % 360, 1)
+        self.refresh()
+        self.hint(f'Photo turned to {objs[0]["irot"]:g}° inside its frame.')
+
+    def picture_frame_dialog(self, o=None):
+        """Edit Properties ▸ Picture Frame — X8's four scaling modes and the two
+        alignments, plus the in-frame zoom and rotation its control bar carried.
+
+        The alignment and the Position Image drag are the same two numbers
+        (``posx`` / ``posy``, published as ``object-position``): this dialog is
+        where you type them, the drag is where you feel them.
+        """
+        o = o or next(iter(self.frame_pictures()), None)
+        if o is None:
+            self.hint('Select a picture frame first, then Edit Properties.')
+            QMessageBox.information(self, 'Picture Frame',
+                                    'Select a picture frame on the page first — Edit Properties '
+                                    'shows that frame’s scaling, alignment, zoom and rotation.')
+            return
+        dlg = QDialog(self); dlg.setWindowTitle('Picture Frame Properties'); dlg.setMinimumWidth(420)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel('<b>Picture Frame</b> — how the picture sits inside the frame '
+                             'you placed. The frame itself does not move.'))
+        form = QFormLayout(); lay.addLayout(form)
+        fit = QComboBox(); fit.addItems(FIT_NAMES); fit.setObjectName('fit')
+        cur_f = o.get('fit', 'cover')
+        fit.setCurrentIndex(FIT_KEYS.index(cur_f) if cur_f in FIT_KEYS else 0)
+        form.addRow('Scaling:', fit)
+        px0, py0 = img_pos(o)
+        hal = QComboBox(); hal.addItems(['Left', 'Centre', 'Right', 'Custom']); hal.setObjectName('halign')
+        val = QComboBox(); val.addItems(['Top', 'Middle', 'Bottom', 'Custom']); val.setObjectName('valign')
+        hs = QSpinBox(); hs.setRange(0, 100); hs.setSuffix(' %'); hs.setValue(px0); hs.setObjectName('posx')
+        vs = QSpinBox(); vs.setRange(0, 100); vs.setSuffix(' %'); vs.setValue(py0); vs.setObjectName('posy')
+        hal.setCurrentIndex({0: 0, 50: 1, 100: 2}.get(px0, 3))
+        val.setCurrentIndex({0: 0, 50: 1, 100: 2}.get(py0, 3))
+        hrow = QHBoxLayout(); hrow.addWidget(hal, 1); hrow.addWidget(hs)
+        vrow = QHBoxLayout(); vrow.addWidget(val, 1); vrow.addWidget(vs)
+        form.addRow('Horizontal alignment:', hrow)
+        form.addRow('Vertical alignment:', vrow)
+        hal.activated.connect(lambda i: i < 3 and hs.setValue((0, 50, 100)[i]))
+        val.activated.connect(lambda i: i < 3 and vs.setValue((0, 50, 100)[i]))
+        hs.valueChanged.connect(lambda v: hal.setCurrentIndex({0: 0, 50: 1, 100: 2}.get(v, 3)))
+        vs.valueChanged.connect(lambda v: val.setCurrentIndex({0: 0, 50: 1, 100: 2}.get(v, 3)))
+        zm = QSpinBox(); zm.setRange(10, 800); zm.setSuffix(' %'); zm.setObjectName('izoom')
+        zm.setValue(round(img_zoom(o) * 100))
+        form.addRow('Zoom inside frame:', zm)
+        rt = QSpinBox(); rt.setRange(0, 359); rt.setSuffix('°'); rt.setObjectName('irot')
+        rt.setValue(int(round(float(o.get('irot', 0) or 0))) % 360)
+        form.addRow('Rotate inside frame:', rt)
+        note = QLabel('Stretch ignores the alignment — it fills the frame on both axes, so '
+                      'there is nothing left over to align. Original size takes the picture '
+                      'at its own pixel size, no scaling.')
+        note.setWordWrap(True); note.setStyleSheet('color:palette(placeholder-text)'); lay.addWidget(note)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); lay.addWidget(bb)
+        if not dlg.exec(): return
+        self.commit()
+        o['fit'] = FIT_KEYS[fit.currentIndex()]
+        o['posx'], o['posy'] = hs.value(), vs.value()
+        o['izoom'] = round(zm.value() / 100.0, 3)
+        o['irot'] = rt.value()
+        self.select([o['id']]); self.refresh()
+        self.hint(f'Picture frame: {FIT_NAMES[fit.currentIndex()].lower()}, '
+                  f'{hs.value()}% across, {vs.value()}% down, {zm.value()}% zoom, {rt.value()}°.')
 
     def launch_imagepainter(self):
         self.edit_in_paint()
@@ -13157,7 +14319,15 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, APP, 'In-app picture adjustments need the Pillow library '
                                    '(e.g. sudo pacman -S python-pillow). Or use Edit in PAINTcanvas.')
             return
-        src = self.site.get('assets', {}).get(key)
+        if asset_is_link(self.site.get('assets', {}).get(key)):
+            # An adjustment rewrites the asset's own pixels. For a linked picture
+            # that would mean either editing Jan's file on disk behind his back or
+            # silently turning the link into an embed — so it says which it needs.
+            QMessageBox.information(self, APP, 'That picture is linked to a file on disk, so adjusting it here '
+                                   'would change the original.\n\nEmbed it first (Resource Manager, or the '
+                                   'Embedded/Linked box under the picture), or edit the file itself.')
+            return
+        src = asset_data_uri(self.site, key)
         if not src or not src.startswith('data:image'): return
         try:
             qi = QImage(); qi.loadFromData(QByteArray.fromBase64(src.split(',', 1)[1].encode()))
@@ -13204,7 +14374,18 @@ class MainWindow(QMainWindow):
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.hint('Opened PAINTcanvas. Select a picture first to edit it directly.')
             return
-        src = self.site['assets'][key]
+        if asset_is_link(self.site['assets'][key]):
+            # A linked picture already *is* a file on disk: open that one, so what
+            # PAINTcanvas saves is the original and the link picks it straight up.
+            lp = asset_link_path(self.site['assets'][key])
+            if not os.path.isfile(lp):
+                self.hint('That linked picture is missing — relink it in the Resource Manager first.'); return
+            subprocess.Popen([exe, lp], start_new_session=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.hint(f'Editing the linked file “{os.path.basename(lp)}” in PAINTcanvas — it updates here on save.')
+            self._watch_paint_edit(key, lp)
+            return
+        src = asset_data_uri(self.site, key)
         m = re.match(r'data:image/([a-z0-9+]+);base64,', src)
         ext = {'jpeg': 'jpg', 'svg+xml': 'svg'}.get(m.group(1), m.group(1)) if m else 'png'
         if ext not in ('png', 'jpg', 'jpeg'): ext = 'png'
@@ -13237,6 +14418,11 @@ class MainWindow(QMainWindow):
         if not key or not os.path.exists(path): return
         if path not in self._paint_watcher.files():
             self._paint_watcher.addPath(path)
+        if asset_link_path(self.site.get('assets', {}).get(key, '')) == path:
+            # Linked: the file PAINTcanvas just wrote is the asset. Nothing to
+            # re-import — drop the cached pixmap and the new pixels are on screen.
+            _PIX.pop(key, None); self.dirty = True
+            self.refresh(); self.hint('Linked picture updated from PAINTcanvas.'); return
         try:
             with open(path, 'rb') as fh: data = fh.read()
         except OSError:
@@ -13470,7 +14656,8 @@ class MainWindow(QMainWindow):
     def set_tool(self, tid):
         if self.editor: self.finish_edit()
         self.tool = tid; self.tool_actions[tid].setChecked(True)
-        self.view.viewport().setCursor({'pointer': Qt.ArrowCursor, 'hand': Qt.OpenHandCursor, 'zoom': Qt.PointingHandCursor}.get(tid, Qt.CrossCursor))
+        self.view.viewport().setCursor({'pointer': Qt.ArrowCursor, 'hand': Qt.OpenHandCursor, 'zoom': Qt.PointingHandCursor,
+                                        'imgpos': Qt.SizeAllCursor}.get(tid, Qt.CrossCursor))
         if tid in ('artistic', 'text') and getattr(self, 'd_fonts', None):
             self.d_fonts.show(); self.d_fonts.raise_()   # bring the Fonts panel forward when a text tool is picked
         self.update_hint()
@@ -13864,6 +15051,40 @@ class MainWindow(QMainWindow):
         c.createList(lf)
         self.editor.setTextCursor(c)
 
+    def text_heading(self, level):
+        """Make the selected paragraphs headings of `level` (1-6), or ordinary
+        paragraphs again with 0.
+
+        This is a *level*, not a look: it publishes as ``<h1>``..``<h6>``, which
+        is what a screen reader navigates by and what a search engine builds a
+        page outline from. The look the level brings with it is the frame's own
+        size times ``HEADING_SCALE``, so it still reads as the page's own type
+        and can be overridden afterwards (JAN-688)."""
+        if self.editor:
+            doc = self.editor.document(); c = self.editor.textCursor()
+            first, last = sorted((c.selectionStart(), c.selectionEnd()))
+            blks, b = [], doc.findBlock(first)
+            while b.isValid() and b.position() <= last:
+                blks.append(b.position()); b = b.next()
+            o = self.find(self.edit_id) or {}
+            cur = QTextCursor(doc)
+            for pos in blks:
+                b = doc.findBlock(pos); cur.setPosition(pos)
+                bf = b.blockFormat(); bf.setHeadingLevel(level); cur.setBlockFormat(bf)
+                heading_look(doc, b, level, o)
+            self.editor.setTextCursor(c)
+            self.hint('Heading level cleared.' if not level else f'Paragraph is now a Heading {level} — it publishes as <h{level}>.')
+            return
+        objs = [o for o in self.sel_objs() if o['type'] in ('text', 'artistic', 'button') and not o.get('locked')]
+        if not objs:
+            self.hint('Select a text frame — or double-click into one and select the paragraphs — then choose a heading level.')
+            return
+        self.commit()
+        for o in objs:
+            if o.get('html'): o['html'] = set_heading_html(o['html'], level, o)
+        self.refresh()
+        self.hint('Heading level cleared.' if not level else f'Heading {level} — publishes as <h{level}>.')
+
     def set_prop(self, key, val):
         if self.editor and key in ('font', 'size', 'color'):
             c = self.editor.textCursor()
@@ -14057,15 +15278,23 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ dialogs for objects
     def pick_picture(self, o):
-        # Offer a file OR an AI-generated image.
+        # Offer a file, a file kept as a *link* (guide p. 38), OR an AI-generated image.
         box = QMessageBox(self); box.setWindowTitle('Add a picture'); box.setIcon(QMessageBox.Question)
         box.setText('Where should the picture come from?')
         bf = box.addButton('From a file…', QMessageBox.AcceptRole)
+        bl = box.addButton('Link to a file…', QMessageBox.AcceptRole)
+        bl.setToolTip('Keep only the path to the file. The site stays small and re-exporting the photo '
+                      'updates it — but the file has to stay where it is.')
         ba_ = box.addButton('Create with AI…', QMessageBox.AcceptRole)
         box.addButton(QMessageBox.Cancel)
         box.exec()
         if box.clickedButton() is ba_:
             self.ai_picture(o); return
+        if box.clickedButton() is bl:
+            path, _ = QFileDialog.getOpenFileName(self, 'Link to a picture', os.path.expanduser('~/Pictures'),
+                                                  'Pictures (*.png *.jpg *.jpeg *.gif *.webp *.svg);;All files (*)')
+            if path: self.place_linked_picture(o, path)
+            return
         if box.clickedButton() is not bf: return
         path, _ = QFileDialog.getOpenFileName(self, 'Choose a picture', os.path.expanduser('~/Pictures'),
                                               'Pictures (*.png *.jpg *.jpeg *.gif *.webp *.svg);;All files (*)')
@@ -14157,6 +15386,21 @@ class MainWindow(QMainWindow):
         if pm and not pm.isNull() and o['w'] == DEF['picture']['w'] and o['h'] == DEF['picture']['h']:
             o['h'] = round(o['w'] * pm.height() / pm.width())
         self.refresh()
+
+    def place_linked_picture(self, o, path):
+        """Put `path` in the picture frame `o` as a *link* — the site keeps the
+        path and not the photo. Returns the asset key, '' if it is not a picture."""
+        if not path or not link_data_uri(path):
+            QMessageBox.warning(self, APP, "That file couldn't be read as a picture."); return ''
+        self.commit()
+        o['src'] = key = add_asset_link(self.site, path)
+        self.site.setdefault('assetnames', {})[key] = os.path.basename(path)
+        pm = pixmap_for(self.site, key)
+        if pm and not pm.isNull() and o['w'] == DEF['picture']['w'] and o['h'] == DEF['picture']['h']:
+            o['h'] = round(o['w'] * pm.height() / pm.width())
+        self.dirty = True; self.refresh(); self.refresh_assets()
+        self.hint(f'Linked to “{os.path.basename(path)}” — the site keeps the path, not the photo.')
+        return key
 
     def _uri_for_path(self, path):
         """Embed an image file as a data: URI, matching pick_picture/_load_image_uri."""
@@ -14317,14 +15561,21 @@ class MainWindow(QMainWindow):
         names = self.site.get('assetnames', {})
         flt = getattr(self, 'asset_filter', 'all')
         for key, uri in self.site.get('assets', {}).items():
-            if not isinstance(uri, str) or not uri.startswith('data:image'): continue
-            is_svg = 'svg' in uri[:20]
+            linked = asset_is_link(uri)
+            if linked:
+                if not re.search(r'\.(png|jpe?g|gif|webp|svg|bmp|tiff?)$', asset_link_path(uri), re.I): continue
+            elif not isinstance(uri, str) or not uri.startswith('data:image'):
+                continue
+            is_svg = asset_link_path(uri).lower().endswith('.svg') if linked else 'svg' in uri[:20]
             if flt == 'graphics' and not is_svg: continue
             if flt == 'pictures' and is_svg: continue
             pm = pixmap_for(self.site, key)
             icon = QIcon(pm.scaled(80, 80, Qt.KeepAspectRatio, Qt.SmoothTransformation)) if pm and not pm.isNull() else QIcon()
             it = QListWidgetItem(icon, '')
-            it.setData(Qt.UserRole, key); it.setToolTip(names.get(key, key))
+            tip = names.get(key, key)
+            if linked:
+                tip += '\nLinked: ' + asset_link_path(uri) + ('  (MISSING)' if asset_missing(self.site, key) else '')
+            it.setData(Qt.UserRole, key); it.setToolTip(tip)
             self.asset_list.addItem(it)
         if hasattr(self.asset_list, 'relayout'): self.asset_list.relayout()
 
@@ -14490,6 +15741,13 @@ class MainWindow(QMainWindow):
         m.addAction(ticon(['insert-image', 'gtk-add'], ''), 'Insert on page', lambda: self.asset_insert(it))
         m.addAction(ticon(['draw-brush', 'krita'], '🖌'), 'Edit in PAINTcanvas', lambda: self.edit_in_paint(key))
         m.addSeparator()
+        if asset_is_link(self.site.get('assets', {}).get(key)):
+            m.addAction(ticon(['document-open'], ''), 'Relink…', lambda: self.link_asset_to_file(key))
+            m.addAction(ticon(['document-save'], ''), 'Embed in the site', lambda: self.embed_assets([key]))
+        else:
+            m.addAction(ticon(['edit-link'], ''), 'Link to a file…', lambda: self.link_asset_to_file(key))
+        m.addAction(ticon(['view-list-details', 'folder-pictures'], ''), 'Resource Manager…', self.resource_manager)
+        m.addSeparator()
         m.addAction(ticon(['edit-delete', 'trash-empty'], ''), 'Delete asset…', lambda: self.delete_asset(key))
         m.exec(self.asset_list.viewport().mapToGlobal(pos))
 
@@ -14520,6 +15778,142 @@ class MainWindow(QMainWindow):
         self.dirty = True
         self.refresh_assets()
         self.hint(f'Deleted “{name}” from assets.')
+
+    # ------------------------------------------------- linked pictures (p. 38)
+    def embed_assets(self, keys):
+        """Read the named linked pictures in and keep them. Returns how many
+        turned, and how many could not be read."""
+        keys = [k for k in keys if asset_is_link(self.site.get('assets', {}).get(k))]
+        if not keys: return 0, 0
+        self.commit()
+        done = bad = 0
+        for k in keys:
+            if embed_asset(self.site, k): done += 1
+            else: bad += 1
+        if done:
+            self.dirty = True; self.refresh(); self.refresh_assets()
+        return done, bad
+
+    def link_asset_to_file(self, key, path=None):
+        """Point one asset at a file on disk. With no path, asks for one -- which
+        is both *Relink* (the file moved) and *Link* (stop carrying the bytes)."""
+        if key not in self.site.get('assets', {}): return ''
+        if path is None:
+            start = asset_link_path(self.site['assets'][key]) or os.path.expanduser('~/Pictures')
+            path, _ = QFileDialog.getOpenFileName(self, 'Link this picture to a file', start,
+                                                  'Pictures (*.png *.jpg *.jpeg *.gif *.webp *.svg *.bmp *.tif *.tiff);;All files (*)')
+            if not path: return ''
+        if not os.path.isfile(path):
+            QMessageBox.warning(self, APP, f'There is no file at:\n{path}'); return ''
+        if not link_data_uri(path):
+            QMessageBox.warning(self, APP, "That file couldn't be read as a picture."); return ''
+        self.commit()
+        new = link_asset(self.site, key, path)
+        self.dirty = True; self.refresh(); self.refresh_assets()
+        return new
+
+    def set_picture_linked(self, o, linked):
+        """The Embedded/Linked box under a selected picture. Embedding always
+        works; linking needs to know *which* file, so the first time it asks."""
+        key = o.get('src')
+        if not key or key not in self.site.get('assets', {}): return
+        if linked == asset_is_link(self.site['assets'][key]): return
+        if linked:
+            new = self.link_asset_to_file(key)
+            if new: self.hint('This picture is now linked to the file on disk — the site keeps the path, not the photo.')
+        else:
+            done, bad = self.embed_assets([key])
+            if bad:
+                QMessageBox.warning(self, APP, 'That linked file is missing, so there is nothing to embed. '
+                                               'Relink it first (Resource Manager).')
+            elif done:
+                self.hint('This picture is now embedded — the site carries the photo and no longer needs the file.')
+        self.select([o['id']]); self.refresh()
+
+    def resource_manager(self):
+        """Resource Manager (guide p. 38): every asset the site references, how
+        each one came in, which are missing, and the two repairs for them —
+        relink, and embed. Everything here is additive: embedded stays the
+        default and nothing converts a document on its own."""
+        dlg = QDialog(self); dlg.setWindowTitle('Resource Manager'); dlg.resize(760, 460)
+        lay = QVBoxLayout(dlg)
+        head = QLabel('Every picture and file this site uses. <b>Embedded</b> ones are carried inside the '
+                      'site file; <b>linked</b> ones stay on disk and the site keeps the path. A linked file '
+                      'that has moved shows as <b>missing</b> — relink it, or embed what is still there.')
+        head.setWordWrap(True); lay.addWidget(head)
+        cols = ['Name', 'How', 'Used', 'Size', 'Where it is']
+        tw = QTableWidget(0, len(cols)); tw.setHorizontalHeaderLabels(cols)
+        tw.setSelectionBehavior(QAbstractItemView.SelectRows)
+        tw.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        tw.verticalHeader().setVisible(False)
+        tw.horizontalHeader().setStretchLastSection(True)
+        lay.addWidget(tw, 1)
+        tally = QLabel(''); tally.setStyleSheet('color:palette(placeholder-text)'); lay.addWidget(tally)
+
+        def fill():
+            rows = site_resources(self.site)
+            tw.setRowCount(len(rows))
+            for i, r in enumerate(rows):
+                how = ('Linked — MISSING' if r['missing'] else 'Linked') if r['linked'] else 'Embedded'
+                size = '—' if r['linked'] else (f"{r['bytes'] // 1024} KB" if r['bytes'] >= 1024 else f"{r['bytes']} B")
+                for j, text in enumerate((r['name'], how, str(r['used']), size, r['path'] or 'in the site file')):
+                    it = QTableWidgetItem(text)
+                    if r['missing']: it.setForeground(QColor('#c0392b'))
+                    if j == 0: it.setData(Qt.UserRole, r['key'])
+                    tw.setItem(i, j, it)
+            tw.resizeColumnsToContents()
+            linked = [r for r in rows if r['linked']]
+            gone = [r for r in linked if r['missing']]
+            embedded_kb = sum(r['bytes'] for r in rows if not r['linked']) // 1024
+            tally.setText(f'{len(rows)} resource(s) — {len(linked)} linked, {len(gone)} missing; '
+                          f'embedded pictures account for about {embedded_kb} KB of the site file.')
+
+        def chosen():
+            keys = []
+            for it in tw.selectedItems():
+                k = it.data(Qt.UserRole)
+                if k and k not in keys: keys.append(k)
+            return keys
+
+        def do_link_to(what):
+            """Relink (the file moved) and Link to File (stop carrying the bytes)
+            are two labels on one operation — point this asset at that file."""
+            keys = chosen()
+            if len(keys) != 1:
+                self.hint(f'Pick one resource to {what}.'); return
+            if self.link_asset_to_file(keys[0]): fill()
+
+        def do_embed():
+            keys = chosen()
+            if not keys:
+                self.hint('Pick the resources to embed.'); return
+            done, bad = self.embed_assets(keys)
+            fill()
+            self.hint(f'Embedded {done} picture(s)' + (f'; {bad} could not be read.' if bad else '.'))
+
+        def do_embed_all():
+            rows = [r for r in site_resources(self.site) if r['linked'] and not r['missing']]
+            if not rows:
+                self.hint('Nothing is linked — every resource is already embedded.'); return
+            if QMessageBox.question(self, 'Embed all linked pictures',
+                                    f'Read all {len(rows)} linked picture(s) into the site file?\n\n'
+                                    'The site stops depending on those files, and gets bigger by about '
+                                    f'{sum(os.path.getsize(r["path"]) for r in rows) // 1024} KB.',
+                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
+            done, bad = self.embed_assets([r['key'] for r in rows])
+            fill(); self.hint(f'Embedded {done} picture(s)' + (f'; {bad} could not be read.' if bad else '.'))
+
+        row = QHBoxLayout(); lay.addLayout(row)
+        for text, icon, fn in (('Relink…', 'document-open', lambda: do_link_to('relink')),
+                               ('Link to File…', 'edit-link', lambda: do_link_to('link to a file')),
+                               ('Embed', 'document-save', do_embed),
+                               ('Embed All Linked', 'document-save-all', do_embed_all)):
+            b = QPushButton(ticon([icon], ''), text); b.clicked.connect(fn); row.addWidget(b)
+        row.addStretch()
+        bb = QDialogButtonBox(QDialogButtonBox.Close); bb.rejected.connect(dlg.reject); row.addWidget(bb)
+        fill()
+        dlg.exec()
 
     def ai_picture(self, o):
         """Generate an image from a text prompt. Provider is set in Site Properties;
@@ -15517,7 +16911,7 @@ class MainWindow(QMainWindow):
         from PySide6.QtWidgets import QComboBox
         label = QLineEdit(o.get('label', 'Contact us'))
         title = QLineEdit(o.get('title', 'Get in touch'))
-        fields = QPlainTextEdit('\n'.join(o.get('fields', []))); fields.setMinimumHeight(110)
+        fields = FormFieldsEditor(o.get('fields', []))
         sub = QLineEdit(o.get('submit', 'Send'))
         modes = [('netlify', 'Netlify Forms (recommended when published to Netlify)'),
                  ('formspree', 'Formspree (paste your form endpoint)'),
@@ -15532,17 +16926,21 @@ class MainWindow(QMainWindow):
         def upd():
             k = modes[send.currentIndex()][0]
             fname.setEnabled(k == 'netlify'); fspree.setEnabled(k == 'formspree'); email.setEnabled(k == 'email')
-            note.setText('The form opens in a pop-up dialog and submits the same way as a normal Form object. '
-                         'It closes on the backdrop or Esc.')
-        send.currentIndexChanged.connect(lambda *_: upd()); upd()
+            txt = ('The form opens in a pop-up dialog and submits the same way as a normal Form object. '
+                   'It closes on the backdrop or Esc.')
+            if 'file' in fields.types():
+                txt += ' File upload: ' + FORM_FILE_ROUTES[k]
+            note.setText(txt)
+        send.currentIndexChanged.connect(lambda *_: upd())
+        fields.changed.connect(upd); upd()
         dlg = form_dialog(self, 'Popup Contact Form',
-                          [('Button text:', label), ('Dialog title:', title), ('Fields (one per line):', fields),
+                          [('Button text:', label), ('Dialog title:', title), ('Fields:', fields),
                            ('Submit button:', sub), ('When submitted:', send), ('Form name (Netlify):', fname),
                            ('Formspree endpoint:', fspree), ('Send to email:', email), ('Accent colour:', accb)], note)
         if dlg.exec():
             self.commit()
             o['label'] = label.text().strip() or 'Contact us'; o['title'] = title.text().strip() or 'Get in touch'
-            o['fields'] = [x.strip() for x in fields.toPlainText().splitlines() if x.strip()] or ['Name', 'Email', 'Message']
+            o['fields'] = fields.fields() or ['Name', 'Email', 'Message']
             o['submit'] = sub.text() or 'Send'; o['send'] = modes[send.currentIndex()][0]
             o['formname'] = fname.text().strip() or 'popup-contact'; o['formspree'] = fspree.text().strip()
             o['email'] = email.text().strip(); o['accent'] = acc[0]
@@ -15597,7 +16995,7 @@ class MainWindow(QMainWindow):
         if dlg.exec(): self.commit(); o['code'] = ed.toPlainText(); self.refresh()
 
     def form_dialog(self, o):
-        fields = QPlainTextEdit('\n'.join(o.get('fields', []))); fields.setMinimumHeight(140)
+        fields = FormFieldsEditor(o.get('fields', []))
         sub = QLineEdit(o.get('submit', 'Send'))
         # How the form actually sends — all three are static-host friendly (no backend to run).
         modes = [('netlify', 'Netlify Forms (recommended — zero setup when published to Netlify)'),
@@ -15612,21 +17010,27 @@ class MainWindow(QMainWindow):
         def upd():
             k = modes[send.currentIndex()][0]
             fname.setEnabled(k == 'netlify'); fspree.setEnabled(k == 'formspree'); email.setEnabled(k == 'email')
-            note.setText({
+            txt = {
                 'netlify': 'Netlify detects the form automatically when you publish to Netlify — nothing else to do. '
                            'Submissions appear in your Netlify dashboard under Forms.',
                 'formspree': 'Create a free form at formspree.io, copy its endpoint URL and paste it above. '
                              'Submissions are emailed to you.',
                 'email': 'Opens the visitor’s own email program with the answers filled in. Works anywhere, '
-                         'but relies on the visitor having email set up.'}[k])
-        send.currentIndexChanged.connect(lambda *_: upd()); upd()
+                         'but relies on the visitor having email set up.'}[k]
+            # A file field is the one type the route has an opinion about, so the
+            # route says what it will do with it here, where the field was set.
+            if 'file' in fields.types():
+                txt += ' File upload: ' + FORM_FILE_ROUTES[k]
+            note.setText(txt)
+        send.currentIndexChanged.connect(lambda *_: upd())
+        fields.changed.connect(upd); upd()
         dlg = form_dialog(self, 'Edit Form',
-                          [('Fields (one per line):', fields), ('Button text:', sub),
+                          [('Fields:', fields), ('Button text:', sub),
                            ('When submitted:', send), ('Form name (Netlify):', fname),
                            ('Formspree endpoint:', fspree), ('Send to email:', email)], note)
         if dlg.exec():
             self.commit()
-            o['fields'] = [x.strip() for x in fields.toPlainText().splitlines() if x.strip()]
+            o['fields'] = fields.fields()
             o['submit'] = sub.text() or 'Send'
             o['send'] = modes[send.currentIndex()][0]
             o['formname'] = fname.text().strip() or 'contact'
@@ -16378,8 +17782,11 @@ class MainWindow(QMainWindow):
         elif t == 'email': open_external('mailto:' + v)
         elif t == 'file' and v in self.site.get('assets', {}):
             name = re.sub(r'[^A-Za-z0-9._-]+', '-', self.site.get('assetnames', {}).get(v, v))
+            src = asset_data_uri(self.site, v)
+            if not src:
+                self.hint('That file is linked and is no longer where the site says — see the Resource Manager.'); return
             path = os.path.join(self.preview_dir, name)
-            with open(path, 'wb') as fh: fh.write(base64.b64decode(self.site['assets'][v].split(',', 1)[1]))
+            with open(path, 'wb') as fh: fh.write(base64.b64decode(src.split(',', 1)[1]))
             open_external(path, is_file=True)
 
     # ------------------------------------------------------------ link checker
@@ -17369,7 +18776,11 @@ class MainWindow(QMainWindow):
         self.hint(f'Imported text from “{os.path.basename(path)}”. Drag its handles to resize the box.')
 
     def _text_to_html(self, text, ext):
-        """Convert file contents to the simple <p>/<h3>/<b>/<i> HTML the text boxes use."""
+        """Convert file contents to the simple <p>/<h1>-<h6>/<b>/<i> HTML the text
+        boxes use. A heading keeps the level the file gave it -- Markdown's `##` is a
+        level 2 and an imported <h2> is a level 2 -- because that level now reaches
+        the published page as a real <h2> (JAN-688); before it did not, and every
+        heading was flattened to one <h3>."""
         if ext in ('.html', '.htm'):
             try:
                 from bs4 import BeautifulSoup
@@ -17385,7 +18796,7 @@ class MainWindow(QMainWindow):
                     t = re.sub(r'\s+', ' ', el.get_text(' ', strip=True))
                     if not t: continue
                     if el.name in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6'):
-                        parts.append(f'<h3>{H.escape(t)}</h3>')
+                        parts.append(f'<{el.name}>{H.escape(t)}</{el.name}>')
                     elif el.name == 'li':
                         parts.append(f'<p>• {H.escape(t)}</p>')
                     else:
@@ -17405,7 +18816,8 @@ class MainWindow(QMainWindow):
             if is_md:
                 mh = re.match(r'^(#{1,6})\s+(.*)$', blk)
                 if mh:
-                    out.append(f'<h3>{self._md_inline(mh.group(2).strip())}</h3>'); continue
+                    t = f'h{len(mh.group(1))}'
+                    out.append(f'<{t}>{self._md_inline(mh.group(2).strip())}</{t}>'); continue
                 # list block: each line starting with - or *
                 lines = blk.splitlines()
                 if all(re.match(r'^\s*[-*+]\s+', ln) for ln in lines):
@@ -17548,7 +18960,45 @@ class MainWindow(QMainWindow):
         except Exception as ex:
             QMessageBox.warning(self, APP, f"Couldn't open {os.path.basename(path)}.\nIt isn't a {APP} site file, or it is damaged.\n\n{ex}")
             return False
-        self.set_site(site, path); self.add_recent(path); return True
+        self.set_site(site, path); self.add_recent(path)
+        self.report_missing_links(os.path.basename(path)); return True
+
+    def report_missing_links(self, what=''):
+        """Opening a site whose linked pictures have moved says so, and offers
+        the Resource Manager to put them right. Without this the frames simply
+        come up empty and nothing on screen says why — which is the whole reason
+        a linked picture needs a manager at all."""
+        gone = missing_links(self.site)
+        if not gone: return []
+        names = '\n'.join('    • ' + (r['name'] or r['key']) + '  —  ' + (r['path'] or '?') for r in gone[:12])
+        more = f'\n    … and {len(gone) - 12} more' if len(gone) > 12 else ''
+        box = QMessageBox(self); box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle('Missing linked pictures')
+        box.setText(f'{len(gone)} linked picture(s) in {what or "this site"} are not where the site says.')
+        box.setInformativeText('Those frames will be empty until the files are found again. '
+                               'Open the Resource Manager to relink them, or point them at new files.')
+        box.setDetailedText(names + more)
+        fix = box.addButton('Resource Manager…', QMessageBox.AcceptRole)
+        box.addButton('Not now', QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is fix: self.resource_manager()
+        return gone
+
+    def warn_missing_links(self, what='Publish'):
+        """Called before a publish. True to carry on, False if the user stopped
+        to fix the links first."""
+        gone = missing_links(self.site)
+        if not gone: return True
+        names = ', '.join((r['name'] or r['key']) for r in gone[:6])
+        box = QMessageBox(self); box.setIcon(QMessageBox.Warning); box.setWindowTitle(what)
+        box.setText(f'{len(gone)} linked picture(s) are missing: {names}')
+        box.setInformativeText('Publishing now leaves those pictures out of the site. '
+                               'Relink them in the Resource Manager first?')
+        fix = box.addButton('Resource Manager…', QMessageBox.AcceptRole)
+        go = box.addButton('Publish anyway', QMessageBox.DestructiveRole)
+        box.exec()
+        if box.clickedButton() is fix: self.resource_manager(); return False
+        return box.clickedButton() is go
 
     def save(self):
         if self.editor: self.finish_edit()
@@ -17565,13 +19015,9 @@ class MainWindow(QMainWindow):
 
     def write(self, path):
         try:
-            used = set()
-            for o in [o for p in self.site['pages'] for o in p['objects']] + [o for m in self.site['masters'] for o in m['objects']]:
-                if o.get('src'): used.add(o['src'])
-                used.update(o.get('images') or [])
-                if o.get('link') and o['link'].get('type') == 'file': used.add(o['link'].get('target'))
-                used.update(re.findall(r'wcfile:([0-9a-f]+)', o.get('html', '')))
-            if self.site.get('bgimage'): used.add(self.site['bgimage'])
+            # One rule, shared with the Resource Manager's Used column: see
+            # asset_refs(). An asset nothing references is not written out.
+            used = asset_refs(self.site)
             out = dict(self.site); out['assets'] = {k: v for k, v in self.site['assets'].items() if k in used}
             tmp = path + '.tmp'
             with open(tmp, 'w', encoding='utf-8') as fh: json.dump({'app': APP, 'version': VERSION, 'site': out}, fh)
@@ -17592,12 +19038,21 @@ class MainWindow(QMainWindow):
 
     def _build_preview(self, file):
         """Build the whole site into the preview folder and return the full path
-        to `file` within it (or None, having shown a warning, on failure)."""
+        to `file` within it (or None, having shown a warning, on failure).
+
+        **The preview is always built with clean URLs off**, whatever the site is
+        set to, and that is a decision rather than an oversight. A preview opens
+        over `file://`, where `about/` is a directory and not a page — the
+        browser shows a listing or nothing at all, so a clean-URL site would
+        preview as a set of broken links. Only a web server turns `/about` into
+        `about/index.html`. What the preview is for is the look of the page, and
+        that is identical either way; the addresses are what a publish decides."""
+        site = dict(self.site, clean_urls=False) if self.site.get('clean_urls') else self.site
         try:
             for f in os.listdir(self.preview_dir):
                 fp = os.path.join(self.preview_dir, f)
                 if os.path.isfile(fp): os.remove(fp)
-            publish_site(self.site, self.preview_dir)
+            publish_site(site, self.preview_dir)
         except Exception as ex:
             # Catch ANY build error (a bad image used to crash this and kill preview silently).
             QMessageBox.warning(self, APP, f"Couldn't build the preview.\n{ex}"); return None
@@ -17721,13 +19176,20 @@ class MainWindow(QMainWindow):
             return False, '', ('Node.js / npx was not found. Install Node.js to deploy straight to Netlify, '
                                'or use the drag-and-drop option below.')
         loop.exec()
-        tmr.stop(); dlg.close()
+        tmr.stop()
+        # Read the flags BEFORE closing: QProgressDialog::close() emits
+        # canceled() — measured, not assumed — so a dialog closed on success
+        # sets `cancelled`, and a deploy that finished reports itself as
+        # abandoned. `publish_netlify` returns silently on that word, so the
+        # person is told nothing at all. Same reason as `_do_sftp_upload`.
+        cancelled, timed_out = st['cancelled'], st['timed_out']
+        dlg.close()
         if proc.state() != QProcess.NotRunning:
             proc.kill(); proc.waitForFinished(2000)
         out_s, err_s = ''.join(out), ''.join(err)
-        if st['cancelled']:
+        if cancelled:
             return False, out_s, 'Publishing was cancelled.'
-        if st['timed_out']:
+        if timed_out:
             return False, out_s, f'Netlify took longer than {timeout} seconds and was stopped.'
         ok = proc.exitStatus() == QProcess.NormalExit and proc.exitCode() == 0
         return ok, out_s, err_s
@@ -17853,13 +19315,19 @@ class MainWindow(QMainWindow):
             tmr.stop(); dlg.close()
             return False, '', 'Could not start bash to run the publish commands.'
         loop.exec()
-        tmr.stop(); dlg.close()
+        tmr.stop()
+        # Read the flags BEFORE closing, for the reason `_run_netlify` records:
+        # QProgressDialog::close() emits canceled(), so closing the dialog on a
+        # push that worked sets `cancelled` and `publish_github` then returns
+        # without showing anything.
+        cancelled, timed_out = st['cancelled'], st['timed_out']
+        dlg.close()
         if proc.state() != QProcess.NotRunning:
             proc.kill(); proc.waitForFinished(2000)
         out_s, err_s = ''.join(out), ''.join(err)
-        if st['cancelled']:
+        if cancelled:
             return False, out_s, 'Publishing was cancelled.'
-        if st['timed_out']:
+        if timed_out:
             return False, out_s, f'The publish took longer than {timeout} seconds and was stopped.'
         ok = proc.exitStatus() == QProcess.NormalExit and proc.exitCode() == 0
         return ok, out_s, err_s
@@ -17975,6 +19443,9 @@ class MainWindow(QMainWindow):
         the user never has to think about folders or file browsers.
         """
         if self.editor: self.finish_edit()
+        # A linked picture publishes exactly like an embedded one — as long as its
+        # file is still there. Say so before writing a site with holes in it.
+        if not self.warn_missing_links('Publish your site'): return
         # Step 1: Static or Responsive. No folder browser, no 'to disk'.
         dlg = QDialog(self); dlg.setWindowTitle('Publish your site')
         dlg.setModal(True)
@@ -18004,6 +19475,18 @@ class MainWindow(QMainWindow):
         brk.setEnabled(rb_resp.isChecked()); rb_resp.toggled.connect(brk.setEnabled)
         smooth = _QCheckBox('Smooth scrolling — anchor jumps glide instead of snapping')
         smooth.setChecked(bool(self.site.get('smooth'))); dl.addWidget(smooth)
+        # Clean web addresses (forum §4h, t1219). Off unless asked for: this changes
+        # the address of every page but the home page, and an indexed site that
+        # changes its addresses loses every inbound link to them. The old files
+        # become orphans and are offered for removal below, which is the whole
+        # reason this could not ship before the prune did.
+        clean = _QCheckBox('Clean web addresses — “/about” instead of “/about.html”')
+        clean.setChecked(bool(self.site.get('clean_urls')))
+        clean.setToolTip('Publishes each page as its own folder with an index.html inside, which '
+                         'web hosts serve without the “.html”.\nThe addresses of existing pages '
+                         'change, so links other people have made to them stop working — turn this\n'
+                         'on before you tell anyone about the site rather than after.')
+        dl.addWidget(clean)
         # v1.25 site-wide publish options: cookie banner, custom head code + GA, each a
         # tick plus an "Options…" button (same pattern as the add-ons below). Edits are
         # held in `tmp` so re-ticking the box doesn't lose them.
@@ -18126,6 +19609,7 @@ class MainWindow(QMainWindow):
         self.site['responsive'] = rb_resp.isChecked()
         self.site['breakpoint'] = brk.value()
         self.site['smooth'] = smooth.isChecked()
+        self.site['clean_urls'] = clean.isChecked()
         # v1.25 options. Cookie consent keeps its text/link under the enabled flag.
         cc = tmp25['cookie_consent']; cc['enabled'] = cook.isChecked()
         self.site['cookie_consent'] = cc if cook.isChecked() else {**cc, 'enabled': False}
@@ -18159,6 +19643,25 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP, f"Could not save the site files.\n{ex}"); return
         _wait.close()
         self.settings.setValue('publishDir', folder)
+        # Step 2b: what this site published last time and no longer publishes.
+        # Shown, never swept: `publish_site` wrote nothing away, so the stale
+        # files are still here and still on the host, and a person decides.
+        #
+        # The order is load-bearing. Netlify and GitHub Pages both replace the
+        # whole tree from this folder, so a stale file leaves those hosts only if
+        # it leaves the folder FIRST — which is why the review comes before the
+        # deploy below and not after it. The copies already on an FTP host are a
+        # separate place and get their own offer when the upload runs.
+        stats = getattr(publish_site, 'last_stats', None) or {}
+        self._pending_orphans = {'files': list(stats.get('orphans') or []),
+                                 'dirs': list(stats.get('orphan_dirs') or [])}
+        if self._pending_orphans['files']:
+            gone = self.sweep_orphans(f'the published folder {folder}',
+                                      lambda o, d: prune_folder(folder, o, d))
+            kept = [f for f in self._pending_orphans['files'] if f not in set(gone)]
+            if kept: remember_orphans(folder, files, kept)
+            self.hint(f'Removed {len(gone)} file(s) your site no longer has.' if gone else
+                      f'{len(kept)} file(s) your site no longer has were left in place.')
         # Step 3: where to go next.
         # If this site is ALREADY linked to a Netlify site, don't re-present the
         # whole "how to put it online" guide — the user has published before and
@@ -18173,6 +19676,70 @@ class MainWindow(QMainWindow):
             self.publish_netlify(folder, files)
         else:
             self.go_online(folder, files)
+
+    def sweep_orphans(self, where, delete):
+        """Offer the pending orphan list for removal from one place, and call
+        `delete(files, dirs)` only if the person says yes. Returns what was
+        removed, which is `[]` on every path but consent.
+
+        One method for the folder and for a web host, because the decision is
+        the same decision and only the place differs: the published folder,
+        which is what Netlify and GitHub Pages replace a tree from, and the FTP
+        or SFTP host, which keeps its own copies until something deletes them.
+        Both are offered, separately, because they are separately stale.
+
+        The list comes off the window rather than back out of
+        `publish_site.last_stats`, because building a preview republishes the
+        site into the preview folder and would leave those stats holding a diff
+        of the wrong folder.
+
+        `delete` reports back what it actually removed, so a sweep that could
+        not reach a file is never announced as one that did."""
+        pend = getattr(self, '_pending_orphans', None) or {}
+        files = list(pend.get('files') or [])
+        if not files or not self.review_orphans(files, where):
+            return []
+        return delete(files, list(pend.get('dirs') or []))
+
+    def review_orphans(self, orphans, where):
+        """Show the files this site published last time and no longer publishes,
+        and ask. Returns True only if the person asked for them to be removed.
+
+        **The default is to show, not to delete**, and that is the whole shape of
+        this dialog: Leave them is the default button, the list is the thing with
+        the room on screen, and nothing is removed before this returns. Getting a
+        sweep wrong deletes somebody's files, and the only reason we are allowed
+        to name these at all is that this site wrote every one of them itself —
+        they come from the manifest's diff and never from a scan of the folder,
+        so a `.htaccess` or a `favicon.ico` somebody put there by hand is not in
+        the list and cannot be.
+
+        `where` names the place in plain words, because the folder and the web
+        host are two different copies and a person has to know which one they
+        are being asked about."""
+        from PySide6.QtWidgets import QListWidget
+        dlg = QDialog(self); dlg.setWindowTitle('Files your site no longer has')
+        dlg.setModal(True); dlg.setMinimumWidth(520)
+        v = QVBoxLayout(dlg)
+        head = QLabel(f'<b>{len(orphans)} file(s) were published last time and are not part of '
+                      f'your site any more.</b><br>They are still in {esc(where)}.')
+        head.setWordWrap(True); head.setTextFormat(Qt.RichText); v.addWidget(head)
+        lst = QListWidget(); lst.addItems(orphans)
+        lst.setMinimumHeight(120); lst.setMaximumHeight(260); v.addWidget(lst)
+        note = QLabel('This usually means you renamed or deleted a page. Until they are removed '
+                      'they stay reachable and keep appearing in search results, and your '
+                      '<code>sitemap.xml</code> no longer agrees with what is actually there.'
+                      '<br><br>Only files <b>this site put there itself</b> are listed — anything '
+                      'you or your web host added by hand is never touched.')
+        note.setWordWrap(True); note.setTextFormat(Qt.RichText)
+        note.setStyleSheet('color:palette(placeholder-text)'); v.addWidget(note)
+        bb = QDialogButtonBox()
+        keep = bb.addButton('Leave them', QDialogButtonBox.RejectRole)
+        drop = bb.addButton(f'Delete {len(orphans)} file(s)', QDialogButtonBox.AcceptRole)
+        keep.setDefault(True); keep.setAutoDefault(True)   # the safe answer is the one Enter gives
+        drop.setAutoDefault(False)
+        bb.accepted.connect(dlg.accept); bb.rejected.connect(dlg.reject); v.addWidget(bb)
+        return dlg.exec() == QDialog.Accepted
 
     def go_online(self, folder, files):
         """Guide a non-technical user from a published folder to a live website.
@@ -18397,8 +19964,16 @@ class MainWindow(QMainWindow):
                 if prog.wasCanceled(): cancelled['v'] = True; raise RuntimeError('cancelled')
             sent = ftp_upload_tree(ftp, folder, rdir, progress=on_progress)
             prog.close()
+            # The copies on the host are a different place from the folder, so
+            # they get their own offer even if the folder was already tidied.
+            # Asked after the upload, never before: a prune that ran first and
+            # then failed to upload would have taken pages off a live site and
+            # put nothing back.
+            swept = self.sweep_orphans(f'{esc(host)}{"/" + esc(rdir) if rdir else ""}',
+                                     lambda o, d: ftp_delete_tree(ftp, o, rdir, dirs=d))
             self.hint(f'Uploaded {len(sent)} file(s) via {"FTPS" if use_tls else "FTP"}.')
-            QMessageBox.information(self, APP, f'Upload finished — {len(sent)} file(s) sent to {esc(host)}.')
+            QMessageBox.information(self, APP, f'Upload finished — {len(sent)} file(s) sent to {esc(host)}.'
+                                    + (f'\n{len(swept)} stale file(s) were removed.' if swept else ''))
         except RuntimeError:
             prog.close(); self.hint('FTP upload cancelled.')
         except Exception as ex:
@@ -18529,11 +20104,50 @@ class MainWindow(QMainWindow):
                                 if l.strip() and not SFTP_MKDIR_NOISE.match(l) and not l.startswith('sftp>'))
                 QMessageBox.warning(self, APP, f'SFTP upload failed:\n{why.strip() or "sftp exited with an error."}')
                 return
+            # The stale copies on the host, offered after the upload has landed
+            # and inside this `try` so the askpass helper is still alive for the
+            # second connection. A separate batch rather than `-rm` lines
+            # appended to the upload script, because appending them would mean
+            # asking the question before the upload had happened.
+            def _sweep(o, d):
+                code = self._sftp_batch(exe, argv, env, sftp_delete_script(o, rdir, dirs=d),
+                                        'Removing files your site no longer has…')
+                return o if code == 0 else []
+            swept = self.sweep_orphans(f'{esc(host)}{"/" + esc(rdir) if rdir else ""}', _sweep)
             self.hint(f'Uploaded {len(files)} file(s) via SFTP.')
-            QMessageBox.information(self, APP, f'Upload finished — {len(files)} file(s) sent to {esc(host)}.')
+            QMessageBox.information(self, APP, f'Upload finished — {len(files)} file(s) sent to {esc(host)}.'
+                                    + (f'\n{len(swept)} stale file(s) were removed.' if swept else ''))
         finally:
             if helper:
                 shutil.rmtree(os.path.dirname(helper), ignore_errors=True)
+
+    def _sftp_batch(self, exe, argv, env, lines, label):
+        """Run one short `sftp -b -` script behind a busy dialog and return its
+        exit code. For the orphan sweep, which is a handful of `-rm` lines and
+        has no per-file progress worth showing; the upload keeps its own runner
+        because it needs sftp's `put` echo counted."""
+        from PySide6.QtCore import QProcess, QProcessEnvironment, QEventLoop
+        from PySide6.QtWidgets import QProgressDialog
+        if not lines: return 0
+        proc = QProcess(self)
+        qenv = QProcessEnvironment()
+        for k, val in env.items(): qenv.insert(k, val)
+        proc.setProcessEnvironment(qenv)
+        busy = QProgressDialog(label, None, 0, 0, self)
+        busy.setWindowTitle(APP); busy.setWindowModality(Qt.WindowModal)
+        busy.setMinimumDuration(0); busy.setValue(0); busy.show()
+        QApplication.processEvents()
+        loop = QEventLoop(); proc.finished.connect(lambda *a: loop.quit())
+        proc.start(argv[0], argv[1:])
+        if not proc.waitForStarted(5000):
+            busy.close(); return 1
+        proc.write(('\n'.join(lines) + '\n').encode('utf-8'))
+        proc.closeWriteChannel()
+        loop.exec()
+        if proc.state() != QProcess.NotRunning:
+            proc.kill(); proc.waitForFinished(2000)
+        busy.close()
+        return proc.exitCode()
 
     # ------------------------------------------------------------ updates
     def update_repo(self):
