@@ -3666,6 +3666,16 @@ PIC_ADJUST = [
 ALIGN = {'left': Qt.AlignLeft, 'center': Qt.AlignHCenter, 'right': Qt.AlignRight, 'justify': Qt.AlignJustify}
 DASH = {'solid': Qt.SolidLine, 'dashed': Qt.DashLine, 'dotted': Qt.DotLine}
 
+#: A heading *level* is a property of the paragraph, not a look: level 1 is an
+#: <h1> on the published page, which is what a screen reader navigates by and
+#: what a search engine builds its outline from (JAN-688). The look that comes
+#: with the level is this type scale, applied to the frame's own font size, so
+#: a 16px frame gets a 32px h1 and a 34px frame gets a 68px one -- the page's
+#: own scale rather than a fixed pixel size. ``PUBLISH_CSS`` carries the same
+#: ratios as ``em``, so a heading still looks like a heading after
+#: ``clear_text_format`` has taken the inline size off it.
+HEADING_SCALE = {1: 2.0, 2: 1.6, 3: 1.35, 4: 1.15, 5: 1.0, 6: 0.9}
+
 def qfont(o):
     f = QFont(o.get('font', SANS)); f.setPixelSize(max(1, int(o.get('size', 16))))
     f.setBold(bool(o.get('bold'))); f.setItalic(bool(o.get('italic'))); f.setUnderline(bool(o.get('underline')))
@@ -3807,6 +3817,57 @@ def _replace_word_in_html(html_src, old, new):
         out.append(seg if seg.startswith('<') else re.sub(r'\b' + re.escape(old) + r'\b', new, seg))
     return ''.join(out)
 
+def heading_look(doc, blk, level, o):
+    """Draw one block as a heading of `level`, or as ordinary text for 0.
+
+    The look a level brings with it is the frame's own size times
+    ``HEADING_SCALE`` and bold -- the page's own type scale rather than a fixed
+    pixel size -- and level 0 takes both back off, so Format ▸ Heading ▸ Normal
+    really does return a paragraph to the frame's own type (JAN-688).
+
+    Qt sizes a heading with ``FontSizeAdjustment`` (the old +3..-1 scheme), and
+    that property wins over a pixel size in both the layout and ``toHtml``, so
+    merging a size in is not enough: the adjustment has to be *cleared*, which
+    needs ``setCharFormat`` fragment by fragment rather than a merge. The block's
+    own char format is set as well, so an empty heading still types at the right
+    size."""
+    P = QTextFormat.Property
+    hs = HEADING_SCALE.get(level)
+    px = max(1, round(o.get('size', 16) * hs)) if hs else None
+
+    def relook(cf):
+        cf.clearProperty(P.FontSizeAdjustment)
+        if px is None:
+            cf.clearProperty(P.FontPixelSize); cf.clearProperty(P.FontPointSize)
+            if not o.get('bold'): cf.clearProperty(P.FontWeight)
+        else:
+            cf.setProperty(P.FontPixelSize, px); cf.setFontWeight(QFont.Bold)
+        return cf
+
+    cur = QTextCursor(doc); cur.setPosition(blk.position())
+    cur.setBlockCharFormat(relook(blk.charFormat()))
+    frags = [(f.position(), f.length(), f.charFormat()) for f in
+             (it.fragment() for it in _frag_iter(blk))]
+    for pos, ln, cf in frags:
+        cur.setPosition(pos); cur.setPosition(pos + ln, QTextCursor.KeepAnchor)
+        cur.setCharFormat(relook(cf))
+    # The line height is set from the frame's size in make_doc, so a heading whose
+    # level has just changed needs it re-derived at the new scale or the bigger
+    # type is published inside the old, smaller line box.
+    lh = o.get('lh', 1.4)
+    if lh != 'normal':
+        bf = blk.blockFormat(); bf.setLineHeight(float(lh) * o.get('size', 16) * (hs or 1.0), 3)
+        cur.setPosition(blk.position()); cur.setBlockFormat(bf)
+
+
+def _frag_iter(blk):
+    """The block's fragments, as an ordinary iterable."""
+    it = blk.begin()
+    while not it.atEnd():
+        yield it
+        it += 1
+
+
 def make_doc(o):
     doc = QTextDocument(); doc.setDocumentMargin(0); doc.setDefaultFont(qfont(o))
     opt = QTextOption(); opt.setAlignment(ALIGN.get(o.get('align', 'left'), Qt.AlignLeft))
@@ -3826,12 +3887,21 @@ def make_doc(o):
         cur.setPosition(blk.position())
         bf = blk.blockFormat(); bf.setTopMargin(0)
         bf.setBottomMargin(0 if not blk.next().isValid() or o['type'] != 'text' else gap)
+        # A heading paragraph is drawn at the frame's own type scale. Qt renders a
+        # heading block at its own keyword size (xx-large and friends) and will
+        # overwrite any pixel size stored inside an <h1> every time the HTML is
+        # reloaded, so the scale has to be re-applied here rather than baked into
+        # the markup -- measured on JAN-688.
+        lvl = bf.headingLevel()
+        hs = HEADING_SCALE.get(lvl, 1.0)
         lh = o.get('lh', 1.4)
         if lh != 'normal':
-            bf.setLineHeight(float(lh) * o.get('size', 16), 3)  # 3 = MinimumHeight, like CSS line-height
+            bf.setLineHeight(float(lh) * o.get('size', 16) * hs, 3)  # 3 = MinimumHeight, like CSS line-height
         if not bf.hasProperty(QTextBlockFormat.BlockAlignment):
             bf.setAlignment(ALIGN.get(o.get('align', 'left'), Qt.AlignLeft))
-        cur.setBlockFormat(bf); blk = blk.next()
+        cur.setBlockFormat(bf)
+        if lvl: heading_look(doc, blk, lvl, o)
+        blk = blk.next()
     pad = o.get('pad', 8) if o['type'] == 'text' else 0
     doc.setTextWidth(max(10, o['w'] - 2 * pad))
     return doc
@@ -3880,6 +3950,24 @@ def clear_text_format(o, keys):
         cur.setPosition(pos); cur.setPosition(pos + ln, QTextCursor.KeepAnchor); cur.setCharFormat(cf)
     return _doc_body(doc)
 
+def set_heading_html(html, level, o=None):
+    """Put heading `level` (1-6, or 0 for an ordinary paragraph) on every
+    paragraph of a text frame's HTML, and return the new HTML.
+
+    The level lives on the paragraph, so it is carried by the ``<h1>``..``<h6>``
+    tag ``toHtml`` writes -- which is the tag the publisher then emits, and the
+    reason a screen reader hears a heading rather than a paragraph (JAN-688)."""
+    probe = dict(o or {}, html=html or '<p></p>')
+    probe.setdefault('type', 'text'); probe.setdefault('w', 400); probe.setdefault('h', 100)
+    doc = make_doc(probe)
+    cur = QTextCursor(doc); blk = doc.begin()
+    while blk.isValid():
+        cur.setPosition(blk.position())
+        bf = blk.blockFormat(); bf.setHeadingLevel(level); cur.setBlockFormat(bf)
+        heading_look(doc, blk, level, probe)
+        blk = blk.next()
+    return _doc_body(doc)
+
 def lift_text_format(o):
     """If every word shares one size / colour / font set on the words themselves, make it the frame's
     setting instead, so the toolbar shows and changes what you actually see."""
@@ -3889,12 +3977,17 @@ def lift_text_format(o):
     doc = make_doc(o); seen = {'size': set(), 'color': set(), 'font': set()}; n = 0
     blk = doc.begin()
     while blk.isValid():
+        # A heading's size is derived from the frame's size by HEADING_SCALE, so it is
+        # not evidence of what the frame's size should be -- lifting it would scale the
+        # heading again on the next open, and again on the one after (JAN-688).
+        head = bool(blk.blockFormat().headingLevel())
         it = blk.begin()
         while not it.atEnd():
             f = it.fragment(); cf = f.charFormat()
             if f.text().strip() and not cf.isAnchor():
                 n += 1
-                seen['size'].add(cf.intProperty(P.FontPixelSize) if cf.hasProperty(P.FontPixelSize) else
+                seen['size'].add(None if head else
+                                 cf.intProperty(P.FontPixelSize) if cf.hasProperty(P.FontPixelSize) else
                                  (round(cf.doubleProperty(P.FontPointSize) * 4 / 3) if cf.hasProperty(P.FontPointSize) else None))
                 seen['color'].add(cf.foreground().color().name() if cf.hasProperty(P.ForegroundBrush) else None)
                 fam = cf.fontFamilies() if cf.hasProperty(P.FontFamilies) else None
@@ -5497,6 +5590,18 @@ a.obj{color:inherit;text-decoration:none}
 /* Paragraph studio: space before/after, first-line and block indent (unset = 0, no change). */
 .obj-text p,.obj-text li{margin-top:var(--p-sb,0);padding-left:var(--p-pl,0);text-indent:var(--p-ti,0)}
 .obj-text p{margin-bottom:calc(var(--pg,.6)*1em + var(--p-sa,0px))}
+/* A heading level carries a default look: the frame's own size times the type
+   scale, as em so it follows the frame rather than a fixed pixel count. The
+   editor writes the same scale inline, so this is what a heading falls back to
+   once that inline size is cleared, and what an imported heading uses (JAN-688). */
+.obj-text :is(h1,h2,h3,h4,h5,h6),.obj-artistic :is(h1,h2,h3,h4,h5,h6),.obj-button :is(h1,h2,h3,h4,h5,h6){margin:0 0 calc(var(--pg,.6)*1em);font-weight:700;line-height:1.2}
+.obj-text h1,.obj-artistic h1,.obj-button h1{font-size:2em}
+.obj-text h2,.obj-artistic h2,.obj-button h2{font-size:1.6em}
+.obj-text h3,.obj-artistic h3,.obj-button h3{font-size:1.35em}
+.obj-text h4,.obj-artistic h4,.obj-button h4{font-size:1.15em}
+.obj-text h5,.obj-artistic h5,.obj-button h5{font-size:1em}
+.obj-text h6,.obj-artistic h6,.obj-button h6{font-size:.9em}
+.obj-text :is(h1,h2,h3,h4,h5,h6):last-child{margin-bottom:0}
 .obj-artistic{white-space:nowrap}
 .obj-button{display:flex;flex-direction:column;justify-content:center}
 .obj-picture img{width:100%;height:100%;display:block}
@@ -7079,6 +7184,22 @@ def custom_obj_parts(o):
         attr_suffix += f' {name}="{esc(val)}"' if val else f' {name}'
     return id_attr, cls_suffix, css_suffix, attr_suffix
 
+def page_h1(page):
+    """The text of the page's first level-1 heading, or ''.
+
+    Before JAN-688 nothing this app produced carried an ``<h1>``, so the search
+    title could only ever be the page's name in the Site tree. Now that
+    Format ▸ Heading puts a real level on a paragraph, the page's own headline is
+    the better title -- and the one a search engine will show against the result,
+    because it is the one the visitor sees."""
+    for o in page.get('objects', []):
+        if o.get('type') not in ('text', 'artistic', 'button'): continue
+        m = re.search(r'<h1\b[^>]*>(.*?)</h1>', o.get('html', ''), re.I | re.S)
+        if m:
+            txt = re.sub(r'\s+', ' ', H.unescape(re.sub(r'<[^>]+>', ' ', m.group(1)))).strip()
+            if txt: return txt
+    return ''
+
 def _page_text(page):
     """Plain text of a page's text objects (tags stripped, whitespace tidied)."""
     return re.sub(r'\s+', ' ', H.unescape(re.sub(r'<[^>]+>', ' ',
@@ -7168,8 +7289,8 @@ def seo_head(site, page, img):
     sseo = site.get('seo', {}) or {}
     pseo = page.get('seo', {}) or {}
     base = (sseo.get('base_url') or '').strip().rstrip('/')
-    # Effective title: page override, else "{title} | {site name}"
-    title = (pseo.get('title') or '').strip() or f'{page["title"]} | {site["name"]}'
+    # Effective title: page override, else "{the page's own <h1>, or its name} | {site name}"
+    title = (pseo.get('title') or '').strip() or f'{page_h1(page) or page["title"]} | {site["name"]}'
     # Description: override, else auto from page words (same rule as before)
     desc = (pseo.get('description') or '').strip()
     if not desc:
@@ -8252,7 +8373,7 @@ class HtmlToBlocks:
     def __init__(self, imgfn, linkfn):
         self.imgfn, self.linkfn = imgfn, linkfn
         self.blocks, self.paras, self.cur, self.stack, self.links = [], [], [], [], []
-        self.align = None; self.ol = []
+        self.align = None; self.ol = []; self.head = None
 
     def _open(self):
         if not self.cur: self.cur.append(''.join(o for o, _ in self.stack))
@@ -8273,17 +8394,18 @@ class HtmlToBlocks:
         h = ''.join(self.cur); self.cur = []
         h = re.sub(r'(?:\s*<br>)+\s*((?:</[a-z]+>\s*)*)$', r'\1', h)
         visible = re.sub(r'<[^>]+>|&nbsp;|\s', '', h)
-        self.paras.append((self.align, h if visible else ''))
+        self.paras.append((self.align, h if visible else '', self.head))
 
     def flush_text(self):
         self.flush_para()
         out, blank = [], True
-        for al, h in self.paras:
+        for al, h, tag in self.paras:
             if not h:
                 if not blank: out.append('<p>&nbsp;</p>')
                 blank = True; continue
             blank = False
-            out.append(f'<p align="{al}">{h}</p>' if al in ('center', 'right', 'justify') else f'<p>{h}</p>')
+            t = tag or 'p'
+            out.append(f'<{t} align="{al}">{h}</{t}>' if al in ('center', 'right', 'justify') else f'<{t}>{h}</{t}>')
         while out and out[-1] == '<p>&nbsp;</p>': out.pop()
         if out: self.blocks.append(('text', ''.join(out)))
         self.paras = []
@@ -8349,9 +8471,16 @@ class HtmlToBlocks:
         if al in ('left', 'center', 'right', 'justify'): self.align = None if al == 'left' else al
         if n == 'center': self.align = 'center'
         css = self.wrapper(el)
-        hsize = {'h1': 32, 'h2': 26, 'h3': 21, 'h4': 18, 'h5': 16, 'h6': 14}.get(n)
-        if hsize:
-            css = [c for c in css if not c.startswith('font-size')] + [f'font-size:{hsize}px', 'font-weight:700']
+        # An imported heading keeps its *level*: the paragraph comes out as an
+        # <h1>..<h6> rather than a <p> wearing a 32px span, so what the page it came
+        # from said was a heading is still a heading when this one publishes
+        # (JAN-688). The size then comes from the frame's own type scale, so a
+        # font-size the source set on the heading itself is dropped with it.
+        head = n if n in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6') else None
+        saved_head = self.head
+        if head:
+            self.head = head
+            css = [c for c in css if not c.startswith('font-size')]
         pushed = 0
         if css: self.stack.append((f'<span style="{";".join(css)}">', '</span>')); pushed = 1
         if n in ('ol', 'ul'): self.ol.append(0 if n == 'ol' else None)
@@ -8364,7 +8493,7 @@ class HtmlToBlocks:
         self.flush_para()
         if n in ('ol', 'ul'): self.ol.pop()
         for _ in range(pushed): self.stack.pop()
-        if hsize: self.paras.append((None, ''))
+        self.head = saved_head
         self.align = saved
 
     def image(self, el):
@@ -11619,6 +11748,15 @@ class MainWindow(QMainWindow):
                                      ['document-open', 'document-import'],
                                      tip='Open a WebPlus .wpp publication as an editable site')
         del self.a['import_']
+        # Format ▸ Heading: a heading *level* on the paragraph (JAN-688). Ctrl+Alt+1..6
+        # is what every other editor uses for this, and Ctrl+Alt+0 for ordinary text.
+        self.a['head_none'] = self.act('&Normal Paragraph', lambda: self.text_heading(0), 'Ctrl+Alt+0',
+                                       ['format-text-direction-ltr', 'text-x-generic'],
+                                       tip='Take the heading level off the selected paragraphs')
+        for n in range(1, 7):
+            self.a[f'head{n}'] = self.act(f'Heading &{n}', lambda _=False, k=n: self.text_heading(k), f'Ctrl+Alt+{n}',
+                                          [f'format-text-heading-h{n}', 'format-text-bold'],
+                                          tip=f'Make the selected paragraphs a level-{n} heading — publishes as <h{n}>')
         self.a['rulers'].setChecked(self.settings.value('rulers', True, type=bool))
         self.a['grid'].setChecked(self.show_grid); self.a['snap'].setChecked(self.snap_grid)
         for k in ('cut', 'copy', 'paste', 'undo', 'redo', 'selall', 'bold', 'italic', 'underline'):
@@ -11671,8 +11809,9 @@ class MainWindow(QMainWindow):
         list_sub = [a['list_disc'], a['list_circle'], a['list_square'], None,
                     a['list_decimal'], a['list_loweralpha'], a['list_upperalpha'],
                     a['list_lowerroman'], a['list_upperroman'], None, a['list_none']]
+        head_sub = [a['head_none'], None] + [a[f'head{n}'] for n in range(1, 7)]
         menu('F&ormat', [a['bold'], a['italic'], a['underline'], None, a['aleft'], a['acenter'], a['aright'], a['ajust'],
-                         None, ('Lists / Bullets', list_sub), None,
+                         None, ('Heading', head_sub), ('Lists / Bullets', list_sub), None,
                          self.act('Chec&k Spelling…', lambda: self.spell_dialog(), 'F7', ['tools-check-spelling', 'gtk-spell-check']),
                          a['pageprops']])
         al = [self.act(n, lambda _=False, k=k: self.align(k), None, ic) for k, n, ic in (
@@ -12793,7 +12932,14 @@ class MainWindow(QMainWindow):
             ('Primary button', dict(fill='#2a7d6b', color='#ffffff', radius=6, bold=True, strokeW=0)),
             ('Outline', dict(fill='', stroke='#2a7d6b', strokeW=2, radius=6, color='#2a7d6b')),
             ('Soft panel', dict(fill='#f3f6f8', stroke='', strokeW=0, radius=10)),
-            ('Heading', dict(color='#1f2a30', size=34, bold=True, font='Montserrat', lh=1.15)),
+            # `level` is not a look, so it is not in STYLE_KEYS and Capture never
+            # records one; apply_style turns it into a real heading level on the
+            # text, which is what makes this style publish an <h1> (JAN-688). The
+            # size it used to carry has gone with it: level 1 is HEADING_SCALE's
+            # 2x of the frame's own size, so a default 16px text frame lands on
+            # 32px against the 34px this style used to set by hand -- and on any
+            # other frame it is that frame's type rather than a fixed pixel count.
+            ('Heading', dict(color='#1f2a30', bold=True, font='Montserrat', lh=1.15, level=1)),
             ('Subtle note', dict(color='#6b7378', size=14, italic=True)),
             ('Pill tag', dict(fill='#eef3f1', color='#2a7d6b', radius=40, bold=True, strokeW=0)),
         ]
@@ -12821,9 +12967,13 @@ class MainWindow(QMainWindow):
         self.commit()
         for o in objs:
             for k, v in props.items():
-                o[k] = copy.deepcopy(v)
+                if k != 'level': o[k] = copy.deepcopy(v)
             if o.get('html') and any(k in TEXT_PROPS for k in props):
                 o['html'] = clear_text_format(o, [k for k in props if k in TEXT_PROPS])
+            # A style may carry a heading *level* as well as a look; it goes onto the
+            # paragraphs rather than onto the object, so the frame publishes <h1>.
+            if 'level' in props and o.get('html') and o['type'] in ('text', 'artistic', 'button'):
+                o['html'] = set_heading_html(o['html'], int(props['level']), o)
         self.refresh()
         self.hint(f'Applied style “{ref[1]}”.')
 
@@ -14015,6 +14165,40 @@ class MainWindow(QMainWindow):
         lf = QTextListFormat(); lf.setStyle(STYLES.get(style, QTextListFormat.ListDisc)); lf.setIndent(1)
         c.createList(lf)
         self.editor.setTextCursor(c)
+
+    def text_heading(self, level):
+        """Make the selected paragraphs headings of `level` (1-6), or ordinary
+        paragraphs again with 0.
+
+        This is a *level*, not a look: it publishes as ``<h1>``..``<h6>``, which
+        is what a screen reader navigates by and what a search engine builds a
+        page outline from. The look the level brings with it is the frame's own
+        size times ``HEADING_SCALE``, so it still reads as the page's own type
+        and can be overridden afterwards (JAN-688)."""
+        if self.editor:
+            doc = self.editor.document(); c = self.editor.textCursor()
+            first, last = sorted((c.selectionStart(), c.selectionEnd()))
+            blks, b = [], doc.findBlock(first)
+            while b.isValid() and b.position() <= last:
+                blks.append(b.position()); b = b.next()
+            o = self.find(self.edit_id) or {}
+            cur = QTextCursor(doc)
+            for pos in blks:
+                b = doc.findBlock(pos); cur.setPosition(pos)
+                bf = b.blockFormat(); bf.setHeadingLevel(level); cur.setBlockFormat(bf)
+                heading_look(doc, b, level, o)
+            self.editor.setTextCursor(c)
+            self.hint('Heading level cleared.' if not level else f'Paragraph is now a Heading {level} — it publishes as <h{level}>.')
+            return
+        objs = [o for o in self.sel_objs() if o['type'] in ('text', 'artistic', 'button') and not o.get('locked')]
+        if not objs:
+            self.hint('Select a text frame — or double-click into one and select the paragraphs — then choose a heading level.')
+            return
+        self.commit()
+        for o in objs:
+            if o.get('html'): o['html'] = set_heading_html(o['html'], level, o)
+        self.refresh()
+        self.hint('Heading level cleared.' if not level else f'Heading {level} — publishes as <h{level}>.')
 
     def set_prop(self, key, val):
         if self.editor and key in ('font', 'size', 'color'):
@@ -17701,7 +17885,11 @@ class MainWindow(QMainWindow):
         self.hint(f'Imported text from “{os.path.basename(path)}”. Drag its handles to resize the box.')
 
     def _text_to_html(self, text, ext):
-        """Convert file contents to the simple <p>/<h3>/<b>/<i> HTML the text boxes use."""
+        """Convert file contents to the simple <p>/<h1>-<h6>/<b>/<i> HTML the text
+        boxes use. A heading keeps the level the file gave it -- Markdown's `##` is a
+        level 2 and an imported <h2> is a level 2 -- because that level now reaches
+        the published page as a real <h2> (JAN-688); before it did not, and every
+        heading was flattened to one <h3>."""
         if ext in ('.html', '.htm'):
             try:
                 from bs4 import BeautifulSoup
@@ -17717,7 +17905,7 @@ class MainWindow(QMainWindow):
                     t = re.sub(r'\s+', ' ', el.get_text(' ', strip=True))
                     if not t: continue
                     if el.name in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6'):
-                        parts.append(f'<h3>{H.escape(t)}</h3>')
+                        parts.append(f'<{el.name}>{H.escape(t)}</{el.name}>')
                     elif el.name == 'li':
                         parts.append(f'<p>• {H.escape(t)}</p>')
                     else:
@@ -17737,7 +17925,8 @@ class MainWindow(QMainWindow):
             if is_md:
                 mh = re.match(r'^(#{1,6})\s+(.*)$', blk)
                 if mh:
-                    out.append(f'<h3>{self._md_inline(mh.group(2).strip())}</h3>'); continue
+                    t = f'h{len(mh.group(1))}'
+                    out.append(f'<{t}>{self._md_inline(mh.group(2).strip())}</{t}>'); continue
                 # list block: each line starting with - or *
                 lines = blk.splitlines()
                 if all(re.match(r'^\s*[-*+]\s+', ln) for ln in lines):
