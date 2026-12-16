@@ -1782,6 +1782,34 @@ search engines expect. These are ordinary web files that any host in the world c
   'Click <b>Publish</b>. WEBcreator writes the whole site to a folder for you — you do not have to pick folders or file names.',
   'It then offers to put the site online (see below).')}
 {fig(dlg('Publish your site'), 'Publishing: responsive or static, where the phone column starts, and WEBcreator writes the files automatically.')}"""),
+      ("Clean web addresses", f"""
+<p>Normally each page is published as its own <code>.html</code> file, so your About page lives at
+<code>your-site.com/about.html</code>. Tick <b>Clean web addresses</b> in the Publish dialog and it is
+published at <code>your-site.com/about</code> instead &mdash; the same page, with a tidier address. Behind
+the scenes WEBcreator gives each page a folder of its own, which every web host serves without the
+<code>.html</code>. Your home page does not change: it is already the plain address of the site.</p>
+{caution('Turn this on before you tell anyone about the site rather than after. It changes the address of '
+         'every page but the home page, so any link somebody has already made &mdash; a bookmark, a post, '
+         'a search result &mdash; stops working. WEBcreator lists the old files afterwards so you can '
+         'remove them (see below), but it cannot repair a link somebody else made.')}
+{note('A browser preview always uses the ordinary <code>.html</code> addresses, whatever this is set to. A clean address needs a real web host to resolve it; opening the folder from your own disk, a browser has no server to ask. The page itself looks identical either way.')}"""),
+      ("Files your site no longer has", f"""
+<p>Publishing writes and overwrites &mdash; it does not delete. If you rename a page from <i>About</i> to
+<i>About Us</i>, the new <code>about-us.html</code> is written and the old <code>about.html</code> is still
+sitting there: still a real page, still turning up in search results, and no longer listed in your own
+<code>sitemap.xml</code>. The same happens when you delete a page, or remove the last photo that used an
+image.</p>
+<p>So after each publish WEBcreator compares what it has just written against what it wrote last time, and
+if anything has dropped off the list it shows you:</p>
+<ul>
+<li><b>Leave them</b> &mdash; the safe answer, and the one <kbd>Enter</kbd> gives. Nothing is removed,
+and you are reminded about the same files the next time you publish: leaving them means <i>not now</i>, not
+<i>never mention this again</i>.</li>
+<li><b>Delete</b> &mdash; removes those files from the published folder. When you next upload over FTP or
+SFTP you are asked again about the copies on the web host, because those are a separate place.</li>
+</ul>
+{note('Only files WEBcreator itself published are ever listed. Anything you or your web host put in the folder by hand &mdash; a <code>.htaccess</code>, a favicon, a folder of downloads &mdash; is never touched, because WEBcreator keeps a record of what it wrote rather than guessing from what is there.')}
+{caution('Publishing to Netlify or GitHub Pages? Remove the old files <b>before</b> the upload runs. Both of those replace the live site with whatever is in the folder, so a stale file still in the folder is still on the web.')}"""),
       ("Putting it online", f"""
 <p>Once the files are written, WEBcreator helps you get them onto the web. It cannot host the site for you
 &mdash; that needs your own account somewhere &mdash; but it explains each option in plain English and opens

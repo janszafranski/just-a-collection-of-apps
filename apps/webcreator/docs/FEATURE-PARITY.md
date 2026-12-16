@@ -46,15 +46,16 @@ make impossible.
 cd ~/.local/share/webcreator && python3 -m unittest -v test_parity
 ```
 
-**109 cases, one skip** (the spell-checker's, on a machine with no system
+**127 cases, one skip** (the spell-checker's, on a machine with no system
 dictionary) — 67 from JAN-619, 21 from JAN-677, 5 from JAN-678, 4 from JAN-684,
-6 from JAN-688 and 6 from JAN-652. The suite needs nothing
-installed beyond PySide6 and runs headless under `QT_QPA_PLATFORM=offscreen`.
+6 from JAN-688, 6 from JAN-652, 3 from JAN-689, 2 from JAN-698, 3 from JAN-691
+and 10 from JAN-690. The suite needs nothing installed beyond PySide6 and runs
+headless under `QT_QPA_PLATFORM=offscreen`.
 Two cases step aside when an optional library is absent and say so
 (`Pillow` for the picture adjustments, `BeautifulSoup` for the folder import);
 on this machine both are present and both ran.
 
-**100 ticked, 16 open or declined.** All 109 cases are cited by name below, so
+**105 ticked, 12 open or declined.** All 127 cases are cited by name below, so
 every case belongs to a box. **Four ticked boxes name no case of their own**
 and each says where its evidence is instead: section **A**'s installer line
 (shell, not Python, and the only tick in this document resting on something
@@ -63,6 +64,21 @@ every other case in the file is built on), section **L**'s Task Monitor line
 (counted in **A**'s fourteen panels) and section **O**'s WebPlus-importer line
 (its own suite, `test_webplus_import.py`, which needs Jan's archive). Those
 four are listed here rather than left to be noticed.
+
+**All three of those numbers are counted, not carried forward**, and they are
+said so because they keep not being. A card that ticks a box or adds cases has
+to move two totals and a composition line at the head of a 1,400-line file, and
+card after card has moved the boxes and left the totals: the head of this
+document was claiming **109 cases against a suite of 117, and 100 ticks against
+103 boxes** when this card rebased onto it — JAN-689, JAN-698 and JAN-691 had
+each added cases, none of the three had moved a total, and the same gap was
+there before JAN-652 and JAN-688 closed it by hand. So the numbers above were
+not incremented, they were taken: the suite was run (`Ran 127 tests … OK
+(skipped=1)`) and the boxes were counted (`grep -c '^\s*- \[x\]'` → 105,
+`- [ ]` → 12). Anyone
+touching a box should do the same two things rather than add one to what is
+written here; the alternative is a census that has to be re-derived from
+scratch every few cards, which is what happened here.
 
 **The open count went from 7 to 19 and that is the pass working, not the app
 getting worse.** Twelve of the nineteen were new and every one of them was found
@@ -85,7 +101,11 @@ section **M**'s stubs with it — fifteen — and **JAN-691 closed §4e's untype
 form field**, so the count is fourteen. That last one is the first close in the
 run that did *not* correct the register's description of its box: this line had
 said the output was standard and the work was the field editor, and that is
-exactly how it went.
+exactly how it went. **JAN-690 then closed two more together** — §4h's
+server-side delete and §4h's clean URLs — so the count is twelve. Those two
+are one card and not two because the second produces the first: turning clean
+URLs on an indexed site orphans a file on the server for every page at once, so
+shipping it before the prune would have been shipping the bug before the fix.
 
 **And `offscreen` cannot refuse anything.** With no compositor, `move()` and
 `setGeometry()` on a top-level always appear to work, so no line below claims
@@ -879,8 +899,109 @@ that cannot.
       `PreviewingAndPublishing.test_a_base_url_turns_on_the_sitemap_and_robots_points_at_it`.
 - [ ] **Publishing to WebPlus.net (p. 156)** — *declined.* Serif's own paid hosting, retired with the product, and three of the 31 videos are about setting it up. There is nothing to build: the destination does not exist. Publishing to a folder and publishing over FTP are both ticked above and between them reach every host that does.
 - [ ] **`<meta name="keywords">`** — *declined, and the first thing to say is that the SEO dialog's **focus keyword** is a different thing and does exist.* Video `rh5tpbqz0is` sets *"the search engine description and keywords"* in X8's site properties, so this is a real X8 field; it is refused because Google stopped reading the tag in 2009 and the others followed, which makes it a box whose only effect is to tell a competitor what you are targeting. **One correction belongs with the refusal**: the Auto-generate SEO command's tooltip says it fills in *"titles, descriptions and keywords"*, and what it actually fills in is a title, a description and a single focus keyword that no tag carries. The tooltip overpromises by one word and should be fixed; see the build list.
-- [ ] **Clean URLs, without the `.html`** — the forum's §4h (t1219). Every page here publishes as `<name>.html` and every link points at it, measured. The gap is not the file name — a static host serves `/about/index.html` at `/about` on its own — it is that nothing in the app can be told to emit that shape, and changing it after a site is indexed breaks every inbound link. **Open**, and wanted mainly by people who care how a URL reads.
-- [ ] **Deleting a page on the server, and pruning what the site no longer has** — the forum's §4h (t1179). Publishing writes and overwrites; it never deletes. Rename a page or drop one and its old file stays on the host forever, still reachable, still in anyone's index, and `sitemap.xml` now disagrees with what is actually there. Quick Publish makes this worse rather than better, because it is the feature that stops a full rewrite. **Open**, and the one open box in this chapter with a correctness argument rather than a convenience one — though it is also the one where getting it wrong deletes somebody's files, so it wants a "these will be removed" list before it wants a button.
+- [x] **Deleting a page on the server, and pruning what the site no longer has** — *was the one open box in this chapter with a correctness argument rather than a convenience one; closed by JAN-690*
+      <br>The forum's §4h (t1179). Publishing wrote and overwrote and never
+      deleted: no unlink, no orphan sweep, no record of what went out last time
+      anywhere in the publish path. So renaming *About* to *About Us* left
+      `about.html` on the host forever — still reachable, still in anybody's
+      index, still linked from any page that cached it — while `sitemap.xml` had
+      moved on to `about-us.html`. The site and its own sitemap disagreed and
+      nothing on screen said so. **Quick Publish made it worse rather than
+      better**, because it is the feature that stops a full rewrite, so the
+      stale file was never even passed over.
+      <br>**A manifest and a diff, never a sweep of the output folder.**
+      `.webcreator-publish.json` is written beside the output and uploaded with
+      it, holding the set of files this site believes it published; the next
+      publish diffs it and the difference lands in
+      `publish_site.last_stats['orphans']`. That shape is the whole safety
+      argument: a host folder holds things this app did not put there — a
+      `.htaccess`, a favicon somebody uploaded by hand, a folder the host
+      installed — and a publisher that removes whatever it does not recognise
+      removes those. A folder published before the manifest existed has no
+      manifest, and **not knowing means offering nothing** rather than offering
+      everything; so does a corrupt one.
+      <br>**Shown, and acted on only on consent.** `publish_site` deletes
+      nothing at all. The list is presented, `Leave them` is the default button
+      so the answer <kbd>Enter</kbd> gives is the safe one, and both answers are
+      driven — a dialog that is shown and then ignored is the same defect as one
+      that was never shown. **`Leave them` means *not now* and not *never
+      mention this again***: a file somebody declined to remove is still out
+      there, so it goes back into the manifest and is named again at the next
+      publish. The cost of that is being asked twice; the cost of the other way
+      is one "not now" turning into a live page nothing can ever find for them
+      again, which is this card's own defect wearing a consent dialog. The
+      published folder and the web host are offered
+      separately, because they are separately stale, and the folder is offered
+      **first**: Netlify and GitHub Pages both replace a tree from that folder,
+      so a stale file leaves those hosts only if it leaves the folder before the
+      deploy runs. The forum's claim that Pages "already prunes" is true only in
+      that sense and is written down here rather than repeated.
+      <br>**One deleter, three transports, the same shape as the walker above.**
+      `delete_tree` is `upload_tree`'s neighbour and mirror: the two must agree
+      about what `remote_dir` means and how a relative path joins to it, or an
+      upload and a prune aimed at the same host would act on two different
+      trees. Folders that held nothing but orphans go out as directory removals,
+      deepest first — and every transport refuses one that still holds
+      something (FTP's `RMD`, sftp's `-rmdir`, `os.rmdir`), which is the safety
+      rather than a check of ours. Driven against the same recording FTP
+      stand-in as the walker box above, so it needs no network, and the upload is
+      asserted to send **no delete at all**. Evidence:
+      `PreviewingAndPublishing.test_a_renamed_page_leaves_a_stale_file_the_next_publish_names`,
+      `…test_the_orphan_list_is_shown_and_nothing_is_removed_without_consent`,
+      `…test_the_orphan_dialog_lists_the_files_and_defaults_to_leaving_them`,
+      `…test_leaving_an_orphan_alone_means_it_is_offered_again_and_not_forgotten`,
+      `…test_a_folder_the_app_did_not_publish_into_is_never_offered_for_deletion`.
+- [x] **Clean URLs, without the `.html`** — *closed by JAN-690, and deliberately not before it*
+      <br>The forum's §4h (t1219). Every page published as `<name>.html` and
+      every link pointed at it, measured. The gap was never the file name — a
+      static host serves `/about/index.html` at `/about` on its own — it was
+      that nothing in the app could be told to emit that shape. Behind
+      `site['clean_urls']`, every page but the home page is published as
+      `<name>/index.html` and addressed as `<name>/`; the home page does not
+      move, because it is already the one address a host serves clean.
+      <br>**This rode with the box above and could not have shipped before it.**
+      Switching an indexed site from `about.html` to `about/` orphans a file on
+      the server for *every page at once* — each one live, each one indexed, each
+      one now contradicting the new sitemap — which is precisely the defect the
+      box above exists to fix. Doing clean URLs first would have been shipping
+      the bug before the fix. The switch now produces an orphan list the person
+      is shown, which is what makes it safe to offer at all; the case that
+      measures that is named below.
+      <br>**One place, because the failure is always one of the places being
+      forgotten.** The nav, a button, a hotspot, a text frame's own `<a href>`,
+      the lightbox and a raw HTML fragment the person pasted in all go through
+      `page_html` and all come out through one rewrite, which maps a page link to
+      its clean address *and* adds the `../` the moved page now needs for the
+      stylesheet, the pictures and the fonts. The two halves have to happen
+      together: a page moved down a folder with its stylesheet link left at the
+      top is a site with no styling. The sitemap, the canonical tag, `og:url`,
+      `news.json` and the RSS item links go through one `page_url_path` for the
+      same reason.
+      <br>**Off unless asked for, and the preview is always built with it off.**
+      Changing the addresses of an indexed site breaks every inbound link to
+      them, so it is a decision somebody takes and never something an upgrade
+      does to them — a document saved without the flag publishes byte for byte
+      what it always did, measured across all 38 object types. And a preview
+      opens over `file://`, where `about/` is a directory and not a page, so a
+      clean-URL site would preview as a set of broken links; only a web server
+      turns `/about` into `about/index.html`. Served from a real HTTP server the
+      shape resolves as promised: `/about` → 301 → `/about/` → 200, and every
+      relative link on that page returns 200. Evidence:
+      `PreviewingAndPublishing.test_clean_urls_move_every_page_and_every_link_and_address_that_names_it`,
+      `…test_turning_clean_urls_on_orphans_the_old_address_of_every_page_at_once`,
+      `…test_a_site_that_was_never_told_about_clean_urls_publishes_as_it_always_did`,
+      `…test_the_preview_is_always_built_with_clean_urls_off`,
+      `…test_a_clean_url_page_carries_a_linked_picture_and_a_real_heading`.
+      <br>That last one is the merge's case rather than the feature's. `clean_urls`
+      was built while **C**'s linked pictures (JAN-652) and **J**'s heading levels
+      (JAN-688) were being built beside it, and the three met without a single
+      textual conflict — because the rewrite is a pass over the *emitted* page
+      rather than a parameter threaded through the publisher, so every object
+      type goes through it by construction. That argument is sound and it is
+      still an argument, so a linked picture and a real `<h1>` are published onto
+      a moved page and read back: a linked asset is the one picture whose bytes
+      come off the person's disk at publish time, which makes "it lands in
+      `images/` and the moved page can still see it" two claims and not one.
 
 ## M. The inert census
 
@@ -1092,8 +1213,8 @@ exactly why the corpus is kept.
 | **4g** | dropdown children run off the right edge (t858) | **real gap — small** | Our submenu is CSS and opens left-aligned under its parent with no edge detection, so a drop-down under the last nav item can overflow a narrow window. Not seen in the suite because `offscreen` has no window width to overflow — which is exactly the class of claim section **A** warns cannot be tested here. Named in the build list as a CSS fix (`right:0` on the last item), not as a box this register can tick |
 | **4g** | *"there was an error generating the navbar"* appears as the Google search result text (t495) | **already satisfied** | The nav cannot fail into a string: it is built from the page list, and if there are no pages there are no items. And the search result text is now the meta description, which is the **4c** line above |
 | **4h** | **download a live site back into the editor** (t465, t425) | **already satisfied, approximately** | File ▸ Import Website Folder reads a folder of HTML into pages and objects — the thing WebPlus support said *"cannot be converted back into design elements"*. Approximate by nature, and the import dialog says so. `BeyondX8.test_an_existing_website_folder_is_imported_back_into_pages` |
-| **4h** | publish clean URLs without the `.html` (t1219) | **real gap — small** | New open box in **L** |
-| **4h** | delete a page **on the server**, with sitemap and manifest kept consistent (t1179) | **real gap — medium** | New open box in **L** |
+| **4h** | publish clean URLs without the `.html` (t1219) | **was a real gap — small; closed by JAN-690** | `site['clean_urls']`; a tick in **L** |
+| **4h** | delete a page **on the server**, with sitemap and manifest kept consistent (t1179) | **was a real gap — medium; closed by JAN-690** | The manifest, the diff and the consented sweep; a tick in **L** |
 | **4h** | target a specific PHP version — hosts are forcing 8.2 (t396) | **declined** | Nothing published here is PHP. A static site has no server-side version to target, which is the point of publishing static |
 | **4h** | HTTPS/SSL as a first-class concern — visitors warned the site is unsafe (t252, t366, t428) | **already satisfied** | Certificates are the host's, and all three hosting routes the app guides you to (GitHub Pages, Netlify, the guided hosts) are HTTPS by default. What the app owns is not emitting anything that breaks the padlock: no `http://` asset, no outside script, no third-party widget. **G** and **L** |
 
@@ -1108,9 +1229,14 @@ half, one (the slow editor) that this architecture cannot reproduce because
 nothing on the canvas fetches anything, and §4a's fixed page size, which the
 tablet band answered on its way past.
 
-Of the six gaps: **five are an open box above** — two medium (§4e's store,
-§4h's server-side delete) and three small (§4e's field types, §4e's event
-expiry, §4h's clean URLs). The sixth is cross-cutting item
+Of the six gaps: **five became a box above** — two medium (§4e's store, §4h's
+server-side delete) and three small (§4e's field types, §4e's event expiry,
+§4h's clean URLs). **Two of those five are ticks now**: §4h's server-side
+delete and §4h's clean URLs were closed together by JAN-690, in that order and
+not the other, because turning clean URLs on is itself the largest orphan a
+site can produce. So three of the five are still open — one medium (§4e's
+store) and two small (§4e's field types, §4e's event expiry). The sixth is
+cross-cutting item
 **X-5**, crash recovery on next launch, which belongs to the suite and not to
 this app. One more — the drop-down running off the right edge — is a CSS fix
 on the last nav item that `offscreen` cannot witness, so it is in the build list
@@ -1285,9 +1411,9 @@ to ship it.
 
 ## What is open, in one place
 
-**Fourteen boxes**, every one with a reason written above. Six are from
-JAN-619's guide pass; eight were found by JAN-677 watching the captions and
-reading the forum; five of the original nineteen are ticks now. Two of those
+**Twelve boxes**, every one with a reason written above. Six are from
+JAN-619's guide pass; six were found by JAN-677 watching the captions and
+reading the forum; seven of the original nineteen are ticks now. Two of those
 were **L**'s tablet band and **J**'s headings, which were the two this list
 called the ones that mattered, closed by JAN-684 and JAN-688 — and **neither of
 them turned out to be the box this register had described**, which is the
@@ -1299,9 +1425,12 @@ positioning, closed by JAN-689, which also took two of the five controls off
 section **M**'s census. The fifth is **I**'s untyped form field, closed by
 JAN-691, where the work was the field editor this line had predicted it would
 be, and the care went on the one submission route of the three that cannot
-carry a file. The numbering below is unchanged so that the cards that cite a
-number still point at the same box; numbers **1**, **2**, **5**, **10** and
-**15** are where they were and say so.
+carry a file. The last two are **L**'s server-side delete and **L**'s clean
+URLs, closed together by JAN-690 and in that order, because switching an
+indexed site to clean URLs is itself the largest orphan a site can produce. The
+numbering below is unchanged so that the cards that cite a number still point
+at the same box; numbers **1**, **2**, **5**, **10**, **15**, **16** and **17**
+are where they were and say so.
 
 **Closed since this list was written:**
 
@@ -1309,6 +1438,9 @@ number still point at the same box; numbers **1**, **2**, **5**, **10** and
 2. ~~**L** — nothing happens between 761px and the design width.~~ **Closed by JAN-684**, which measured the band rather than reasoning about it: the page was not unscaled there as this line said, it was *scaled*, which took 16px body text to 13.08px on an 800px window and left a 15px-wide band where neither the script nor a media query was laying the page out at all. There is a fluid tablet band now, the breakpoint is settable, and responsive is the default. The forum's loudest single theme (§4a, 7 topics), and its own standard for it was *"95% of web traffic is on mobiles"*.
 5. ~~**C** — Linked pictures and the Resource Manager.~~ **Closed by JAN-652.** Additive, as the open entry asked: embedded stays the default, a linked asset is the same content-addressed entry holding a path, and no existing document converts. Six cases, listed on the box.
 10. ~~**C** — Position Image, Edit Properties, the fourth scaling mode and frame alignment.~~ **Closed by JAN-689**, and it closed section **M**'s two photo-bar stubs with it, which is what being the one box where the stub census and a parity gap were the same gap meant. The output side was the two CSS properties this line predicted — `object-fit:none` and `object-position` — and the work was the editor it predicted too: a pan tool on the canvas, in-frame zoom and rotate, and the Picture Frame properties dialog. The census is three and they are all the polygon editor's (item 6).
+15. ~~**I** — a form field is a label with no type: no dropdown, no date, no required, no file upload.~~ **Closed by JAN-691.** Eleven types and a `required` tick, set in a real field editor — which was the work, as this line said it would be. The output was the easy half; the half worth the care was that **only two of the three submission routes can carry a file**, so `mailto:` now publishes an upload field switched off with a line saying why, rather than taking the field and dropping it. t724's styled upload button was the last ten minutes. A field left on **Automatic** is still stored as a plain string and still guessed from its label, so no site built before this changes shape (§4e, t724).
+16. ~~**L** — clean URLs without the `.html`.~~ **Closed by JAN-690** (§4h, t1219), and deliberately not before it: switching an indexed site to `/about` orphans a file on the server for every page at once, which is item 17's defect, so this half rode with that one rather than shipping the bug before the fix.
+17. ~~**L** — deleting a page on the server, and pruning what the site no longer has.~~ **Closed by JAN-690** (§4h, t1179) — this was *the one with a correctness argument rather than a convenience one*, and it is a manifest and a diff rather than a sweep, shown rather than acted on, because the way to get this wrong is to delete somebody's files.
 
 **From JAN-619's pass, unchanged:**
 
@@ -1328,9 +1460,6 @@ number still point at the same box; numbers **1**, **2**, **5**, **10** and
 
 **New, from the forum:**
 
-15. ~~**I** — a form field is a label with no type: no dropdown, no date, no required, no file upload.~~ **Closed by JAN-691.** Eleven types and a `required` tick, set in a real field editor — which was the work, as this line said it would be. The output was the easy half; the half worth the care was that **only two of the three submission routes can carry a file**, so `mailto:` now publishes an upload field switched off with a line saying why, rather than taking the field and dropping it. t724's styled upload button was the last ten minutes. A field left on **Automatic** is still stored as a plain string and still guessed from its label, so no site built before this changes shape (§4e, t724).
-16. **L** — clean URLs without the `.html`. *Open, small* (§4h, t1219).
-17. **L** — deleting a page on the server, and pruning what the site no longer has. *Open, medium* (§4h, t1179) — and the one with a correctness argument rather than a convenience one.
 18. **L** — `<meta name="keywords">`. *Declined*: dead since 2009, and the focus keyword that does exist is a different thing. One tooltip overpromises by a word and is in the build list.
 19. **O** — the News Feed keeps entries whose date has passed. *Open, small* (§4e, t848): the sort is the hard half and it is done.
 
