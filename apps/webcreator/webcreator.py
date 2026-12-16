@@ -18545,13 +18545,20 @@ class MainWindow(QMainWindow):
             return False, '', ('Node.js / npx was not found. Install Node.js to deploy straight to Netlify, '
                                'or use the drag-and-drop option below.')
         loop.exec()
-        tmr.stop(); dlg.close()
+        tmr.stop()
+        # Read the flags BEFORE closing: QProgressDialog::close() emits
+        # canceled() — measured, not assumed — so a dialog closed on success
+        # sets `cancelled`, and a deploy that finished reports itself as
+        # abandoned. `publish_netlify` returns silently on that word, so the
+        # person is told nothing at all. Same reason as `_do_sftp_upload`.
+        cancelled, timed_out = st['cancelled'], st['timed_out']
+        dlg.close()
         if proc.state() != QProcess.NotRunning:
             proc.kill(); proc.waitForFinished(2000)
         out_s, err_s = ''.join(out), ''.join(err)
-        if st['cancelled']:
+        if cancelled:
             return False, out_s, 'Publishing was cancelled.'
-        if st['timed_out']:
+        if timed_out:
             return False, out_s, f'Netlify took longer than {timeout} seconds and was stopped.'
         ok = proc.exitStatus() == QProcess.NormalExit and proc.exitCode() == 0
         return ok, out_s, err_s
@@ -18677,13 +18684,19 @@ class MainWindow(QMainWindow):
             tmr.stop(); dlg.close()
             return False, '', 'Could not start bash to run the publish commands.'
         loop.exec()
-        tmr.stop(); dlg.close()
+        tmr.stop()
+        # Read the flags BEFORE closing, for the reason `_run_netlify` records:
+        # QProgressDialog::close() emits canceled(), so closing the dialog on a
+        # push that worked sets `cancelled` and `publish_github` then returns
+        # without showing anything.
+        cancelled, timed_out = st['cancelled'], st['timed_out']
+        dlg.close()
         if proc.state() != QProcess.NotRunning:
             proc.kill(); proc.waitForFinished(2000)
         out_s, err_s = ''.join(out), ''.join(err)
-        if st['cancelled']:
+        if cancelled:
             return False, out_s, 'Publishing was cancelled.'
-        if st['timed_out']:
+        if timed_out:
             return False, out_s, f'The publish took longer than {timeout} seconds and was stopped.'
         ok = proc.exitStatus() == QProcess.NormalExit and proc.exitCode() == 0
         return ok, out_s, err_s
