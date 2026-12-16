@@ -1273,6 +1273,133 @@ class Forms(unittest.TestCase):
         self.assertIsNotNone(element(html, 'popupform'))
         self.assertIn('data-netlify="true"', html)
 
+    def test_one_of_every_field_type_publishes_its_own_control(self):
+        """A field used to be a label and nothing else, and the publisher
+        guessed the control from the words in it. Here every type in
+        ``FORM_FIELD_TYPES`` goes onto one form and the control is read back out
+        of the published page -- and the two fields with no type still get the
+        old keyword guess, which is what keeps a site built before field types
+        publishing exactly as it did."""
+        fields = [{'label': 'Your name', 'type': 'text'},
+                  {'label': 'About it', 'type': 'textarea'},
+                  {'label': 'Your email', 'type': 'email', 'required': True},
+                  {'label': 'Phone', 'type': 'tel'},
+                  {'label': 'How many', 'type': 'number'},
+                  {'label': 'Start date', 'type': 'date'},
+                  {'label': 'Start time', 'type': 'time'},
+                  {'label': 'Your website', 'type': 'url'},
+                  {'label': 'Which service', 'type': 'select',
+                   'options': ['Repair', 'Service', 'Something else']},
+                  {'label': 'Add me to the list', 'type': 'checkbox'},
+                  'Telephone',                 # untyped: the old guess, an <input>
+                  'Message']                   # untyped: the old guess, a <textarea>
+        html, _ = published([W.mk('form', 10, 10, fields=fields,
+                                  send='formspree', formspree='https://formspree.io/f/abcdwxyz')])
+        body = re.search(r'<form [^>]*class="obj obj-form.*?</form>', html, re.S).group(0)
+        for want in ('<input name="your_name" type="text">',
+                     '<textarea name="about_it"></textarea>',
+                     '<input name="your_email" type="email" required>',
+                     '<input name="phone" type="tel">',
+                     '<input name="how_many" type="number">',
+                     '<input name="start_date" type="date">',
+                     '<input name="start_time" type="time">',
+                     '<input name="your_website" type="url">',
+                     '<input name="add_me_to_the_list" type="checkbox" value="yes">',
+                     '<input name="telephone" type="text">',
+                     '<textarea name="message"></textarea>'):
+            self.assertIn(want, body)
+        # The drop-down is a real <select> carrying every choice it was given,
+        # and nothing in this form is a file, so there is no multipart on it.
+        sel = re.search(r'<select name="which_service">.*?</select>', body, re.S).group(0)
+        for choice in ('Repair', 'Service', 'Something else'):
+            self.assertIn(f'<option>{choice}</option>', sel)
+        self.assertNotIn('multipart/form-data', body)
+        # Required is the attribute and only on the field that asked for it.
+        self.assertEqual(1, body.count(' required>'))
+
+    def test_a_file_field_says_what_each_of_the_three_routes_does_with_it(self):
+        """t724 asked for a styled upload button. The upload is the easy half;
+        the half that can go wrong is that only two of the three submission
+        routes can carry a file at all. So this case drives all three -- in
+        published markup *and* in the editor that offers the type, in the shape
+        section M's SFTP case established: the route that cannot take a file
+        says so at the point of use rather than accepting the field and
+        dropping it."""
+        from PySide6.QtWidgets import QComboBox, QDialog, QLabel
+
+        field = {'label': 'Your brief', 'type': 'file'}
+
+        # 1. Netlify: a real upload, and the enctype without which the browser
+        #    posts the file's name and none of its bytes.
+        html, _ = published([W.mk('form', 10, 10, fields=[field], send='netlify')])
+        self.assertIn('enctype="multipart/form-data"', html)
+        self.assertIn('<input name="your_brief" type="file">', html)
+
+        # 2. Formspree: the same markup -- it takes files on its paid plans, and
+        #    which plan somebody is on is not ours to know.
+        html, _ = published([W.mk('form', 10, 10, fields=[field], send='formspree',
+                                  formspree='https://formspree.io/f/abcdwxyz')])
+        self.assertIn('enctype="multipart/form-data"', html)
+        self.assertIn('<input name="your_brief" type="file">', html)
+
+        # 3. mailto: cannot carry an attachment. The field is still published --
+        #    it is not silently dropped -- but switched off and saying why, and
+        #    the form keeps the text/plain encoding mailto: needs.
+        html, _ = published([W.mk('form', 10, 10, fields=[field], send='email',
+                                  email='jan@example.org')])
+        self.assertIn('<input name="your_brief" type="file" disabled>', html)
+        self.assertIn('Files can’t be sent this way', html)
+        self.assertIn('enctype="text/plain"', html)
+        self.assertNotIn('multipart/form-data', html)
+
+        # And the same three answers in the editor, where the type was chosen.
+        win = window()
+        o = W.mk('form', 10, 10, fields=[field], send='netlify',
+                 formspree='https://formspree.io/f/abcdwxyz', email='jan@example.org')
+        seen, real_exec = {}, QDialog.exec
+
+        def fake_exec(dlg):
+            combo = next(c for c in dlg.findChildren(QComboBox)
+                         if any('mailto:' in c.itemText(i) for i in range(c.count())))
+            for i in range(combo.count()):
+                combo.setCurrentIndex(i)
+                seen[i] = ' '.join(l.text() for l in dlg.findChildren(QLabel) if l.text())
+            return QDialog.Rejected
+
+        QDialog.exec = fake_exec
+        try:
+            win.form_dialog(o)
+        finally:
+            QDialog.exec = real_exec
+        self.assertEqual(3, len(seen), seen)
+        self.assertIn('Netlify Forms stores the uploaded file', seen[0])
+        self.assertIn('paid plans only', seen[1])
+        self.assertIn('cannot carry an attachment', seen[2])
+
+    def test_the_field_editor_sets_a_type_and_leaves_an_untyped_field_a_string(self):
+        """The output was never the work on this one -- the field editor was.
+        So this drives the real editor widget: it opens on the fields it was
+        given, takes a type and a tick, and hands back a field with a type on
+        it. The field nobody touched comes back as the plain string it went in
+        as, which is what makes this change invisible to every site already
+        built."""
+        ed = W.FormFieldsEditor(['Name', {'label': 'When', 'type': 'date'}])
+        self.assertEqual(['Name', {'label': 'When', 'type': 'date'}], ed.fields())
+
+        r = ed.add_row()
+        ed.tbl.item(r, 0).setText('Which service')
+        combo = ed.tbl.cellWidget(r, 1)
+        combo.setCurrentIndex(next(i for i in range(combo.count()) if combo.itemData(i) == 'select'))
+        ed.tbl.item(r, 2).setText('Repair, Service, Something else')
+        ed.tbl.cellWidget(r, 3).findChild(W.QCheckBox).setChecked(True)
+
+        got = ed.fields()
+        self.assertEqual('Name', got[0])          # untouched, and still a string
+        self.assertEqual({'label': 'Which service', 'type': 'select',
+                          'options': ['Repair', 'Service', 'Something else'],
+                          'required': True}, got[2])
+        self.assertEqual(['text', 'date', 'select'], ed.types())
+
 
 # --------------------------------------------------------------------------
 # J. Text  (guide ch. 10, p. 135)
