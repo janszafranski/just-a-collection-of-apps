@@ -27,6 +27,10 @@ ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "apps" / "paint" / "paint.py"
 OUT = ROOT / "apps" / "paint"
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# The shortcut chapter every guide now carries (JAN-740). Beside this file,
+# so the import works wherever the generator is run from.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import guide_shortcuts                                             # noqa: E402
 _REAL_ARGS = sys.argv[1:]
 sys.argv = ["build-paintmanual"]
 
@@ -650,6 +654,11 @@ def capture(full=True):
 
     # --- live window, tool palette, layers dock --------------------------
     w = _win()
+    # The keys the app itself answers to, for the guide's shortcut chapter
+    # (JAN-740). Read off the live window, so a key that changes in the app
+    # changes in the guide at the next build and one that only ever existed in
+    # the guide cannot exist at all.
+    IM["shortcuts"] = guide_shortcuts.collect(w)
     IM["workspace"] = _grab(w)
     # the vertical tools toolbar
     try:
@@ -2217,6 +2226,11 @@ behind to the largest clean rectangle automatically — so a stitched panorama i
 <dt>The Adjust and Filter menus say they need libraries.</dt><dd>They use Pillow and NumPy. Install them with your package manager (e.g. <code>sudo pacman -S python-pillow python-numpy</code>); painting and layers work without them.</dd>
 </dl>""")]))
 
+    # The app's own keys, collected from the live window in capture() and
+    # rendered here, so the guide answers Jan's "add keyboard shortcuts in all
+    # help bits" with the real list rather than a typed one (JAN-740).
+    ch.append(guide_shortcuts.chapter(IM.get("shortcuts"), K))
+
     parts.append(("Part VI", "Reference", ch))
     return parts
 
@@ -2298,6 +2312,7 @@ it — the touch that lifts a logo or cut-out off the page.</p>
 <p>Save with <b>File ▸ Save As…</b>: a <b>PNG</b> keeps transparency and loses no quality; a <b>JPEG</b> is
 smaller, for photos to share. Your file lands in the shared <i>Pictures/just a…</i> folder, ready for the
 other <i>just a…</i> apps.</p>"""))
+    S.append(guide_shortcuts.section(IM.get("shortcuts"), K))
     S.append(("Where to go next", """
 <p>That is the whole round trip: new or open → paint and retouch → adjust and filter → layer, cut out and
 finish → save. The <b>User Guide</b> covers every feature in depth, with worked projects and a full
