@@ -154,6 +154,8 @@ just-a-collection-of-apps/
 │   ├── check-right-drag-pan.py  right-drag moves the page: the kit, and the
 │   │                            real gestures that prove each canvas still
 │   │                            answers a right-*click*
+│   ├── check-layout-memory.py   every app opens where you left it: moves a
+│   │                            dock, quits, and reopens in a fresh process
 │   ├── fixtures/             one dark scheme and one light, for that guard
 │   └── test-install-destinations.sh   their tests
 └── docs/                    the site at janszafranski.github.io

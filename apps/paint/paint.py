@@ -12255,6 +12255,12 @@ class SamplesPanel(QWidget):
         return b
 
 
+# Bump when the default docks/toolbars change so a stale saved layout is discarded
+# (restoreState ignores a state saved under a different version) and users see the new
+# panels. v1: the first layout this app ever remembered (JAN-741).
+LAYOUT_VERSION = 1
+
+
 class Main(QMainWindow):
     TOOLS = [('brush', 'Brush', '🖌'), ('eraser', 'Eraser', '◻'), ('line', 'Line', '╱'),
              ('rect', 'Rectangle', '▭'), ('ellipse', 'Ellipse', '◯'), ('fill', 'Fill', '🪣'),
@@ -12305,6 +12311,44 @@ class Main(QMainWindow):
         # own two-line tooltip in build_tools and keeps it, because a tooltip set
         # at the construction site wins over this.
         apply_control_hints(self)
+        # Last of all, so it overrides the default size above and the studio it
+        # restores is one that has already been built (JAN-741). After the hints
+        # rather than before: restoreState moves the panels the hint pass has
+        # already walked, and a moved widget keeps its tooltip.
+        self.restore_layout()
+
+    # ================================================= Remembered window layout
+    # Where the user dragged the studio panels is the user's arrangement, not the
+    # app's default, so it outlives the quit (JAN-741 — Jan, 18 Dec: "Remember
+    # where user puts tab boxes after exit"). Two blobs because Qt writes two:
+    # `geometry` is the window's size and position, `state` is which panel sits in
+    # which area, which tab is on top and how wide the studio is. Same keys and
+    # same pattern as PAGEdesigner and WEBcreator, which have done this for longer.
+    def restore_layout(self):
+        """Put the window and its panels back where the last session left them.
+
+        A layout that cannot be read is not a reason to refuse to start. Qt's
+        restore calls return False on a blob from an older version or a truncated
+        write, and a value that is not a QByteArray at all — a hand-edited
+        settings file — raises. Either way the app opens on its built-in default
+        rather than not at all.
+        """
+        try:
+            g = self.settings.value('geometry')
+            if g: self.restoreGeometry(g)
+        except Exception: pass
+        try:
+            s = self.settings.value('state')
+            if s: self.restoreState(s, LAYOUT_VERSION)
+        except Exception: pass
+
+    def save_layout(self):
+        self.settings.setValue('geometry', self.saveGeometry())
+        self.settings.setValue('state', self.saveState(LAYOUT_VERSION))
+
+    def closeEvent(self, e):
+        self.save_layout()
+        super().closeEvent(e)
 
     def build_layers_dock(self):
         """Build the Layers panel body (layer list + blend/opacity + mask tools) and return
@@ -12377,6 +12421,14 @@ class Main(QMainWindow):
     # tab bar but not floated or closed.
     def _dock(self, title, widget):
         d = QDockWidget(title, self)
+        # A dock with no objectName is a dock restoreState cannot find: it matches
+        # the saved layout to panels BY NAME, and silently restores nothing for an
+        # unnamed one. So saving the layout without this line looks like it works
+        # and remembers only the window size (JAN-741). Derived from the title,
+        # which is the panel's identity in this app; renaming a panel is therefore
+        # the one change that forgets where it was, and
+        # tools/check-layout-memory.py is what keeps the names present and unique.
+        d.setObjectName('dock_' + title.lower().replace(' ', '_'))
         d.setFeatures(QDockWidget.DockWidgetMovable)
         d.setWidget(widget)
         d.setTitleBarWidget(QWidget())        # hide Qt's native dock title bar
@@ -12999,7 +13051,7 @@ class Main(QMainWindow):
 
     # ---- toolbars ----
     def build_tools(self):
-        tt = QToolBar('Tools'); tt.setOrientation(Qt.Vertical); tt.setIconSize(QSize(22, 22))
+        tt = QToolBar('Tools'); tt.setObjectName('tools'); tt.setOrientation(Qt.Vertical); tt.setIconSize(QSize(22, 22))
         self.tool_group = QActionGroup(self)
         for tid, label, glyph in self.TOOLS:
             a = QAction(letter_icon(glyph), label, self); a.setCheckable(True)
@@ -13021,7 +13073,7 @@ class Main(QMainWindow):
         flat_toolbar(tt)
         self.addToolBar(Qt.LeftToolBarArea, tt)
 
-        top = QToolBar('Paint'); top.setIconSize(QSize(20, 20)); self.addToolBar(Qt.TopToolBarArea, top)
+        top = QToolBar('Paint'); top.setObjectName('paint'); top.setIconSize(QSize(20, 20)); self.addToolBar(Qt.TopToolBarArea, top)
         flat_toolbar(top)            # a row of fields and spins, so labels as built
         self.col_btn = QPushButton('  Colour  '); self.col_btn.clicked.connect(self.pick_color); top.addWidget(self.col_btn)
         top.addWidget(QLabel(' Size '))

@@ -3546,6 +3546,10 @@ class Launcher(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP)
+        # The launcher's own settings store. It is the one app of the seven that
+        # had none — it keeps no documents and no preferences — and it needs one
+        # now only to remember where the user dragged the popup to (JAN-741).
+        self.settings = QSettings(ORG, 'CREATORsuite')
         self.nam = QNetworkAccessManager(self)
         self.BANNER_W = 224
         #: How big the frameless-window buttons are. One number, because the
@@ -3960,8 +3964,42 @@ class Launcher(QMainWindow):
         super().showEvent(e)
         self._scale_header()
         self._fit_height()
-        self._center_on_screen()
+        self._place_window()
         self._position_winbtns()
+
+    # ================================================= Remembered window layout
+    # Where the user dragged the popup to outlives the quit (JAN-741 — Jan, 18 Dec:
+    # "Remember where user puts tab boxes after exit"). The launcher is the odd one
+    # of the seven: a frameless fixed-size popup with no docks, so the only thing
+    # on it the user can place is the window itself, dragged by its banner. Until
+    # now every show() threw that away, because showEvent re-centred
+    # unconditionally.
+    #
+    # Its SIZE is deliberately not the user's to keep: `_fit_height` measures it
+    # from the app list and clamps it to the screen, and setFixedSize pins it, so
+    # restoreGeometry's size is clamped back to the computed one and only the
+    # position survives. That is the intended division — the suite can grow an
+    # eighth app and the popup still opens tall enough to show it, where the user
+    # left it.
+    def _place_window(self):
+        """Put the popup back where the user left it, or centre it if they haven't.
+
+        restoreGeometry does the awkward part: it returns False for a blob it
+        cannot read, and it refuses a position on a screen that is no longer
+        attached — so an unplugged second monitor falls back to centred rather
+        than opening the launcher somewhere invisible.
+        """
+        try:
+            g = self.settings.value('geometry')
+            if g and self.restoreGeometry(g):
+                return
+        except Exception:
+            pass
+        self._center_on_screen()
+
+    def closeEvent(self, e):
+        self.settings.setValue('geometry', self.saveGeometry())
+        super().closeEvent(e)
 
     def mousePressEvent(self, e):
         # Drag the frameless popup by its banner.
