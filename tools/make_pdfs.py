@@ -25,6 +25,7 @@ APPS = {
     "draw":       ("GRAPHICartist", "#2a7d6b"),
     "pagecreator": ("PAGEdesigner", "#2a7d6b"),
     "movie":      ("MOVIEeditor", "#2a7d6b"),
+    "digitalartist": ("DIGITALartist", "#2a7d6b"),
 }
 
 COVER_CSS = """
