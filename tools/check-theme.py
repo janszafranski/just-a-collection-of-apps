@@ -693,14 +693,13 @@ def theme_menu(parent=None, title='&Appearance'):
 THEME_GLYPHS = {'auto': '◐', 'light': '☀', 'dark': '☽'}
 
 
-def theme_corner_button(menubar, parent=None):
-    """Put the Light/Dark/Follow-desktop control on the right end of a menu bar.
+def theme_button(parent=None):
+    """A one-glyph Light/Dark/Follow-desktop control, for the corner of a window.
 
     Jan, on JAN-737: "Add light/dark/system to right end of menu bar on all apps
     (it is in a menu pulldown on WEB only)." It was in fact a pulldown in all
     seven -- he only found WEB's -- so the submenu was never the thing missing.
-    The thing missing was a control you can see without opening a menu, which is
-    what a corner widget is.
+    The thing missing was a control you can see without opening a menu.
 
     The same `theme_menu()` hangs off the button, so there is still exactly one
     place the modes are listed and exactly one follower doing the work; this is
@@ -708,14 +707,19 @@ def theme_corner_button(menubar, parent=None):
     button would put the modes behind a four-pixel arrow, which is the other
     half of what Jan asked us to stop doing.
 
-    Returns the button, or None if the app has no menu bar to hang it on.
+    Six apps install this with `theme_corner_button()`; the launcher has no menu
+    bar and places it by hand beside its `?`, which is why building the button
+    and installing it are two calls and not one.
     """
-    if menubar is None:
-        return None
-    btn = _TToolButton(parent if parent is not None else menubar)
+    btn = _TToolButton(parent)
     btn.setAutoRaise(True)
     btn.setPopupMode(_TToolButton.InstantPopup)
     btn.setMenu(theme_menu(btn))
+    # The glyph is the control, so it gets the whole button: InstantPopup still
+    # draws a drop-down arrow beside it under Fusion, which is the four-pixel
+    # arrow above. No colour in here -- it only takes the subcontrol away, so
+    # the button is still whatever the desktop paints it.
+    btn.setStyleSheet('QToolButton::menu-indicator { image: none; width: 0; }')
     # The menu is reached through the button, so the button has to carry the
     # keyboard path too -- a corner widget is not in the menu bar's tab chain
     # by default.
@@ -735,6 +739,17 @@ def theme_corner_button(menubar, parent=None):
     # theme_menu() already does for its own check marks, for the same reason.
     btn.menu().aboutToShow.connect(refresh)
     btn.menu().aboutToHide.connect(refresh)
+    return btn
+
+
+def theme_corner_button(menubar, parent=None):
+    """Put `theme_button()` on the right-hand end of a menu bar.
+
+    Returns the button, or None if the app has no menu bar to hang it on.
+    """
+    if menubar is None:
+        return None
+    btn = theme_button(parent if parent is not None else menubar)
     menubar.setCornerWidget(btn, _TQt.TopRightCorner)
     btn.show()
     return btn
@@ -1185,14 +1200,53 @@ assert found, 'the built window has no Appearance menu anywhere in it'
 # Built is not the same as reachable: theme_menu() parents the QMenu to whatever
 # it was handed, so a menu that was created and then never addMenu()'d is still
 # a child of the window and still turns up in findChildren.
-from PySide6.QtWidgets import QMenuBar
+#
+# There are two legitimate ways to reach one since JAN-737: added to a menu or a
+# menu bar, or hung off a button. So reachability is asked of every Appearance
+# menu in the window and not just of the first one findChildren happens to
+# return -- with the corner button in, the first one is the button's.
+from PySide6.QtWidgets import QMenuBar, QToolButton
 hosts = win.findChildren(QMenu) + win.findChildren(QMenuBar)
-assert any(found[0].menuAction() in h.actions() for h in hosts), \
-    'the Appearance menu exists but is not in any menu the window shows'
-labels = [a.text() for a in found[0].actions()]
-assert labels == [mod.THEME_LABELS[m] for m in mod.THEME_MODES], f'in-window menu reads {labels}'
-assert [a.isChecked() for a in found[0].actions()] == [True, False, False], \
-    'in-window menu does not default to Follow desktop'
+buttons = win.findChildren(QToolButton)
+def reachable(menu):
+    if any(menu.menuAction() in h.actions() for h in hosts):
+        return True
+    return any(b.menu() is menu for b in buttons)
+reached = [m for m in found if reachable(m)]
+assert reached, 'the Appearance menu exists but is nothing in the window opens it'
+for menu in reached:
+    labels = [a.text() for a in menu.actions()]
+    assert labels == [mod.THEME_LABELS[m] for m in mod.THEME_MODES], \
+        f'in-window menu reads {labels}'
+    assert [a.isChecked() for a in menu.actions()] == [True, False, False], \
+        'in-window menu does not default to Follow desktop'
+
+# 9. And JAN-737 proper: the control is on the face of the window, not only
+#    inside a pulldown. Jan asked for this because in six of the seven apps he
+#    could not find the submenu at all.
+bar = win.menuBar() if win.findChildren(QMenuBar) else None
+if bar is not None:
+    corner = bar.cornerWidget(mod._TQt.TopRightCorner)
+    assert isinstance(corner, QToolButton), \
+        f'nothing on the right-hand end of the menu bar, found {corner!r}'
+else:
+    # The launcher has no menu bar; its button is placed over the banner. Its
+    # '?' is not a candidate -- that one's menu is Help, not Appearance.
+    corner = next((b for b in buttons if b.menu() in reached), None)
+    assert corner is not None, 'no appearance button on the launcher banner'
+assert corner.menu() in reached, 'the corner control does not open the Appearance menu'
+# It has to say which mode is on, or it is decoration.
+assert corner.text() == mod.THEME_GLYPHS['auto'], \
+    f'corner control reads {corner.text()!r} while the mode is auto'
+for mode in ('light', 'dark'):
+    follower.set_mode(mode)
+    corner.menu().aboutToShow.emit()
+    assert corner.text() == mod.THEME_GLYPHS[mode], \
+        f'mode is {mode} but the corner control still reads {corner.text()!r}'
+follower.set_mode('auto')
+corner.menu().aboutToShow.emit()
+assert corner.text() == mod.THEME_GLYPHS['auto'], \
+    f'back on auto but the corner control reads {corner.text()!r}'
 
 shutil.rmtree(work, ignore_errors=True)
 '''
@@ -1264,12 +1318,20 @@ def main():
                           f'nowhere to be chosen from')
         # A submenu is not enough on its own. Jan asked for the control to be on
         # the menu bar itself (JAN-737) precisely because he could not find the
-        # submenu in six of the seven apps. The launcher is exempt: it is
-        # frameless and has no QMenuBar, so its '?' button carries the menu.
-        if 'self.menuBar()' in text and not calls(text, 'theme_corner_button'):
-            faults.append(f'{app}: has a menu bar but no theme_corner_button() -- '
-                          f'the appearance control is back to being hidden in a '
-                          f'pulldown, which is what JAN-737 asked us to stop doing')
+        # submenu in six of the seven apps. Counted against the app's own code
+        # with its copy of the kit cut out, because the kit installs the button
+        # for itself and would otherwise satisfy this rule on every app for free.
+        body = text.replace(block, '') if block else text
+        if 'self.menuBar()' in text:
+            want, how = 'theme_corner_button', 'on the right end of its menu bar'
+        else:
+            # The launcher is frameless and has no QMenuBar, so it builds the
+            # button and places it beside its '?' itself.
+            want, how = 'theme_button', 'beside its window buttons'
+        if not calls(body, want):
+            faults.append(f'{app}: no {want}() -- the appearance control is not '
+                          f'{how}, so it is back to being hidden in a pulldown, '
+                          f'which is what JAN-737 asked us to stop doing')
 
     if args.live:
         try:
