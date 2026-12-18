@@ -772,7 +772,7 @@ def theme_contrast(a, b):
     `lightnessF` is good enough for that. Choosing the ink for a fill is a
     different question and needs the perceptual answer: on the mirrored mocha
     accent #595992, HSL lightness puts #000000 marginally further away than
-    #e5e1e7, while the contrast ratios are 3.35 and 6.31 -- so the measure that
+    #e5e1e7, while the contrast ratios are 3.27 and 4.97 -- so the measure that
     is good enough for a polarity picks the unreadable one here. Measured on
     JAN-743, which is where that ink became something this file chooses at all.
     """
