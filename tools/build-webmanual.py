@@ -1014,7 +1014,7 @@ text frame makes a real heading of it.</p>"""),
 <p>Any word or phrase can become a link.</p>
 {proc('make text into a link',
   'Select the words you want to turn into a link.',
-  'Choose <b>Insert ▸ Hyperlink…</b>.',
+  'Choose <b>Insert ▸ Navigation &amp; Buttons ▸ Hyperlink…</b>.',
   'Choose where it goes — another page in your site, a web address, an email, or an anchor further down the page — and click <b>OK</b>.',
   'The linked words take on the site’s link colour; test them in Preview.')}
 <p>Links are covered in full in the <i>Navigation, Links &amp; Site Structure</i> chapter.</p>"""),
@@ -1259,7 +1259,7 @@ transparency from the panel &mdash; from fully solid to barely there.</p>""")]))
       "for data, and — for anything bespoke — a raw HTML fragment and your own site-wide CSS.</p>", [
       ("Tables", f"""
 {proc('insert a table',
-  'Choose the <b>Table</b> tool (or <b>Insert ▸ Table</b>) and drag out its size.',
+  'Choose the <b>Table</b> tool (or <b>Insert ▸ Text ▸ Table</b>) and drag out its size.',
   'Double-click the table to open the <b>Edit Table</b> editor.',
   'Set the number of rows and columns, type into the cells, and give the header row its own fill.',
   'Click <b>OK</b>. Drag the table’s edges to resize it.')}
@@ -1347,7 +1347,7 @@ knows the address can fetch it. For something that genuinely must not be read, u
 <p>For a site-wide tweak &mdash; a web font, a hover effect, a rule that applies to every page &mdash; add your
 own <b>Custom CSS</b>.</p>
 {proc('add your own CSS',
-  'Choose <b>Insert ▸ Custom CSS…</b> (it sits right after Insert ▸ HTML Code).',
+  'Choose <b>Insert ▸ Code &amp; Embeds ▸ Custom CSS…</b> (it sits right after HTML Code).',
   'Type or paste your CSS rules.',
   'Click <b>OK</b>. The rules are written into every published page’s stylesheet.')}
 {fig(dlg('Custom CSS'), 'Custom CSS is added to the whole site’s stylesheet.')}
@@ -1398,8 +1398,8 @@ its sections.</p>
 {proc('add a button',
   'Choose the <b>Button</b> tool and drag out its size.',
   'Double-click it and type its words.',
-  'Set its fill colour and corner radius from the panels, and give it a <b>hyperlink</b> (Insert ▸ Hyperlink) to a page, a URL, an email or a file.')}
-{tip('The <b>Buy Me a Coffee</b> button on the Insert toolbar drops a ready-made, palette-matched support button in one click.')}"""),
+  'Set its fill colour and corner radius from the panels, and give it a <b>hyperlink</b> (Insert ▸ Navigation &amp; Buttons ▸ Hyperlink) to a page, a URL, an email or a file.')}
+{tip('<b>Insert ▸ Navigation &amp; Buttons ▸ Buy Me a Coffee Button…</b> drops a ready-made, palette-matched support button in one click.')}"""),
       ("Forms", f"""
 <p>A <b>Form</b> lets visitors send you an enquiry without revealing your email address to spammers.</p>
 {proc('add a contact form',
