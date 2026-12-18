@@ -114,6 +114,25 @@ def labels(actions):
     return [a.text().replace('&', '').split('\t')[0].strip() for a in actions]
 
 
+def insert_leaves(win):
+    """Every command on the Insert menu, one level of flyout deep.
+
+    Insert ▸ became groups in flyouts on JAN-749 (Jan: *"Insert menu is too long
+    … can you move some of the items to groups in a flyout option?"*), so a case
+    that reads ``menu_named(win, 'Insert').actions()`` now sees nine submenu
+    titles and four loose commands instead of the catalogue.
+    """
+    out = []
+    for a in menu_named(win, 'Insert').actions():
+        if a.isSeparator():
+            continue
+        if a.menu() is not None:
+            out += [s for s in a.menu().actions() if not s.isSeparator()]
+        else:
+            out.append(a)
+    return out
+
+
 def menu_named(win, title):
     want = title.replace('&', '')
     for a in win.menuBar().actions():
@@ -4009,12 +4028,30 @@ class TheInertCensus(unittest.TestCase):
         win.select([])
 
     def test_every_insert_menu_entry_has_a_tool_or_a_command_behind_it(self):
-        win = window()
-        rows = [a for a in menu_named(win, 'Insert').actions()
-                if not a.isSeparator() and not a.menu()]
+        """Insert ▸ is groups in flyouts since JAN-749, so this walks into them.
+
+        It read the top level only, which was the whole menu then. Left as it
+        was it would now certify four rows and call that the census."""
+        rows = insert_leaves(window())
         self.assertGreaterEqual(len(rows), 30)
         for a in rows:
             self.assertTrue(connected(a), a.text())
+
+    def test_every_insertable_type_is_in_an_insert_group(self):
+        """A type in TOOLS and in no `INSERT_GROUPS` row cannot be inserted from
+        the menu at all.
+
+        The grouping is the only reason this case exists. With one flat column a
+        type appended to TOOLS was in the menu by construction; with flyouts it
+        is in the menu because somebody listed it, and nothing else in this file
+        would notice -- the type still has a rail button, a `DEF` entry and a
+        publisher branch, so every other case still passes."""
+        reachable = {a.text().replace('&', '') for a in insert_leaves(window())}
+        for t in W.TOOLS:
+            if t[0] is None or t[0] in ('pointer', 'hand', 'zoom'):
+                continue
+            self.assertIn(t[1].replace('&', ''), reachable,
+                          f'{t[0]} is in TOOLS and in no INSERT_GROUPS row')
 
 
 # --------------------------------------------------------------------------
