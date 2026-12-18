@@ -2360,6 +2360,12 @@ HINT_FURNITURE = (
 )
 
 
+#: How many times apply_control_hints() has run. An app can carry a full
+#: CONTROL_HINTS and still hover to nothing if nobody calls it, and that failure
+#: is invisible to a count of the dict -- tools/check-hints.py reads this.
+_HINTS_APPLIED = 0
+
+
 def hint_key(text):
     """The key a control's label is looked up under in CONTROL_HINTS.
 
@@ -2433,6 +2439,8 @@ def apply_control_hints(obj):
     Qt's label echo is not that and is overwritten. Returns the number set, so a
     caller can assert it did something.
     """
+    global _HINTS_APPLIED
+    _HINTS_APPLIED += 1
     install_menu_hints(obj)
     # And again once the window has been laid out. The menu bar's overflow menu
     # -- the popup behind the chevron when the window is too narrow to show every
