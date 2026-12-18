@@ -2537,6 +2537,289 @@ def install_menu_hints(win=None):
     return len(menus)
 # --- end control hints kit ----------------------------------------------------
 
+#: What each control DOES, for the hover (JAN-727). Keyed by `hint_key(label)`,
+#: which is the label lower-cased with the accelerator ampersand and any trailing
+#: ellipsis dropped -- so 'Save &As…' and 'Save as' are one entry.
+#:
+#: The house rule, and tools/check-hints.py enforces it over all seven apps:
+#: **say the effect, not the name**. A sentence that repeats its own label is a
+#: fault there rather than coverage -- that tautology, not an absent tooltip, was
+#: the defect JAN-723 reported. Start with a verb where the control acts, a noun
+#: phrase where it only sets a value, and no full stop.
+#:
+#: **The effects and adjustments are where this file earns its keep.** Bevel,
+#: Contour, Pillow Emboss, Gradient Glow, Median, Equalize, Selective Colour,
+#: Channel Mixer -- each is a term of art, and for most of the people using this
+#: the hover is the only place they will ever meet the explanation. Levels,
+#: Curves and Brightness/Contrast all make a picture lighter and they are not
+#: interchangeable; the hints say which to reach for.
+#:
+#: **The tool rail is keyed by the tool's short name, not its whole label.** Its
+#: labels carry the gesture already -- 'Crop — drag a rectangle (handles to
+#: resize); Enter / double-click applies' -- because the rail is icon-only and
+#: the tooltip is the only place that text appears. build_tools() keeps the
+#: label as the first line and adds the sentence from here as the second, so the
+#: hover says the name, then how to drive it, then what it is for.
+CONTROL_HINTS = {
+    # ---- menu bar: what is behind each title -------------------------------
+    'file': 'Start, open, save and export a picture',
+    'edit': 'Undo, the clipboard, and the current selection',
+    'image': 'Changes that apply to the whole picture — its size, its angle, its '
+             'edges',
+    'adjust': 'Change the tones and colours of the picture, without painting on it',
+    'filter': 'Reshape the pixels themselves — sharpen, blur, find edges',
+    'layer': 'Add, order, mask and merge the layers the picture is stacked from',
+    'effects': 'Add something that was not in the photograph — a shadow, a glow, '
+               'a texture, a warp',
+    'select': 'Choose the part of the picture the next change will apply to',
+    'view': 'Zoom, the panels, and the light/dark override',
+    'help': 'The guides, what this build is, and where to say thank you',
+    'tools': 'The rail of brushes, selectors and retouching tools',
+    'paint': 'The row of colour, brush and option controls for the tool in hand',
+
+    # ---- File ---------------------------------------------------------------
+    'new': 'Start a blank picture at a size and background you choose',
+    'open': 'Open a picture from this computer',
+    'open from library': 'Open a picture from the collection the apps share, '
+                         'without going through the file browser',
+    'save': 'Write the picture back to the file it came from, layers and all',
+    'save as': 'Write the picture to a new file and carry on in that one',
+    'export': 'Write a flat copy for sharing — one layer, in the format and '
+              'quality you pick',
+    'reduce file size (optimise)': 'Try quality settings against the file size '
+                                   'they produce, and keep the one you choose',
+    'quit': 'Close PAINTcanvas',
+
+    # ---- Edit / selection ---------------------------------------------------
+    'undo': 'Take back the last change',
+    'redo': 'Put back the change you just took back',
+    'select all': 'Take the whole layer as the selection',
+    'deselect': 'Drop the selection, so the next change applies to the whole layer',
+    'grow': 'Push the edge of the selection outwards by a few pixels',
+    'shrink': 'Pull the edge of the selection inwards by a few pixels',
+    'feather': 'Soften the edge of the selection so what you do next fades out '
+               'rather than stopping dead',
+    'invert': 'Swap what is selected for what is not',
+
+    # ---- Image --------------------------------------------------------------
+    'resize image': 'Change how many pixels the picture is made of — everything '
+                    'in it is scaled',
+    'canvas size': 'Change the size of the page the picture sits on, without '
+                   'scaling the picture — room added or cut away at the edges',
+    'crop to selection': 'Throw away everything outside the selection and make '
+                         'what is left the whole picture',
+    'apply crop': 'Commit the crop rectangle and discard what lay outside it',
+    'trim transparent border': 'Cut the empty see-through margin off the edges, '
+                               'down to the pixels that carry something',
+    'rotate 90° left': 'Turn the whole picture a quarter turn anticlockwise',
+    'rotate 90° right': 'Turn the whole picture a quarter turn clockwise',
+    'rotate 180°': 'Turn the whole picture upside down',
+    'flip horizontal': 'Mirror the picture left-to-right',
+    'flip vertical': 'Mirror the picture top-to-bottom',
+    'straighten': 'Drag along something that should be level and the picture is '
+                  'rotated to make it so, then trimmed square',
+    'enlarge (smart upscale)': 'Make the picture bigger while guessing the new '
+                               'detail, instead of just stretching the pixels',
+    'merge photos to panorama': 'Line several overlapping photographs up and '
+                                'blend them into one wide picture',
+    'merge photos to hdr': 'Combine several exposures of the same scene so the '
+                           'shadows and the highlights both hold detail',
+
+    # ---- Adjust: the three that all "make it lighter" ------------------------
+    'brightness / contrast': 'Lift or drop the whole picture at once, and spread '
+                             'or squeeze the gap between its darks and lights',
+    'levels': 'Set where black, white and mid-grey fall, by dragging the ends of '
+              'the histogram in to where the picture actually has pixels',
+    'curves': 'Bend the relationship between the old tone and the new one, so one '
+              'part of the range can be lifted while another is left alone',
+    'auto contrast': 'Stretch the tones so the darkest pixel is black and the '
+                     'lightest is white, with no decisions to make',
+    'equalize': 'Spread the tones so each is used about as often as any other — '
+                'brings detail out of a flat picture and can look harsh',
+    'hue / saturation': 'Shift every colour round the wheel, and make them all '
+                        'stronger or weaker',
+    'vibrance': 'Strengthen the colours that are weak and leave the strong ones '
+                'alone, so skin does not go orange',
+    'colour balance': 'Add or remove red, green and blue separately in the '
+                      'shadows, the midtones and the highlights',
+    'colour temperature': 'Warm the picture towards orange or cool it towards '
+                          'blue, as a camera white balance would',
+    'selective colour': 'Adjust one colour family at a time — the reds without '
+                        'the greens — rather than the whole picture',
+    'channel mixer': 'Build each output colour from a recipe of the red, green '
+                     'and blue that went in',
+    'gradient map': 'Replace the tones with a colour ramp: the darks take one end '
+                    'of it and the lights the other',
+    'shadow / highlight': 'Open up the dark areas and pull back the burnt-out '
+                          'ones, leaving the midtones where they are',
+    'greyscale': 'Drop all the colour and keep the tones',
+    'black white': 'Convert to grey with control over how light each original '
+                    'colour comes out, the way a photographer chose a filter',
+    'sepia': 'Make the picture a warm brown monochrome, as an old print',
+    'invert (negative)': 'Swap every colour for its opposite, as a film negative',
+    'posterize': 'Cut the picture down to a few flat levels per colour, for a '
+                 'screen-printed look',
+    'threshold': 'Turn every pixel pure black or pure white, split at a level you set',
+    'red-eye removal': 'Take the camera-flash red out of the eyes and leave the '
+                       'rest of the colour alone',
+    'smooth skin (portrait retouch)': 'Even out skin texture while keeping the '
+                                      'eyes, lips and hair sharp',
+    'defringe / matting (x8)': 'Strip the halo of old background colour left '
+                               'round the edge of something that has been cut out',
+
+    # ---- Filter -------------------------------------------------------------
+    'sharpen': 'Make edges crisper by raising the contrast right at them',
+    'unsharp mask': 'Sharpen with control over how wide and how strong, which is '
+                    'what keeps it from biting',
+    'soften': 'Take the hard edge off everything, gently',
+    'gaussian blur': 'Blur evenly in every direction, by a radius you set',
+    'median (despeckle)': 'Replace each pixel with the middle value of its '
+                          'neighbours, which clears speckle without smearing edges',
+    'detail': 'Raise the local contrast so fine texture reads more strongly',
+    'emboss': 'Flatten the picture to grey and raise its edges as if stamped into '
+              'metal',
+    'find edges': 'Keep only where the picture changes sharply, so it reads as a '
+                  'line drawing',
+    'contour': 'Trace the lines where the brightness crosses a level, like the '
+               'contours on a map',
+    'distort': 'The effects that push the pixels out of place rather than recolour '
+               'them',
+    'textures': 'Effects that lay a material over the picture — wood, marble, weave',
+    'art style': 'Repaint the picture in the manner of a medium — ink, watercolour, '
+                 'poster',
+    'photo fx': 'The photographic looks, applied over the picture as a whole',
+    'film look': 'Give the picture the grain, the contrast and the colour cast of '
+                 'photographic film',
+    'photofix studio': 'Work through the usual corrections in one window — '
+                       'exposure, colour, straightening — with the before and '
+                       'after side by side',
+    'liquify studio': 'Push, pull and twist the pixels with a brush, as if the '
+                      'picture were wet',
+
+    # ---- Effects: the terms of art ------------------------------------------
+    '2d layer effects (x8)': 'The shadows, glows and edges that attach to a layer '
+                             'and keep updating as its contents change',
+    'drop shadow': 'Cast a shadow behind the layer, as if it stood off the page',
+    'inner shadow': 'Shade the inside of the edge, as if the shape were cut into '
+                    'the page',
+    'outer glow': 'Spread a halo of light outwards from the edge of the layer',
+    'inner glow': 'Spread light inwards from the edge, lighting the shape from '
+                  'its own rim',
+    'pillow emboss': 'Round the edge both ways at once, so the shape reads as '
+                     'stuffed and stitched down',
+    'colour fill': 'Flood the layer with one colour, keeping its shape',
+    'outline': 'Draw a band of colour round the edge of what is on the layer',
+    'bevels edges': 'The effects that give a flat shape a lit edge, so it reads '
+                     'as solid',
+    'bevel': 'Light one side of the edge and shade the other, so the shape reads '
+             'as raised',
+    'chrome': 'Remap the tones to a hard reflective ramp, so the shape reads as '
+              'polished metal',
+    'glass': 'Refract what is behind the shape through it, as thick glass does',
+    'gradient glow': 'A halo that runs through several colours as it spreads, '
+                     'rather than fading one',
+    'motion trail': 'Smear the layer along one direction, so it reads as moving fast',
+    'twirl': 'Spin the pixels round a centre, hardest in the middle',
+    'depth of field': 'Keep one band of the picture sharp and blur away from it, '
+                      'as a wide lens aperture would',
+    'lens flare': 'Add the streaks and rings a bright light makes inside a lens',
+    'wood': 'Lay a wood grain over the layer',
+    'marble': 'Lay a veined marble over the layer',
+    'weave': 'Lay a woven cloth texture over the layer',
+    'add overlay': 'Drop a ready-made texture or pattern on top, at a blend and '
+                   'strength you choose',
+    'add frame / edge': 'Put a border or a torn, burnt or vignetted edge round '
+                        'the picture',
+    'place texture': 'Put a texture on its own layer, to blend into what is below',
+    'pattern (checker)': 'Fill the new layer with a repeating pattern rather than '
+                         'a flat colour',
+    'solid colour': 'Fill the new layer with one flat colour',
+    'gradient': 'Fill the new layer with a blend between two colours',
+
+    # ---- Layer --------------------------------------------------------------
+    'new layer': 'Add an empty transparent layer above the current one',
+    'duplicate layer': 'Copy the current layer, so the original survives whatever '
+                       'you try next',
+    'delete layer': 'Remove the current layer and everything on it',
+    'merge down': 'Flatten the current layer into the one below, as it looks now',
+    'group layers': 'Collect the selected layers into a group that moves and '
+                    'hides as one',
+    'ungroup': 'Break a group back into its separate layers',
+    'add adjustment layer': 'Add a correction that sits above the picture and can '
+                            'be retuned or removed at any time, rather than being '
+                            'baked in',
+    'new fill layer (x8)': 'Add a layer of flat colour, a gradient or a pattern, '
+                           'to blend into what is below',
+    'add layer mask': 'Attach a mask to this layer so parts of it can be hidden '
+                      'by painting, with nothing deleted',
+    'add mask from selection': 'Attach a mask that hides everything outside the '
+                               'current selection',
+    'apply mask': 'Bake the mask into the layer — what was hidden is now erased',
+    'delete mask': 'Throw the mask away and show the whole layer again',
+
+    # ---- the tool rail, keyed by the tool's short name ----------------------
+    'brush': 'Paint freehand in the current colour and brush',
+    'eraser': 'Rub the layer back to transparent where you drag',
+    'line': 'Draw a straight line between two points',
+    'rectangle': 'Draw a filled or outlined rectangle',
+    'ellipse': 'Draw a filled or outlined ellipse',
+    'fill': 'Flood a region of similar colour with the current colour',
+    'gradient fill (drag)': 'Drag to lay a blend between two colours across the '
+                            'layer or the selection',
+    'pick colour': 'Take a colour out of the picture and make it the one you paint '
+                   'with',
+    'crop': 'Cut the picture down to the rectangle you drag — everything outside '
+            'it goes',
+    'blur brush': 'Soften just where you drag, for a background or a hard join',
+    'sharpen brush': 'Crisp up just where you drag, for an eye or an edge',
+    'text': 'Put editable words on their own layer',
+    'clone': 'Copy pixels from one part of the picture to another as you paint — '
+             'for taking something out',
+    'dodge': 'Lighten just where you drag, as holding light back from the print did',
+    'burn': 'Darken just where you drag, as giving the print extra exposure did',
+    'heal / spot-heal': 'Blend a blemish away into the texture around it, rather '
+                        'than copying over it',
+    'sponge': 'Strengthen or weaken the colour just where you drag, leaving the '
+              'tone alone',
+    'oil brush': 'Paint with wet paint that mixes into what it touches',
+    'smudge / palette knife': 'Drag the paint about and mix it, as a finger or a '
+                              'knife would',
+    'free transform': 'Scale, rotate and skew the layer or selection by its handles',
+    'select — rectangle': 'Drag a rectangular selection',
+    'select — ellipse': 'Drag an elliptical selection',
+    'lasso': 'Draw a selection freehand round something',
+    'polygon select': 'Click round something corner by corner to select it',
+    'magic wand': 'Select everything touching that is close enough in colour',
+    'cutout': 'Click a background and erase it to transparency',
+    'smart mask': 'Scribble over what to keep and what to lose, and let it work '
+                  'out the edge',
+    'smart mask (cut out subject)': 'Scribble over the subject and the background '
+                                    'and let it find the edge between them',
+    'clear scribbles': 'Wipe the keep and remove marks and start the mask again',
+    'clear samplers': 'Remove the colour samplers pinned on the picture',
+    'samples': 'Stickers and shapes to drop straight onto the picture',
+    'start': 'The colour the gradient begins at',
+    'end': 'The colour the gradient finishes at',
+    'colour': 'The colour the brush, the fill and the text are using',
+    'text colour': 'The colour the type is set in',
+    'bold': 'Set the selected text in bold',
+    'italic': 'Set the selected text in italic',
+    'apply to text layer': 'Put the font, size and style settings onto the text '
+                           'layer that is selected',
+
+    # ---- View / Help --------------------------------------------------------
+    'zoom +': 'Look closer at the pixels — the picture is not resized',
+    'zoom −': 'Pull back to see more of the picture at once',
+    '100%': 'Show the picture at its true size, one picture pixel to one screen pixel',
+    'welcome screen': 'The opening choices again — a new picture, a recent one, '
+                      'or one from the library',
+    'quick start': 'The short guide: one picture from opening it to saving it',
+    'user guide': 'The full guide, in the window the apps share',
+    'about': 'Which build of PAINTcanvas this is, and what it is modelled on',
+    'buy me a coffee ☕': 'Say thank you to the person who writes these — opens '
+                         'buymeacoffee.com in your browser',
+}
+
 # --- right-drag pan kit -- generated by tools/check-right-drag-pan.py --write -
 # Right-drag moves the page, in every app (JAN-417). Jan, on JAN-412:
 # *"ALSO can you make the right-click drag move the page/document in all the
@@ -11863,6 +12146,11 @@ class Main(QMainWindow):
         flat_hint(self.status)
         self.set_color(self.canvas.color)
         self.refresh_layers(); self._sync_tool_options(); self._refresh_history(); self._refresh_navigator()
+        # Every control exists by here, so the authored hint can go on anything
+        # still carrying Qt's label echo (JAN-727). The tool rail composed its
+        # own two-line tooltip in build_tools and keeps it, because a tooltip set
+        # at the construction site wins over this.
+        apply_control_hints(self)
 
     def build_layers_dock(self):
         """Build the Layers panel body (layer list + blend/opacity + mask tools) and return
@@ -11871,10 +12159,14 @@ class Main(QMainWindow):
         other studio panels via _dock()."""
         w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(6, 6, 6, 6); v.setSpacing(6)
         self.blend_cb = QComboBox(); self.blend_cb.addItems([n.capitalize() for n in BLEND_NAMES])
+        self.blend_cb.setToolTip('How this layer mixes with the ones under it — '
+                                 'Multiply darkens, Screen lightens')
         self.blend_cb.activated.connect(lambda i: self.canvas.set_layer_prop(blend=BLEND_NAMES[i]))
         v.addWidget(self.blend_cb)
         orow = QHBoxLayout(); orow.addWidget(QLabel('Opacity'))
         self.opacity_sl = QSlider(Qt.Horizontal); self.opacity_sl.setRange(0, 100); self.opacity_sl.setValue(100)
+        self.opacity_sl.setToolTip('How much of this layer shows through to the '
+                                   'ones under it')
         self.opacity_sl.valueChanged.connect(lambda val: self.canvas.set_layer_prop(opacity=val / 100.0))
         orow.addWidget(self.opacity_sl, 1); v.addLayout(orow)
         self.layer_list = QListWidget()
@@ -12032,6 +12324,8 @@ class Main(QMainWindow):
         # Size — mirrors the top toolbar's size spin (drives canvas.size both ways).
         self.to_size = QSpinBox(); self.to_size.setRange(1, 200); self.to_size.setSuffix(' px')
         self.to_size.setValue(self.canvas.size)
+        self.to_size.setToolTip('How wide the tool in hand paints, in pixels — '
+                                'the same setting as the toolbar spin')
         self.to_size.valueChanged.connect(self._to_size_changed)
         f.addRow('Size', self.to_size)
         # Opacity / Hardness / Flow are presentational brush params stored on the window
@@ -12039,19 +12333,27 @@ class Main(QMainWindow):
         # are read by future brush work — wired to attributes, noted as partial).
         self.to_opacity = QSlider(Qt.Horizontal); self.to_opacity.setRange(1, 100)
         self.to_opacity.setValue(getattr(self, 'brush_opacity', 100))
+        self.to_opacity.setToolTip('How solid one stroke of paint is — below '
+                                   '100% the layer shows through it')
         self.to_opacity.valueChanged.connect(lambda x: setattr(self, 'brush_opacity', x))
         f.addRow('Opacity', self.to_opacity)
         self.to_hardness = QSlider(Qt.Horizontal); self.to_hardness.setRange(0, 100)
         self.to_hardness.setValue(getattr(self, 'brush_hardness', 100))
+        self.to_hardness.setToolTip('How sharp the edge of the brush is, from a '
+                                    'soft fade to a hard disc')
         self.to_hardness.valueChanged.connect(lambda x: setattr(self, 'brush_hardness', x))
         f.addRow('Hardness', self.to_hardness)
         self.to_flow = QSlider(Qt.Horizontal); self.to_flow.setRange(1, 100)
         self.to_flow.setValue(getattr(self, 'brush_flow', 100))
+        self.to_flow.setToolTip('How fast paint builds up while the stroke is '
+                                'held — low flow darkens gradually as you go over it')
         self.to_flow.valueChanged.connect(lambda x: setattr(self, 'brush_flow', x))
         f.addRow('Flow', self.to_flow)
         v.addLayout(f)
         # Wand tolerance / shape-fill quick-mirror for the relevant tools
         self.to_wand = QSpinBox(); self.to_wand.setRange(0, 255); self.to_wand.setValue(int(self.canvas.wand_tol))
+        self.to_wand.setToolTip('How far a colour may differ and still be picked '
+                                'up by the wand or the fill — higher takes in more')
         self.to_wand.valueChanged.connect(lambda x: setattr(self.canvas, 'wand_tol', x))
         self._to_wand_row = QFormLayout(); self._to_wand_row.addRow('Wand tolerance', self.to_wand)
         self._to_wand_host = QWidget(); self._to_wand_host.setLayout(self._to_wand_row)
@@ -12145,6 +12447,8 @@ class Main(QMainWindow):
         v.addWidget(self.nav_thumb)
         zrow = QHBoxLayout(); zrow.addWidget(QLabel('Zoom'))
         self.nav_zoom = QSlider(Qt.Horizontal); self.nav_zoom.setRange(10, 400)
+        self.nav_zoom.setToolTip('How closely the picture is shown, from 10% to '
+                                 '400% — it is not resized')
         self.nav_zoom.setValue(int(self.canvas.zoom * 100))
         self.nav_zoom.valueChanged.connect(lambda x: self.canvas.set_zoom(x / 100.0))
         zrow.addWidget(self.nav_zoom, 1)
@@ -12158,6 +12462,8 @@ class Main(QMainWindow):
         sa, v = self._panel()
         v.addWidget(QLabel('Histogram'))
         self.histo_channel = QComboBox()
+        self.histo_channel.setToolTip('Which channel the graph counts — overall '
+                                      'brightness, or one colour on its own')
         self.histo_channel.addItems(['Luminosity', 'RGB', 'Red', 'Green', 'Blue'])
         self.histo_channel.currentIndexChanged.connect(lambda _: self._refresh_histogram())
         v.addWidget(self.histo_channel)
@@ -12262,17 +12568,27 @@ class Main(QMainWindow):
         from PySide6.QtWidgets import QPlainTextEdit
         self.char_text = QPlainTextEdit(); self.char_text.setFixedHeight(60)
         self.char_text.setPlaceholderText('Text…')
+        self.char_text.setToolTip('The words on the selected text layer — edit '
+                                  'them here instead of on the picture')
         v.addWidget(self.char_text)
         form = QFormLayout()
         self.char_font = GroupedFontCombo()
+        self.char_font.setToolTip('Which typeface the text layer is set in — '
+                                  'grouped by kind, serif and sans and the rest')
         form.addRow('Font', self.char_font)
         self.char_size = QSpinBox(); self.char_size.setRange(6, 600); self.char_size.setSuffix(' px'); self.char_size.setValue(48)
+        self.char_size.setToolTip('How tall the type is set, in pixels')
         form.addRow('Size', self.char_size)
         self.char_track = QSpinBox(); self.char_track.setRange(-20, 80); self.char_track.setSuffix(' px')
+        self.char_track.setToolTip('Extra space between every pair of letters — '
+                                   'negative tightens the word up')
         form.addRow('Tracking', self.char_track)
         self.char_lead = QSpinBox(); self.char_lead.setRange(0, 400); self.char_lead.setSuffix(' px'); self.char_lead.setSpecialValueText('auto')
+        self.char_lead.setToolTip('How far apart the lines of text sit, baseline '
+                                  'to baseline — auto follows the type size')
         form.addRow('Leading', self.char_lead)
         self.char_align = QComboBox(); self.char_align.addItems(['left', 'centre', 'right'])
+        self.char_align.setToolTip('Which edge the lines of text line up on')
         form.addRow('Align', self.char_align)
         v.addLayout(form)
         srow = QHBoxLayout()
@@ -12533,7 +12849,15 @@ class Main(QMainWindow):
         self.tool_group = QActionGroup(self)
         for tid, label, glyph in self.TOOLS:
             a = QAction(letter_icon(glyph), label, self); a.setCheckable(True)
-            a.setToolTip(label); a.triggered.connect(lambda _=0, t=tid: self.set_tool(t))
+            # The rail is icon-only, so this tooltip is the only place the label
+            # appears at all -- and for half these tools the label already
+            # carries the gesture ('Crop — drag a rectangle…'). What it never
+            # carries is what the tool is *for*, so CONTROL_HINTS adds that as a
+            # second line, keyed by the tool's short name rather than the whole
+            # label (JAN-727).
+            hint = control_hint(label.split(' — ')[0].split(' (')[0])
+            a.setToolTip(f'{label}\n{hint}' if hint else label)
+            a.triggered.connect(lambda _=0, t=tid: self.set_tool(t))
             self.tool_group.addAction(a); tt.addAction(a)
             if tid == 'brush': a.setChecked(True)
         # Chromeless until hovered (R6), icons only: a rail of twenty-odd tools
@@ -12548,10 +12872,16 @@ class Main(QMainWindow):
         self.col_btn = QPushButton('  Colour  '); self.col_btn.clicked.connect(self.pick_color); top.addWidget(self.col_btn)
         top.addWidget(QLabel(' Size '))
         self.size_spin = QSpinBox(); self.size_spin.setRange(1, 200); self.size_spin.setValue(self.canvas.size)
+        # Labelled by the QLabel beside it, so the control the pointer lands on
+        # carries no text and no entry in CONTROL_HINTS can reach it (JAN-727).
+        self.size_spin.setToolTip('How wide the tool in hand paints, in pixels')
         self.size_spin.setSuffix(' px'); self.size_spin.valueChanged.connect(lambda v: setattr(self.canvas, 'size', v)); top.addWidget(self.size_spin)
         top.addSeparator()
         self.wand_lbl = QLabel(' Wand tol ')
         self.wand_spin = QSpinBox(); self.wand_spin.setRange(0, 255); self.wand_spin.setValue(int(self.canvas.wand_tol))
+        self.wand_spin.setToolTip('How far a colour may differ and still be '
+                                  'picked up by the wand or the fill — higher '
+                                  'takes in more')
         self.wand_spin.setToolTip('Magic-wand colour tolerance')
         self.wand_spin.valueChanged.connect(lambda v: setattr(self.canvas, 'wand_tol', v))
         self.wand_cb = QCheckBox('Contiguous'); self.wand_cb.setChecked(self.canvas.wand_contiguous)
