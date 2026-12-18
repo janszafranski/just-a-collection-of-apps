@@ -1286,14 +1286,20 @@ RATCHET = {
 #: counted at its four call sites *and* at the `flat_desk` inside it; a ratchet
 #: only has to be stable and one-way, and the alternative lets three of the four
 #: go unnoticed.
+#:
+#: Every app's `toolbar` went up by exactly one on 18 December 2026, including
+#: the two that had none: that is the guide window's bar (JAN-740). The guide
+#: viewer kit is its own stamped block and this count takes only the *flat* kit
+#: out, so the bar is counted once per app -- which is the honest reading. There
+#: is one guide window, it has one bar, and the bar is flattened in all seven.
 APPLIED = {
-    "collectionofapps": {"list": 2, "tabs": 0, "toolbar": 0, "header": 2, "hint": 0, "card": 0, "swatch": 0, "desk": 0, "scroll": 1, "menubar": 0},
-    "digitalartist": {"list": 2, "tabs": 0, "toolbar": 0, "header": 2, "hint": 0, "card": 0, "swatch": 3, "desk": 1, "scroll": 1, "menubar": 1},
-    "draw": {"list": 2, "tabs": 1, "toolbar": 3, "header": 2, "hint": 2, "card": 1, "swatch": 4, "desk": 3, "scroll": 1, "menubar": 1},
-    "movie": {"list": 1, "tabs": 1, "toolbar": 1, "header": 1, "hint": 1, "card": 2, "swatch": 0, "desk": 6, "scroll": 1, "menubar": 1},
-    "pagecreator": {"list": 2, "tabs": 1, "toolbar": 9, "header": 1, "hint": 1, "card": 2, "swatch": 2, "desk": 5, "scroll": 1, "menubar": 1},
-    "paint": {"list": 2, "tabs": 1, "toolbar": 3, "header": 3, "hint": 1, "card": 7, "swatch": 4, "desk": 4, "scroll": 1, "menubar": 1},
-    "webcreator": {"list": 4, "tabs": 1, "toolbar": 9, "header": 1, "hint": 1, "card": 2, "swatch": 2, "desk": 4, "scroll": 1, "menubar": 1},
+    "collectionofapps": {"list": 2, "tabs": 0, "toolbar": 1, "header": 2, "hint": 0, "card": 0, "swatch": 0, "desk": 0, "scroll": 1, "menubar": 0},
+    "digitalartist": {"list": 2, "tabs": 0, "toolbar": 1, "header": 2, "hint": 0, "card": 0, "swatch": 3, "desk": 1, "scroll": 1, "menubar": 1},
+    "draw": {"list": 2, "tabs": 1, "toolbar": 4, "header": 2, "hint": 2, "card": 1, "swatch": 4, "desk": 3, "scroll": 1, "menubar": 1},
+    "movie": {"list": 1, "tabs": 1, "toolbar": 2, "header": 1, "hint": 1, "card": 2, "swatch": 0, "desk": 6, "scroll": 1, "menubar": 1},
+    "pagecreator": {"list": 2, "tabs": 1, "toolbar": 10, "header": 1, "hint": 1, "card": 2, "swatch": 2, "desk": 5, "scroll": 1, "menubar": 1},
+    "paint": {"list": 2, "tabs": 1, "toolbar": 4, "header": 3, "hint": 1, "card": 7, "swatch": 4, "desk": 4, "scroll": 1, "menubar": 1},
+    "webcreator": {"list": 4, "tabs": 1, "toolbar": 10, "header": 1, "hint": 1, "card": 2, "swatch": 2, "desk": 4, "scroll": 1, "menubar": 1},
 }
 
 #: The three chrome gradients, by the function they are in. Every other
