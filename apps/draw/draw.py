@@ -8109,6 +8109,12 @@ class PunchWell(QFrame):
         p.end()
 
 
+# Bump when the default docks/toolbars change so a stale saved layout is discarded
+# (restoreState ignores a state saved under a different version) and users see the new
+# panels. v1: the first layout this app ever remembered (JAN-741).
+LAYOUT_VERSION = 1
+
+
 class Main(QMainWindow):
     TOOLS = [('select', 'Select', '⬚'), ('node', 'Node (edit curves)', '⌇'),
              ('freehand', 'Freehand', '✎'), ('brush', 'Brush (pressure)', '🖌'), ('pen', 'Pen (Bézier curves)', '✐'),
@@ -8167,12 +8173,48 @@ class Main(QMainWindow):
         self.refresh_layers(); self.sync_props()
         # HintLine starts with the default (Select) tool's hint.
         self.statusBar().showMessage(self.TOOL_HINTS.get('select', ''))
+        # Last, so it overrides the default size above and the studio it restores
+        # is one that has already been built (JAN-741).
+        self.restore_layout()
 
     def showEvent(self, e):
         # Tab bars only have real widths once the window is shown, so (re-)scan and relabel
         # the studio tabs when the window first appears.
         super().showEvent(e)
         QTimer.singleShot(0, self._install_adaptive_tabs)
+
+    # ================================================= Remembered window layout
+    # Where the user dragged the studio panels is the user's arrangement, not the
+    # app's default, so it outlives the quit (JAN-741 — Jan, 18 Dec: "Remember
+    # where user puts tab boxes after exit"). Two blobs because Qt writes two:
+    # `geometry` is the window's size and position, `state` is which panel sits in
+    # which area, which tab is on top and how wide the studio is. Same keys and
+    # same pattern as PAGEdesigner and WEBcreator, which have done this for longer.
+    def restore_layout(self):
+        """Put the window and its panels back where the last session left them.
+
+        A layout that cannot be read is not a reason to refuse to start. Qt's
+        restore calls return False on a blob from an older version or a truncated
+        write, and a value that is not a QByteArray at all — a hand-edited
+        settings file — raises. Either way the app opens on its built-in default
+        rather than not at all.
+        """
+        try:
+            g = self.settings.value('geometry')
+            if g: self.restoreGeometry(g)
+        except Exception: pass
+        try:
+            s = self.settings.value('state')
+            if s: self.restoreState(s, LAYOUT_VERSION)
+        except Exception: pass
+
+    def save_layout(self):
+        self.settings.setValue('geometry', self.saveGeometry())
+        self.settings.setValue('state', self.saveState(LAYOUT_VERSION))
+
+    def closeEvent(self, e):
+        self.save_layout()
+        super().closeEvent(e)
 
     #: Where the installers put Jan's own licensed typefaces (assets/fonts).
     #: On Linux they also go through fc-cache, so Qt has already listed them
@@ -8229,6 +8271,14 @@ class Main(QMainWindow):
     # a panel off, or re-tab it — exactly like PAGEdesigner & WEBcreator.
     def _dock(self, title, widget):
         d = QDockWidget(title, self)
+        # A dock with no objectName is a dock restoreState cannot find: it matches
+        # the saved layout to panels BY NAME, and silently restores nothing for an
+        # unnamed one. So saving the layout without this line looks like it works
+        # and remembers only the window size (JAN-741). Derived from the title,
+        # which is the panel's identity in this app; renaming a panel is therefore
+        # the one change that forgets where it was, and
+        # tools/check-layout-memory.py is what keeps the names present and unique.
+        d.setObjectName('dock_' + title.lower().replace(' ', '_'))
         # Match PAGEdesigner/WEBcreator: hide Qt's native dock title bar (no float "diamond" or
         # close button — those let panels accidentally pop into a floating window) by giving it an
         # empty title-bar widget. The windowTitle is kept so the tabified group still labels its
@@ -9367,7 +9417,7 @@ class Main(QMainWindow):
         if lid is not None: self.canvas.sel_to_layer(lid)
 
     def build_tools(self):
-        tt = QToolBar('Tools'); tt.setOrientation(Qt.Vertical); tt.setIconSize(QSize(22, 22))
+        tt = QToolBar('Tools'); tt.setObjectName('tools'); tt.setOrientation(Qt.Vertical); tt.setIconSize(QSize(22, 22))
         self.tg = QActionGroup(self); self.tool_acts = {}
         for tid, label, glyph in self.TOOLS:
             a = QAction(glyph_icon(glyph), label, self); a.setCheckable(True); a.setToolTip(label)
@@ -9382,7 +9432,7 @@ class Main(QMainWindow):
         self.addToolBar(Qt.LeftToolBarArea, tt)
         # A7: Standard icon toolbar — a classic File/Edit/Zoom row of QActions with glyph icons,
         # reusing the existing slots. Sits on its own top row above the Style/context toolbar.
-        std = QToolBar('Standard'); std.setIconSize(QSize(20, 20))
+        std = QToolBar('Standard'); std.setObjectName('standard'); std.setIconSize(QSize(20, 20))
         flat_toolbar(std, labels=True)     # icon over label, as the screenshot (R7)
         self.addToolBar(Qt.TopToolBarArea, std); self._std_toolbar = std
         for glyph, label, slot, sc in (
@@ -9404,7 +9454,7 @@ class Main(QMainWindow):
             if sc: a.setShortcut(sc)
             a.triggered.connect(slot); std.addAction(a)
         self.addToolBarBreak(Qt.TopToolBarArea)   # put the Style/context bar on the row below
-        top = QToolBar('Style'); top.setIconSize(QSize(18, 18)); self.addToolBar(Qt.TopToolBarArea, top)
+        top = QToolBar('Style'); top.setObjectName('style'); top.setIconSize(QSize(18, 18)); self.addToolBar(Qt.TopToolBarArea, top)
         flat_toolbar(top)                  # a row of fields and spins, so labels as built
         self._style_toolbar = top          # kept so build_autohide can add the 📌 pin buttons
         self.fill_btn = QPushButton('Fill'); self.fill_btn.clicked.connect(self.pick_fill); top.addWidget(self.fill_btn)
