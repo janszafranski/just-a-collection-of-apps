@@ -382,7 +382,7 @@ REMAINING = {
     "collectionofapps": {"echo": 0, "blank": 0},
     "digitalartist": {"echo": 0, "blank": 0},
     "draw": {"echo": 170, "blank": 33},
-    "movie": {"echo": 61, "blank": 23},
+    "movie": {"echo": 0, "blank": 0},
     "pagecreator": {"echo": 250, "blank": 55},
     "paint": {"echo": 193, "blank": 43},
     # WEBcreator is done and holds at zero -- apps/webcreator/test_hints.py is
