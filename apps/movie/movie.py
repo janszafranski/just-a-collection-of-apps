@@ -7416,6 +7416,12 @@ class StartupAssistant(QDialog):
         super().done(r)
 
 
+# Bump when the default docks/toolbars change so a stale saved layout is discarded
+# (restoreState ignores a state saved under a different version) and users see the new
+# panels. v1: the first layout this app ever remembered (JAN-741).
+LAYOUT_VERSION = 1
+
+
 # ===================================================================== main window
 class Main(QMainWindow):
     def __init__(self):
@@ -7443,11 +7449,56 @@ class Main(QMainWindow):
         flat_hint(self.statusBar())
         self.statusBar().showMessage('Ready — import clips from the Media bin, then drop them on the timeline.')
         self._refresh_title()
+        # Last, so it overrides the default size above and the docks it restores
+        # are ones that have already been laid out (JAN-741).
+        self.restore_layout()
         QTimer.singleShot(0, self._check_ffmpeg)
+
+    # ================================================= Remembered window layout
+    # Where the user dragged the Media bin, the properties panel or the timeline
+    # is the user's arrangement, not the app's default, so it outlives the quit
+    # (JAN-741 — Jan, 18 Dec: "Remember where user puts tab boxes after exit").
+    # Two blobs because Qt writes two: `geometry` is the window's size and
+    # position, `state` is which dock sits in which area, which tab is on top and
+    # how wide each one is. Same keys and same pattern as PAGEdesigner and
+    # WEBcreator, which have done this for longer.
+    def restore_layout(self):
+        """Put the window and its docks back where the last session left them.
+
+        A layout that cannot be read is not a reason to refuse to start. Qt's
+        restore calls return False on a blob from an older version or a truncated
+        write, and a value that is not a QByteArray at all — a hand-edited
+        settings file — raises. Either way the app opens on its built-in default
+        rather than not at all.
+        """
+        try:
+            g = self.settings.value('geometry')
+            if g: self.restoreGeometry(g)
+        except Exception: pass
+        try:
+            s = self.settings.value('state')
+            if s: self.restoreState(s, LAYOUT_VERSION)
+        except Exception: pass
+
+    def save_layout(self):
+        self.settings.setValue('geometry', self.saveGeometry())
+        self.settings.setValue('state', self.saveState(LAYOUT_VERSION))
+
+    def closeEvent(self, e):
+        self.save_layout()
+        super().closeEvent(e)
 
     # -- dock helper (matches GRAPHICartist: hidden native title bar, not floatable) ----------
     def _dock(self, title, widget, areas=None):
         d = QDockWidget(title, self)
+        # A dock with no objectName is a dock restoreState cannot find: it matches
+        # the saved layout to panels BY NAME, and silently restores nothing for an
+        # unnamed one. So saving the layout without this line looks like it works
+        # and remembers only the window size (JAN-741). Derived from the title,
+        # which is the panel's identity in this app; renaming a panel is therefore
+        # the one change that forgets where it was, and
+        # tools/check-layout-memory.py is what keeps the names present and unique.
+        d.setObjectName('dock_' + title.lower().replace(' ', '_'))
         # Hide Qt's native dock title bar (no float "diamond" / close button) by giving it an
         # empty title-bar widget — panels can't accidentally pop into a floating window. The
         # windowTitle is kept so a tabified group still labels its tabs.
@@ -8012,7 +8063,7 @@ class Main(QMainWindow):
         hm.addSeparator()
         self._act(hm, 'Buy Me a Coffee  ☕', self.buy_coffee)
 
-        tb = QToolBar('Main'); tb.setMovable(False); self.addToolBar(tb)
+        tb = QToolBar('Main'); tb.setObjectName('main'); tb.setMovable(False); self.addToolBar(tb)
         flat_toolbar(tb, labels=True)   # icon over label, no chrome at rest (R6/R7)
         self.main_toolbar = tb       # kept so build_autohide can add the 📌 pin buttons
         tb.addAction(self._icon(QStyle.SP_FileIcon), 'New', self.new_project)
