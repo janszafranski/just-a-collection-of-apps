@@ -25,6 +25,10 @@ ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "apps" / "pagecreator" / "pagecreator.py"
 OUT = ROOT / "apps" / "pagecreator"
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# The shortcut chapter every guide now carries (JAN-740). Beside this file,
+# so the import works wherever the generator is run from.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import guide_shortcuts                                             # noqa: E402
 _REAL_ARGS = sys.argv[1:]
 sys.argv = ["build-pagemanual", "--no-startup"]
 
@@ -261,6 +265,11 @@ def capture(full=True):
 
     # --- workspace & panels (live window) ---------------------------------
     w = _win()
+    # The keys the app itself answers to, for the guide's shortcut chapter
+    # (JAN-740). Read off the live window, so a key that changes in the app
+    # changes in the guide at the next build and one that only ever existed in
+    # the guide cannot exist at all.
+    IM["shortcuts"] = guide_shortcuts.collect(w)
     try:
         w.view.fit_width()
     except Exception:
@@ -1461,6 +1470,11 @@ large monitor.</p>""")]))
 <dt>The app won't start on Linux Mint.</dt><dd>Run the installer again from a terminal; it sets up its own private Python environment automatically if the system one is missing.</dd>
 </dl>""")]))
 
+    # The app's own keys, collected from the live window in capture() and
+    # rendered here, so the guide answers Jan's "add keyboard shortcuts in all
+    # help bits" with the real list rather than a typed one (JAN-740).
+    ch.append(guide_shortcuts.chapter(IM.get("shortcuts"), K))
+
     parts.append(("Part VI", "Reference", ch))
     return parts
 
@@ -1541,6 +1555,7 @@ ribbon, an arrow. Everything stays editable: recolour it, retype the words.</p>
     S.append(("Check, then print or export", f"""
 <p>Run <b>Check Spelling…</b> ({K('F7')}) and a quick <b>Preflight</b>. Then <b>Export PDF…</b>
 ({K('Ctrl')}+{K('E')}) for a crisp vector PDF, or <b>File ▸ Print</b> to send it to your printer.</p>"""))
+    S.append(guide_shortcuts.section(IM.get("shortcuts"), K))
     S.append(("Where to go next", """
 <p>That is the whole round trip: new page → text, pictures, shapes and tables → arrange → export. The
 <b>User Guide</b> covers every feature in depth, with worked projects and a full reference. And the other
