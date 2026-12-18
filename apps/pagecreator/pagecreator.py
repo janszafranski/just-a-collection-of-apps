@@ -787,14 +787,13 @@ def theme_menu(parent=None, title='&Appearance'):
 THEME_GLYPHS = {'auto': '◐', 'light': '☀', 'dark': '☽'}
 
 
-def theme_corner_button(menubar, parent=None):
-    """Put the Light/Dark/Follow-desktop control on the right end of a menu bar.
+def theme_button(parent=None):
+    """A one-glyph Light/Dark/Follow-desktop control, for the corner of a window.
 
     Jan, on JAN-737: "Add light/dark/system to right end of menu bar on all apps
     (it is in a menu pulldown on WEB only)." It was in fact a pulldown in all
     seven -- he only found WEB's -- so the submenu was never the thing missing.
-    The thing missing was a control you can see without opening a menu, which is
-    what a corner widget is.
+    The thing missing was a control you can see without opening a menu.
 
     The same `theme_menu()` hangs off the button, so there is still exactly one
     place the modes are listed and exactly one follower doing the work; this is
@@ -802,14 +801,19 @@ def theme_corner_button(menubar, parent=None):
     button would put the modes behind a four-pixel arrow, which is the other
     half of what Jan asked us to stop doing.
 
-    Returns the button, or None if the app has no menu bar to hang it on.
+    Six apps install this with `theme_corner_button()`; the launcher has no menu
+    bar and places it by hand beside its `?`, which is why building the button
+    and installing it are two calls and not one.
     """
-    if menubar is None:
-        return None
-    btn = _TToolButton(parent if parent is not None else menubar)
+    btn = _TToolButton(parent)
     btn.setAutoRaise(True)
     btn.setPopupMode(_TToolButton.InstantPopup)
     btn.setMenu(theme_menu(btn))
+    # The glyph is the control, so it gets the whole button: InstantPopup still
+    # draws a drop-down arrow beside it under Fusion, which is the four-pixel
+    # arrow above. No colour in here -- it only takes the subcontrol away, so
+    # the button is still whatever the desktop paints it.
+    btn.setStyleSheet('QToolButton::menu-indicator { image: none; width: 0; }')
     # The menu is reached through the button, so the button has to carry the
     # keyboard path too -- a corner widget is not in the menu bar's tab chain
     # by default.
@@ -829,6 +833,17 @@ def theme_corner_button(menubar, parent=None):
     # theme_menu() already does for its own check marks, for the same reason.
     btn.menu().aboutToShow.connect(refresh)
     btn.menu().aboutToHide.connect(refresh)
+    return btn
+
+
+def theme_corner_button(menubar, parent=None):
+    """Put `theme_button()` on the right-hand end of a menu bar.
+
+    Returns the button, or None if the app has no menu bar to hang it on.
+    """
+    if menubar is None:
+        return None
+    btn = theme_button(parent if parent is not None else menubar)
     menubar.setCornerWidget(btn, _TQt.TopRightCorner)
     btn.show()
     return btn
