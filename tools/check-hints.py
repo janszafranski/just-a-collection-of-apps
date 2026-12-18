@@ -43,9 +43,17 @@ live in all seven apps:
     Text, Open WebPlus Site and the heading levels were invisible twice over.
 
 Hence `--live` is not an extra here the way it is for `tools/check-flat.py`: a
-hint is only real if it renders, and `HoverRenders` in each app's `test_hints.py`
-drives a real QHelpEvent at a real control and reads the text back off
-`QToolTip.text()`. A count taken without that is a count about nothing.
+hint is only real if it renders. Every run drives a real `QHelpEvent` at a dozen
+visible controls and at the fullest menu in each app, opened the way a user opens
+it, and reads the text back off `QToolTip.text()` -- which is what the pointer
+gets. A count taken without that is a count about nothing.
+
+**Two halves, because neither sees the other's controls.** The live walk above
+cannot see a right-click menu: it is built inside the handler and destroyed when
+it closes. So `menu_sites()` reads each app's source instead and fails any QMenu
+built without `hint_menu()` round it -- resolving whatever alias QMenu was
+imported under at that site. Going the other way, the source cannot see a control
+built in a loop. Both halves run on every invocation.
 
 **The kit travels, the text does not.** These are seven standalone single-file
 programs -- the installers copy one .py each -- so the mechanism goes the way
@@ -177,6 +185,12 @@ HINT_FURNITURE = (
 )
 
 
+#: How many times apply_control_hints() has run. An app can carry a full
+#: CONTROL_HINTS and still hover to nothing if nobody calls it, and that failure
+#: is invisible to a count of the dict -- tools/check-hints.py reads this.
+_HINTS_APPLIED = 0
+
+
 def hint_key(text):
     """The key a control's label is looked up under in CONTROL_HINTS.
 
@@ -250,6 +264,8 @@ def apply_control_hints(obj):
     Qt's label echo is not that and is overwritten. Returns the number set, so a
     caller can assert it did something.
     """
+    global _HINTS_APPLIED
+    _HINTS_APPLIED += 1
     install_menu_hints(obj)
     # And again once the window has been laid out. The menu bar's overflow menu
     # -- the popup behind the chevron when the window is too narrow to show every
@@ -361,8 +377,10 @@ def install_menu_hints(win=None):
 # than the number the census in JAN-727 reported.
 # =============================================================================
 REMAINING = {
-    "collectionofapps": {"echo": 3, "blank": 14},
-    "digitalartist": {"echo": 26, "blank": 28},
+    # The launcher and DIGITALartist hold at zero alongside WEBcreator; the
+    # remaining four are carded one app each (JAN-727).
+    "collectionofapps": {"echo": 0, "blank": 0},
+    "digitalartist": {"echo": 0, "blank": 0},
     "draw": {"echo": 170, "blank": 33},
     "movie": {"echo": 61, "blank": 23},
     "pagecreator": {"echo": 250, "blank": 55},
@@ -424,12 +442,81 @@ for c in M.hint_controls(w):
         "blank": not tip,
     })
 menus = w.findChildren(QMenu)
+
+# The house rule, judged as prose rather than as coverage: say the effect, not
+# the name. "Fill Type" on a control labelled Fill Type is not a hint, and that
+# tautology -- not an absent tooltip -- is the defect JAN-723 reported. Checked
+# here and not in one app's own suite, because it has to hold in all seven.
+hints = getattr(M, "CONTROL_HINTS", {}) or {}
+prose = []
+for k, v in hints.items():
+    if M.hint_key(v) == k:
+        prose.append([k, "is its own label read back"])
+    elif " " in k and M.hint_key(v).startswith(k + " "):
+        # Multi-word labels only, and the exemption is the point: a one-word
+        # label on a command is its verb -- Open, Save, Publish -- and the hint
+        # has to start with it. The defect is a noun-phrase label repeated
+        # before the explanation, which takes two words to happen.
+        prose.append([k, "opens by naming the control it is on"])
+    elif len(v) < 12 or v.endswith((".", ",", " ", ":")):
+        prose.append([k, "is too short, or ends mid-sentence"])
+
+# Deliverable 4 of JAN-727, for every app and not just the one with its own
+# suite: a hint is only real if the screen shows it. Everything above reads a
+# property; this drives the event Qt turns into a tooltip and reads the text back
+# off QToolTip, which is what the pointer actually gets. A count taken without
+# it is a count about nothing -- Qt hides a QMenu's tooltips by default, and 737
+# menu actions across the suite were in exactly that state.
+from PySide6.QtCore import QEvent
+from PySide6.QtGui import QHelpEvent
+from PySide6.QtWidgets import QToolTip, QAbstractButton
+
+
+def hover(widget, pos=None):
+    pos = pos if pos is not None else widget.rect().center()
+    QToolTip.hideText()
+    APP.sendEvent(widget, QHelpEvent(QEvent.ToolTip, pos, widget.mapToGlobal(pos)))
+    APP.processEvents()
+    return QToolTip.text()
+
+
+hovered = shown = 0
+for b in w.findChildren(QAbstractButton):
+    if hovered >= 12:
+        break
+    if b.isVisible() and b.toolTip():
+        hovered += 1
+        shown += (hover(b) == b.toolTip())
+QToolTip.hideText()
+
+# And one real menu, opened the way a user opens it, because the menu case is
+# the one Qt turns off.
+menu_hovered = menu_shown = 0
+cands = [(m, [a for a in m.actions()
+              if not a.isSeparator() and a.text().strip() and a.toolTip()])
+         for m in w.findChildren(QMenu)]
+cands = [c for c in cands if len(c[1]) >= 3]
+if cands:
+    m, acts = max(cands, key=lambda c: len(c[1]))   # the fullest menu, not the first
+    m.popup(w.mapToGlobal(w.rect().topLeft()))
+    APP.processEvents()
+    for a in acts[:8]:
+        m.setActiveAction(a)
+        menu_hovered += 1
+        menu_shown += (hover(m, m.actionGeometry(a).center()) == a.toolTip())
+    m.hide()
+    QToolTip.hideText()
+
 print(json.dumps({
     "rows": rows,
+    "hovered": hovered, "shown": shown,
+    "menu_hovered": menu_hovered, "menu_shown": menu_shown,
     "menus": len(menus),
     "menus_blind": sum(1 for m in menus if not m.toolTipsVisible()),
     "has_kit": hasattr(M, "apply_control_hints"),
-    "hints": len(getattr(M, "CONTROL_HINTS", {}) or {}),
+    "applied": getattr(M, "_HINTS_APPLIED", None),
+    "hints": len(hints),
+    "prose": prose,
 }))
 '''
 
@@ -519,12 +606,19 @@ def counts(app: str, got: dict | None = None) -> dict:
     if "error" in got:
         return got
     return {"echo": sum(1 for r in got["rows"] if r["echo"]),
-            "blank": sum(1 for r in got["rows"] if r["blank"])}
+            "blank": sum(1 for r in got["rows"] if r["blank"]),
+            "prose": got.get("prose") or [],
+            "hints": got.get("hints") or 0,
+            "applied": got.get("applied") or 0,
+            "hovered": got.get("hovered") or 0,
+            "shown": got.get("shown") or 0,
+            "menu_hovered": got.get("menu_hovered") or 0,
+            "menu_shown": got.get("menu_shown") or 0}
 
 
 def census() -> int:
     print(f'{"app":18} {"controls":>8} {"says it":>8} {"echo":>6} {"blank":>6} '
-          f'{"menus":>6} {"blind":>6} {"hints":>6}')
+          f'{"menus":>6} {"blind":>6} {"hints":>6} {"hovered":>9}')
     tot = real = echo = blank = men = blind = 0
     for app in APPS:
         got = probe(app)
@@ -534,8 +628,11 @@ def census() -> int:
         n = len(got["rows"])
         e = sum(1 for r in got["rows"] if r["echo"])
         b = sum(1 for r in got["rows"] if r["blank"])
+        drew = (f'{got["shown"] + got["menu_shown"]}/'
+                f'{got["hovered"] + got["menu_hovered"]}')
         print(f'{app:18} {n:8} {n - e - b:8} {e:6} {b:6} '
-              f'{got["menus"]:6} {got["menus_blind"]:6} {got["hints"]:6}')
+              f'{got["menus"]:6} {got["menus_blind"]:6} {got["hints"]:6} '
+              f'{drew:>9}')
         tot += n; real += n - e - b; echo += e; blank += b
         men += got["menus"]; blind += got["menus_blind"]
     print(f'{"TOTAL":18} {tot:8} {real:8} {echo:6} {blank:6} {men:6} {blind:6}')
@@ -671,6 +768,30 @@ def main() -> int:
                 if "error" in have:
                     faults.append(f"{app}: could not be measured -- {have['error']}")
                     continue
+                for key, why in have.get("prose", []):
+                    faults.append(f"{app}: the hint for {key!r} {why} -- say what "
+                                  f"the control does, not what it is called")
+                if have["hovered"] and have["shown"] != have["hovered"]:
+                    faults.append(
+                        f"{app}: {have['hovered'] - have['shown']} of "
+                        f"{have['hovered']} hovered controls did not put their "
+                        f"tooltip on screen -- the hint exists and the pointer "
+                        f"never sees it")
+                # Only where there is authored text to draw. An app still waiting
+                # on its CONTROL_HINTS has nothing in its menus but Qt's label
+                # echo, and "Cut" failing to draw the word "Cut" is not the
+                # defect -- the missing sentence is, and `echo` above counts it.
+                if (have["hints"] and have["menu_hovered"]
+                        and have["menu_shown"] != have["menu_hovered"]):
+                    faults.append(
+                        f"{app}: {have['menu_hovered'] - have['menu_shown']} of "
+                        f"{have['menu_hovered']} hovered menu actions drew no "
+                        f"tooltip -- a QMenu hides them unless hint_menu() has "
+                        f"been round it")
+                if have.get("hints") and not have.get("applied"):
+                    faults.append(f"{app}: carries {have['hints']} authored hints "
+                                  f"and never calls apply_control_hints(), so not "
+                                  f"one of them reaches a control")
                 for rule in ("echo", "blank"):
                     if have[rule] > want[rule]:
                         word = ("hover to their own label back"
