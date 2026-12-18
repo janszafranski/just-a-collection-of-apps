@@ -3490,6 +3490,15 @@ def add_asset(site, data_uri):
     site.setdefault('assets', {})[key] = data_uri
     return key
 
+#: How a picture dropped from the Assets panel is fitted to its frame.
+#: A picture FRAME the user draws keeps DEF['picture']['fit'] == 'cover', the DTP
+#: default: a photo should fill its frame and crop. But an ASSET -- clip art, a
+#: badge, a decorative piece -- is a whole thing, and cropping it is never what was
+#: meant. 'cover' is why resizing a dropped asset showed 40-70% of it (JAN-754:
+#: "Assets open only showing part of asset"). WEBcreator already does this for its
+#: cut-outs. Change this one name to go back to cropping.
+ASSET_FIT = 'contain'
+
 # Dragging a thumbnail OUT of the Assets panel onto the page carries just the asset key
 # under this private MIME type; dragging a picture file IN from another app carries file
 # URLs (handled via picture_uri). These extensions are what we accept from outside drops.
@@ -6325,11 +6334,15 @@ def _draw_picture_content(p, o, pm, r, w, h, rad):
     (-1..1) slide it within the slack; stretch ignores pan/zoom (it already fills exactly)."""
     pw_, ph_ = pm.width(), pm.height(); fit = o.get('fit', 'cover')
     z = max(0.1, float(o.get('img_zoom', 1.0))); px = float(o.get('pan_x', 0.0)); py = float(o.get('pan_y', 0.0))
+    # The frame's Fill is the backdrop under EVERY fit, not just 'contain' (JAN-754:
+    # "Fill doesn't work?"). Assets and clip art are transparent PNG/SVG, so a Fill
+    # colour shows through them in 'cover' and 'stretch' too; painting it only under
+    # 'contain' meant the Swatches ▸ Fill button wrote o['fill'] and nothing appeared.
+    if o.get('fill'): p.fillRect(r, QColor(o['fill']))
     if fit == 'stretch':
         p.drawPixmap(r, pm, QRectF(0, 0, pw_, ph_))
     elif fit == 'contain':
         sc = min(w / pw_, h / ph_) * z; tw, th = pw_ * sc, ph_ * sc
-        if o.get('fill'): p.fillRect(r, QColor(o['fill']))
         ox = (w - tw) / 2 + px * abs(w - tw) / 2
         oy = (h - th) / 2 + py * abs(h - th) / 2
         p.drawPixmap(QRectF(ox, oy, tw, th), pm, QRectF(0, 0, pw_, ph_))
@@ -6469,11 +6482,16 @@ def _paint_obj_body(p, o, site, page, hide_text=False, edit=True):
             if pm and not pm.isNull():
                 _draw_picture_content(p, o, pm, r, w, h, rad)
             else:
-                p.fillRect(r, QColor('#dde2e5')); p.setPen(QPen(QColor('#b5bdc2'), 1))
+                # An empty frame honours its Fill too, so colouring a frame before you
+                # put a picture in it does something (JAN-754). Falls back to the grey
+                # placeholder when no Fill is set.
+                ph_bg = QColor(o.get('fill') or '#dde2e5')
+                p.fillRect(r, ph_bg); p.setPen(QPen(QColor('#b5bdc2'), 1))
                 p.drawLine(r.topLeft(), r.bottomRight()); p.drawLine(r.topRight(), r.bottomLeft())
                 if edit:
-                    f = QFont(); f.setPixelSize(13); p.setFont(f); p.setPen(QColor('#4b555b'))
-                    lbl = QRectF(0, h / 2 - 14, w, 28); p.fillRect(lbl.adjusted(w * .15, 0, -w * .15, 0), QColor('#dde2e5'))
+                    f = QFont(); f.setPixelSize(13); p.setFont(f)
+                    p.setPen(QColor('#4b555b') if ph_bg.lightness() > 128 else QColor('#eef2f4'))
+                    lbl = QRectF(0, h / 2 - 14, w, 28); p.fillRect(lbl.adjusted(w * .15, 0, -w * .15, 0), ph_bg)
                     p.drawText(lbl, Qt.AlignCenter, 'Double-click to add a picture')
             p.restore()
         if o.get('strokeW', 0) > 0:
@@ -15692,7 +15710,7 @@ class MainWindow(QMainWindow):
         pm = pixmap_for(self.site, key)
         if pm and not pm.isNull():
             o['h'] = round(o['w'] * pm.height() / pm.width())
-        o['src'] = key
+        o['src'] = key; o['fit'] = ASSET_FIT
         o['x'] = self.view.snap(max(0, scene_pt.x() - o['w'] / 2 + off))
         o['y'] = self.view.snap(max(0, scene_pt.y() - o['h'] / 2 + off))
         return o
