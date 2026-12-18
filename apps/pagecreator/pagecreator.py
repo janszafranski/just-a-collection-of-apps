@@ -12403,6 +12403,15 @@ class AutoHidePanels(QObject):
 
     def toggle_pinned(self): self.set_pinned(not self.pinned)
 
+    #: The width the side opens back to — what it was when the user collapsed it. In memory it is
+    #: learned by set_pinned() above; across a restart the window persists it, because otherwise
+    #: the first reveal of a side left collapsed fell back to the 260 literal below and then stuck
+    #: there, so a 320-wide Assets panel came back 320 while pinned and 260 as a flyout (JAN-742).
+    def target_width(self): return self._target_w
+
+    def set_target_width(self, w):
+        self._target_w = int(w) or None
+
     def reveal(self):
         """Slide the side's panels into view (unpinned only). Stays open until a click collapses it."""
         if self.pinned or self.revealed: return
@@ -14096,6 +14105,9 @@ class MainWindow(QMainWindow):
     def _apply_autohide_settings(self):
         for side, ah, act in (('pin_left', self.ah_left, self.act_pin_left),
                               ('pin_right', self.ah_right, self.act_pin_right)):
+            # Seed the flyout width BEFORE the pin state: an unpinned side hides its docks, and
+            # from then on the only record of how wide the user had them is this number.
+            ah.set_target_width(self.settings.value(side + '_width', 0, type=int))
             pinned = self.settings.value(side, True, type=bool)
             act.setChecked(pinned)
             ah.set_pinned(pinned)
@@ -14106,6 +14118,8 @@ class MainWindow(QMainWindow):
         key = 'pin_left' if ah is getattr(self, 'ah_left', None) else 'pin_right'
         if act.isChecked() != ah.is_pinned(): act.setChecked(ah.is_pinned())
         self.settings.setValue(key, ah.is_pinned())
+        if ah.target_width():
+            self.settings.setValue(key + '_width', int(ah.target_width()))
 
     def restore_layout(self):
         # Guarded, because a saved layout that cannot be read is not a reason to
@@ -14122,26 +14136,31 @@ class MainWindow(QMainWindow):
             if s: self.restoreState(s, LAYOUT_VERSION)
         except Exception: pass
         self.toggle_rulers()
-        # A restored layout can collapse the right-hand studio group to zero size, which hides the
-        # Site file-list AND its toolbar buttons together. Self-heal once sizes are realised — twice,
-        # since a single pass at t=0 can run before the dock sizes have settled and miss the collapse.
+        # This is the ONLY place the window's layout is restored, and it runs at the end of
+        # __init__ with every dock and toolbar already built. Nothing after it may rearrange the
+        # docks: the self-heal below is the one exception and it only repairs a collapse (JAN-742).
+        #
+        # A restored layout can collapse the right-hand studio group to zero size, which shrinks
+        # the Pages file-list AND its page buttons out of reach. Self-heal once sizes are realised
+        # — twice, since a single pass at t=0 can run before the dock sizes have settled and miss
+        # the collapse.
         QTimer.singleShot(0, self._ensure_studio_visible)
         QTimer.singleShot(200, self._ensure_studio_visible)
 
     def _ensure_studio_visible(self):
-        """If the Site / Colour studio group came back hidden or collapsed to near-zero, give it a
-        sane size and show it, so the Site file-list and its page buttons can never disappear."""
-        for d in (self.d_colour, self.d_site, self.d_assets):
-            try:
-                if not d.isFloating() and not d.isVisible():
-                    d.setVisible(True)
-            except Exception:
-                pass
+        """Give a studio panel that came back COLLAPSED to near-zero a sane size again, so the
+        Pages file-list and its page buttons can never shrink out of reach.
+
+        A collapse only. A panel that comes back CLOSED was closed when the user quit — from
+        View ▸ Studio, or auto-hidden with its side's 📌 pin — and that is the layout the app is
+        asked to remember, not damage to repair. See WEBcreator's copy of this method: the two
+        apps share the bug as they shared the code (JAN-742)."""
         try:
-            if self.d_site.height() < 60 or self.d_colour.height() < 60:
-                self.resizeDocks([self.d_colour, self.d_site], [320, 410], Qt.Vertical)
-                self.d_site.raise_()
-            if self.d_assets.width() < 40:
+            heal = [(d, h) for d, h in ((self.d_colour, 320), (self.d_site, 410))
+                    if d.isVisible() and not d.isFloating()]
+            if heal and min(d.height() for d, _ in heal) < 60:
+                self.resizeDocks([d for d, _ in heal], [h for _, h in heal], Qt.Vertical)
+            if self.d_assets.isVisible() and not self.d_assets.isFloating() and self.d_assets.width() < 40:
                 self.resizeDocks([self.d_assets], [196], Qt.Horizontal)
         except Exception:
             pass
