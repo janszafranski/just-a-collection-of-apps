@@ -2382,6 +2382,140 @@ def install_menu_hints(win=None):
     return len(menus)
 # --- end control hints kit ----------------------------------------------------
 
+#: What each control DOES, for the hover (JAN-727). Keyed by `hint_key(label)`,
+#: which is the label lower-cased with the accelerator ampersand and any trailing
+#: ellipsis dropped -- so 'Save &As…' and 'Save as' are one entry.
+#:
+#: The house rule, and tools/check-hints.py enforces it over all seven apps:
+#: **say the effect, not the name**. A sentence that repeats its own label is a
+#: fault there rather than coverage -- that tautology, not an absent tooltip, was
+#: the defect JAN-723 reported. Start with a verb where the control acts, a noun
+#: phrase where it only sets a value, and no full stop.
+#:
+#: The timeline verbs are where this file earns its keep. *Delete clip (leave
+#: gap)*, *Ripple delete (close gap)* and *Ripple insert (push later clips)* are
+#: three different things happening to the clips **after** the one you picked,
+#: and reading the three labels side by side does not tell you which is which.
+#: Same for the two preview commands: Build & play renders what has changed,
+#: Refresh throws the render away and starts again, and the only time anyone
+#: wants the second is when the first has shown them something stale.
+CONTROL_HINTS = {
+    # ---- menu bar: what is behind each title -------------------------------
+    'file': 'Start, open and save a project, and get the finished film out',
+    'edit': 'Undo, and the cuts and trims that change what is on the timeline',
+    'view': 'Switch between storyboard and timeline, the meters, and full screen',
+    'timeline': 'Put titles, tracks, markers and narration on the timeline, and '
+                'build the preview',
+    'help': 'The guides, what this build is, and where to say thank you',
+
+    # ---- File ---------------------------------------------------------------
+    'new': 'Start an empty project — one video track, one audio track, nothing on them',
+    'open': 'Open a project saved on this computer',
+    'open movieplus project': "Read a Serif MoviePlus .mpl file and rebuild its "
+                              "tracks and clips here",
+    'relink missing media': 'Point the project at media that has been moved or '
+                            'renamed since it was added',
+    'save': 'Write the project back to the file it came from — the media stays '
+            'where it is and is referred to, not copied',
+    'save as': 'Write the project to a new file and carry on in that one',
+    'quickmovie studio': 'Hand it a folder of clips and a style and it assembles '
+                         'a first cut you can then edit',
+    'convert video files': 'Re-encode files into a format that scrubs smoothly, '
+                           'for footage the timeline struggles with',
+    'import media': 'Add video, pictures or sound to the media bin, ready to drop '
+                    'on the timeline',
+    'export movie': 'Render the whole timeline into one video file you can share',
+    'export mp4': 'Render the timeline straight to an MP4, the format that plays '
+                  'almost anywhere',
+    'author disc (dvd folder / iso)': 'Build a playable DVD structure, with menus '
+                                      'and chapters, as a folder or a disc image',
+    'save frame as image': 'Write the single frame under the playhead out as a picture',
+    'quit': 'Close MOVIEcreator',
+
+    # ---- Edit: the three that look alike and are not --------------------------
+    'undo': 'Take back the last change to the timeline',
+    'redo': 'Put back the change you just took back',
+    'split at playhead': 'Cut the clip in two where the playhead sits, so each '
+                         'half can be moved or trimmed on its own',
+    'trim clip (in / duration)': 'Set exactly which part of the source clip plays, '
+                                 'by its start and its length',
+    'trim (set in / duration)': 'Set exactly which part of the source clip plays, '
+                                'by its start and its length',
+    'delete clip (leave gap)': 'Remove the clip and leave the hole — everything '
+                               'after it stays where it is',
+    'ripple delete (close gap)': 'Remove the clip and slide everything after it '
+                                 'back to close the hole',
+    'ripple insert (push later clips)': 'While this is on, dropping a clip in '
+                                        'pushes the later clips along instead of '
+                                        'overwriting them',
+    'clip properties': 'Open the full dialog for this clip — crop, transform, '
+                       'keyframes, masks and audio effects',
+    'properties': 'Name, position, length, opacity, volume and speed for the clip '
+                  'that is selected',
+    'delete clip': 'Remove the clip and leave the hole where it was',
+    'edit title': 'Change the words, font and look of this title clip',
+
+    # ---- View ---------------------------------------------------------------
+    'storyboard': 'Show the film as a row of cards, one per clip, instead of as a '
+                  'timeline — easier for ordering, no use for timing',
+    'show levels meter': 'Show the bouncing audio meter beside the preview, so a '
+                         'track that is clipping can be seen',
+    'full-screen preview': 'Play the preview on the whole screen with nothing else '
+                           'in the way',
+    'media bin': 'The pool of video, pictures and sound this project can draw on',
+    'effects': 'Filters, colour corrections and the transition into the selected clip',
+    'main': 'The row of buttons for the commands used most',
+
+    # ---- Timeline -----------------------------------------------------------
+    'add title': 'Put a text card on the timeline — a title, a caption or credits',
+    '+ title': 'Put a text card on the timeline — a title, a caption or credits',
+    'add colour clip': 'Put a plain block of colour on the timeline, for a '
+                       'backdrop or a fade to hold on',
+    'add shape / gradient': 'Put a drawn shape or a colour blend on the timeline, '
+                            'to sit over the footage',
+    'add marker at playhead': 'Drop a named mark where the playhead sits, to find '
+                              'that moment again and to become a disc chapter',
+    'markers chapters': 'Rename, move and remove the marks, and choose which '
+                         'become chapters on a disc',
+    'clear markers': 'Remove every mark from the timeline at once',
+    'record narration': 'Record a voice-over from the microphone while the film '
+                        'plays, onto its own audio track',
+    'add video track': 'Add another video layer, for something to sit on top of '
+                       'what is already there',
+    'add video/audio track': 'Add a video layer and a sound layer together, as a '
+                             'pair',
+    'audio buses / mixer': 'Set the level of each track and route them through '
+                           'shared buses',
+    'video groups': 'Treat several video tracks as one, so an effect or a move '
+                    'applies to all of them',
+    'build play preview': 'Render what has changed since last time and play it '
+                           'back here',
+    'refresh preview (force re-render)': 'Throw the rendered preview away and '
+                                         'build it again from scratch — for when '
+                                         'the preview is showing something stale',
+    'project settings': 'Frame size, frame rate and sound quality for the whole '
+                        'project, and so for everything it exports',
+    '+ add to timeline': 'Drop the media selected in the bin onto the end of the '
+                         'timeline',
+    'apply transition': 'Put the chosen blend between this clip and the one '
+                        'before it',
+
+    # ---- Help ---------------------------------------------------------------
+    'welcome screen': 'The opening choices again — a new project, a recent one, '
+                      'or QuickMovie',
+    'quick start': 'The short guide: one film from import to export',
+    'user guide': 'The full guide, in the window the apps share',
+    'about moviecreator': 'Which build of MOVIEcreator this is, and what it is '
+                          'modelled on',
+    'about': 'Which build of MOVIEcreator this is, and what it is modelled on',
+    'buy me a coffee ☕': 'Say thank you to the person who writes these — opens '
+                         'buymeacoffee.com in your browser',
+
+    # ---- the timeline's own two buttons --------------------------------------
+    '🔍+': 'Spread the timeline out, so a short clip is wide enough to trim by eye',
+    '🔍−': 'Squeeze the timeline up, to see more of the film at once',
+}
+
 # --- right-drag pan kit -- generated by tools/check-right-drag-pan.py --write -
 # Right-drag moves the page, in every app (JAN-417). Jan, on JAN-412:
 # *"ALSO can you make the right-click drag move the page/document in all the
@@ -8070,6 +8204,10 @@ class Main(QMainWindow):
         # and wears the bars' grey, with no seam drawn above its own text.
         flat_hint(self.statusBar())
         self.statusBar().showMessage('Ready — import clips from the Media bin, then drop them on the timeline.')
+        # Every control exists by here, so the authored hint can go on anything
+        # still carrying Qt's label echo (JAN-727). The clip context menu is
+        # built per right-click and is hinted by hint_menu() at its own site.
+        apply_control_hints(self)
         self._refresh_title()
         QTimer.singleShot(0, self._check_ffmpeg)
 
@@ -8119,6 +8257,8 @@ class Main(QMainWindow):
         self._scrub_grab = False      # True while the user drags the scrubber
         # scrub slider
         self.scrub = QSlider(Qt.Horizontal); self.scrub.setRange(0, 0); self.scrub.setEnabled(False)
+        self.scrub.setToolTip('Drag to move through the rendered preview — this '
+                              'moves the preview, not the timeline playhead')
         self.scrub.sliderPressed.connect(lambda: setattr(self, '_scrub_grab', True))
         self.scrub.sliderReleased.connect(self._scrub_released)
         self.scrub.sliderMoved.connect(self._scrub_seek)
@@ -8129,8 +8269,11 @@ class Main(QMainWindow):
         self.play_btn.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
         self.play_btn.clicked.connect(lambda: self.play_preview())
         self.pause_btn = QPushButton(); self.pause_btn.setIcon(self.style().standardIcon(QStyle.SP_MediaPause))
+        self.pause_btn.setToolTip('Hold the preview where it is, and start it '
+                                  'again from the same frame')
         self.pause_btn.clicked.connect(self.toggle_play)
         self.stop_btn = QPushButton(); self.stop_btn.setIcon(self.style().standardIcon(QStyle.SP_MediaStop))
+        self.stop_btn.setToolTip('Stop the preview and go back to the start')
         self.stop_btn.clicked.connect(self.stop_preview)
         self.time_lbl = QLabel('0:00 / 0:00')
         row.addWidget(self.play_btn); row.addWidget(self.pause_btn); row.addWidget(self.stop_btn)
@@ -8332,23 +8475,39 @@ class Main(QMainWindow):
         v.addWidget(self.prop_title)
         form = QFormLayout(); form.setContentsMargins(0, 0, 0, 0); v.addLayout(form)
         self.prop_name = QLineEdit(); self.prop_name.editingFinished.connect(self._prop_commit)
+        # Every field in this form is labelled by a QLabel beside it, so the
+        # control the pointer lands on has no text of its own and no entry in
+        # CONTROL_HINTS can reach it -- the hint belongs here (JAN-727).
+        self.prop_name.setToolTip('What this clip is called on the timeline and in '
+                                  'the media bin — it does not appear in the film')
         form.addRow('Name', self.prop_name)
         self.prop_start = QDoubleSpinBox(); self.prop_start.setRange(0, 36000); self.prop_start.setDecimals(2)
         self.prop_start.setSuffix(' s'); self.prop_start.valueChanged.connect(self._prop_commit)
+        self.prop_start.setToolTip('How many seconds into the film this clip '
+                                   'begins — moves it along the track')
         form.addRow('Start', self.prop_start)
         self.prop_dur = QDoubleSpinBox(); self.prop_dur.setRange(0.1, 3600); self.prop_dur.setDecimals(2)
         self.prop_dur.setSuffix(' s'); self.prop_dur.valueChanged.connect(self._prop_commit)
+        self.prop_dur.setToolTip('How long the clip stays on screen, in seconds')
         form.addRow('Duration', self.prop_dur)
         self.prop_op = QDoubleSpinBox(); self.prop_op.setRange(0, 1); self.prop_op.setSingleStep(0.05)
         self.prop_op.setDecimals(2); self.prop_op.valueChanged.connect(self._prop_commit)
+        self.prop_op.setToolTip('How solid this clip is, 0 to 1 — below 1 the '
+                                'track underneath shows through it')
         form.addRow('Opacity', self.prop_op)
         self.prop_vol = QDoubleSpinBox(); self.prop_vol.setRange(0, 4); self.prop_vol.setSingleStep(0.1)
+        self.prop_vol.setToolTip("How loud this clip's own sound is — 1 leaves it "
+                                 'as recorded, 0 silences it')
         self.prop_vol.valueChanged.connect(self._prop_commit)
         form.addRow('Volume ×', self.prop_vol)
         self.prop_speed = QDoubleSpinBox(); self.prop_speed.setRange(0.1, 10.0); self.prop_speed.setSingleStep(0.25)
         self.prop_speed.setSuffix(' ×'); self.prop_speed.valueChanged.connect(self._prop_commit)
+        self.prop_speed.setToolTip('How fast the clip plays — 2 is double speed '
+                                   'and half as long, 0.5 is slow motion')
         form.addRow('Speed', self.prop_speed)
         self.prop_trans = QComboBox()
+        self.prop_trans.setToolTip('How the film gets from the previous clip into '
+                                   'this one — a straight cut, or a blend')
         for k, lbl in TRANSITIONS:
             self.prop_trans.addItem(lbl, k)
         self.prop_trans.currentIndexChanged.connect(self._prop_commit)
@@ -8371,6 +8530,8 @@ class Main(QMainWindow):
         w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(8, 8, 8, 8); v.setSpacing(6)
         v.addWidget(QLabel('Video effects'))
         self.fx_effect = QComboBox()
+        self.fx_effect.setToolTip('The one look applied over the whole clip — '
+                                  'picking another replaces it')
         for k, lbl in EFFECT_LABELS:
             self.fx_effect.addItem(lbl, k)
         apply_fx = QPushButton('Apply filter effect')
@@ -8380,6 +8541,8 @@ class Main(QMainWindow):
         v.addSpacing(6)
         v.addWidget(QLabel('Colour-correction (stackable)'))
         self.fx_param = QComboBox()
+        self.fx_param.setToolTip('A correction to add on top of the ones already '
+                                 'on this clip — these stack rather than replace')
         for k, lbl in PARAM_EFFECTS:
             self.fx_param.addItem(lbl, k)
         add_param = QPushButton('Add correction to stack')
@@ -8389,6 +8552,8 @@ class Main(QMainWindow):
         v.addSpacing(6)
         v.addWidget(QLabel('Transition into this clip'))
         self.fx_trans = QComboBox()
+        self.fx_trans.setToolTip('How the film gets from the previous clip into '
+                                 'this one — a straight cut, or a blend')
         for k, lbl in TRANSITIONS:
             self.fx_trans.addItem(lbl, k)
         apply_t = QPushButton('Apply transition')
