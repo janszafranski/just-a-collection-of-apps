@@ -149,6 +149,8 @@ just-a-collection-of-apps/
 │   ├── check-guide-viewer.py  the one guide window — Close, Print, Full
 │   │                          Screen — and the guard that opens every
 │   │                          guide and works its toolbar
+│   ├── guide_shortcuts.py     the shortcut section in every guide, read
+│   │                          off the app's own actions at build time
 │   ├── check-right-drag-pan.py  right-drag moves the page: the kit, and the
 │   │                            real gestures that prove each canvas still
 │   │                            answers a right-*click*

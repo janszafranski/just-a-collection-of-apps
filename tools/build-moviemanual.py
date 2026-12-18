@@ -30,6 +30,10 @@ ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "apps" / "movie" / "movie.py"
 OUT = ROOT / "apps" / "movie"
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# The shortcut chapter every guide now carries (JAN-740). Beside this file,
+# so the import works wherever the generator is run from.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import guide_shortcuts                                             # noqa: E402
 _REAL_ARGS = sys.argv[1:]
 sys.argv = ["build-moviemanual"]
 
@@ -187,6 +191,12 @@ def capture_window():
         IM["workspace"] = _grab(w)
     except Exception as e:
         print("workspace grab failed:", e)
+
+    # The keys the app itself answers to, for the guide's shortcut chapter
+    # (JAN-740). Read off the live window, so a key that changes in the app
+    # changes in the guide at the next build and one that only ever existed in
+    # the guide cannot exist at all.
+    IM["shortcuts"] = guide_shortcuts.collect(w)
 
     # The Storyboard view (swap the timeline for it, grab, swap back).
     try:
@@ -780,6 +790,11 @@ out of the edit.</p>"""),
 <dt>A ripple edit moved the wrong clips.</dt><dd>Ripple only shifts clips on the <i>same track</i>. Overlays and audio on other tracks keep their own timing.</dd>
 </dl>""")]))
 
+    # The app's own keys, collected from the live window in capture() and
+    # rendered here, so the guide answers Jan's "add keyboard shortcuts in all
+    # help bits" with the real list rather than a typed one (JAN-740).
+    ch.append(guide_shortcuts.chapter(IM.get("shortcuts"), K))
+
     parts.append(("Part VI", "Reference", ch))
     return parts
 
@@ -831,6 +846,7 @@ grade). Tick <b>Ken Burns</b> on a photo so it drifts and zooms. Set each audio 
 looks right, choose <b>File ▸ Export movie…</b> ({K('Ctrl')}+{K('E')}), pick a preset
 (MP4 for general use, YouTube 1080p, Instagram square…) and a quality, and click OK.</p>
 {f('workspace', 'That is the whole round trip — import, arrange, title, polish, export.')}"""))
+    S.append(guide_shortcuts.section(IM.get("shortcuts"), K))
     S.append(("Where to go next", """
 <p>That is a complete movie: import → arrange → titles and transitions → polish → export.
 The <b>User Guide</b> covers every feature in depth — keyframes, chroma key, compositing,
