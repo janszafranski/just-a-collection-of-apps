@@ -356,7 +356,10 @@ Serif's own paid service is declined in section **N** rather than left blank.
       `LayoutItems.test_the_watermark_stamps_the_published_photo_and_never_the_asset`.
 - [x] **Picture adjustments in the app — X8's PhotoLab, in the part that matters**
       <br>PhotoLab is named in videos `Q4RiUElH8nw`, `CdhBO4vrkAc` and
-      `6fWKQvEs3WY` and is one of the photo bar's stubs. But the eleven
+      `6fWKQvEs3WY`. It was a *PhotoLab (PAINTcanvas)* button on the photo bar
+      until JAN-749 took it off — it was one of three buttons there and on the
+      Apps bar calling the one `edit_in_paint()`, which is the triplicate Jan
+      counted (*"you have 'paint canvas' option 3 times on icon bar"*). The eleven
       adjustments it existed for — auto-contrast, greyscale, sepia, invert,
       brighter, darker, contrast, two saturations, sharpen, blur — are on the
       picture's own context menu and are real, and *Edit in PAINTcanvas* is
@@ -772,7 +775,9 @@ page on **2026-12-16** and are the kind of thing that changes without telling
 anybody — check before you commit to one.
 
 The menu entry the routes below shorten to `Insert ▸ Embed…` is
-**Insert ▸ Embed (blog, forum, members, forms…)…**, and its preset list is
+**Insert ▸ Code & Embeds ▸ Embed (blog, forum, members, forms…)…** — the group
+is JAN-749's, which put Insert's 44 object types into flyouts instead of one
+column — and its preset list is
 `EMBED_PRESETS` in `webcreator.py`; the markup each preset writes is
 `embed_snippet`, which is a module-level function precisely so the cases can
 drive the real generator rather than a copy of it.
