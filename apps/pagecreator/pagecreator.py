@@ -677,6 +677,49 @@ THEME_DISABLED = (
     ('HighlightedText', ('onSurfaceVariant', 'outline')),
 )
 
+#: The accent roles, and where a *mirrored* palette takes them from instead of
+#: from `theme_mirror` (JAN-743).
+#:
+#: Mirroring lightness is right for a surface. A surface is near-neutral, so
+#: 255 - l moves it and leaves it the colour it was: Window #0d0d0d -> #f2f2f2,
+#: L* 3.64 -> 95.49, which is the mirror of the lightness and nothing else.
+#:
+#: An accent is not a surface, and Jan found it: *"the highlight on the app in
+#: 'lightmode' is dark blue, rather than the correct system colour"*. Two things
+#: go wrong at once and both are measured on his own scheme. Material You's
+#: primary is tone 80 on a dark scheme and tone 40 on a light one, so the light
+#: one is not the dark one upside down to begin with; and HSL saturation is
+#: *relative* to lightness, so a pale tint mirrors into a vivid shade. His
+#: primary #c2c1ff is L* 80.1 and mirrors to #00003e at L* 3.1 -- not the L* 19.9
+#: even a lightness mirror would ask for, but a near-black fill, with his own
+#: window text unreadable on it at dL* 5.8. That is the dark blue, and it is also
+#: the dark-over-dark he reported in the same breath.
+#:
+#: The scheme carries the answer already, under Material You's own name for it:
+#: `inversePrimary` *is* primary for the opposite polarity. On the dark fixture
+#: it is #595992, L* 40.2, against the light fixture's own primary at L* 39.9; on
+#: the light fixture it is #ffb77a, L* 79.9, against the dark fixture's L* 80.1.
+#: A third of an L* either way, so this is the desktop's figure and not one this
+#: file invented -- which is the whole of JAN-206 and the reason there is no
+#: literal here to tune.
+#:
+#: The ink that goes on it comes from the scheme too, in `theme_mirror_accent`:
+#: whichever of its two surface extremes reads on the new fill, by contrast ratio
+#: rather than by lightness -- `theme_contrast` is where that distinction turns
+#: out not to be pedantry on this exact pair.
+#: A scheme carrying no `inversePrimary` keeps the mirrored accent, because a
+#: wrong-looking highlight is better than one with no relationship to the scheme
+#: at all; both fixtures carry it, as do caelestia's 110 roles and matugen's 50.
+THEME_MIRROR_ROLES = (
+    ('Highlight', ('inversePrimary',)),
+    ('Link',      ('inversePrimary',)),
+)
+
+#: Where the ink on a mirrored accent comes from: the scheme's two surface
+#: extremes, of which the one with more contrast against the new fill wins.
+#: Named rather than inlined so that the pair being chosen between is visible.
+THEME_ACCENT_INK = ('onSurface', 'onBackground', 'surface', 'background')
+
 
 def theme_scheme_path():
     """The file the desktop writes its live scheme into.
@@ -720,6 +763,28 @@ def theme_mirror(col):
     out = _TColor()
     out.setHsl(max(0, h), s, 255 - l, a)
     return out
+
+
+def theme_contrast(a, b):
+    """WCAG contrast ratio between two colours, 1.0 (same) to 21.0 (black/white).
+
+    `theme_polarity` decides which end of the range a colour is at and
+    `lightnessF` is good enough for that. Choosing the ink for a fill is a
+    different question and needs the perceptual answer: on the mirrored mocha
+    accent #595992, HSL lightness puts #000000 marginally further away than
+    #e5e1e7, while the contrast ratios are 3.27 and 4.97 -- so the measure that
+    is good enough for a polarity picks the unreadable one here. Measured on
+    JAN-743, which is where that ink became something this file chooses at all.
+    """
+    def y(col):
+        c = _TColor(col)
+        def lin(v):
+            v /= 255.0
+            return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+        return (0.2126 * lin(c.red()) + 0.7152 * lin(c.green())
+                + 0.0722 * lin(c.blue()))
+    lo, hi = sorted((y(a), y(b)))
+    return (hi + 0.05) / (lo + 0.05)
 
 
 def theme_read_scheme(path=None):
@@ -776,14 +841,63 @@ def theme_palette_from_scheme(scheme):
     return pal
 
 
-def theme_mirror_palette(pal):
-    """Every role in every group, mirrored. See `theme_mirror`."""
+def theme_mirror_palette(pal, scheme=None):
+    """Every role in every group, mirrored. See `theme_mirror`.
+
+    With the `scheme` the palette was built from, the accent roles are then put
+    back on the scheme's own opposite-polarity accent rather than left on the
+    mirror -- `THEME_MIRROR_ROLES` is why, and `theme_mirror_accent` is how. The
+    argument is optional because the other caller is mirroring Qt's palette,
+    where there is no scheme to ask.
+    """
     out = _TPalette(pal)
     for group in (_TPalette.Active, _TPalette.Inactive, _TPalette.Disabled):
         for role, _ in THEME_ROLES:
             r = getattr(_TPalette, role)
             out.setColor(group, r, theme_mirror(pal.color(group, r)))
+    if scheme is not None:
+        theme_mirror_accent(out, scheme)
     return out
+
+
+def theme_mirror_accent(pal, scheme):
+    """Put a mirrored palette's accent back on the scheme's own, in place.
+
+    Active and Inactive only: Disabled's Highlight is a *surface* role
+    (`THEME_DISABLED`), and mirroring a surface is the thing that works.
+
+    See `THEME_MIRROR_ROLES` for the measurements and for why `inversePrimary`
+    is the right role to read rather than a lightness this file picks.
+    """
+    colours = scheme['colours']
+
+    def pick(names):
+        for n in names:
+            if n in colours:
+                return _TColor(colours[n])
+        return None
+
+    groups = (_TPalette.Active, _TPalette.Inactive)
+    fill = None
+    for role, names in THEME_MIRROR_ROLES:
+        col = pick(names)
+        if col is None:
+            continue
+        for group in groups:
+            pal.setColor(group, getattr(_TPalette, role), col)
+        if role == 'Highlight':
+            fill = col
+    if fill is None:
+        return                              # no inversePrimary: keep the mirror
+    # The ink on it: whichever of the scheme's two surface extremes reads on the
+    # new fill. `theme_contrast` rather than lightness -- see the note there.
+    inks = [c for c in (pick(THEME_ACCENT_INK[:2]), pick(THEME_ACCENT_INK[2:]))
+            if c is not None]
+    if not inks:
+        return
+    ink = max(inks, key=lambda c: theme_contrast(c, fill))
+    for group in groups:
+        pal.setColor(group, _TPalette.HighlightedText, ink)
 
 
 def _theme_gtk_window_bg():
@@ -958,7 +1072,11 @@ def theme_resolve(mode='auto'):
         else:
             now = theme_polarity(_TApp.palette().color(_TPalette.Window))
     if mode in ('light', 'dark') and mode != now:
-        pal = theme_mirror_palette(pal if pal is not None else _TApp.palette())
+        # The scheme goes in only when it is what `pal` was built from: mirroring
+        # Qt's palette against a scheme that could not fill one would put the
+        # desktop's accent on a palette with none of its other colours in it.
+        pal = theme_mirror_palette(pal if pal is not None else _TApp.palette(),
+                                   scheme if source == 'scheme.json' else None)
         now, source = mode, source + ' (mirrored)'
     return pal, now, source
 
@@ -1094,6 +1212,20 @@ def theme_follow_desktop(app=None):
     return follower
 
 
+#: What each mode does, for the hover. Said as an effect and not as the name of
+#: the mode: a tooltip reading "Light" on a control labelled Light is the defect
+#: JAN-723 reported, and these three actions are in all seven apps twice over --
+#: under View and behind the corner glyph -- so it was 42 controls hovering to
+#: their own name (JAN-727). 'auto' is set live by refresh() below instead, which
+#: says what following the desktop has resolved to at this moment.
+THEME_HINTS = {
+    'light': 'Override the desktop and use light window colours -- shared by '
+             'every app in the suite',
+    'dark': 'Override the desktop and use dark window colours -- shared by '
+            'every app in the suite',
+}
+
+
 def theme_menu(parent=None, title='&Appearance'):
     """A Follow desktop / Light / Dark submenu, already wired to the follower.
 
@@ -1101,12 +1233,16 @@ def theme_menu(parent=None, title='&Appearance'):
     sense -- under View for the six with a menu bar, under the launcher's '?'.
     """
     menu = _TMenu(title, parent)
+    menu.menuAction().setToolTip(
+        'Follow the desktop\'s light or dark setting, or override it here')
     follower = theme_follow_desktop()
     group = _TActionGroup(menu)
     group.setExclusive(True)
     for mode in THEME_MODES:
         act = menu.addAction(THEME_LABELS[mode])
         act.setCheckable(True)
+        if mode in THEME_HINTS:
+            act.setToolTip(THEME_HINTS[mode])
         group.addAction(act)
         act.triggered.connect(lambda _checked=False, m=mode: (
             follower.set_mode(m) if follower is not None else None))
@@ -1578,11 +1714,16 @@ def flat_desk_colour(w=None, paper=None):
 
     On a light scheme the one step this lands on is also the L2 header/card tone.
     That is allowed and not an accident of rounding: the desk is derived from the
-    document and is not a rung of the panel ladder, and the two never meet --
-    every `flat_card` and `flat_header` in the suite sits on a panel, and every
-    `flat_desk` surface holds a page, a canvas, a cut-out or a preview. The gaps
-    are printed per palette by `--ladder` so the day one of them does meet, the
-    number is already on the page.
+    document and is not a rung of the panel ladder, and the panel rungs never meet
+    it -- every `flat_card` and `flat_header` in the suite sits on a panel, and
+    every `flat_desk` surface holds a page, a canvas, a cut-out or a preview. The
+    gaps are printed per palette by `--ladder` so the day one of them does meet,
+    the number is already on the page.
+
+    The day came for one surface, knowingly: JAN-743 moved `flat_menubar` onto the
+    chrome-bar rung because Jan asked for the menu bar in the ruler's grey, and in
+    DIGITALartist the canvas is directly under that bar. So on a light scheme that
+    one pair is flush. It is one token to move back, named in `flat_menubar`.
 
     `w` is the widget being painted, so the tone comes off the palette that
     widget actually resolves rather than the application's. A dialog given its
@@ -1958,7 +2099,7 @@ class _FlatBarPalette(_FQObject):
         return False
 
 
-def flat_menubar(w, level=1, extra=''):
+def flat_menubar(w, level=FLAT_BAR_LEVEL, extra=''):
     """The window's menu bar, on the ladder and following the scheme (JAN-218).
 
     The one piece of chrome in the suite a third-party Qt style will take off
@@ -2000,30 +2141,54 @@ def flat_menubar(w, level=1, extra=''):
         returning None is the sheet-goes-somewhere-else case `flat_restyle`
         documents.
 
-    `level` 1 is the window's own rung, and that is deliberate rather than the
-    short way out. A header is one step up from the panel it titles
-    (`flat_header`), and a step would read well here too -- except that on every
-    light palette in `check-flat.py`'s table the L1 tone is *byte-for-byte* the
-    desk, because a light scheme's desk steps toward the text to get away from
-    white paper (JAN-217). DIGITALartist's canvas is the central widget directly
-    under this bar, so a header rung would merge the two. The window rung cannot:
-    `flat_desk_colour` keeps the desk `FLAT_TONE_MIN_DL` clear of the window by
-    construction, on every palette. A menu bar is part of the window's own field
-    rather than a lid on it, and the surface it has to be told apart from is the
-    work below it.
+    **The bar and its pulldowns are one surface, and it is `FLAT_BAR_LEVEL`**
+    (JAN-743). Jan, in light mode: *"menu bar should be same colour as its
+    pulldowns: same grey as the highlighted ruler"*, and of WEBcreator, *"the
+    menu bar (in light view) and its pulldowns should be dk grey (as in PAGE)"*.
+    That names a colour this kit already has: the ruler is a chrome bar and wears
+    `flat_bar_tone()`, as the toolbars, the block headings and the hint line do.
+    So the menu bar wears it too, and the drop-downs with it -- one token, three
+    clauses of his answered at once, and nothing for a fourth surface to drift
+    from. On his Light override the bar moves `#f2f2f2` -> `#e5e5e5`, which is
+    the ruler beneath it byte-for-byte.
+
+    `level` was 1 -- the window's own rung -- until then, for a reason worth
+    keeping on the page because this trades it away knowingly. On every light
+    palette in `check-flat.py`'s table the L2 tone is *byte-for-byte* the desk,
+    because a light scheme's desk steps toward the text to get away from white
+    paper (JAN-217), and DIGITALartist's canvas is the central widget directly
+    under this bar. So in light mode that one app now has its menu bar flush
+    with the desk below it. Jan asked for the grey by name against a window where
+    the ruler, not the desk, is what the bar meets; the rung is the one token to
+    move if he wants the old reading back.
 
     Since JAN-471 the window's own rung is the *floored* window
     (`flat_ladder_base`), so on a near-black scheme this bar is a shade above the
-    window Qt paints behind it rather than flush with it. The argument above is
-    unaffected and the pair it is about gets further apart, not closer: on mocha
-    the bar and the canvas desk under it go from dL* 3.64 to 9.26, and on every
-    light palette -- the side the argument was made on -- nothing moves at all.
+    window Qt paints behind it rather than flush with it.
+
+    The pulldowns are stated here and not left to the palette, for the reason the
+    fill above is: a QMenu built by `menuBar().addMenu()` is a child of the bar,
+    so the bar's sheet reaches it, and stating it is the only thing `darkly`
+    cannot paint over. Their selected row takes the scheme's highlight *with*
+    `highlighted-text` on it -- JAN-743 again, the dark-over-dark half: an ink
+    left at `window-text` is unreadable on a highlight fill in the polarity the
+    scheme did not design it for.
+
+    Every colour in the sheet is resolved from the application palette here and
+    none of them is written as `palette(...)`, which is not a style choice: Qt
+    resolves a `palette()` reference when the *sheet* is parsed, against the
+    palette the widget has at that moment -- and at that moment this bar is still
+    wearing the one `darkly` polished onto it. A `palette(highlight)` in this one
+    sheet would therefore resolve to the style's green, which is the fault
+    JAN-218 is about; `flat_restyle` is what keeps the resolved values current.
     """
     def build(bar):
         pal = _FQApp.palette()
         body = flat_tone(level - 1)
         hover = flat_tone(level)
         ink = pal.color(_FQPalette.WindowText).name()
+        sel = pal.color(_FQPalette.Highlight).name()
+        sel_ink = pal.color(_FQPalette.HighlightedText).name()
         bar.setStyleSheet(
             f'QMenuBar{{background:{body};color:{ink};border:none;'
             f'border-radius:{FLAT_R_FLUSH}px;}}'
@@ -2031,6 +2196,14 @@ def flat_menubar(w, level=1, extra=''):
             f'border-radius:{FLAT_R_CARD}px;padding:4px 9px;}}'
             f'QMenuBar::item:selected,QMenuBar::item:pressed{{'
             f'background:{hover};}}'
+            f'QMenu{{background:{body};color:{ink};border:none;'
+            f'border-radius:{FLAT_R_CARD}px;padding:4px;}}'
+            f'QMenu::item{{background:transparent;color:{ink};border:none;'
+            f'border-radius:{FLAT_R_CARD}px;padding:4px 9px;}}'
+            f'QMenu::item:selected{{background:{sel};color:{sel_ink};}}'
+            f'QMenu::item:disabled{{color:'
+            f'{pal.color(_FQPalette.Disabled, _FQPalette.WindowText).name()};}}'
+            f'QMenu::separator{{background:transparent;height:6px;}}'
             + extra)
         bar.setPalette(pal)
         return None                         # already set, and in that order
@@ -2266,7 +2439,6 @@ def flat_scroll(w, level=1, extra=''):
     return w
 # --- end flat chrome kit ------------------------------------------------------
 
-
 # --- control hints kit -- generated by tools/check-hints.py --write -----------
 # Hover hints (JAN-724, JAN-727). Jan, 16 December: *"there are no (or very
 # little) hints on hover in the apps. Please add them to all apps as a matter of
@@ -2287,11 +2459,22 @@ def flat_scroll(w, level=1, extra=''):
 #     submenu in the desktop theme kit above -- so 737 menu actions could not
 #     have shown a hint whatever it said. `_MenuHints` is what fixes that.
 #
-# The filter sits on the *application*, not on each menu, because the menus that
-# most need it do not exist until they open: the canvas context menus build a
-# fresh QMenu per right-click, so there is no construction site to add a line
-# to. It also re-applies the authored text on the way open, which is what gets a
-# hint onto an action that was created inside the handler.
+# The hover is turned on **per menu**, by `hint_menu()` at the construction
+# site. The first cut of this kit put one filter on the QApplication instead --
+# one line, and it reaches even a menu built inside a right-click handler -- and
+# it crashed the app. An application-wide event filter makes PySide build a
+# Python wrapper for every C++ QObject in the process that receives an event;
+# recording a fresh wrapper sets a dynamic property, which sends a
+# QDynamicPropertyChangeEvent synchronously, which is delivered to the app-wide
+# filter, which needs a wrapper for its receiver. WEBcreator's device preview
+# loads a published site through QWebEngineView, which creates C++ objects by
+# the hundred, and `tools/build-webmanual.py` died there 6 runs out of 6:
+# unbounded C-stack recursion through `PySide::getWrapperForQObject`, SIGSEGV.
+#
+# So every QMenu one of these programs builds is passed through `hint_menu()`,
+# `m = hint_menu(QMenu(self))`, right-click menus included -- and
+# tools/check-hints.py reads the source to make sure none is missed, because a
+# menu that skips it is hint-blind in exactly the way Qt's default is.
 #
 # `CONTROL_HINTS` -- the prose -- is per-app and hand-authored further down this
 # file, keyed by `hint_key(label)`. This kit is the mechanism only and is
@@ -2299,12 +2482,13 @@ def flat_scroll(w, level=1, extra=''):
 # reports a drifted copy.
 import re as _hre
 
-from PySide6.QtCore import QEvent as _HEvent, QObject as _HObject
+from PySide6.QtCore import (QEvent as _HEvent, QObject as _HObject,
+                            QTimer as _HTimer)
 from PySide6.QtGui import QAction as _HAction
 from PySide6.QtWidgets import (QAbstractButton as _HButton,
                                QAbstractSlider as _HSlider,
                                QAbstractSpinBox as _HSpin,
-                               QApplication as _HApp, QComboBox as _HCombo,
+                               QComboBox as _HCombo,
                                QLineEdit as _HLineEdit, QMenu as _HMenu,
                                QPlainTextEdit as _HPlain, QScrollBar as _HScrollBar,
                                QTextEdit as _HTextEdit)
@@ -2337,6 +2521,12 @@ HINT_FURNITURE = (
     "ScrollLeftButton",
     "ScrollRightButton",
 )
+
+
+#: How many times apply_control_hints() has run. An app can carry a full
+#: CONTROL_HINTS and still hover to nothing if nobody calls it, and that failure
+#: is invisible to a count of the dict -- tools/check-hints.py reads this.
+_HINTS_APPLIED = 0
 
 
 def hint_key(text):
@@ -2412,7 +2602,14 @@ def apply_control_hints(obj):
     Qt's label echo is not that and is overwritten. Returns the number set, so a
     caller can assert it did something.
     """
-    install_menu_hints()
+    global _HINTS_APPLIED
+    _HINTS_APPLIED += 1
+    install_menu_hints(obj)
+    # And again once the window has been laid out. The menu bar's overflow menu
+    # -- the popup behind the chevron when the window is too narrow to show every
+    # title -- does not exist until the bar is first laid out, so a walk from
+    # __init__ cannot find it, and it is a real menu with real commands on it.
+    _HTimer.singleShot(0, lambda: install_menu_hints(obj))
     n = 0
     for c in hint_controls(obj):
         hint = control_hint(control_label(c))
@@ -2429,39 +2626,420 @@ def apply_control_hints(obj):
 
 
 class _MenuHints(_HObject):
-    """Turns a menu's tooltips on, and hints its actions, as it opens.
+    """Re-hints a menu's actions on the way open, for ones added since.
 
-    Qt's QMenu draws no tooltips at all by default, so this is the difference
-    between a hint existing and a hint appearing.
+    `fill_recent` and the right-click handlers add their actions to a menu that
+    already exists, so hinting only at construction would miss them. One
+    instance, installed by `hint_menu()` on each menu -- never on the
+    QApplication, for the reason at the head of this kit.
     """
 
     def eventFilter(self, obj, ev):
         if ev.type() == _HEvent.Show and isinstance(obj, _HMenu):
-            obj.setToolTipsVisible(True)
-            for a in obj.actions():
-                if a.isSeparator() or not a.text().strip():
-                    continue
-                hint = control_hint(a.text())
-                if hint and (not a.toolTip() or hint_echo(a.toolTip(), a.text())):
-                    a.setToolTip(hint)
+            hint_menu_actions(obj)
         return False
 
 
 _MENU_HINTS = []
 
 
-def install_menu_hints(app=None):
-    """Once per process; safe to call from every window that is built."""
-    if _MENU_HINTS:
-        return _MENU_HINTS[0]
-    app = app or _HApp.instance()
-    if app is None:
-        return None
-    f = _MenuHints(app)
-    app.installEventFilter(f)
-    _MENU_HINTS.append(f)
-    return f
+def _menu_hint_filter():
+    if not _MENU_HINTS:
+        _MENU_HINTS.append(_MenuHints())
+    return _MENU_HINTS[0]
+
+
+def hint_menu_actions(menu):
+    """Turn `menu`'s tooltips on and put the authored hints on its actions.
+
+    Qt's QMenu draws no tooltips **at all** unless told, so the first line is
+    the difference between a hint existing and a hint appearing. A tooltip
+    somebody set on the action itself wins; Qt's label echo does not.
+    """
+    menu.setToolTipsVisible(True)
+    for a in menu.actions():
+        if a.isSeparator() or not a.text().strip():
+            continue
+        hint = control_hint(a.text())
+        if hint and (not a.toolTip() or hint_echo(a.toolTip(), a.text())):
+            a.setToolTip(hint)
+        sub = a.menu()
+        if sub is not None and sub is not menu:
+            hint_menu(sub)
+    return menu
+
+
+def hint_menu(menu):
+    """Make `menu` show hover hints, now and every time it opens.
+
+    Wrap every QMenu this program builds -- `m = hint_menu(QMenu(self))` -- the
+    ones a right-click handler builds included. Returns the menu, so it reads as
+    a wrapper at the construction site, and is safe to call twice: Qt re-seats an
+    already-installed filter rather than adding a second copy.
+    """
+    if menu is None:
+        return menu
+    menu.installEventFilter(_menu_hint_filter())
+    return hint_menu_actions(menu)
+
+
+def install_menu_hints(win=None):
+    """Hint every menu already built under `win`; returns how many were found.
+
+    That is the menu bar and the drop-downs standing at the end of __init__.
+    Menus built later are reached by `hint_menu()` where they are constructed.
+    """
+    if win is None:
+        return 0
+    try:
+        menus = win.findChildren(_HMenu)
+    except RuntimeError:        # a deferred walk landing on a panel Qt has since
+        return 0                # deleted -- build_ctx() replaces one per selection
+    if isinstance(win, _HMenu):
+        menus.append(win)
+    for m in menus:
+        hint_menu(m)
+    return len(menus)
 # --- end control hints kit ----------------------------------------------------
+
+#: What each control DOES, for the hover (JAN-727). Keyed by `hint_key(label)`,
+#: which is the label lower-cased with the accelerator ampersand and any trailing
+#: ellipsis dropped -- so 'Save &As…' and 'Save as' are one entry.
+#:
+#: The house rule, and tools/check-hints.py enforces it over all seven apps:
+#: **say the effect, not the name**. A sentence that repeats its own label is a
+#: fault there rather than coverage -- that tautology, not an absent tooltip, was
+#: the defect JAN-723 reported. Start with a verb where the control acts, a noun
+#: phrase where it only sets a value, and no full stop.
+#:
+#: **148 of these labels also exist in WEBcreator**, which is no accident -- the
+#: two apps share the publishing code, so Publish, Check Links, Index Page and
+#: the contact-detail inserts really are the same commands. Those sentences were
+#: carried across deliberately, and read against this app rather than pasted:
+#:
+#:   * This is a **publication**, not a site. Open, Save, New Page and Delete
+#:     Page say so, because a PAGEdesigner document is as likely to end as a PDF
+#:     on a printer as on a web host.
+#:   * 'Actual Size' publishes in WEBcreator and **prints** here, which is the
+#:     whole difference between the two programs in four words.
+#:   * **Page Properties and Document Setup are not the same thing** and the
+#:     labels do not say which is which: Page Properties is this page's name,
+#:     master and background; Document Setup is the paper -- size in millimetres,
+#:     orientation, margin guide and colour mode -- for every page at once.
+#: What the mixer's one-letter channel captions stand for. The Colour panel
+#: relabels its four rows when the mode changes, so the row's hint is composed in
+#: col_mode_changed() from this rather than keyed by a label (JAN-727).
+_COL_CHANNELS = {'R': 'red', 'G': 'green', 'B': 'blue',
+                 'H': 'hue', 'S': 'saturation', 'L': 'lightness',
+                 'C': 'cyan', 'M': 'magenta', 'Y': 'yellow', 'K': 'black'}
+
+CONTROL_HINTS = {
+    # ---- menu bar: what is behind each title -------------------------------
+    'file': 'Start, open, save, print and publish a publication',
+    'edit': 'Undo, the clipboard, and the current selection',
+    'view': 'Rulers, grids and guides, zoom, panels and the light/dark override',
+    'insert': 'Put a new object, page, field or contact detail on the page',
+    'format': 'Type style, alignment, lists, text styles and heading level',
+    'arrange': 'Stacking order, alignment, grouping, locking and the master page',
+    'tools': 'Show or hide the vertical rail of drawing tools',
+    'help': 'The guides, the update check and what version this is',
+    'page': 'Show or hide the panel of pages in this publication',
+    'pages': 'The pages of this publication, in the order they are numbered',
+
+    # ---- File ---------------------------------------------------------------
+    'new': 'Start a fresh publication, from a blank page or a template',
+    'open': 'Open a publication saved on this computer',
+    'open recent': 'Reopen one of the last publications you worked on',
+    'open pageplus': 'Open a Serif PagePlus .ppp publication as editable pages',
+    'open webplus site': 'Open a WebPlus .wpp publication as editable pages',
+    'import website folder': 'Read an existing website off disk and turn its '
+                             'pages into editable ones',
+    'save': 'Write the publication back to the file it came from',
+    'save as': 'Write the publication to a new file and work in that one from '
+               'now on',
+    'export': 'The ways out of this program — PDF, an ebook, pictures, or a '
+              'handover to Canva',
+    'export pdf': 'Write a press-ready PDF at the paper size set in Document '
+                  'Setup',
+    'export ebook': 'Reflow the publication into an EPUB for a reader, where the '
+                    'page size is the reader’s and not yours',
+    'for canva (powerpoint / pdf / images)': 'Write the publication in a form '
+                                             'Canva will import, for when '
+                                             'somebody else has to pick it up',
+    'from canva (powerpoint / pdf / image)': 'Bring a Canva export back in as '
+                                             'editable pages',
+    'place pdf': 'Put a page of an existing PDF on this page as a picture',
+    'print': 'Send the publication to a printer at the paper size in Document '
+             'Setup',
+    'print / pdf preview': 'See the pages exactly as they will print, including '
+                           'the bits that fall outside the margin guide',
+    'preview in window': 'See the publication as a reader would, without the '
+                         'guides, handles and panels',
+    'publish': 'Write the publication out as a website — plain HTML ready to '
+               'upload',
+    'preview page in browser': 'Open just this page in your web browser',
+    'preview site in browser': 'Open the whole publication in your web browser as '
+                               'a website',
+    'check links': 'List every link in the publication and flag the ones that '
+                   'point nowhere',
+    'check spelling': 'Look through the text for misspellings',
+    'quit': 'Close PAGEdesigner, offering to save first if anything has changed',
+
+    # ---- Document, pages and masters ----------------------------------------
+    'document setup': 'The paper itself, for every page at once — size in '
+                      'millimetres, orientation, margin guide and colour mode',
+    'page properties': 'This page on its own — its name, which master it uses, '
+                       'its height and its background',
+    'master properties': 'Name and background of this master page',
+    'new page': 'Add a page to the publication and open it',
+    'delete page': 'Remove this page from the publication',
+    'index page': 'Add a page that lists and links to all the others',
+    'new master page': 'Add a background layout that several pages can share',
+    'delete master page': 'Remove this shared layout, leaving the pages that used '
+                          'it plain',
+    'edit master page': 'Work on the shared layout behind this page — a change '
+                        'here shows on every page using it',
+    'back to page': 'Stop editing the master and go back to the page itself',
+    'move repeated objects to master page': 'Move the selection to the master '
+                                            'page so every page using it shows it',
+    'promote page objects to master': 'Find what repeats on every page and move '
+                                      'it onto the master, so it is kept in one '
+                                      'place',
+    'apply to all pages': 'Give every page in the publication this master layout',
+    'apply to odd pages': 'Give the right-hand pages this master layout, and '
+                          'leave the left-hand ones alone',
+    'apply to even pages': 'Give the left-hand pages this master layout, and '
+                           'leave the right-hand ones alone',
+    'make sub-page': 'Tuck this page under the one above it in the navigation',
+    'promote one level': 'Move this page up a level in the navigation',
+    'move up': 'Move this page earlier in the navigation',
+    'move down': 'Move this page later in the navigation',
+    'page number field': 'Drop a number that reads this page’s own position, so '
+                         'it stays right when pages are added or moved',
+    'booklet view': 'Show the pages in facing pairs, the way they will be read '
+                    'once folded',
+    'table of contents': 'Build a contents list from the headings in the '
+                         'publication, with the page numbers filled in',
+    'update table of contents': 'Rebuild the contents list so it matches the '
+                                'headings and page numbers as they stand now',
+    'news from a link': 'Build a news story on this page from a web address you '
+                        'paste',
+
+    # ---- Edit ---------------------------------------------------------------
+    'undo': 'Step back through the changes you have made',
+    'redo': 'Put back a change you have just undone',
+    'cut': 'Remove the selected objects and hold them on the clipboard',
+    'copy': 'Hold a copy of the selected objects on the clipboard',
+    'paste': 'Drop whatever is on the clipboard onto this page',
+    'duplicate': 'Make a second copy of the selection, offset slightly',
+    'delete': 'Take the selected objects off the page',
+    'select all': 'Select every object on this page',
+    'find replace': 'Search the text of the whole publication, and swap one '
+                     'wording for another',
+    'edit': 'Change this item',
+
+    # ---- View: grids, guides and zoom ----------------------------------------
+    'zoom in': 'Look closer at the page',
+    'zoom out': 'Pull back to see more of the page',
+    'actual size': 'Show the page at 100%, the size it will print at',
+    'fit page width': 'Zoom so the whole page width fits the window',
+    'rulers': 'Show the measuring rules along the top and left edges',
+    'grid': 'Show the alignment grid behind the page — it never prints',
+    'snap to grid': 'Make dragged objects jump to the nearest grid line',
+    'smart guides': 'Show lines as you drag when an edge or centre lines up with '
+                    'something already on the page',
+    'guides columns': 'Set the column and margin guides this page is laid out '
+                       'against',
+    'crosshair': 'Draw guide lines through the pointer while you drag',
+    'baseline grid': 'Show the ruled lines that body text sits on, so columns '
+                     'read across at the same height',
+    'baseline grid spacing': 'How far apart the baseline rules sit — usually the '
+                             'line spacing of the body text',
+    'align to baseline grid': 'Pull the selected paragraphs onto the baseline '
+                              'rules, so facing columns line up line for line',
+    'layers': 'Show or hide the panel that stacks the objects on this page',
+    'studio': 'Show or hide the side panels one at a time',
+    'swatches': 'Show or hide the panel of document colours',
+    'schemes': 'Ready-made colour sets for the whole publication',
+    'context': 'Show or hide the strip of controls for whatever is selected',
+    'standard': 'Show or hide the toolbar of file and clipboard buttons',
+    'apps': 'Show or hide the buttons that open the other apps in the suite',
+    'preflight': 'Problems that would spoil the print or the upload, listed '
+                 'before they do',
+    '📌': 'Unpin to let this panel slide away to a thin edge strip when it is not '
+         'in use',
+
+    # ---- Insert -------------------------------------------------------------
+    'picture': 'Place a picture frame on the page and choose the picture',
+    'picture from library': 'Place a picture already used elsewhere in this '
+                            'publication',
+    'pictures': 'Show only the photographs among the assets',
+    'graphics': 'Show only the drawings and logos among the assets',
+    'all': 'Show every asset, pictures and graphics together',
+    'asset': 'Place one of the ready-made graphics that ship with the app',
+    'ai image': 'Generate a picture from a description you type and place it',
+    'table': 'Place a table of rows and columns on the page',
+    'chart': 'Place a chart on the page and type the figures it draws',
+    'calendar': 'Place a month or year calendar, laid out and dated for you',
+    'qr code': 'Place a QR code that resolves to an address you type',
+    'artistic text': 'Place a line of display type that scales when you resize it',
+    'creative frame text': 'Place a text frame that wraps body text inside its '
+                           'edges',
+    'fill with placeholder text': 'Fill the frame with dummy Latin copy, so the '
+                                  'layout can be judged before the words exist',
+    'autoflow text': 'Pour the text on through the frames that follow, adding '
+                     'pages if it needs them',
+    'text frame columns': 'Split this frame into columns, and set the gutter '
+                          'between them',
+    'mail merge': 'Fill the same layout once per row of a data file — a letter or '
+                  'a label per name',
+    'hyperlink': 'Point the selection at a page, a web address, a file or an email',
+    'author / name': 'Drop the name from Settings onto the page',
+    'email': 'Drop the email address from Settings onto the page',
+    'phone': 'Drop the phone number from Settings onto the page',
+    'address': 'Drop the postal address from Settings onto the page',
+    'website': 'Drop the web address from Settings onto the page',
+    'all contact details': 'Drop every contact detail from Settings onto the page '
+                           'as one block',
+
+    # ---- Shapes -------------------------------------------------------------
+    'quickshapes': 'Place one of the ready-made shapes — arrows, stars, banners, '
+                   'speech bubbles',
+    'rectangle': 'Place a rectangle on the page',
+    'ellipse': 'Place an ellipse on the page',
+    'line': 'Place a straight line on the page',
+    'triangle': 'Place a triangle on the page',
+    'right triangle': 'Place a right-angled triangle on the page',
+    'trapezoid': 'Place a trapezium on the page',
+    'parallelogram': 'Place a parallelogram on the page',
+    'pentagon': 'Place a five-sided shape on the page',
+    'hexagon': 'Place a six-sided shape on the page',
+    'octagon': 'Place an eight-sided shape on the page',
+    'diamond': 'Place a diamond on the page',
+    'star (5-point)': 'Place a five-pointed star on the page',
+    'star (6-point)': 'Place a six-pointed star on the page',
+    'starburst': 'Place a many-pointed burst, for a price or a flash',
+    'badge seal': 'Place a scalloped badge, the shape a seal or a rosette makes',
+    'ribbon banner': 'Place a ribbon banner, for a title across the top of a page',
+    'pennant': 'Place a pennant, a flag tapering to a point',
+    'speech bubble': 'Place a speech bubble on the page',
+    'heart': 'Place a heart on the page',
+    'cloud': 'Place a cloud on the page',
+    'cross': 'Place a cross on the page',
+    'chevron': 'Place a chevron on the page',
+    'arrow': 'Place an arrow on the page',
+    'double arrow': 'Place a two-headed arrow on the page',
+    'lightning bolt': 'Place a lightning bolt on the page',
+
+    # ---- Format: type -------------------------------------------------------
+    'bold': 'Thicken the selected text',
+    'italic': 'Slant the selected text',
+    'underline': 'Draw a line under the selected text',
+    'character': 'Font, size and colour for the selected text',
+    'paragraph': 'Spacing, indent and alignment for the selected paragraphs',
+    'align left': 'Start each line of the selected text at the left edge',
+    'align centre': 'Centre each line of the selected text in its frame',
+    'align right': 'End each line of the selected text at the right edge',
+    'justify': 'Stretch each line of the selected text to both edges',
+    'auto-hyphenate': 'Let long words break across a line end, which is what '
+                      'keeps justified columns from gaping',
+    'heading 1': 'Make the selected paragraphs the page’s top-level heading',
+    'heading 2': 'Make the selected paragraphs a second-level heading',
+    'heading 3': 'Make the selected paragraphs a third-level heading',
+    'lists / bullets': 'Turn the selected paragraphs into a bulleted or numbered '
+                       'list',
+    'remove list': 'Turn the selected list back into ordinary paragraphs',
+    '• bullet (disc)': 'List the selected paragraphs with solid round bullets',
+    '▪ bullet (square)': 'List the selected paragraphs with square bullets',
+    '◦ bullet (circle)': 'List the selected paragraphs with hollow round bullets',
+    '1. 2. 3. (numbers)': 'Number the selected paragraphs 1, 2, 3',
+    'a. b. c. (lower letters)': 'Letter the selected paragraphs a, b, c',
+    'a. b. c. (upper letters)': 'Letter the selected paragraphs A, B, C',
+    'i. ii. iii. (lower roman)': 'Number the selected paragraphs i, ii, iii',
+    'i. ii. iii. (upper roman)': 'Number the selected paragraphs I, II, III',
+    'text styles': 'Named looks for type — set the style once and every paragraph '
+                   'using it follows',
+    'apply to selection': 'Give the selected text this named style',
+    'title': 'Set the selected paragraphs as a title',
+    'body': 'Set the selected paragraphs as ordinary body text',
+    'caption': 'Set the selected paragraphs as a caption, for under a picture',
+    'fonts': 'Choose which typefaces this publication uses',
+
+    # ---- Arrange ------------------------------------------------------------
+    'bring to front': 'Put the selection in front of everything else on the page',
+    'forward one': 'Move the selection one step up the stack',
+    'back one': 'Move the selection one step down the stack',
+    'send to back': 'Put the selection behind everything else on the page',
+    'group': 'Tie the selected objects together so they move and scale as one',
+    'ungroup': 'Break a group back into the objects it was made of',
+    'lock / unlock': 'Fix the selection in place so it cannot be dragged by '
+                     'accident',
+    'show / hide': 'Hide this object on the page without deleting it',
+    'align': 'Line the selected objects up with each other',
+    'align left edges': 'Line the selected objects up by their left edges',
+    'align right edges': 'Line the selected objects up by their right edges',
+    'align top edges': 'Line the selected objects up by their top edges',
+    'align bottom edges': 'Line the selected objects up by their bottom edges',
+    'align centres horizontally': 'Line the selected objects up through their '
+                                  'centres, side to side',
+    'align middles vertically': 'Line the selected objects up through their '
+                                'middles, top to bottom',
+    'centre on page': 'Put the selection in the middle of the page',
+    'centre on page horizontally': 'Put the selection midway between the page’s '
+                                   'left and right edges',
+    'space evenly across': 'Put equal gaps between the selected objects, left to '
+                           'right',
+    'space evenly down': 'Put equal gaps between the selected objects, top to '
+                         'bottom',
+    'transform': 'Position, size, rotation and skew of the selection, as numbers',
+
+    # ---- Colour, fill and transparency ---------------------------------------
+    'colour': 'The colour this control sets, as a swatch',
+    'fill': 'The colour inside the selected object',
+    'text': 'The colour of the selected text',
+    'choose colour': 'Pick a colour from the full palette',
+    'custom colour': 'Mix a colour that is not on the palette',
+    'pick from screen': 'Take a colour from anywhere on the screen with an '
+                        'eyedropper',
+    'add selected colour to site palette': 'Keep this colour on the palette for '
+                                           'reuse',
+    'colour scheme': 'Recolour the whole publication at once from a named set',
+    'edit scheme colours': 'Change the colours the scheme stands for, and every '
+                           'object using them follows',
+    'replace colour': 'Swap one colour for another everywhere it appears in the '
+                      'publication',
+    'picture fill': 'Fill the selected shape with a picture, cropped to the shape',
+    'remove picture fill': 'Take the picture out of the shape and leave it with a '
+                           'plain fill',
+    'transparency': 'How much of what is behind shows through the selection',
+    'transparency gradient': 'Fade the selection out across itself, from solid to '
+                             'see-through',
+    'remove transparency gradient': 'Drop the fade and make the selection evenly '
+                                    'solid again',
+
+    # ---- Pictures -----------------------------------------------------------
+    'photolab': 'Adjust the brightness, contrast and colour of the selected '
+                'picture, without leaving the page',
+    'cutout studio': 'Rub the background away from the selected picture and keep '
+                     'the subject on a transparent ground',
+
+    # ---- Tools / preflight ---------------------------------------------------
+    'custom css': 'Add your own stylesheet rules to the pages this publishes as a '
+                  'website',
+    'preflight check': 'Look the publication over for what would spoil a print or '
+                       'an upload — missing pictures, overflowing text, dead links',
+    'check': 'Run the preflight checks again, now',
+    'locate': 'Jump to the page and object this problem is on',
+
+    # ---- Help ---------------------------------------------------------------
+    'settings': 'Document details, the contact details that fill letterheads, the '
+                'AI image provider, the image editor and where updates come from',
+    'check for updates': 'Ask whether a newer version of the suite has been '
+                         'released',
+    'update available': 'Install the newer version that has been found',
+    'quick start guide': 'Open the short guide to laying out a first publication',
+    'user guide': 'Open the full PAGEdesigner manual',
+}
 
 # --- right-drag pan kit -- generated by tools/check-right-drag-pan.py --write -
 # Right-drag moves the page, in every app (JAN-417). Jan, on JAN-412:
@@ -3065,6 +3643,15 @@ def add_asset(site, data_uri):
     key = hashlib.sha1(data_uri.encode()).hexdigest()[:12]
     site.setdefault('assets', {})[key] = data_uri
     return key
+
+#: How a picture dropped from the Assets panel is fitted to its frame.
+#: A picture FRAME the user draws keeps DEF['picture']['fit'] == 'cover', the DTP
+#: default: a photo should fill its frame and crop. But an ASSET -- clip art, a
+#: badge, a decorative piece -- is a whole thing, and cropping it is never what was
+#: meant. 'cover' is why resizing a dropped asset showed 40-70% of it (JAN-754:
+#: "Assets open only showing part of asset"). WEBcreator already does this for its
+#: cut-outs. Change this one name to go back to cropping.
+ASSET_FIT = 'contain'
 
 # Dragging a thumbnail OUT of the Assets panel onto the page carries just the asset key
 # under this private MIME type; dragging a picture file IN from another app carries file
@@ -5901,11 +6488,15 @@ def _draw_picture_content(p, o, pm, r, w, h, rad):
     (-1..1) slide it within the slack; stretch ignores pan/zoom (it already fills exactly)."""
     pw_, ph_ = pm.width(), pm.height(); fit = o.get('fit', 'cover')
     z = max(0.1, float(o.get('img_zoom', 1.0))); px = float(o.get('pan_x', 0.0)); py = float(o.get('pan_y', 0.0))
+    # The frame's Fill is the backdrop under EVERY fit, not just 'contain' (JAN-754:
+    # "Fill doesn't work?"). Assets and clip art are transparent PNG/SVG, so a Fill
+    # colour shows through them in 'cover' and 'stretch' too; painting it only under
+    # 'contain' meant the Swatches ▸ Fill button wrote o['fill'] and nothing appeared.
+    if o.get('fill'): p.fillRect(r, QColor(o['fill']))
     if fit == 'stretch':
         p.drawPixmap(r, pm, QRectF(0, 0, pw_, ph_))
     elif fit == 'contain':
         sc = min(w / pw_, h / ph_) * z; tw, th = pw_ * sc, ph_ * sc
-        if o.get('fill'): p.fillRect(r, QColor(o['fill']))
         ox = (w - tw) / 2 + px * abs(w - tw) / 2
         oy = (h - th) / 2 + py * abs(h - th) / 2
         p.drawPixmap(QRectF(ox, oy, tw, th), pm, QRectF(0, 0, pw_, ph_))
@@ -6045,11 +6636,16 @@ def _paint_obj_body(p, o, site, page, hide_text=False, edit=True):
             if pm and not pm.isNull():
                 _draw_picture_content(p, o, pm, r, w, h, rad)
             else:
-                p.fillRect(r, QColor('#dde2e5')); p.setPen(QPen(QColor('#b5bdc2'), 1))
+                # An empty frame honours its Fill too, so colouring a frame before you
+                # put a picture in it does something (JAN-754). Falls back to the grey
+                # placeholder when no Fill is set.
+                ph_bg = QColor(o.get('fill') or '#dde2e5')
+                p.fillRect(r, ph_bg); p.setPen(QPen(QColor('#b5bdc2'), 1))
                 p.drawLine(r.topLeft(), r.bottomRight()); p.drawLine(r.topRight(), r.bottomLeft())
                 if edit:
-                    f = QFont(); f.setPixelSize(13); p.setFont(f); p.setPen(QColor('#4b555b'))
-                    lbl = QRectF(0, h / 2 - 14, w, 28); p.fillRect(lbl.adjusted(w * .15, 0, -w * .15, 0), QColor('#dde2e5'))
+                    f = QFont(); f.setPixelSize(13); p.setFont(f)
+                    p.setPen(QColor('#4b555b') if ph_bg.lightness() > 128 else QColor('#eef2f4'))
+                    lbl = QRectF(0, h / 2 - 14, w, 28); p.fillRect(lbl.adjusted(w * .15, 0, -w * .15, 0), ph_bg)
                     p.drawText(lbl, Qt.AlignCenter, 'Double-click to add a picture')
             p.restore()
         if o.get('strokeW', 0) > 0:
@@ -9814,7 +10410,7 @@ class TextEditor(QGraphicsTextItem):
         from PySide6.QtWidgets import QMenu
         c = self.textCursor(); cb = QApplication.clipboard()
         hassel = c.hasSelection()
-        m = QMenu()
+        m = hint_menu(QMenu())
         a_cut = m.addAction('Cut'); a_cut.setEnabled(hassel)
         a_copy = m.addAction('Copy'); a_copy.setEnabled(hassel)
         a_paste = m.addAction('Paste'); a_paste.setEnabled(bool(cb.text()))
@@ -10938,7 +11534,7 @@ class Ruler(QWidget):
     # -- right-click to choose the document unit
     def contextMenuEvent(self, ev):
         win = self.view.win; cur = win.site.get('units', 'px')
-        m = QMenu(self); m.addAction('Ruler units').setEnabled(False); m.addSeparator()
+        m = hint_menu(QMenu(self)); m.addAction('Ruler units').setEnabled(False); m.addSeparator()
         names = {'px': 'Pixels', 'cm': 'Centimetres', 'mm': 'Millimetres', 'in': 'Inches', 'pt': 'Points'}
         for u in UNITS:
             a = m.addAction(f'{names[u]}  ({u})'); a.setCheckable(True); a.setChecked(u == cur)
@@ -10957,7 +11553,7 @@ class ColorButton(QToolButton):
         # Every colour button gets a dropdown: choose in a dialog, pick from the
         # screen (eyedropper), and — when allowed — clear to None. The plain click
         # still opens the colour dialog, so existing behaviour is unchanged.
-        m = QMenu(self)
+        m = hint_menu(QMenu(self))
         m.addAction('Choose colour…', self.pick)
         m.addAction(ticon(['color-picker', 'gtk-color-picker', 'tool-measure', 'input-tablet'], '⊙'),
                     'Pick from screen', self.pick_screen)
@@ -11987,6 +12583,11 @@ class MainWindow(QMainWindow):
         self.style_separators()
         self.flatten_dock_tabs()
         self.refresh()
+        # After every control exists and before the window is shown: the authored
+        # hint goes on anything still carrying Qt's label echo (JAN-727). A
+        # tooltip set at the construction site wins, so the context bar's own
+        # per-instance text stays.
+        apply_control_hints(self)
         QTimer.singleShot(0, self.flatten_dock_tabs)   # again once the tab bars are realised
         QTimer.singleShot(0, self.after_show)
 
@@ -12089,6 +12690,8 @@ class MainWindow(QMainWindow):
         self.ruler_widgets = [corner, self.rx, self.ry]
         # An HTML source view that the toolbar toggle can swap in for the canvas.
         self.html_view = QPlainTextEdit(); self.html_view.setReadOnly(True)
+        self.html_view.setToolTip('The HTML this page publishes as, read-only — '
+                                  'the toolbar toggle swaps it for the canvas')
         self.html_view.setLineWrapMode(QPlainTextEdit.NoWrap)
         mono = QFont('monospace'); mono.setStyleHint(QFont.Monospace); mono.setPointSize(10)
         self.html_view.setFont(mono)
@@ -12334,7 +12937,7 @@ class MainWindow(QMainWindow):
         menu('&Help', [self.a['welcome'], None, self.a['userguide'], self.a['quickstart'], None, self.a['update'], self.a['checkupdate'], self.a['updatesettings'], None, a['about'], None, self.a['donate']])
 
     def recent_menu_action(self):
-        self.recent_menu = QMenu('Open &Recent', self)
+        self.recent_menu = hint_menu(QMenu('Open &Recent', self))
         self.recent_menu.aboutToShow.connect(self.fill_recent)
         return self.recent_menu.menuAction()
 
@@ -12447,7 +13050,7 @@ class MainWindow(QMainWindow):
         tt.addSeparator()
         tt.addAction(self.a['newpage'])
         from PySide6.QtWidgets import QToolButton, QMenu
-        cmenu = QMenu(self)
+        cmenu = hint_menu(QMenu(self))
         for fld, lbl in (('name', 'Author / Name'), ('email', 'Email'), ('phone', 'Phone'),
                          ('address', 'Address'), ('website', 'Website'), ('all', 'All contact details')):
             cmenu.addAction(lbl, lambda _=False, fk=fld: self.insert_contact(fk))
@@ -12471,6 +13074,8 @@ class MainWindow(QMainWindow):
         self.page_label = QLabel(); sb.addPermanentWidget(self.page_label)
         zo = QToolButton(); zo.setDefaultAction(self.a['zout']); zo.setAutoRaise(True); sb.addPermanentWidget(zo)
         self.zoom_box = QComboBox(); self.zoom_box.setEditable(True); self.zoom_box.setFixedWidth(84)
+        self.zoom_box.setToolTip('How closely the page is shown — type a '
+                                 'percentage of your own, or choose Page width')
         self.zoom_box.addItems(['25%', '50%', '75%', '100%', '150%', '200%', '400%', 'Page width'])
         self.zoom_box.activated.connect(self.zoom_box_chosen)
         self.zoom_box.lineEdit().returnPressed.connect(lambda: self.zoom_box_chosen())
@@ -12887,6 +13492,8 @@ class MainWindow(QMainWindow):
         wrap = QWidget(); v = QVBoxLayout(wrap); v.setContentsMargins(6, 8, 6, 6); v.setSpacing(6)
         v.addWidget(QLabel('<b>Fonts</b> — click a sample to apply it to the selected text.'))
         search = QLineEdit(); search.setPlaceholderText('Filter fonts…'); search.setClearButtonEnabled(True)
+        search.setToolTip('Narrow the list to typefaces whose name contains what '
+                          'you type')
         v.addWidget(search)
         scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.NoFrame)
         inner = QWidget(); il = QVBoxLayout(inner); il.setContentsMargins(0, 0, 0, 0); il.setSpacing(0)
@@ -12914,6 +13521,11 @@ class MainWindow(QMainWindow):
         for i, (title, fams) in enumerate(groups):
             hdr = QToolButton(); hdr.setCheckable(True); hdr.setChecked(i == 0); hdr.setCursor(Qt.PointingHandCursor)
             hdr.setStyleSheet('QToolButton{text-align:left;border:0;font-weight:700;color:palette(highlight);padding:8px 10px;background:palette(alternate-base)}')
+            # Hinted here and not from CONTROL_HINTS: this button's label counts
+            # the fonts installed on the machine and flips its arrow when it
+            # opens, so no key written in this file could match it (JAN-727).
+            hdr.setToolTip(f'Show or hide the {title.lower()} typefaces on this '
+                           f'computer — {len(fams)} of them')
             body = QWidget(); bl = QVBoxLayout(body); bl.setContentsMargins(0, 0, 0, 0); bl.setSpacing(0)
             st = {'title': title, 'fams': fams, 'hdr': hdr, 'body': body, 'bl': bl, 'built': False}
             def build_body(st=st):
@@ -13044,12 +13656,22 @@ class MainWindow(QMainWindow):
             b = QToolButton(); b.setText(lbl); b.setCheckable(True); b.setChecked(k == 'fill'); b.setToolButtonStyle(Qt.ToolButtonTextOnly)
             self.col_group.addButton(b, i); crow.addWidget(b)
         self.col_group.idClicked.connect(lambda i: self.set_sw_mode(('fill', 'line', 'text')[i]))
-        self.col_mode = QComboBox(); self.col_mode.addItems(['RGB', 'HSL', 'CMYK']); self.col_mode.currentIndexChanged.connect(self.col_mode_changed)
+        self.col_mode = QComboBox(); self.col_mode.addItems(['RGB', 'HSL', 'CMYK'])
+        self.col_mode.setToolTip('Which numbers the mixer below works in — RGB '
+                                 'for screen, HSL to reach a shade by eye, CMYK '
+                                 'for print')
+        self.col_mode.currentIndexChanged.connect(self.col_mode_changed)
         crow.addStretch(); crow.addWidget(self.col_mode); co.addLayout(crow)
         self.col_labels, self.col_sliders, self.col_spins = [], [], []
         cgrid = QGridLayout(); cgrid.setSpacing(5)
         for r in range(4):   # 4 rows: RGB/HSL use the first three; CMYK uses all four
             lab = QLabel(); s = QSlider(Qt.Horizontal); s.setRange(0, 255); sp = QSpinBox(); sp.setRange(0, 255); sp.setFixedWidth(56)
+            # Which channel this row is depends on the mode, so col_mode_changed()
+            # rewrites the hint as it relabels. The fourth row is hidden except in
+            # CMYK and needs one of its own until then (JAN-727).
+            for _w in (s, sp):
+                _w.setToolTip('How much of one colour channel is in the colour — '
+                              'which channel depends on the mode above')
             s.valueChanged.connect(sp.setValue); sp.valueChanged.connect(s.setValue)
             s.valueChanged.connect(self.col_from_sliders)
             s.sliderReleased.connect(self.colour_end); sp.editingFinished.connect(self.colour_end)
@@ -13057,6 +13679,7 @@ class MainWindow(QMainWindow):
             self.col_labels.append(lab); self.col_sliders.append(s); self.col_spins.append(sp)
         co.addLayout(cgrid)
         hrow = QHBoxLayout(); hrow.addWidget(QLabel('Hex')); self.col_hex = QLineEdit(); self.col_hex.setMaxLength(7); self.col_hex.setFixedWidth(84)
+        self.col_hex.setToolTip('Type a colour as #rrggbb and press Enter to use it')
         self.col_hex.editingFinished.connect(self.col_from_hex); hrow.addWidget(self.col_hex)
         self.col_preview = QFrame(); self.col_preview.setFixedSize(46, 24)
         self.col_preview.setFrameShape(QFrame.NoFrame)   # flat_swatch draws its hairline
@@ -13075,10 +13698,16 @@ class MainWindow(QMainWindow):
         # Line — a gap above the first row and roomier spacing between rows
         lw = QWidget(); lf = QFormLayout(lw); lf.setContentsMargins(8, 16, 8, 8); lf.setVerticalSpacing(12)
         self.ln_w = QDoubleSpinBox(); self.ln_w.setRange(0, 60); self.ln_w.setSuffix(' px'); self.ln_w.setDecimals(1)
+        self.ln_w.setToolTip('How thick the outline is drawn — 0 for no outline '
+                             'at all')
         self.ln_w.valueChanged.connect(lambda v: self.studio_set('strokeW', v))
         self.ln_style = QComboBox(); self.ln_style.addItems(['solid', 'dashed', 'dotted'])
+        self.ln_style.setToolTip('Whether the outline is drawn solid or broken '
+                                 'into dashes or dots')
         self.ln_style.currentTextChanged.connect(lambda v: self.studio_set('dash', v))
         self.ln_rad = QSpinBox(); self.ln_rad.setRange(0, 400); self.ln_rad.setSuffix(' px')
+        self.ln_rad.setToolTip('How far the corners of the selected box are '
+                               'rounded off — 0 leaves them square')
         self.ln_rad.valueChanged.connect(lambda v: self.studio_set('radius', v))
         lf.addRow('Width:', self.ln_w); lf.addRow('Style:', self.ln_style); lf.addRow('Corner radius:', self.ln_rad)
         self.d_line = self.dock('Line', lw, 'line')
@@ -13087,6 +13716,9 @@ class MainWindow(QMainWindow):
         tw = QWidget(); tl = QFormLayout(tw); tl.setContentsMargins(8, 22, 8, 8); tl.setVerticalSpacing(10)
         self.op_slider = QSlider(Qt.Horizontal); self.op_slider.setRange(0, 100)
         self.op_spin = QSpinBox(); self.op_spin.setRange(0, 100); self.op_spin.setSuffix(' %')
+        for _w in (self.op_slider, self.op_spin):
+            _w.setToolTip('How much of what is behind shows through the selection '
+                          '— 0% is solid, 100% invisible')
         self.op_slider.valueChanged.connect(self.op_spin.setValue)
         self.op_spin.valueChanged.connect(self.op_slider.setValue)
         self.op_spin.valueChanged.connect(lambda v: self.studio_set('opacity', 1 - v / 100))
@@ -13098,6 +13730,16 @@ class MainWindow(QMainWindow):
         for k, lbl, lo, hi, suf in (('x', 'X:', -5000, 20000, ' px'), ('y', 'Y:', -5000, 20000, ' px'), ('w', 'Width:', 1, 20000, ' px'),
                                     ('h', 'Height:', 1, 20000, ' px'), ('rot', 'Rotation:', -180, 180, '°')):
             sp = QDoubleSpinBox(); sp.setRange(lo, hi); sp.setSuffix(suf); sp.setDecimals(0 if k != 'rot' else 1)
+            sp.setToolTip({
+                'x': 'Where the left edge of the selection sits, measured from '
+                     'the left of the page',
+                'y': 'Where the top edge of the selection sits, measured from '
+                     'the top of the page',
+                'w': 'How wide the selection is — typing a number resizes it',
+                'h': 'How tall the selection is — typing a number resizes it',
+                'rot': 'How far the selection is turned, in degrees clockwise '
+                       'about its own centre',
+            }[k])
             sp.valueChanged.connect(lambda v, k=k: self.studio_set(k, v)); xf.addRow(lbl, sp); self.tf[k] = sp
         self.anchor_cb = QCheckBox('Keep at bottom of every page')
         self.anchor_cb.setToolTip('For master page objects such as a footer: they stay the same distance from the bottom on pages of any height.')
@@ -13159,6 +13801,8 @@ class MainWindow(QMainWindow):
         crow.addStretch(); al.addLayout(crow)
         # Stock-library category chooser — only shown in 'Library' mode
         self.lib_combo = QComboBox(); self.lib_combo.setVisible(False)
+        self.lib_combo.setToolTip('Which category of the stock library the '
+                                  'thumbnails below are drawn from')
         self.lib_combo.currentIndexChanged.connect(lambda _=0: self.refresh_assets())
         al.addWidget(self.lib_combo)
         # Thumbnails sit in uniform framed boxes with no caption (the name is the tooltip).
@@ -13251,9 +13895,14 @@ class MainWindow(QMainWindow):
         # ---- Paragraph tab ----
         pw = QWidget(); pfl = QFormLayout(pw); pfl.setContentsMargins(8, 14, 8, 8); pfl.setVerticalSpacing(10)
         self.para_align = QComboBox(); self.para_align.addItems(['Left', 'Centre', 'Right', 'Justify'])
+        self.para_align.setToolTip('Which edge the lines of the selected '
+                                   'paragraphs line up on')
         self.para_align.activated.connect(lambda i: self.set_prop('align', ['left', 'center', 'right', 'justify'][i]))
         pfl.addRow('Alignment:', self.para_align)
         self.para_lh = QDoubleSpinBox(); self.para_lh.setRange(0.8, 4.0); self.para_lh.setSingleStep(0.05); self.para_lh.setValue(1.4)
+        self.para_lh.setToolTip('How far apart the lines sit, as a multiple of '
+                                'the text size — 1.4 is a comfortable body '
+                                'setting')
         self.para_lh.valueChanged.connect(lambda v: self.set_prop('lh', round(v, 2)))
         pfl.addRow('Line spacing:', self.para_lh)
         self.para_after = QDoubleSpinBox(); self.para_after.setRange(0.0, 3.0); self.para_after.setSingleStep(0.1); self.para_after.setValue(0.6)
@@ -13297,6 +13946,10 @@ class MainWindow(QMainWindow):
         prl.addWidget(QLabel('<b>Preflight</b>'))
         orow = QHBoxLayout(); orow.addWidget(QLabel('For:'))
         self.preflight_target = QComboBox(); self.preflight_target.addItems(['Print / PDF', 'eBook / EPUB'])
+        self.preflight_target.setToolTip('Which set of rules to check against — a '
+                                         'low-resolution picture matters for '
+                                         'print, a fixed page size matters for an '
+                                         'ebook')
         orow.addWidget(self.preflight_target, 1); prl.addLayout(orow)
         self.preflight_list = QListWidget(); self._plainify(self.preflight_list)
         self.preflight_list.itemDoubleClicked.connect(self._preflight_locate)
@@ -13662,7 +14315,7 @@ class MainWindow(QMainWindow):
             from PySide6.QtWidgets import QToolButton as _FTB, QMenu as _FM
             fb = _FTB(); fb.setIcon(ticon(['fill-color', 'color-fill', 'format-fill-color'], '▣'))
             fb.setToolTip('Fill type — solid, gradient or none'); fb.setPopupMode(_FTB.InstantPopup)
-            fm = _FM(fb)
+            fm = hint_menu(_FM(fb))
             fm.addAction('Solid colour…', self.fill_solid)
             fm.addAction('Linear gradient…', lambda: self.gradient_dialog('linear'))
             fm.addAction('Radial (circular) gradient…', lambda: self.gradient_dialog('radial'))
@@ -13715,7 +14368,7 @@ class MainWindow(QMainWindow):
                 from PySide6.QtWidgets import QToolButton as _QTB, QMenu as _QM
                 afb = _QTB(); afb.setText('AutoFit'); afb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
                 afb.setIcon(ticon(['zoom-fit-best', 'format-text-flow'], '⤢'))
-                afb.setPopupMode(_QTB.InstantPopup); afm = _QM(afb)
+                afb.setPopupMode(_QTB.InstantPopup); afm = hint_menu(_QM(afb))
                 cur_af = o.get('autofit', 'none')
                 for key, lbl in (('none', 'No AutoFit'), ('shrink', 'Shrink Text on Overflow'),
                                  ('fit', 'AutoFit (grow/shrink to frame)'), ('frame', 'Auto-Frame (new frames/pages)')):
@@ -14756,6 +15409,11 @@ class MainWindow(QMainWindow):
             lab.setVisible(on); s.setVisible(on); sp.setVisible(on)
             if on:
                 lab.setText(caps[i]); s.setRange(0, rng[i]); sp.setRange(0, rng[i])
+                # The channel a row stands for changes with the mode, so its
+                # hint is written here rather than in CONTROL_HINTS (JAN-727).
+                tip = ('How much %s is in the colour, 0 to %d'
+                       % (_COL_CHANNELS.get(caps[i], caps[i]), rng[i]))
+                s.setToolTip(tip); sp.setToolTip(tip)
         self._updating_col = False
         self.refresh_colour()
 
@@ -15216,7 +15874,7 @@ class MainWindow(QMainWindow):
         pm = pixmap_for(self.site, key)
         if pm and not pm.isNull():
             o['h'] = round(o['w'] * pm.height() / pm.width())
-        o['src'] = key
+        o['src'] = key; o['fit'] = ASSET_FIT
         o['x'] = self.view.snap(max(0, scene_pt.x() - o['w'] / 2 + off))
         o['y'] = self.view.snap(max(0, scene_pt.y() - o['h'] / 2 + off))
         return o
@@ -15356,7 +16014,7 @@ class MainWindow(QMainWindow):
         key = it.data(Qt.UserRole)
         if not key: return
         name = self.site.get('assetnames', {}).get(key, key)
-        m = QMenu(self)
+        m = hint_menu(QMenu(self))
         m.addAction(ticon(['insert-image', 'gtk-add'], ''), 'Insert on page', lambda: self.asset_insert(it))
         m.addSeparator()
         m.addAction(ticon(['edit-delete', 'trash-empty'], ''), 'Delete asset…', lambda: self.delete_asset(key))
@@ -17215,7 +17873,7 @@ class MainWindow(QMainWindow):
         ogpic = [seo.get('og_image') or '']
         ogb = QPushButton(self.site.get('assetnames', {}).get(ogpic[0], ogpic[0] or 'Site default / none')
                           if ogpic[0] else 'Site default / none')
-        ogm = QMenu(ogb)
+        ogm = hint_menu(QMenu(ogb))
         def choose_og():
             path, _ = QFileDialog.getOpenFileName(self, 'Social preview image', os.path.expanduser('~/Pictures'),
                                                   'Pictures (*.png *.jpg *.jpeg *.gif *.webp)')
@@ -17288,7 +17946,7 @@ class MainWindow(QMainWindow):
         ogpic = [seo.get('og_image') or '']
         ogb = QPushButton(self.site.get('assetnames', {}).get(ogpic[0], ogpic[0] or 'Choose picture…')
                           if ogpic[0] else 'Choose picture…')
-        ogm = QMenu(ogb)
+        ogm = hint_menu(QMenu(ogb))
         def choose_og():
             path, _ = QFileDialog.getOpenFileName(self, 'Default social image', os.path.expanduser('~/Pictures'),
                                                   'Pictures (*.png *.jpg *.jpeg *.gif *.webp)')
@@ -17715,7 +18373,7 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def context_menu(self, gpos, hit=None):
-        m = QMenu(self)
+        m = hint_menu(QMenu(self))
         if hit is not None and hit.master:
             # Master-page objects aren't selectable on a normal page, but the nav bar is the one
             # thing people routinely want to change, so offer it right here under the cursor.

@@ -511,6 +511,49 @@ THEME_DISABLED = (
     ('HighlightedText', ('onSurfaceVariant', 'outline')),
 )
 
+#: The accent roles, and where a *mirrored* palette takes them from instead of
+#: from `theme_mirror` (JAN-743).
+#:
+#: Mirroring lightness is right for a surface. A surface is near-neutral, so
+#: 255 - l moves it and leaves it the colour it was: Window #0d0d0d -> #f2f2f2,
+#: L* 3.64 -> 95.49, which is the mirror of the lightness and nothing else.
+#:
+#: An accent is not a surface, and Jan found it: *"the highlight on the app in
+#: 'lightmode' is dark blue, rather than the correct system colour"*. Two things
+#: go wrong at once and both are measured on his own scheme. Material You's
+#: primary is tone 80 on a dark scheme and tone 40 on a light one, so the light
+#: one is not the dark one upside down to begin with; and HSL saturation is
+#: *relative* to lightness, so a pale tint mirrors into a vivid shade. His
+#: primary #c2c1ff is L* 80.1 and mirrors to #00003e at L* 3.1 -- not the L* 19.9
+#: even a lightness mirror would ask for, but a near-black fill, with his own
+#: window text unreadable on it at dL* 5.8. That is the dark blue, and it is also
+#: the dark-over-dark he reported in the same breath.
+#:
+#: The scheme carries the answer already, under Material You's own name for it:
+#: `inversePrimary` *is* primary for the opposite polarity. On the dark fixture
+#: it is #595992, L* 40.2, against the light fixture's own primary at L* 39.9; on
+#: the light fixture it is #ffb77a, L* 79.9, against the dark fixture's L* 80.1.
+#: A third of an L* either way, so this is the desktop's figure and not one this
+#: file invented -- which is the whole of JAN-206 and the reason there is no
+#: literal here to tune.
+#:
+#: The ink that goes on it comes from the scheme too, in `theme_mirror_accent`:
+#: whichever of its two surface extremes reads on the new fill, by contrast ratio
+#: rather than by lightness -- `theme_contrast` is where that distinction turns
+#: out not to be pedantry on this exact pair.
+#: A scheme carrying no `inversePrimary` keeps the mirrored accent, because a
+#: wrong-looking highlight is better than one with no relationship to the scheme
+#: at all; both fixtures carry it, as do caelestia's 110 roles and matugen's 50.
+THEME_MIRROR_ROLES = (
+    ('Highlight', ('inversePrimary',)),
+    ('Link',      ('inversePrimary',)),
+)
+
+#: Where the ink on a mirrored accent comes from: the scheme's two surface
+#: extremes, of which the one with more contrast against the new fill wins.
+#: Named rather than inlined so that the pair being chosen between is visible.
+THEME_ACCENT_INK = ('onSurface', 'onBackground', 'surface', 'background')
+
 
 def theme_scheme_path():
     """The file the desktop writes its live scheme into.
@@ -554,6 +597,28 @@ def theme_mirror(col):
     out = _TColor()
     out.setHsl(max(0, h), s, 255 - l, a)
     return out
+
+
+def theme_contrast(a, b):
+    """WCAG contrast ratio between two colours, 1.0 (same) to 21.0 (black/white).
+
+    `theme_polarity` decides which end of the range a colour is at and
+    `lightnessF` is good enough for that. Choosing the ink for a fill is a
+    different question and needs the perceptual answer: on the mirrored mocha
+    accent #595992, HSL lightness puts #000000 marginally further away than
+    #e5e1e7, while the contrast ratios are 3.27 and 4.97 -- so the measure that
+    is good enough for a polarity picks the unreadable one here. Measured on
+    JAN-743, which is where that ink became something this file chooses at all.
+    """
+    def y(col):
+        c = _TColor(col)
+        def lin(v):
+            v /= 255.0
+            return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+        return (0.2126 * lin(c.red()) + 0.7152 * lin(c.green())
+                + 0.0722 * lin(c.blue()))
+    lo, hi = sorted((y(a), y(b)))
+    return (hi + 0.05) / (lo + 0.05)
 
 
 def theme_read_scheme(path=None):
@@ -610,14 +675,63 @@ def theme_palette_from_scheme(scheme):
     return pal
 
 
-def theme_mirror_palette(pal):
-    """Every role in every group, mirrored. See `theme_mirror`."""
+def theme_mirror_palette(pal, scheme=None):
+    """Every role in every group, mirrored. See `theme_mirror`.
+
+    With the `scheme` the palette was built from, the accent roles are then put
+    back on the scheme's own opposite-polarity accent rather than left on the
+    mirror -- `THEME_MIRROR_ROLES` is why, and `theme_mirror_accent` is how. The
+    argument is optional because the other caller is mirroring Qt's palette,
+    where there is no scheme to ask.
+    """
     out = _TPalette(pal)
     for group in (_TPalette.Active, _TPalette.Inactive, _TPalette.Disabled):
         for role, _ in THEME_ROLES:
             r = getattr(_TPalette, role)
             out.setColor(group, r, theme_mirror(pal.color(group, r)))
+    if scheme is not None:
+        theme_mirror_accent(out, scheme)
     return out
+
+
+def theme_mirror_accent(pal, scheme):
+    """Put a mirrored palette's accent back on the scheme's own, in place.
+
+    Active and Inactive only: Disabled's Highlight is a *surface* role
+    (`THEME_DISABLED`), and mirroring a surface is the thing that works.
+
+    See `THEME_MIRROR_ROLES` for the measurements and for why `inversePrimary`
+    is the right role to read rather than a lightness this file picks.
+    """
+    colours = scheme['colours']
+
+    def pick(names):
+        for n in names:
+            if n in colours:
+                return _TColor(colours[n])
+        return None
+
+    groups = (_TPalette.Active, _TPalette.Inactive)
+    fill = None
+    for role, names in THEME_MIRROR_ROLES:
+        col = pick(names)
+        if col is None:
+            continue
+        for group in groups:
+            pal.setColor(group, getattr(_TPalette, role), col)
+        if role == 'Highlight':
+            fill = col
+    if fill is None:
+        return                              # no inversePrimary: keep the mirror
+    # The ink on it: whichever of the scheme's two surface extremes reads on the
+    # new fill. `theme_contrast` rather than lightness -- see the note there.
+    inks = [c for c in (pick(THEME_ACCENT_INK[:2]), pick(THEME_ACCENT_INK[2:]))
+            if c is not None]
+    if not inks:
+        return
+    ink = max(inks, key=lambda c: theme_contrast(c, fill))
+    for group in groups:
+        pal.setColor(group, _TPalette.HighlightedText, ink)
 
 
 def _theme_gtk_window_bg():
@@ -792,7 +906,11 @@ def theme_resolve(mode='auto'):
         else:
             now = theme_polarity(_TApp.palette().color(_TPalette.Window))
     if mode in ('light', 'dark') and mode != now:
-        pal = theme_mirror_palette(pal if pal is not None else _TApp.palette())
+        # The scheme goes in only when it is what `pal` was built from: mirroring
+        # Qt's palette against a scheme that could not fill one would put the
+        # desktop's accent on a palette with none of its other colours in it.
+        pal = theme_mirror_palette(pal if pal is not None else _TApp.palette(),
+                                   scheme if source == 'scheme.json' else None)
         now, source = mode, source + ' (mirrored)'
     return pal, now, source
 
@@ -928,6 +1046,20 @@ def theme_follow_desktop(app=None):
     return follower
 
 
+#: What each mode does, for the hover. Said as an effect and not as the name of
+#: the mode: a tooltip reading "Light" on a control labelled Light is the defect
+#: JAN-723 reported, and these three actions are in all seven apps twice over --
+#: under View and behind the corner glyph -- so it was 42 controls hovering to
+#: their own name (JAN-727). 'auto' is set live by refresh() below instead, which
+#: says what following the desktop has resolved to at this moment.
+THEME_HINTS = {
+    'light': 'Override the desktop and use light window colours -- shared by '
+             'every app in the suite',
+    'dark': 'Override the desktop and use dark window colours -- shared by '
+            'every app in the suite',
+}
+
+
 def theme_menu(parent=None, title='&Appearance'):
     """A Follow desktop / Light / Dark submenu, already wired to the follower.
 
@@ -935,12 +1067,16 @@ def theme_menu(parent=None, title='&Appearance'):
     sense -- under View for the six with a menu bar, under the launcher's '?'.
     """
     menu = _TMenu(title, parent)
+    menu.menuAction().setToolTip(
+        'Follow the desktop\'s light or dark setting, or override it here')
     follower = theme_follow_desktop()
     group = _TActionGroup(menu)
     group.setExclusive(True)
     for mode in THEME_MODES:
         act = menu.addAction(THEME_LABELS[mode])
         act.setCheckable(True)
+        if mode in THEME_HINTS:
+            act.setToolTip(THEME_HINTS[mode])
         group.addAction(act)
         act.triggered.connect(lambda _checked=False, m=mode: (
             follower.set_mode(m) if follower is not None else None))
@@ -1412,11 +1548,16 @@ def flat_desk_colour(w=None, paper=None):
 
     On a light scheme the one step this lands on is also the L2 header/card tone.
     That is allowed and not an accident of rounding: the desk is derived from the
-    document and is not a rung of the panel ladder, and the two never meet --
-    every `flat_card` and `flat_header` in the suite sits on a panel, and every
-    `flat_desk` surface holds a page, a canvas, a cut-out or a preview. The gaps
-    are printed per palette by `--ladder` so the day one of them does meet, the
-    number is already on the page.
+    document and is not a rung of the panel ladder, and the panel rungs never meet
+    it -- every `flat_card` and `flat_header` in the suite sits on a panel, and
+    every `flat_desk` surface holds a page, a canvas, a cut-out or a preview. The
+    gaps are printed per palette by `--ladder` so the day one of them does meet,
+    the number is already on the page.
+
+    The day came for one surface, knowingly: JAN-743 moved `flat_menubar` onto the
+    chrome-bar rung because Jan asked for the menu bar in the ruler's grey, and in
+    DIGITALartist the canvas is directly under that bar. So on a light scheme that
+    one pair is flush. It is one token to move back, named in `flat_menubar`.
 
     `w` is the widget being painted, so the tone comes off the palette that
     widget actually resolves rather than the application's. A dialog given its
@@ -1792,7 +1933,7 @@ class _FlatBarPalette(_FQObject):
         return False
 
 
-def flat_menubar(w, level=1, extra=''):
+def flat_menubar(w, level=FLAT_BAR_LEVEL, extra=''):
     """The window's menu bar, on the ladder and following the scheme (JAN-218).
 
     The one piece of chrome in the suite a third-party Qt style will take off
@@ -1834,30 +1975,54 @@ def flat_menubar(w, level=1, extra=''):
         returning None is the sheet-goes-somewhere-else case `flat_restyle`
         documents.
 
-    `level` 1 is the window's own rung, and that is deliberate rather than the
-    short way out. A header is one step up from the panel it titles
-    (`flat_header`), and a step would read well here too -- except that on every
-    light palette in `check-flat.py`'s table the L1 tone is *byte-for-byte* the
-    desk, because a light scheme's desk steps toward the text to get away from
-    white paper (JAN-217). DIGITALartist's canvas is the central widget directly
-    under this bar, so a header rung would merge the two. The window rung cannot:
-    `flat_desk_colour` keeps the desk `FLAT_TONE_MIN_DL` clear of the window by
-    construction, on every palette. A menu bar is part of the window's own field
-    rather than a lid on it, and the surface it has to be told apart from is the
-    work below it.
+    **The bar and its pulldowns are one surface, and it is `FLAT_BAR_LEVEL`**
+    (JAN-743). Jan, in light mode: *"menu bar should be same colour as its
+    pulldowns: same grey as the highlighted ruler"*, and of WEBcreator, *"the
+    menu bar (in light view) and its pulldowns should be dk grey (as in PAGE)"*.
+    That names a colour this kit already has: the ruler is a chrome bar and wears
+    `flat_bar_tone()`, as the toolbars, the block headings and the hint line do.
+    So the menu bar wears it too, and the drop-downs with it -- one token, three
+    clauses of his answered at once, and nothing for a fourth surface to drift
+    from. On his Light override the bar moves `#f2f2f2` -> `#e5e5e5`, which is
+    the ruler beneath it byte-for-byte.
+
+    `level` was 1 -- the window's own rung -- until then, for a reason worth
+    keeping on the page because this trades it away knowingly. On every light
+    palette in `check-flat.py`'s table the L2 tone is *byte-for-byte* the desk,
+    because a light scheme's desk steps toward the text to get away from white
+    paper (JAN-217), and DIGITALartist's canvas is the central widget directly
+    under this bar. So in light mode that one app now has its menu bar flush
+    with the desk below it. Jan asked for the grey by name against a window where
+    the ruler, not the desk, is what the bar meets; the rung is the one token to
+    move if he wants the old reading back.
 
     Since JAN-471 the window's own rung is the *floored* window
     (`flat_ladder_base`), so on a near-black scheme this bar is a shade above the
-    window Qt paints behind it rather than flush with it. The argument above is
-    unaffected and the pair it is about gets further apart, not closer: on mocha
-    the bar and the canvas desk under it go from dL* 3.64 to 9.26, and on every
-    light palette -- the side the argument was made on -- nothing moves at all.
+    window Qt paints behind it rather than flush with it.
+
+    The pulldowns are stated here and not left to the palette, for the reason the
+    fill above is: a QMenu built by `menuBar().addMenu()` is a child of the bar,
+    so the bar's sheet reaches it, and stating it is the only thing `darkly`
+    cannot paint over. Their selected row takes the scheme's highlight *with*
+    `highlighted-text` on it -- JAN-743 again, the dark-over-dark half: an ink
+    left at `window-text` is unreadable on a highlight fill in the polarity the
+    scheme did not design it for.
+
+    Every colour in the sheet is resolved from the application palette here and
+    none of them is written as `palette(...)`, which is not a style choice: Qt
+    resolves a `palette()` reference when the *sheet* is parsed, against the
+    palette the widget has at that moment -- and at that moment this bar is still
+    wearing the one `darkly` polished onto it. A `palette(highlight)` in this one
+    sheet would therefore resolve to the style's green, which is the fault
+    JAN-218 is about; `flat_restyle` is what keeps the resolved values current.
     """
     def build(bar):
         pal = _FQApp.palette()
         body = flat_tone(level - 1)
         hover = flat_tone(level)
         ink = pal.color(_FQPalette.WindowText).name()
+        sel = pal.color(_FQPalette.Highlight).name()
+        sel_ink = pal.color(_FQPalette.HighlightedText).name()
         bar.setStyleSheet(
             f'QMenuBar{{background:{body};color:{ink};border:none;'
             f'border-radius:{FLAT_R_FLUSH}px;}}'
@@ -1865,6 +2030,14 @@ def flat_menubar(w, level=1, extra=''):
             f'border-radius:{FLAT_R_CARD}px;padding:4px 9px;}}'
             f'QMenuBar::item:selected,QMenuBar::item:pressed{{'
             f'background:{hover};}}'
+            f'QMenu{{background:{body};color:{ink};border:none;'
+            f'border-radius:{FLAT_R_CARD}px;padding:4px;}}'
+            f'QMenu::item{{background:transparent;color:{ink};border:none;'
+            f'border-radius:{FLAT_R_CARD}px;padding:4px 9px;}}'
+            f'QMenu::item:selected{{background:{sel};color:{sel_ink};}}'
+            f'QMenu::item:disabled{{color:'
+            f'{pal.color(_FQPalette.Disabled, _FQPalette.WindowText).name()};}}'
+            f'QMenu::separator{{background:transparent;height:6px;}}'
             + extra)
         bar.setPalette(pal)
         return None                         # already set, and in that order
@@ -2100,7 +2273,6 @@ def flat_scroll(w, level=1, extra=''):
     return w
 # --- end flat chrome kit ------------------------------------------------------
 
-
 # --- control hints kit -- generated by tools/check-hints.py --write -----------
 # Hover hints (JAN-724, JAN-727). Jan, 16 December: *"there are no (or very
 # little) hints on hover in the apps. Please add them to all apps as a matter of
@@ -2121,11 +2293,22 @@ def flat_scroll(w, level=1, extra=''):
 #     submenu in the desktop theme kit above -- so 737 menu actions could not
 #     have shown a hint whatever it said. `_MenuHints` is what fixes that.
 #
-# The filter sits on the *application*, not on each menu, because the menus that
-# most need it do not exist until they open: the canvas context menus build a
-# fresh QMenu per right-click, so there is no construction site to add a line
-# to. It also re-applies the authored text on the way open, which is what gets a
-# hint onto an action that was created inside the handler.
+# The hover is turned on **per menu**, by `hint_menu()` at the construction
+# site. The first cut of this kit put one filter on the QApplication instead --
+# one line, and it reaches even a menu built inside a right-click handler -- and
+# it crashed the app. An application-wide event filter makes PySide build a
+# Python wrapper for every C++ QObject in the process that receives an event;
+# recording a fresh wrapper sets a dynamic property, which sends a
+# QDynamicPropertyChangeEvent synchronously, which is delivered to the app-wide
+# filter, which needs a wrapper for its receiver. WEBcreator's device preview
+# loads a published site through QWebEngineView, which creates C++ objects by
+# the hundred, and `tools/build-webmanual.py` died there 6 runs out of 6:
+# unbounded C-stack recursion through `PySide::getWrapperForQObject`, SIGSEGV.
+#
+# So every QMenu one of these programs builds is passed through `hint_menu()`,
+# `m = hint_menu(QMenu(self))`, right-click menus included -- and
+# tools/check-hints.py reads the source to make sure none is missed, because a
+# menu that skips it is hint-blind in exactly the way Qt's default is.
 #
 # `CONTROL_HINTS` -- the prose -- is per-app and hand-authored further down this
 # file, keyed by `hint_key(label)`. This kit is the mechanism only and is
@@ -2133,12 +2316,13 @@ def flat_scroll(w, level=1, extra=''):
 # reports a drifted copy.
 import re as _hre
 
-from PySide6.QtCore import QEvent as _HEvent, QObject as _HObject
+from PySide6.QtCore import (QEvent as _HEvent, QObject as _HObject,
+                            QTimer as _HTimer)
 from PySide6.QtGui import QAction as _HAction
 from PySide6.QtWidgets import (QAbstractButton as _HButton,
                                QAbstractSlider as _HSlider,
                                QAbstractSpinBox as _HSpin,
-                               QApplication as _HApp, QComboBox as _HCombo,
+                               QComboBox as _HCombo,
                                QLineEdit as _HLineEdit, QMenu as _HMenu,
                                QPlainTextEdit as _HPlain, QScrollBar as _HScrollBar,
                                QTextEdit as _HTextEdit)
@@ -2171,6 +2355,12 @@ HINT_FURNITURE = (
     "ScrollLeftButton",
     "ScrollRightButton",
 )
+
+
+#: How many times apply_control_hints() has run. An app can carry a full
+#: CONTROL_HINTS and still hover to nothing if nobody calls it, and that failure
+#: is invisible to a count of the dict -- tools/check-hints.py reads this.
+_HINTS_APPLIED = 0
 
 
 def hint_key(text):
@@ -2246,7 +2436,14 @@ def apply_control_hints(obj):
     Qt's label echo is not that and is overwritten. Returns the number set, so a
     caller can assert it did something.
     """
-    install_menu_hints()
+    global _HINTS_APPLIED
+    _HINTS_APPLIED += 1
+    install_menu_hints(obj)
+    # And again once the window has been laid out. The menu bar's overflow menu
+    # -- the popup behind the chevron when the window is too narrow to show every
+    # title -- does not exist until the bar is first laid out, so a walk from
+    # __init__ cannot find it, and it is a real menu with real commands on it.
+    _HTimer.singleShot(0, lambda: install_menu_hints(obj))
     n = 0
     for c in hint_controls(obj):
         hint = control_hint(control_label(c))
@@ -2263,39 +2460,215 @@ def apply_control_hints(obj):
 
 
 class _MenuHints(_HObject):
-    """Turns a menu's tooltips on, and hints its actions, as it opens.
+    """Re-hints a menu's actions on the way open, for ones added since.
 
-    Qt's QMenu draws no tooltips at all by default, so this is the difference
-    between a hint existing and a hint appearing.
+    `fill_recent` and the right-click handlers add their actions to a menu that
+    already exists, so hinting only at construction would miss them. One
+    instance, installed by `hint_menu()` on each menu -- never on the
+    QApplication, for the reason at the head of this kit.
     """
 
     def eventFilter(self, obj, ev):
         if ev.type() == _HEvent.Show and isinstance(obj, _HMenu):
-            obj.setToolTipsVisible(True)
-            for a in obj.actions():
-                if a.isSeparator() or not a.text().strip():
-                    continue
-                hint = control_hint(a.text())
-                if hint and (not a.toolTip() or hint_echo(a.toolTip(), a.text())):
-                    a.setToolTip(hint)
+            hint_menu_actions(obj)
         return False
 
 
 _MENU_HINTS = []
 
 
-def install_menu_hints(app=None):
-    """Once per process; safe to call from every window that is built."""
-    if _MENU_HINTS:
-        return _MENU_HINTS[0]
-    app = app or _HApp.instance()
-    if app is None:
-        return None
-    f = _MenuHints(app)
-    app.installEventFilter(f)
-    _MENU_HINTS.append(f)
-    return f
+def _menu_hint_filter():
+    if not _MENU_HINTS:
+        _MENU_HINTS.append(_MenuHints())
+    return _MENU_HINTS[0]
+
+
+def hint_menu_actions(menu):
+    """Turn `menu`'s tooltips on and put the authored hints on its actions.
+
+    Qt's QMenu draws no tooltips **at all** unless told, so the first line is
+    the difference between a hint existing and a hint appearing. A tooltip
+    somebody set on the action itself wins; Qt's label echo does not.
+    """
+    menu.setToolTipsVisible(True)
+    for a in menu.actions():
+        if a.isSeparator() or not a.text().strip():
+            continue
+        hint = control_hint(a.text())
+        if hint and (not a.toolTip() or hint_echo(a.toolTip(), a.text())):
+            a.setToolTip(hint)
+        sub = a.menu()
+        if sub is not None and sub is not menu:
+            hint_menu(sub)
+    return menu
+
+
+def hint_menu(menu):
+    """Make `menu` show hover hints, now and every time it opens.
+
+    Wrap every QMenu this program builds -- `m = hint_menu(QMenu(self))` -- the
+    ones a right-click handler builds included. Returns the menu, so it reads as
+    a wrapper at the construction site, and is safe to call twice: Qt re-seats an
+    already-installed filter rather than adding a second copy.
+    """
+    if menu is None:
+        return menu
+    menu.installEventFilter(_menu_hint_filter())
+    return hint_menu_actions(menu)
+
+
+def install_menu_hints(win=None):
+    """Hint every menu already built under `win`; returns how many were found.
+
+    That is the menu bar and the drop-downs standing at the end of __init__.
+    Menus built later are reached by `hint_menu()` where they are constructed.
+    """
+    if win is None:
+        return 0
+    try:
+        menus = win.findChildren(_HMenu)
+    except RuntimeError:        # a deferred walk landing on a panel Qt has since
+        return 0                # deleted -- build_ctx() replaces one per selection
+    if isinstance(win, _HMenu):
+        menus.append(win)
+    for m in menus:
+        hint_menu(m)
+    return len(menus)
 # --- end control hints kit ----------------------------------------------------
+
+#: What each control DOES, for the hover (JAN-727). Keyed by `hint_key(label)`,
+#: which is the label lower-cased with the accelerator ampersand and any trailing
+#: ellipsis dropped -- so 'Save &As…' and 'Save as' are one entry.
+#:
+#: The house rule, and tools/check-hints.py enforces it over all seven apps:
+#: **say the effect, not the name**. A sentence that repeats its own label is a
+#: fault there rather than coverage -- that tautology, not an absent tooltip, was
+#: the defect JAN-723 reported. Start with a verb where the control acts, a noun
+#: phrase where it only sets a value, and no full stop.
+#:
+#: The timeline verbs are where this file earns its keep. *Delete clip (leave
+#: gap)*, *Ripple delete (close gap)* and *Ripple insert (push later clips)* are
+#: three different things happening to the clips **after** the one you picked,
+#: and reading the three labels side by side does not tell you which is which.
+#: Same for the two preview commands: Build & play renders what has changed,
+#: Refresh throws the render away and starts again, and the only time anyone
+#: wants the second is when the first has shown them something stale.
+CONTROL_HINTS = {
+    # ---- menu bar: what is behind each title -------------------------------
+    'file': 'Start, open and save a project, and get the finished film out',
+    'edit': 'Undo, and the cuts and trims that change what is on the timeline',
+    'view': 'Switch between storyboard and timeline, the meters, and full screen',
+    'timeline': 'Put titles, tracks, markers and narration on the timeline, and '
+                'build the preview',
+    'help': 'The guides, what this build is, and where to say thank you',
+
+    # ---- File ---------------------------------------------------------------
+    'new': 'Start an empty project — one video track, one audio track, nothing on them',
+    'open': 'Open a project saved on this computer',
+    'open movieplus project': "Read a Serif MoviePlus .mpl file and rebuild its "
+                              "tracks and clips here",
+    'relink missing media': 'Point the project at media that has been moved or '
+                            'renamed since it was added',
+    'save': 'Write the project back to the file it came from — the media stays '
+            'where it is and is referred to, not copied',
+    'save as': 'Write the project to a new file and carry on in that one',
+    'quickmovie studio': 'Hand it a folder of clips and a style and it assembles '
+                         'a first cut you can then edit',
+    'convert video files': 'Re-encode files into a format that scrubs smoothly, '
+                           'for footage the timeline struggles with',
+    'import media': 'Add video, pictures or sound to the media bin, ready to drop '
+                    'on the timeline',
+    'export movie': 'Render the whole timeline into one video file you can share',
+    'export mp4': 'Render the timeline straight to an MP4, the format that plays '
+                  'almost anywhere',
+    'author disc (dvd folder / iso)': 'Build a playable DVD structure, with menus '
+                                      'and chapters, as a folder or a disc image',
+    'save frame as image': 'Write the single frame under the playhead out as a picture',
+    'quit': 'Close MOVIEcreator',
+
+    # ---- Edit: the three that look alike and are not --------------------------
+    'undo': 'Take back the last change to the timeline',
+    'redo': 'Put back the change you just took back',
+    'split at playhead': 'Cut the clip in two where the playhead sits, so each '
+                         'half can be moved or trimmed on its own',
+    'trim clip (in / duration)': 'Set exactly which part of the source clip plays, '
+                                 'by its start and its length',
+    'trim (set in / duration)': 'Set exactly which part of the source clip plays, '
+                                'by its start and its length',
+    'delete clip (leave gap)': 'Remove the clip and leave the hole — everything '
+                               'after it stays where it is',
+    'ripple delete (close gap)': 'Remove the clip and slide everything after it '
+                                 'back to close the hole',
+    'ripple insert (push later clips)': 'While this is on, dropping a clip in '
+                                        'pushes the later clips along instead of '
+                                        'overwriting them',
+    'clip properties': 'Open the full dialog for this clip — crop, transform, '
+                       'keyframes, masks and audio effects',
+    'properties': 'Name, position, length, opacity, volume and speed for the clip '
+                  'that is selected',
+    'delete clip': 'Remove the clip and leave the hole where it was',
+    'edit title': 'Change the words, font and look of this title clip',
+
+    # ---- View ---------------------------------------------------------------
+    'storyboard': 'Show the film as a row of cards, one per clip, instead of as a '
+                  'timeline — easier for ordering, no use for timing',
+    'show levels meter': 'Show the bouncing audio meter beside the preview, so a '
+                         'track that is clipping can be seen',
+    'full-screen preview': 'Play the preview on the whole screen with nothing else '
+                           'in the way',
+    'media bin': 'The pool of video, pictures and sound this project can draw on',
+    'effects': 'Filters, colour corrections and the transition into the selected clip',
+    'main': 'The row of buttons for the commands used most',
+
+    # ---- Timeline -----------------------------------------------------------
+    'add title': 'Put a text card on the timeline — a title, a caption or credits',
+    '+ title': 'Put a text card on the timeline — a title, a caption or credits',
+    'add colour clip': 'Put a plain block of colour on the timeline, for a '
+                       'backdrop or a fade to hold on',
+    'add shape / gradient': 'Put a drawn shape or a colour blend on the timeline, '
+                            'to sit over the footage',
+    'add marker at playhead': 'Drop a named mark where the playhead sits, to find '
+                              'that moment again and to become a disc chapter',
+    'markers chapters': 'Rename, move and remove the marks, and choose which '
+                         'become chapters on a disc',
+    'clear markers': 'Remove every mark from the timeline at once',
+    'record narration': 'Record a voice-over from the microphone while the film '
+                        'plays, onto its own audio track',
+    'add video track': 'Add another video layer, for something to sit on top of '
+                       'what is already there',
+    'add video/audio track': 'Add a video layer and a sound layer together, as a '
+                             'pair',
+    'audio buses / mixer': 'Set the level of each track and route them through '
+                           'shared buses',
+    'video groups': 'Treat several video tracks as one, so an effect or a move '
+                    'applies to all of them',
+    'build play preview': 'Render what has changed since last time and play it '
+                           'back here',
+    'refresh preview (force re-render)': 'Throw the rendered preview away and '
+                                         'build it again from scratch — for when '
+                                         'the preview is showing something stale',
+    'project settings': 'Frame size, frame rate and sound quality for the whole '
+                        'project, and so for everything it exports',
+    '+ add to timeline': 'Drop the media selected in the bin onto the end of the '
+                         'timeline',
+    'apply transition': 'Put the chosen blend between this clip and the one '
+                        'before it',
+
+    # ---- Help ---------------------------------------------------------------
+    'welcome screen': 'The opening choices again — a new project, a recent one, '
+                      'or QuickMovie',
+    'quick start': 'The short guide: one film from import to export',
+    'user guide': 'The full guide, in the window the apps share',
+    'about moviecreator': 'Which build of MOVIEcreator this is, and what it is '
+                          'modelled on',
+    'about': 'Which build of MOVIEcreator this is, and what it is modelled on',
+    'buy me a coffee ☕': 'Say thank you to the person who writes these — opens '
+                         'buymeacoffee.com in your browser',
+
+    # ---- the timeline's own two buttons --------------------------------------
+    '🔍+': 'Spread the timeline out, so a short clip is wide enough to trim by eye',
+    '🔍−': 'Squeeze the timeline up, to see more of the film at once',
+}
 
 # --- right-drag pan kit -- generated by tools/check-right-drag-pan.py --write -
 # Right-drag moves the page, in every app (JAN-417). Jan, on JAN-412:
@@ -6002,7 +6375,7 @@ class Timeline(QWidget):
             self.main.push_undo()
 
     def _context_menu(self, ti, c, gpos):
-        m = QMenu(self)
+        m = hint_menu(QMenu(self))
         m.addAction('Trim (set In / Duration)…', lambda: self.main.trim_clip_dialog(ti, c['id']))
         m.addAction('Split at playhead', lambda: self.main.split_clip(ti, c['id']))
         m.addAction('Delete clip (leave gap)', lambda: self.main.delete_clip(ti, c['id']))
@@ -7991,6 +8364,10 @@ class Main(QMainWindow):
         # and wears the bars' grey, with no seam drawn above its own text.
         flat_hint(self.statusBar())
         self.statusBar().showMessage('Ready — import clips from the Media bin, then drop them on the timeline.')
+        # Every control exists by here, so the authored hint can go on anything
+        # still carrying Qt's label echo (JAN-727). The clip context menu is
+        # built per right-click and is hinted by hint_menu() at its own site.
+        apply_control_hints(self)
         self._refresh_title()
         # Last, so it overrides the default size above and the docks it restores
         # are ones that have already been laid out (JAN-741).
@@ -8085,6 +8462,8 @@ class Main(QMainWindow):
         self._scrub_grab = False      # True while the user drags the scrubber
         # scrub slider
         self.scrub = QSlider(Qt.Horizontal); self.scrub.setRange(0, 0); self.scrub.setEnabled(False)
+        self.scrub.setToolTip('Drag to move through the rendered preview — this '
+                              'moves the preview, not the timeline playhead')
         self.scrub.sliderPressed.connect(lambda: setattr(self, '_scrub_grab', True))
         self.scrub.sliderReleased.connect(self._scrub_released)
         self.scrub.sliderMoved.connect(self._scrub_seek)
@@ -8095,8 +8474,11 @@ class Main(QMainWindow):
         self.play_btn.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
         self.play_btn.clicked.connect(lambda: self.play_preview())
         self.pause_btn = QPushButton(); self.pause_btn.setIcon(self.style().standardIcon(QStyle.SP_MediaPause))
+        self.pause_btn.setToolTip('Hold the preview where it is, and start it '
+                                  'again from the same frame')
         self.pause_btn.clicked.connect(self.toggle_play)
         self.stop_btn = QPushButton(); self.stop_btn.setIcon(self.style().standardIcon(QStyle.SP_MediaStop))
+        self.stop_btn.setToolTip('Stop the preview and go back to the start')
         self.stop_btn.clicked.connect(self.stop_preview)
         self.time_lbl = QLabel('0:00 / 0:00')
         row.addWidget(self.play_btn); row.addWidget(self.pause_btn); row.addWidget(self.stop_btn)
@@ -8298,23 +8680,39 @@ class Main(QMainWindow):
         v.addWidget(self.prop_title)
         form = QFormLayout(); form.setContentsMargins(0, 0, 0, 0); v.addLayout(form)
         self.prop_name = QLineEdit(); self.prop_name.editingFinished.connect(self._prop_commit)
+        # Every field in this form is labelled by a QLabel beside it, so the
+        # control the pointer lands on has no text of its own and no entry in
+        # CONTROL_HINTS can reach it -- the hint belongs here (JAN-727).
+        self.prop_name.setToolTip('What this clip is called on the timeline and in '
+                                  'the media bin — it does not appear in the film')
         form.addRow('Name', self.prop_name)
         self.prop_start = QDoubleSpinBox(); self.prop_start.setRange(0, 36000); self.prop_start.setDecimals(2)
         self.prop_start.setSuffix(' s'); self.prop_start.valueChanged.connect(self._prop_commit)
+        self.prop_start.setToolTip('How many seconds into the film this clip '
+                                   'begins — moves it along the track')
         form.addRow('Start', self.prop_start)
         self.prop_dur = QDoubleSpinBox(); self.prop_dur.setRange(0.1, 3600); self.prop_dur.setDecimals(2)
         self.prop_dur.setSuffix(' s'); self.prop_dur.valueChanged.connect(self._prop_commit)
+        self.prop_dur.setToolTip('How long the clip stays on screen, in seconds')
         form.addRow('Duration', self.prop_dur)
         self.prop_op = QDoubleSpinBox(); self.prop_op.setRange(0, 1); self.prop_op.setSingleStep(0.05)
         self.prop_op.setDecimals(2); self.prop_op.valueChanged.connect(self._prop_commit)
+        self.prop_op.setToolTip('How solid this clip is, 0 to 1 — below 1 the '
+                                'track underneath shows through it')
         form.addRow('Opacity', self.prop_op)
         self.prop_vol = QDoubleSpinBox(); self.prop_vol.setRange(0, 4); self.prop_vol.setSingleStep(0.1)
+        self.prop_vol.setToolTip("How loud this clip's own sound is — 1 leaves it "
+                                 'as recorded, 0 silences it')
         self.prop_vol.valueChanged.connect(self._prop_commit)
         form.addRow('Volume ×', self.prop_vol)
         self.prop_speed = QDoubleSpinBox(); self.prop_speed.setRange(0.1, 10.0); self.prop_speed.setSingleStep(0.25)
         self.prop_speed.setSuffix(' ×'); self.prop_speed.valueChanged.connect(self._prop_commit)
+        self.prop_speed.setToolTip('How fast the clip plays — 2 is double speed '
+                                   'and half as long, 0.5 is slow motion')
         form.addRow('Speed', self.prop_speed)
         self.prop_trans = QComboBox()
+        self.prop_trans.setToolTip('How the film gets from the previous clip into '
+                                   'this one — a straight cut, or a blend')
         for k, lbl in TRANSITIONS:
             self.prop_trans.addItem(lbl, k)
         self.prop_trans.currentIndexChanged.connect(self._prop_commit)
@@ -8337,6 +8735,8 @@ class Main(QMainWindow):
         w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(8, 8, 8, 8); v.setSpacing(6)
         v.addWidget(QLabel('Video effects'))
         self.fx_effect = QComboBox()
+        self.fx_effect.setToolTip('The one look applied over the whole clip — '
+                                  'picking another replaces it')
         for k, lbl in EFFECT_LABELS:
             self.fx_effect.addItem(lbl, k)
         apply_fx = QPushButton('Apply filter effect')
@@ -8346,6 +8746,8 @@ class Main(QMainWindow):
         v.addSpacing(6)
         v.addWidget(QLabel('Colour-correction (stackable)'))
         self.fx_param = QComboBox()
+        self.fx_param.setToolTip('A correction to add on top of the ones already '
+                                 'on this clip — these stack rather than replace')
         for k, lbl in PARAM_EFFECTS:
             self.fx_param.addItem(lbl, k)
         add_param = QPushButton('Add correction to stack')
@@ -8355,6 +8757,8 @@ class Main(QMainWindow):
         v.addSpacing(6)
         v.addWidget(QLabel('Transition into this clip'))
         self.fx_trans = QComboBox()
+        self.fx_trans.setToolTip('How the film gets from the previous clip into '
+                                 'this one — a straight cut, or a blend')
         for k, lbl in TRANSITIONS:
             self.fx_trans.addItem(lbl, k)
         apply_t = QPushButton('Apply transition')
