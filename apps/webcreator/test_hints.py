@@ -82,10 +82,10 @@ def settle():
 def open_every_menu(w):
     """Open and close each menu once, the way a user reaching for one does.
 
-    The kit hints a menu's actions as the menu opens, not when it is built,
-    because the menus that most need it do not exist until then -- the canvas
-    context menus build a fresh QMenu per right-click. So a test that reads
-    tooltips off a never-opened menu is reading the wrong moment.
+    The kit hints a menu at its construction site and again on the way open, and
+    the second pass is what reaches an action a handler added since -- Open
+    Recent is filled by `aboutToShow`. So a test that reads tooltips off a
+    never-opened menu is reading the wrong moment.
     """
     for m in w.findChildren(QMenu):
         m.show()
@@ -99,7 +99,7 @@ class TheKitIsPresent(unittest.TestCase):
 
     def test_the_app_carries_the_control_hints_kit(self):
         for name in ('hint_key', 'hint_echo', 'control_hint', 'hint_controls',
-                     'apply_control_hints', 'install_menu_hints'):
+                     'apply_control_hints', 'install_menu_hints', 'hint_menu'):
             self.assertTrue(hasattr(W, name),
                             f'{name} is missing -- run tools/check-hints.py --write')
 
@@ -214,20 +214,87 @@ class MenusAreNotHintBlind(unittest.TestCase):
     def test_a_menu_built_after_the_window_was_hinted_is_covered_too(self):
         """The right-click menus do not exist when apply_control_hints() runs.
 
-        build_ctx() and the canvas handlers make a fresh QMenu per right-click, so
-        the application-level filter -- not the construction site -- is what has
-        to reach them.
+        The canvas handlers make a fresh QMenu per right-click, so the
+        construction site is what has to reach them -- `hint_menu()`, which also
+        re-hints on the way open, because the actions are added after it runs.
         """
         w = window()
-        W.install_menu_hints()
-        m = QMenu(w)
+        m = W.hint_menu(QMenu(w))
         a = m.addAction('&Zoom In')
-        self.assertFalse(m.toolTipsVisible())
+        self.assertTrue(m.toolTipsVisible())
+        # Added after the hint_menu() call, so all it has is Qt's label echo.
+        self.assertTrue(W.hint_echo(a.toolTip(), a.text()))
         m.show()
         settle()
         m.hide()
-        self.assertTrue(m.toolTipsVisible())
         self.assertEqual(a.toolTip(), W.CONTROL_HINTS['zoom in'])
+        m.setParent(None)        # one window serves the whole file; leave it clean
+
+    def test_a_menu_that_skipped_hint_menu_stays_blind(self):
+        """`hint_menu()` is not decoration: skip it and the menu draws nothing.
+
+        This is the negative control for the source rule *and* the test that
+        fails if anyone puts the application-wide filter back. The first cut of
+        the kit filtered the QApplication -- one line, and it reached a menu
+        nobody had wrapped, so this test would pass on a bare QMenu and the
+        source rule would be pointless. It also crashed the app: an app-wide
+        filter makes PySide build a Python wrapper for every C++ QObject in the
+        process that receives an event, and recording one sets a dynamic
+        property, which sends a QDynamicPropertyChangeEvent, which is delivered
+        to the filter, which needs a wrapper. WEBcreator's device preview loads a
+        site through QWebEngineView and creates those objects by the hundred:
+        tools/build-webmanual.py segfaulted there 6 runs out of 6, an unbounded
+        C-stack recursion through PySide::getWrapperForQObject. Whoever is
+        tempted to trade this test for that one line should read that twice.
+        """
+        m = QMenu()                        # no parent: the window is shared
+        a = m.addAction('&Zoom In')
+        m.show()
+        settle()
+        m.hide()
+        self.assertFalse(m.toolTipsVisible())
+        self.assertTrue(W.hint_echo(a.toolTip(), a.text()))
+
+    def test_every_menu_this_app_builds_goes_through_hint_menu(self):
+        """The source half of the guardrail, for the half the window cannot show.
+
+        A right-click menu is built inside the handler and destroyed when it
+        closes: no walk of the window finds it, so nothing measured off the live
+        tree can tell whether it was hinted. Reading the source can.
+        """
+        import ast
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               'webcreator.py'), encoding='utf-8') as fh:
+            src = fh.read()
+        # The stamped kits are machine-written and drift-checked by their own
+        # tools; the desktop theme kit builds the one menu that was never blind.
+        kept, skipping = [], False
+        for line in src.splitlines():
+            if line.startswith('# --- end ') and line.rstrip('- ').endswith('kit'):
+                skipping = False
+                kept.append('')
+                continue
+            if line.startswith('# --- ') and 'generated by tools/' in line:
+                skipping = True
+            kept.append('' if skipping else line)
+        tree = ast.parse('\n'.join(kept))
+        names = {a.asname or 'QMenu' for n in ast.walk(tree)
+                 if isinstance(n, ast.ImportFrom)
+                 for a in n.names if a.name == 'QMenu'}
+        self.assertTrue(names, 'no QMenu import found -- this test stopped measuring')
+        wrapped = set()
+        for n in ast.walk(tree):
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                    and n.func.id == 'hint_menu'):
+                wrapped.update(id(a) for a in n.args)
+        bare = sorted({n.lineno for n in ast.walk(tree)
+                       if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                       and n.func.id in names and id(n) not in wrapped})
+        self.assertEqual(bare, [], f'webcreator.py builds a menu without '
+                                   f'hint_menu() at line(s) {bare} -- it will '
+                                   f'draw no hint on any of its actions')
+        self.assertGreaterEqual(len(wrapped), 10,
+                                'the wrappers vanished rather than the menus')
 
 
 class HoverRenders(unittest.TestCase):

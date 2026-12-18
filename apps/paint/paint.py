@@ -666,6 +666,49 @@ THEME_DISABLED = (
     ('HighlightedText', ('onSurfaceVariant', 'outline')),
 )
 
+#: The accent roles, and where a *mirrored* palette takes them from instead of
+#: from `theme_mirror` (JAN-743).
+#:
+#: Mirroring lightness is right for a surface. A surface is near-neutral, so
+#: 255 - l moves it and leaves it the colour it was: Window #0d0d0d -> #f2f2f2,
+#: L* 3.64 -> 95.49, which is the mirror of the lightness and nothing else.
+#:
+#: An accent is not a surface, and Jan found it: *"the highlight on the app in
+#: 'lightmode' is dark blue, rather than the correct system colour"*. Two things
+#: go wrong at once and both are measured on his own scheme. Material You's
+#: primary is tone 80 on a dark scheme and tone 40 on a light one, so the light
+#: one is not the dark one upside down to begin with; and HSL saturation is
+#: *relative* to lightness, so a pale tint mirrors into a vivid shade. His
+#: primary #c2c1ff is L* 80.1 and mirrors to #00003e at L* 3.1 -- not the L* 19.9
+#: even a lightness mirror would ask for, but a near-black fill, with his own
+#: window text unreadable on it at dL* 5.8. That is the dark blue, and it is also
+#: the dark-over-dark he reported in the same breath.
+#:
+#: The scheme carries the answer already, under Material You's own name for it:
+#: `inversePrimary` *is* primary for the opposite polarity. On the dark fixture
+#: it is #595992, L* 40.2, against the light fixture's own primary at L* 39.9; on
+#: the light fixture it is #ffb77a, L* 79.9, against the dark fixture's L* 80.1.
+#: A third of an L* either way, so this is the desktop's figure and not one this
+#: file invented -- which is the whole of JAN-206 and the reason there is no
+#: literal here to tune.
+#:
+#: The ink that goes on it comes from the scheme too, in `theme_mirror_accent`:
+#: whichever of its two surface extremes reads on the new fill, by contrast ratio
+#: rather than by lightness -- `theme_contrast` is where that distinction turns
+#: out not to be pedantry on this exact pair.
+#: A scheme carrying no `inversePrimary` keeps the mirrored accent, because a
+#: wrong-looking highlight is better than one with no relationship to the scheme
+#: at all; both fixtures carry it, as do caelestia's 110 roles and matugen's 50.
+THEME_MIRROR_ROLES = (
+    ('Highlight', ('inversePrimary',)),
+    ('Link',      ('inversePrimary',)),
+)
+
+#: Where the ink on a mirrored accent comes from: the scheme's two surface
+#: extremes, of which the one with more contrast against the new fill wins.
+#: Named rather than inlined so that the pair being chosen between is visible.
+THEME_ACCENT_INK = ('onSurface', 'onBackground', 'surface', 'background')
+
 
 def theme_scheme_path():
     """The file the desktop writes its live scheme into.
@@ -709,6 +752,28 @@ def theme_mirror(col):
     out = _TColor()
     out.setHsl(max(0, h), s, 255 - l, a)
     return out
+
+
+def theme_contrast(a, b):
+    """WCAG contrast ratio between two colours, 1.0 (same) to 21.0 (black/white).
+
+    `theme_polarity` decides which end of the range a colour is at and
+    `lightnessF` is good enough for that. Choosing the ink for a fill is a
+    different question and needs the perceptual answer: on the mirrored mocha
+    accent #595992, HSL lightness puts #000000 marginally further away than
+    #e5e1e7, while the contrast ratios are 3.27 and 4.97 -- so the measure that
+    is good enough for a polarity picks the unreadable one here. Measured on
+    JAN-743, which is where that ink became something this file chooses at all.
+    """
+    def y(col):
+        c = _TColor(col)
+        def lin(v):
+            v /= 255.0
+            return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+        return (0.2126 * lin(c.red()) + 0.7152 * lin(c.green())
+                + 0.0722 * lin(c.blue()))
+    lo, hi = sorted((y(a), y(b)))
+    return (hi + 0.05) / (lo + 0.05)
 
 
 def theme_read_scheme(path=None):
@@ -765,14 +830,63 @@ def theme_palette_from_scheme(scheme):
     return pal
 
 
-def theme_mirror_palette(pal):
-    """Every role in every group, mirrored. See `theme_mirror`."""
+def theme_mirror_palette(pal, scheme=None):
+    """Every role in every group, mirrored. See `theme_mirror`.
+
+    With the `scheme` the palette was built from, the accent roles are then put
+    back on the scheme's own opposite-polarity accent rather than left on the
+    mirror -- `THEME_MIRROR_ROLES` is why, and `theme_mirror_accent` is how. The
+    argument is optional because the other caller is mirroring Qt's palette,
+    where there is no scheme to ask.
+    """
     out = _TPalette(pal)
     for group in (_TPalette.Active, _TPalette.Inactive, _TPalette.Disabled):
         for role, _ in THEME_ROLES:
             r = getattr(_TPalette, role)
             out.setColor(group, r, theme_mirror(pal.color(group, r)))
+    if scheme is not None:
+        theme_mirror_accent(out, scheme)
     return out
+
+
+def theme_mirror_accent(pal, scheme):
+    """Put a mirrored palette's accent back on the scheme's own, in place.
+
+    Active and Inactive only: Disabled's Highlight is a *surface* role
+    (`THEME_DISABLED`), and mirroring a surface is the thing that works.
+
+    See `THEME_MIRROR_ROLES` for the measurements and for why `inversePrimary`
+    is the right role to read rather than a lightness this file picks.
+    """
+    colours = scheme['colours']
+
+    def pick(names):
+        for n in names:
+            if n in colours:
+                return _TColor(colours[n])
+        return None
+
+    groups = (_TPalette.Active, _TPalette.Inactive)
+    fill = None
+    for role, names in THEME_MIRROR_ROLES:
+        col = pick(names)
+        if col is None:
+            continue
+        for group in groups:
+            pal.setColor(group, getattr(_TPalette, role), col)
+        if role == 'Highlight':
+            fill = col
+    if fill is None:
+        return                              # no inversePrimary: keep the mirror
+    # The ink on it: whichever of the scheme's two surface extremes reads on the
+    # new fill. `theme_contrast` rather than lightness -- see the note there.
+    inks = [c for c in (pick(THEME_ACCENT_INK[:2]), pick(THEME_ACCENT_INK[2:]))
+            if c is not None]
+    if not inks:
+        return
+    ink = max(inks, key=lambda c: theme_contrast(c, fill))
+    for group in groups:
+        pal.setColor(group, _TPalette.HighlightedText, ink)
 
 
 def _theme_gtk_window_bg():
@@ -947,7 +1061,11 @@ def theme_resolve(mode='auto'):
         else:
             now = theme_polarity(_TApp.palette().color(_TPalette.Window))
     if mode in ('light', 'dark') and mode != now:
-        pal = theme_mirror_palette(pal if pal is not None else _TApp.palette())
+        # The scheme goes in only when it is what `pal` was built from: mirroring
+        # Qt's palette against a scheme that could not fill one would put the
+        # desktop's accent on a palette with none of its other colours in it.
+        pal = theme_mirror_palette(pal if pal is not None else _TApp.palette(),
+                                   scheme if source == 'scheme.json' else None)
         now, source = mode, source + ' (mirrored)'
     return pal, now, source
 
@@ -1083,6 +1201,20 @@ def theme_follow_desktop(app=None):
     return follower
 
 
+#: What each mode does, for the hover. Said as an effect and not as the name of
+#: the mode: a tooltip reading "Light" on a control labelled Light is the defect
+#: JAN-723 reported, and these three actions are in all seven apps twice over --
+#: under View and behind the corner glyph -- so it was 42 controls hovering to
+#: their own name (JAN-727). 'auto' is set live by refresh() below instead, which
+#: says what following the desktop has resolved to at this moment.
+THEME_HINTS = {
+    'light': 'Override the desktop and use light window colours -- shared by '
+             'every app in the suite',
+    'dark': 'Override the desktop and use dark window colours -- shared by '
+            'every app in the suite',
+}
+
+
 def theme_menu(parent=None, title='&Appearance'):
     """A Follow desktop / Light / Dark submenu, already wired to the follower.
 
@@ -1090,12 +1222,16 @@ def theme_menu(parent=None, title='&Appearance'):
     sense -- under View for the six with a menu bar, under the launcher's '?'.
     """
     menu = _TMenu(title, parent)
+    menu.menuAction().setToolTip(
+        'Follow the desktop\'s light or dark setting, or override it here')
     follower = theme_follow_desktop()
     group = _TActionGroup(menu)
     group.setExclusive(True)
     for mode in THEME_MODES:
         act = menu.addAction(THEME_LABELS[mode])
         act.setCheckable(True)
+        if mode in THEME_HINTS:
+            act.setToolTip(THEME_HINTS[mode])
         group.addAction(act)
         act.triggered.connect(lambda _checked=False, m=mode: (
             follower.set_mode(m) if follower is not None else None))
@@ -1567,11 +1703,16 @@ def flat_desk_colour(w=None, paper=None):
 
     On a light scheme the one step this lands on is also the L2 header/card tone.
     That is allowed and not an accident of rounding: the desk is derived from the
-    document and is not a rung of the panel ladder, and the two never meet --
-    every `flat_card` and `flat_header` in the suite sits on a panel, and every
-    `flat_desk` surface holds a page, a canvas, a cut-out or a preview. The gaps
-    are printed per palette by `--ladder` so the day one of them does meet, the
-    number is already on the page.
+    document and is not a rung of the panel ladder, and the panel rungs never meet
+    it -- every `flat_card` and `flat_header` in the suite sits on a panel, and
+    every `flat_desk` surface holds a page, a canvas, a cut-out or a preview. The
+    gaps are printed per palette by `--ladder` so the day one of them does meet,
+    the number is already on the page.
+
+    The day came for one surface, knowingly: JAN-743 moved `flat_menubar` onto the
+    chrome-bar rung because Jan asked for the menu bar in the ruler's grey, and in
+    DIGITALartist the canvas is directly under that bar. So on a light scheme that
+    one pair is flush. It is one token to move back, named in `flat_menubar`.
 
     `w` is the widget being painted, so the tone comes off the palette that
     widget actually resolves rather than the application's. A dialog given its
@@ -1947,7 +2088,7 @@ class _FlatBarPalette(_FQObject):
         return False
 
 
-def flat_menubar(w, level=1, extra=''):
+def flat_menubar(w, level=FLAT_BAR_LEVEL, extra=''):
     """The window's menu bar, on the ladder and following the scheme (JAN-218).
 
     The one piece of chrome in the suite a third-party Qt style will take off
@@ -1989,30 +2130,54 @@ def flat_menubar(w, level=1, extra=''):
         returning None is the sheet-goes-somewhere-else case `flat_restyle`
         documents.
 
-    `level` 1 is the window's own rung, and that is deliberate rather than the
-    short way out. A header is one step up from the panel it titles
-    (`flat_header`), and a step would read well here too -- except that on every
-    light palette in `check-flat.py`'s table the L1 tone is *byte-for-byte* the
-    desk, because a light scheme's desk steps toward the text to get away from
-    white paper (JAN-217). DIGITALartist's canvas is the central widget directly
-    under this bar, so a header rung would merge the two. The window rung cannot:
-    `flat_desk_colour` keeps the desk `FLAT_TONE_MIN_DL` clear of the window by
-    construction, on every palette. A menu bar is part of the window's own field
-    rather than a lid on it, and the surface it has to be told apart from is the
-    work below it.
+    **The bar and its pulldowns are one surface, and it is `FLAT_BAR_LEVEL`**
+    (JAN-743). Jan, in light mode: *"menu bar should be same colour as its
+    pulldowns: same grey as the highlighted ruler"*, and of WEBcreator, *"the
+    menu bar (in light view) and its pulldowns should be dk grey (as in PAGE)"*.
+    That names a colour this kit already has: the ruler is a chrome bar and wears
+    `flat_bar_tone()`, as the toolbars, the block headings and the hint line do.
+    So the menu bar wears it too, and the drop-downs with it -- one token, three
+    clauses of his answered at once, and nothing for a fourth surface to drift
+    from. On his Light override the bar moves `#f2f2f2` -> `#e5e5e5`, which is
+    the ruler beneath it byte-for-byte.
+
+    `level` was 1 -- the window's own rung -- until then, for a reason worth
+    keeping on the page because this trades it away knowingly. On every light
+    palette in `check-flat.py`'s table the L2 tone is *byte-for-byte* the desk,
+    because a light scheme's desk steps toward the text to get away from white
+    paper (JAN-217), and DIGITALartist's canvas is the central widget directly
+    under this bar. So in light mode that one app now has its menu bar flush
+    with the desk below it. Jan asked for the grey by name against a window where
+    the ruler, not the desk, is what the bar meets; the rung is the one token to
+    move if he wants the old reading back.
 
     Since JAN-471 the window's own rung is the *floored* window
     (`flat_ladder_base`), so on a near-black scheme this bar is a shade above the
-    window Qt paints behind it rather than flush with it. The argument above is
-    unaffected and the pair it is about gets further apart, not closer: on mocha
-    the bar and the canvas desk under it go from dL* 3.64 to 9.26, and on every
-    light palette -- the side the argument was made on -- nothing moves at all.
+    window Qt paints behind it rather than flush with it.
+
+    The pulldowns are stated here and not left to the palette, for the reason the
+    fill above is: a QMenu built by `menuBar().addMenu()` is a child of the bar,
+    so the bar's sheet reaches it, and stating it is the only thing `darkly`
+    cannot paint over. Their selected row takes the scheme's highlight *with*
+    `highlighted-text` on it -- JAN-743 again, the dark-over-dark half: an ink
+    left at `window-text` is unreadable on a highlight fill in the polarity the
+    scheme did not design it for.
+
+    Every colour in the sheet is resolved from the application palette here and
+    none of them is written as `palette(...)`, which is not a style choice: Qt
+    resolves a `palette()` reference when the *sheet* is parsed, against the
+    palette the widget has at that moment -- and at that moment this bar is still
+    wearing the one `darkly` polished onto it. A `palette(highlight)` in this one
+    sheet would therefore resolve to the style's green, which is the fault
+    JAN-218 is about; `flat_restyle` is what keeps the resolved values current.
     """
     def build(bar):
         pal = _FQApp.palette()
         body = flat_tone(level - 1)
         hover = flat_tone(level)
         ink = pal.color(_FQPalette.WindowText).name()
+        sel = pal.color(_FQPalette.Highlight).name()
+        sel_ink = pal.color(_FQPalette.HighlightedText).name()
         bar.setStyleSheet(
             f'QMenuBar{{background:{body};color:{ink};border:none;'
             f'border-radius:{FLAT_R_FLUSH}px;}}'
@@ -2020,6 +2185,14 @@ def flat_menubar(w, level=1, extra=''):
             f'border-radius:{FLAT_R_CARD}px;padding:4px 9px;}}'
             f'QMenuBar::item:selected,QMenuBar::item:pressed{{'
             f'background:{hover};}}'
+            f'QMenu{{background:{body};color:{ink};border:none;'
+            f'border-radius:{FLAT_R_CARD}px;padding:4px;}}'
+            f'QMenu::item{{background:transparent;color:{ink};border:none;'
+            f'border-radius:{FLAT_R_CARD}px;padding:4px 9px;}}'
+            f'QMenu::item:selected{{background:{sel};color:{sel_ink};}}'
+            f'QMenu::item:disabled{{color:'
+            f'{pal.color(_FQPalette.Disabled, _FQPalette.WindowText).name()};}}'
+            f'QMenu::separator{{background:transparent;height:6px;}}'
             + extra)
         bar.setPalette(pal)
         return None                         # already set, and in that order
@@ -2255,7 +2428,6 @@ def flat_scroll(w, level=1, extra=''):
     return w
 # --- end flat chrome kit ------------------------------------------------------
 
-
 # --- control hints kit -- generated by tools/check-hints.py --write -----------
 # Hover hints (JAN-724, JAN-727). Jan, 16 December: *"there are no (or very
 # little) hints on hover in the apps. Please add them to all apps as a matter of
@@ -2276,11 +2448,22 @@ def flat_scroll(w, level=1, extra=''):
 #     submenu in the desktop theme kit above -- so 737 menu actions could not
 #     have shown a hint whatever it said. `_MenuHints` is what fixes that.
 #
-# The filter sits on the *application*, not on each menu, because the menus that
-# most need it do not exist until they open: the canvas context menus build a
-# fresh QMenu per right-click, so there is no construction site to add a line
-# to. It also re-applies the authored text on the way open, which is what gets a
-# hint onto an action that was created inside the handler.
+# The hover is turned on **per menu**, by `hint_menu()` at the construction
+# site. The first cut of this kit put one filter on the QApplication instead --
+# one line, and it reaches even a menu built inside a right-click handler -- and
+# it crashed the app. An application-wide event filter makes PySide build a
+# Python wrapper for every C++ QObject in the process that receives an event;
+# recording a fresh wrapper sets a dynamic property, which sends a
+# QDynamicPropertyChangeEvent synchronously, which is delivered to the app-wide
+# filter, which needs a wrapper for its receiver. WEBcreator's device preview
+# loads a published site through QWebEngineView, which creates C++ objects by
+# the hundred, and `tools/build-webmanual.py` died there 6 runs out of 6:
+# unbounded C-stack recursion through `PySide::getWrapperForQObject`, SIGSEGV.
+#
+# So every QMenu one of these programs builds is passed through `hint_menu()`,
+# `m = hint_menu(QMenu(self))`, right-click menus included -- and
+# tools/check-hints.py reads the source to make sure none is missed, because a
+# menu that skips it is hint-blind in exactly the way Qt's default is.
 #
 # `CONTROL_HINTS` -- the prose -- is per-app and hand-authored further down this
 # file, keyed by `hint_key(label)`. This kit is the mechanism only and is
@@ -2288,12 +2471,13 @@ def flat_scroll(w, level=1, extra=''):
 # reports a drifted copy.
 import re as _hre
 
-from PySide6.QtCore import QEvent as _HEvent, QObject as _HObject
+from PySide6.QtCore import (QEvent as _HEvent, QObject as _HObject,
+                            QTimer as _HTimer)
 from PySide6.QtGui import QAction as _HAction
 from PySide6.QtWidgets import (QAbstractButton as _HButton,
                                QAbstractSlider as _HSlider,
                                QAbstractSpinBox as _HSpin,
-                               QApplication as _HApp, QComboBox as _HCombo,
+                               QComboBox as _HCombo,
                                QLineEdit as _HLineEdit, QMenu as _HMenu,
                                QPlainTextEdit as _HPlain, QScrollBar as _HScrollBar,
                                QTextEdit as _HTextEdit)
@@ -2326,6 +2510,12 @@ HINT_FURNITURE = (
     "ScrollLeftButton",
     "ScrollRightButton",
 )
+
+
+#: How many times apply_control_hints() has run. An app can carry a full
+#: CONTROL_HINTS and still hover to nothing if nobody calls it, and that failure
+#: is invisible to a count of the dict -- tools/check-hints.py reads this.
+_HINTS_APPLIED = 0
 
 
 def hint_key(text):
@@ -2401,7 +2591,14 @@ def apply_control_hints(obj):
     Qt's label echo is not that and is overwritten. Returns the number set, so a
     caller can assert it did something.
     """
-    install_menu_hints()
+    global _HINTS_APPLIED
+    _HINTS_APPLIED += 1
+    install_menu_hints(obj)
+    # And again once the window has been laid out. The menu bar's overflow menu
+    # -- the popup behind the chevron when the window is too narrow to show every
+    # title -- does not exist until the bar is first laid out, so a walk from
+    # __init__ cannot find it, and it is a real menu with real commands on it.
+    _HTimer.singleShot(0, lambda: install_menu_hints(obj))
     n = 0
     for c in hint_controls(obj):
         hint = control_hint(control_label(c))
@@ -2418,39 +2615,364 @@ def apply_control_hints(obj):
 
 
 class _MenuHints(_HObject):
-    """Turns a menu's tooltips on, and hints its actions, as it opens.
+    """Re-hints a menu's actions on the way open, for ones added since.
 
-    Qt's QMenu draws no tooltips at all by default, so this is the difference
-    between a hint existing and a hint appearing.
+    `fill_recent` and the right-click handlers add their actions to a menu that
+    already exists, so hinting only at construction would miss them. One
+    instance, installed by `hint_menu()` on each menu -- never on the
+    QApplication, for the reason at the head of this kit.
     """
 
     def eventFilter(self, obj, ev):
         if ev.type() == _HEvent.Show and isinstance(obj, _HMenu):
-            obj.setToolTipsVisible(True)
-            for a in obj.actions():
-                if a.isSeparator() or not a.text().strip():
-                    continue
-                hint = control_hint(a.text())
-                if hint and (not a.toolTip() or hint_echo(a.toolTip(), a.text())):
-                    a.setToolTip(hint)
+            hint_menu_actions(obj)
         return False
 
 
 _MENU_HINTS = []
 
 
-def install_menu_hints(app=None):
-    """Once per process; safe to call from every window that is built."""
-    if _MENU_HINTS:
-        return _MENU_HINTS[0]
-    app = app or _HApp.instance()
-    if app is None:
-        return None
-    f = _MenuHints(app)
-    app.installEventFilter(f)
-    _MENU_HINTS.append(f)
-    return f
+def _menu_hint_filter():
+    if not _MENU_HINTS:
+        _MENU_HINTS.append(_MenuHints())
+    return _MENU_HINTS[0]
+
+
+def hint_menu_actions(menu):
+    """Turn `menu`'s tooltips on and put the authored hints on its actions.
+
+    Qt's QMenu draws no tooltips **at all** unless told, so the first line is
+    the difference between a hint existing and a hint appearing. A tooltip
+    somebody set on the action itself wins; Qt's label echo does not.
+    """
+    menu.setToolTipsVisible(True)
+    for a in menu.actions():
+        if a.isSeparator() or not a.text().strip():
+            continue
+        hint = control_hint(a.text())
+        if hint and (not a.toolTip() or hint_echo(a.toolTip(), a.text())):
+            a.setToolTip(hint)
+        sub = a.menu()
+        if sub is not None and sub is not menu:
+            hint_menu(sub)
+    return menu
+
+
+def hint_menu(menu):
+    """Make `menu` show hover hints, now and every time it opens.
+
+    Wrap every QMenu this program builds -- `m = hint_menu(QMenu(self))` -- the
+    ones a right-click handler builds included. Returns the menu, so it reads as
+    a wrapper at the construction site, and is safe to call twice: Qt re-seats an
+    already-installed filter rather than adding a second copy.
+    """
+    if menu is None:
+        return menu
+    menu.installEventFilter(_menu_hint_filter())
+    return hint_menu_actions(menu)
+
+
+def install_menu_hints(win=None):
+    """Hint every menu already built under `win`; returns how many were found.
+
+    That is the menu bar and the drop-downs standing at the end of __init__.
+    Menus built later are reached by `hint_menu()` where they are constructed.
+    """
+    if win is None:
+        return 0
+    try:
+        menus = win.findChildren(_HMenu)
+    except RuntimeError:        # a deferred walk landing on a panel Qt has since
+        return 0                # deleted -- build_ctx() replaces one per selection
+    if isinstance(win, _HMenu):
+        menus.append(win)
+    for m in menus:
+        hint_menu(m)
+    return len(menus)
 # --- end control hints kit ----------------------------------------------------
+
+#: What each control DOES, for the hover (JAN-727). Keyed by `hint_key(label)`,
+#: which is the label lower-cased with the accelerator ampersand and any trailing
+#: ellipsis dropped -- so 'Save &As…' and 'Save as' are one entry.
+#:
+#: The house rule, and tools/check-hints.py enforces it over all seven apps:
+#: **say the effect, not the name**. A sentence that repeats its own label is a
+#: fault there rather than coverage -- that tautology, not an absent tooltip, was
+#: the defect JAN-723 reported. Start with a verb where the control acts, a noun
+#: phrase where it only sets a value, and no full stop.
+#:
+#: **The effects and adjustments are where this file earns its keep.** Bevel,
+#: Contour, Pillow Emboss, Gradient Glow, Median, Equalize, Selective Colour,
+#: Channel Mixer -- each is a term of art, and for most of the people using this
+#: the hover is the only place they will ever meet the explanation. Levels,
+#: Curves and Brightness/Contrast all make a picture lighter and they are not
+#: interchangeable; the hints say which to reach for.
+#:
+#: **The tool rail is keyed by the tool's short name, not its whole label.** Its
+#: labels carry the gesture already -- 'Crop — drag a rectangle (handles to
+#: resize); Enter / double-click applies' -- because the rail is icon-only and
+#: the tooltip is the only place that text appears. build_tools() keeps the
+#: label as the first line and adds the sentence from here as the second, so the
+#: hover says the name, then how to drive it, then what it is for.
+CONTROL_HINTS = {
+    # ---- menu bar: what is behind each title -------------------------------
+    'file': 'Start, open, save and export a picture',
+    'edit': 'Undo, the clipboard, and the current selection',
+    'image': 'Changes that apply to the whole picture — its size, its angle, its '
+             'edges',
+    'adjust': 'Change the tones and colours of the picture, without painting on it',
+    'filter': 'Reshape the pixels themselves — sharpen, blur, find edges',
+    'layer': 'Add, order, mask and merge the layers the picture is stacked from',
+    'effects': 'Add something that was not in the photograph — a shadow, a glow, '
+               'a texture, a warp',
+    'select': 'Choose the part of the picture the next change will apply to',
+    'view': 'Zoom, the panels, and the light/dark override',
+    'help': 'The guides, what this build is, and where to say thank you',
+    'tools': 'The rail of brushes, selectors and retouching tools',
+    'paint': 'The row of colour, brush and option controls for the tool in hand',
+
+    # ---- File ---------------------------------------------------------------
+    'new': 'Start a blank picture at a size and background you choose',
+    'open': 'Open a picture from this computer',
+    'open from library': 'Open a picture from the collection the apps share, '
+                         'without going through the file browser',
+    'save': 'Write the picture back to the file it came from, layers and all',
+    'save as': 'Write the picture to a new file and carry on in that one',
+    'export': 'Write a flat copy for sharing — one layer, in the format and '
+              'quality you pick',
+    'reduce file size (optimise)': 'Try quality settings against the file size '
+                                   'they produce, and keep the one you choose',
+    'quit': 'Close PAINTcanvas',
+
+    # ---- Edit / selection ---------------------------------------------------
+    'undo': 'Take back the last change',
+    'redo': 'Put back the change you just took back',
+    'select all': 'Take the whole layer as the selection',
+    'deselect': 'Drop the selection, so the next change applies to the whole layer',
+    'grow': 'Push the edge of the selection outwards by a few pixels',
+    'shrink': 'Pull the edge of the selection inwards by a few pixels',
+    'feather': 'Soften the edge of the selection so what you do next fades out '
+               'rather than stopping dead',
+    'invert': 'Swap what is selected for what is not',
+
+    # ---- Image --------------------------------------------------------------
+    'resize image': 'Change how many pixels the picture is made of — everything '
+                    'in it is scaled',
+    'canvas size': 'Change the size of the page the picture sits on, without '
+                   'scaling the picture — room added or cut away at the edges',
+    'crop to selection': 'Throw away everything outside the selection and make '
+                         'what is left the whole picture',
+    'apply crop': 'Commit the crop rectangle and discard what lay outside it',
+    'trim transparent border': 'Cut the empty see-through margin off the edges, '
+                               'down to the pixels that carry something',
+    'rotate 90° left': 'Turn the whole picture a quarter turn anticlockwise',
+    'rotate 90° right': 'Turn the whole picture a quarter turn clockwise',
+    'rotate 180°': 'Turn the whole picture upside down',
+    'flip horizontal': 'Mirror the picture left-to-right',
+    'flip vertical': 'Mirror the picture top-to-bottom',
+    'straighten': 'Drag along something that should be level and the picture is '
+                  'rotated to make it so, then trimmed square',
+    'enlarge (smart upscale)': 'Make the picture bigger while guessing the new '
+                               'detail, instead of just stretching the pixels',
+    'merge photos to panorama': 'Line several overlapping photographs up and '
+                                'blend them into one wide picture',
+    'merge photos to hdr': 'Combine several exposures of the same scene so the '
+                           'shadows and the highlights both hold detail',
+
+    # ---- Adjust: the three that all "make it lighter" ------------------------
+    'brightness / contrast': 'Lift or drop the whole picture at once, and spread '
+                             'or squeeze the gap between its darks and lights',
+    'levels': 'Set where black, white and mid-grey fall, by dragging the ends of '
+              'the histogram in to where the picture actually has pixels',
+    'curves': 'Bend the relationship between the old tone and the new one, so one '
+              'part of the range can be lifted while another is left alone',
+    'auto contrast': 'Stretch the tones so the darkest pixel is black and the '
+                     'lightest is white, with no decisions to make',
+    'equalize': 'Spread the tones so each is used about as often as any other — '
+                'brings detail out of a flat picture and can look harsh',
+    'hue / saturation': 'Shift every colour round the wheel, and make them all '
+                        'stronger or weaker',
+    'vibrance': 'Strengthen the colours that are weak and leave the strong ones '
+                'alone, so skin does not go orange',
+    'colour balance': 'Add or remove red, green and blue separately in the '
+                      'shadows, the midtones and the highlights',
+    'colour temperature': 'Warm the picture towards orange or cool it towards '
+                          'blue, as a camera white balance would',
+    'selective colour': 'Adjust one colour family at a time — the reds without '
+                        'the greens — rather than the whole picture',
+    'channel mixer': 'Build each output colour from a recipe of the red, green '
+                     'and blue that went in',
+    'gradient map': 'Replace the tones with a colour ramp: the darks take one end '
+                    'of it and the lights the other',
+    'shadow / highlight': 'Open up the dark areas and pull back the burnt-out '
+                          'ones, leaving the midtones where they are',
+    'greyscale': 'Drop all the colour and keep the tones',
+    'black white': 'Convert to grey with control over how light each original '
+                    'colour comes out, the way a photographer chose a filter',
+    'sepia': 'Make the picture a warm brown monochrome, as an old print',
+    'invert (negative)': 'Swap every colour for its opposite, as a film negative',
+    'posterize': 'Cut the picture down to a few flat levels per colour, for a '
+                 'screen-printed look',
+    'threshold': 'Turn every pixel pure black or pure white, split at a level you set',
+    'red-eye removal': 'Take the camera-flash red out of the eyes and leave the '
+                       'rest of the colour alone',
+    'smooth skin (portrait retouch)': 'Even out skin texture while keeping the '
+                                      'eyes, lips and hair sharp',
+    'defringe / matting (x8)': 'Strip the halo of old background colour left '
+                               'round the edge of something that has been cut out',
+
+    # ---- Filter -------------------------------------------------------------
+    'sharpen': 'Make edges crisper by raising the contrast right at them',
+    'unsharp mask': 'Sharpen with control over how wide and how strong, which is '
+                    'what keeps it from biting',
+    'soften': 'Take the hard edge off everything, gently',
+    'gaussian blur': 'Blur evenly in every direction, by a radius you set',
+    'median (despeckle)': 'Replace each pixel with the middle value of its '
+                          'neighbours, which clears speckle without smearing edges',
+    'detail': 'Raise the local contrast so fine texture reads more strongly',
+    'emboss': 'Flatten the picture to grey and raise its edges as if stamped into '
+              'metal',
+    'find edges': 'Keep only where the picture changes sharply, so it reads as a '
+                  'line drawing',
+    'contour': 'Trace the lines where the brightness crosses a level, like the '
+               'contours on a map',
+    'distort': 'The effects that push the pixels out of place rather than recolour '
+               'them',
+    'textures': 'Effects that lay a material over the picture — wood, marble, weave',
+    'art style': 'Repaint the picture in the manner of a medium — ink, watercolour, '
+                 'poster',
+    'photo fx': 'The photographic looks, applied over the picture as a whole',
+    'film look': 'Give the picture the grain, the contrast and the colour cast of '
+                 'photographic film',
+    'photofix studio': 'Work through the usual corrections in one window — '
+                       'exposure, colour, straightening — with the before and '
+                       'after side by side',
+    'liquify studio': 'Push, pull and twist the pixels with a brush, as if the '
+                      'picture were wet',
+
+    # ---- Effects: the terms of art ------------------------------------------
+    '2d layer effects (x8)': 'The shadows, glows and edges that attach to a layer '
+                             'and keep updating as its contents change',
+    'drop shadow': 'Cast a shadow behind the layer, as if it stood off the page',
+    'inner shadow': 'Shade the inside of the edge, as if the shape were cut into '
+                    'the page',
+    'outer glow': 'Spread a halo of light outwards from the edge of the layer',
+    'inner glow': 'Spread light inwards from the edge, lighting the shape from '
+                  'its own rim',
+    'pillow emboss': 'Round the edge both ways at once, so the shape reads as '
+                     'stuffed and stitched down',
+    'colour fill': 'Flood the layer with one colour, keeping its shape',
+    'outline': 'Draw a band of colour round the edge of what is on the layer',
+    'bevels edges': 'The effects that give a flat shape a lit edge, so it reads '
+                     'as solid',
+    'bevel': 'Light one side of the edge and shade the other, so the shape reads '
+             'as raised',
+    'chrome': 'Remap the tones to a hard reflective ramp, so the shape reads as '
+              'polished metal',
+    'glass': 'Refract what is behind the shape through it, as thick glass does',
+    'gradient glow': 'A halo that runs through several colours as it spreads, '
+                     'rather than fading one',
+    'motion trail': 'Smear the layer along one direction, so it reads as moving fast',
+    'twirl': 'Spin the pixels round a centre, hardest in the middle',
+    'depth of field': 'Keep one band of the picture sharp and blur away from it, '
+                      'as a wide lens aperture would',
+    'lens flare': 'Add the streaks and rings a bright light makes inside a lens',
+    'wood': 'Lay a wood grain over the layer',
+    'marble': 'Lay a veined marble over the layer',
+    'weave': 'Lay a woven cloth texture over the layer',
+    'add overlay': 'Drop a ready-made texture or pattern on top, at a blend and '
+                   'strength you choose',
+    'add frame / edge': 'Put a border or a torn, burnt or vignetted edge round '
+                        'the picture',
+    'place texture': 'Put a texture on its own layer, to blend into what is below',
+    'pattern (checker)': 'Fill the new layer with a repeating pattern rather than '
+                         'a flat colour',
+    'solid colour': 'Fill the new layer with one flat colour',
+    'gradient': 'Fill the new layer with a blend between two colours',
+
+    # ---- Layer --------------------------------------------------------------
+    'new layer': 'Add an empty transparent layer above the current one',
+    'duplicate layer': 'Copy the current layer, so the original survives whatever '
+                       'you try next',
+    'delete layer': 'Remove the current layer and everything on it',
+    'merge down': 'Flatten the current layer into the one below, as it looks now',
+    'group layers': 'Collect the selected layers into a group that moves and '
+                    'hides as one',
+    'ungroup': 'Break a group back into its separate layers',
+    'add adjustment layer': 'Add a correction that sits above the picture and can '
+                            'be retuned or removed at any time, rather than being '
+                            'baked in',
+    'new fill layer (x8)': 'Add a layer of flat colour, a gradient or a pattern, '
+                           'to blend into what is below',
+    'add layer mask': 'Attach a mask to this layer so parts of it can be hidden '
+                      'by painting, with nothing deleted',
+    'add mask from selection': 'Attach a mask that hides everything outside the '
+                               'current selection',
+    'apply mask': 'Bake the mask into the layer — what was hidden is now erased',
+    'delete mask': 'Throw the mask away and show the whole layer again',
+
+    # ---- the tool rail, keyed by the tool's short name ----------------------
+    'brush': 'Paint freehand in the current colour and brush',
+    'eraser': 'Rub the layer back to transparent where you drag',
+    'line': 'Draw a straight line between two points',
+    'rectangle': 'Draw a filled or outlined rectangle',
+    'ellipse': 'Draw a filled or outlined ellipse',
+    'fill': 'Flood a region of similar colour with the current colour',
+    'gradient fill (drag)': 'Drag to lay a blend between two colours across the '
+                            'layer or the selection',
+    'pick colour': 'Take a colour out of the picture and make it the one you paint '
+                   'with',
+    'crop': 'Cut the picture down to the rectangle you drag — everything outside '
+            'it goes',
+    'blur brush': 'Soften just where you drag, for a background or a hard join',
+    'sharpen brush': 'Crisp up just where you drag, for an eye or an edge',
+    'text': 'Put editable words on their own layer',
+    'clone': 'Copy pixels from one part of the picture to another as you paint — '
+             'for taking something out',
+    'dodge': 'Lighten just where you drag, as holding light back from the print did',
+    'burn': 'Darken just where you drag, as giving the print extra exposure did',
+    'heal / spot-heal': 'Blend a blemish away into the texture around it, rather '
+                        'than copying over it',
+    'sponge': 'Strengthen or weaken the colour just where you drag, leaving the '
+              'tone alone',
+    'oil brush': 'Paint with wet paint that mixes into what it touches',
+    'smudge / palette knife': 'Drag the paint about and mix it, as a finger or a '
+                              'knife would',
+    'free transform': 'Scale, rotate and skew the layer or selection by its handles',
+    'select — rectangle': 'Drag a rectangular selection',
+    'select — ellipse': 'Drag an elliptical selection',
+    'lasso': 'Draw a selection freehand round something',
+    'polygon select': 'Click round something corner by corner to select it',
+    'magic wand': 'Select everything touching that is close enough in colour',
+    'cutout': 'Click a background and erase it to transparency',
+    'smart mask': 'Scribble over what to keep and what to lose, and let it work '
+                  'out the edge',
+    'smart mask (cut out subject)': 'Scribble over the subject and the background '
+                                    'and let it find the edge between them',
+    'clear scribbles': 'Wipe the keep and remove marks and start the mask again',
+    'clear samplers': 'Remove the colour samplers pinned on the picture',
+    'samples': 'Stickers and shapes to drop straight onto the picture',
+    'start': 'The colour the gradient begins at',
+    'end': 'The colour the gradient finishes at',
+    'colour': 'The colour the brush, the fill and the text are using',
+    'text colour': 'The colour the type is set in',
+    'bold': 'Set the selected text in bold',
+    'italic': 'Set the selected text in italic',
+    'apply to text layer': 'Put the font, size and style settings onto the text '
+                           'layer that is selected',
+
+    # ---- View / Help --------------------------------------------------------
+    'zoom +': 'Look closer at the pixels — the picture is not resized',
+    'zoom −': 'Pull back to see more of the picture at once',
+    '100%': 'Show the picture at its true size, one picture pixel to one screen pixel',
+    'welcome screen': 'The opening choices again — a new picture, a recent one, '
+                      'or one from the library',
+    'quick start': 'The short guide: one picture from opening it to saving it',
+    'user guide': 'The full guide, in the window the apps share',
+    'about': 'Which build of PAINTcanvas this is, and what it is modelled on',
+    'buy me a coffee ☕': 'Say thank you to the person who writes these — opens '
+                         'buymeacoffee.com in your browser',
+}
 
 # --- right-drag pan kit -- generated by tools/check-right-drag-pan.py --write -
 # Right-drag moves the page, in every app (JAN-417). Jan, on JAN-412:
@@ -11784,8 +12306,15 @@ class Main(QMainWindow):
         flat_hint(self.status)
         self.set_color(self.canvas.color)
         self.refresh_layers(); self._sync_tool_options(); self._refresh_history(); self._refresh_navigator()
-        # Last, so it overrides the default size above and the studio it restores
-        # is one that has already been built (JAN-741).
+        # Every control exists by here, so the authored hint can go on anything
+        # still carrying Qt's label echo (JAN-727). The tool rail composed its
+        # own two-line tooltip in build_tools and keeps it, because a tooltip set
+        # at the construction site wins over this.
+        apply_control_hints(self)
+        # Last of all, so it overrides the default size above and the studio it
+        # restores is one that has already been built (JAN-741). After the hints
+        # rather than before: restoreState moves the panels the hint pass has
+        # already walked, and a moved widget keeps its tooltip.
         self.restore_layout()
 
     # ================================================= Remembered window layout
@@ -11828,10 +12357,14 @@ class Main(QMainWindow):
         other studio panels via _dock()."""
         w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(6, 6, 6, 6); v.setSpacing(6)
         self.blend_cb = QComboBox(); self.blend_cb.addItems([n.capitalize() for n in BLEND_NAMES])
+        self.blend_cb.setToolTip('How this layer mixes with the ones under it — '
+                                 'Multiply darkens, Screen lightens')
         self.blend_cb.activated.connect(lambda i: self.canvas.set_layer_prop(blend=BLEND_NAMES[i]))
         v.addWidget(self.blend_cb)
         orow = QHBoxLayout(); orow.addWidget(QLabel('Opacity'))
         self.opacity_sl = QSlider(Qt.Horizontal); self.opacity_sl.setRange(0, 100); self.opacity_sl.setValue(100)
+        self.opacity_sl.setToolTip('How much of this layer shows through to the '
+                                   'ones under it')
         self.opacity_sl.valueChanged.connect(lambda val: self.canvas.set_layer_prop(opacity=val / 100.0))
         orow.addWidget(self.opacity_sl, 1); v.addLayout(orow)
         self.layer_list = QListWidget()
@@ -11997,6 +12530,8 @@ class Main(QMainWindow):
         # Size — mirrors the top toolbar's size spin (drives canvas.size both ways).
         self.to_size = QSpinBox(); self.to_size.setRange(1, 200); self.to_size.setSuffix(' px')
         self.to_size.setValue(self.canvas.size)
+        self.to_size.setToolTip('How wide the tool in hand paints, in pixels — '
+                                'the same setting as the toolbar spin')
         self.to_size.valueChanged.connect(self._to_size_changed)
         f.addRow('Size', self.to_size)
         # Opacity / Hardness / Flow are presentational brush params stored on the window
@@ -12004,19 +12539,27 @@ class Main(QMainWindow):
         # are read by future brush work — wired to attributes, noted as partial).
         self.to_opacity = QSlider(Qt.Horizontal); self.to_opacity.setRange(1, 100)
         self.to_opacity.setValue(getattr(self, 'brush_opacity', 100))
+        self.to_opacity.setToolTip('How solid one stroke of paint is — below '
+                                   '100% the layer shows through it')
         self.to_opacity.valueChanged.connect(lambda x: setattr(self, 'brush_opacity', x))
         f.addRow('Opacity', self.to_opacity)
         self.to_hardness = QSlider(Qt.Horizontal); self.to_hardness.setRange(0, 100)
         self.to_hardness.setValue(getattr(self, 'brush_hardness', 100))
+        self.to_hardness.setToolTip('How sharp the edge of the brush is, from a '
+                                    'soft fade to a hard disc')
         self.to_hardness.valueChanged.connect(lambda x: setattr(self, 'brush_hardness', x))
         f.addRow('Hardness', self.to_hardness)
         self.to_flow = QSlider(Qt.Horizontal); self.to_flow.setRange(1, 100)
         self.to_flow.setValue(getattr(self, 'brush_flow', 100))
+        self.to_flow.setToolTip('How fast paint builds up while the stroke is '
+                                'held — low flow darkens gradually as you go over it')
         self.to_flow.valueChanged.connect(lambda x: setattr(self, 'brush_flow', x))
         f.addRow('Flow', self.to_flow)
         v.addLayout(f)
         # Wand tolerance / shape-fill quick-mirror for the relevant tools
         self.to_wand = QSpinBox(); self.to_wand.setRange(0, 255); self.to_wand.setValue(int(self.canvas.wand_tol))
+        self.to_wand.setToolTip('How far a colour may differ and still be picked '
+                                'up by the wand or the fill — higher takes in more')
         self.to_wand.valueChanged.connect(lambda x: setattr(self.canvas, 'wand_tol', x))
         self._to_wand_row = QFormLayout(); self._to_wand_row.addRow('Wand tolerance', self.to_wand)
         self._to_wand_host = QWidget(); self._to_wand_host.setLayout(self._to_wand_row)
@@ -12110,6 +12653,8 @@ class Main(QMainWindow):
         v.addWidget(self.nav_thumb)
         zrow = QHBoxLayout(); zrow.addWidget(QLabel('Zoom'))
         self.nav_zoom = QSlider(Qt.Horizontal); self.nav_zoom.setRange(10, 400)
+        self.nav_zoom.setToolTip('How closely the picture is shown, from 10% to '
+                                 '400% — it is not resized')
         self.nav_zoom.setValue(int(self.canvas.zoom * 100))
         self.nav_zoom.valueChanged.connect(lambda x: self.canvas.set_zoom(x / 100.0))
         zrow.addWidget(self.nav_zoom, 1)
@@ -12123,6 +12668,8 @@ class Main(QMainWindow):
         sa, v = self._panel()
         v.addWidget(QLabel('Histogram'))
         self.histo_channel = QComboBox()
+        self.histo_channel.setToolTip('Which channel the graph counts — overall '
+                                      'brightness, or one colour on its own')
         self.histo_channel.addItems(['Luminosity', 'RGB', 'Red', 'Green', 'Blue'])
         self.histo_channel.currentIndexChanged.connect(lambda _: self._refresh_histogram())
         v.addWidget(self.histo_channel)
@@ -12227,17 +12774,27 @@ class Main(QMainWindow):
         from PySide6.QtWidgets import QPlainTextEdit
         self.char_text = QPlainTextEdit(); self.char_text.setFixedHeight(60)
         self.char_text.setPlaceholderText('Text…')
+        self.char_text.setToolTip('The words on the selected text layer — edit '
+                                  'them here instead of on the picture')
         v.addWidget(self.char_text)
         form = QFormLayout()
         self.char_font = GroupedFontCombo()
+        self.char_font.setToolTip('Which typeface the text layer is set in — '
+                                  'grouped by kind, serif and sans and the rest')
         form.addRow('Font', self.char_font)
         self.char_size = QSpinBox(); self.char_size.setRange(6, 600); self.char_size.setSuffix(' px'); self.char_size.setValue(48)
+        self.char_size.setToolTip('How tall the type is set, in pixels')
         form.addRow('Size', self.char_size)
         self.char_track = QSpinBox(); self.char_track.setRange(-20, 80); self.char_track.setSuffix(' px')
+        self.char_track.setToolTip('Extra space between every pair of letters — '
+                                   'negative tightens the word up')
         form.addRow('Tracking', self.char_track)
         self.char_lead = QSpinBox(); self.char_lead.setRange(0, 400); self.char_lead.setSuffix(' px'); self.char_lead.setSpecialValueText('auto')
+        self.char_lead.setToolTip('How far apart the lines of text sit, baseline '
+                                  'to baseline — auto follows the type size')
         form.addRow('Leading', self.char_lead)
         self.char_align = QComboBox(); self.char_align.addItems(['left', 'centre', 'right'])
+        self.char_align.setToolTip('Which edge the lines of text line up on')
         form.addRow('Align', self.char_align)
         v.addLayout(form)
         srow = QHBoxLayout()
@@ -12498,7 +13055,15 @@ class Main(QMainWindow):
         self.tool_group = QActionGroup(self)
         for tid, label, glyph in self.TOOLS:
             a = QAction(letter_icon(glyph), label, self); a.setCheckable(True)
-            a.setToolTip(label); a.triggered.connect(lambda _=0, t=tid: self.set_tool(t))
+            # The rail is icon-only, so this tooltip is the only place the label
+            # appears at all -- and for half these tools the label already
+            # carries the gesture ('Crop — drag a rectangle…'). What it never
+            # carries is what the tool is *for*, so CONTROL_HINTS adds that as a
+            # second line, keyed by the tool's short name rather than the whole
+            # label (JAN-727).
+            hint = control_hint(label.split(' — ')[0].split(' (')[0])
+            a.setToolTip(f'{label}\n{hint}' if hint else label)
+            a.triggered.connect(lambda _=0, t=tid: self.set_tool(t))
             self.tool_group.addAction(a); tt.addAction(a)
             if tid == 'brush': a.setChecked(True)
         # Chromeless until hovered (R6), icons only: a rail of twenty-odd tools
@@ -12513,10 +13078,16 @@ class Main(QMainWindow):
         self.col_btn = QPushButton('  Colour  '); self.col_btn.clicked.connect(self.pick_color); top.addWidget(self.col_btn)
         top.addWidget(QLabel(' Size '))
         self.size_spin = QSpinBox(); self.size_spin.setRange(1, 200); self.size_spin.setValue(self.canvas.size)
+        # Labelled by the QLabel beside it, so the control the pointer lands on
+        # carries no text and no entry in CONTROL_HINTS can reach it (JAN-727).
+        self.size_spin.setToolTip('How wide the tool in hand paints, in pixels')
         self.size_spin.setSuffix(' px'); self.size_spin.valueChanged.connect(lambda v: setattr(self.canvas, 'size', v)); top.addWidget(self.size_spin)
         top.addSeparator()
         self.wand_lbl = QLabel(' Wand tol ')
         self.wand_spin = QSpinBox(); self.wand_spin.setRange(0, 255); self.wand_spin.setValue(int(self.canvas.wand_tol))
+        self.wand_spin.setToolTip('How far a colour may differ and still be '
+                                  'picked up by the wand or the fill — higher '
+                                  'takes in more')
         self.wand_spin.setToolTip('Magic-wand colour tolerance')
         self.wand_spin.valueChanged.connect(lambda v: setattr(self.canvas, 'wand_tol', v))
         self.wand_cb = QCheckBox('Contiguous'); self.wand_cb.setChecked(self.canvas.wand_contiguous)
