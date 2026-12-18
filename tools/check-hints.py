@@ -381,7 +381,7 @@ REMAINING = {
     # remaining four are carded one app each (JAN-727).
     "collectionofapps": {"echo": 0, "blank": 0},
     "digitalartist": {"echo": 0, "blank": 0},
-    "draw": {"echo": 170, "blank": 33},
+    "draw": {"echo": 0, "blank": 0},
     "movie": {"echo": 0, "blank": 0},
     "pagecreator": {"echo": 250, "blank": 55},
     "paint": {"echo": 193, "blank": 43},
