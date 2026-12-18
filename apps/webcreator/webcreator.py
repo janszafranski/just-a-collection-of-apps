@@ -16075,9 +16075,19 @@ class MainWindow(QMainWindow):
         self.settings.setValue(key, ah.is_pinned())
 
     def restore_layout(self):
-        g = self.settings.value('geometry'); s = self.settings.value('state')
-        if g: self.restoreGeometry(g)
-        if s: self.restoreState(s, LAYOUT_VERSION)
+        # Guarded, because a saved layout that cannot be read is not a reason to
+        # refuse to start. A value that is not a QByteArray — a hand-edited
+        # settings file, a truncated write — makes Qt's restore calls raise, and
+        # until JAN-741 that exception came out of __init__ and the app did not
+        # open at all. Now it opens on its built-in default.
+        try:
+            g = self.settings.value('geometry')
+            if g: self.restoreGeometry(g)
+        except Exception: pass
+        try:
+            s = self.settings.value('state')
+            if s: self.restoreState(s, LAYOUT_VERSION)
+        except Exception: pass
         self.toggle_rulers()
         # A restored layout can collapse the right-hand studio group to zero size, which hides the
         # Site file-list AND its toolbar buttons together. Self-heal once sizes are realised — twice,

@@ -4276,6 +4276,12 @@ SLIDER_HANDLE_GROW = 5                  # margin:-5px, so it stands 10px taller
 SLIDER_HANDLE_H = SLIDER_GROOVE_H + 2 * SLIDER_HANDLE_GROW
 
 
+# Bump when the default docks/toolbars change so a stale saved layout is discarded
+# (restoreState ignores a state saved under a different version) and users see the new
+# panels. v1: the first layout this app ever remembered (JAN-741).
+LAYOUT_VERSION = 1
+
+
 class Main(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -4322,6 +4328,44 @@ class Main(QMainWindow):
         # (JAN-727). The strip is rebuilt per tool, and the sliders in it take
         # their hint from LabeledSlider, so a later tool is covered too.
         apply_control_hints(self)
+        # Last of all, so it overrides the default size above (JAN-741). After
+        # the hints rather than before: the hint pass walks the controls that
+        # exist, and nothing it touches depends on where the window sits.
+        self.restore_layout()
+
+    # ================================================= Remembered window layout
+    # The window's own size and position outlive the quit (JAN-741 — Jan, 18 Dec:
+    # "Remember where user puts tab boxes after exit"). This app has no docks: its
+    # pods are pinned to the canvas corners by `_reposition_pods`, so there is no
+    # panel placement of the user's to remember and geometry is the whole of it.
+    # `state` is saved and restored anyway, and versioned, so the first dock or
+    # toolbar DIGITALartist gains is remembered without anyone having to come back
+    # here. Same keys and same pattern as PAGEdesigner and WEBcreator.
+    def restore_layout(self):
+        """Put the window back where the last session left it.
+
+        A layout that cannot be read is not a reason to refuse to start. Qt's
+        restore calls return False on a blob from an older version or a truncated
+        write, and a value that is not a QByteArray at all — a hand-edited
+        settings file — raises. Either way the app opens on its built-in default
+        rather than not at all.
+        """
+        try:
+            g = self.settings.value('geometry')
+            if g: self.restoreGeometry(g)
+        except Exception: pass
+        try:
+            s = self.settings.value('state')
+            if s: self.restoreState(s, LAYOUT_VERSION)
+        except Exception: pass
+
+    def save_layout(self):
+        self.settings.setValue('geometry', self.saveGeometry())
+        self.settings.setValue('state', self.saveState(LAYOUT_VERSION))
+
+    def closeEvent(self, e):
+        self.save_layout()
+        super().closeEvent(e)
 
     # ---------------------------------------------------------------- menu
     def _build_menu(self):
