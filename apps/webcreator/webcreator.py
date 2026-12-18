@@ -932,6 +932,20 @@ def theme_follow_desktop(app=None):
     return follower
 
 
+#: What each mode does, for the hover. Said as an effect and not as the name of
+#: the mode: a tooltip reading "Light" on a control labelled Light is the defect
+#: JAN-723 reported, and these three actions are in all seven apps twice over --
+#: under View and behind the corner glyph -- so it was 42 controls hovering to
+#: their own name (JAN-727). 'auto' is set live by refresh() below instead, which
+#: says what following the desktop has resolved to at this moment.
+THEME_HINTS = {
+    'light': 'Override the desktop and use light window colours -- shared by '
+             'every app in the suite',
+    'dark': 'Override the desktop and use dark window colours -- shared by '
+            'every app in the suite',
+}
+
+
 def theme_menu(parent=None, title='&Appearance'):
     """A Follow desktop / Light / Dark submenu, already wired to the follower.
 
@@ -939,12 +953,16 @@ def theme_menu(parent=None, title='&Appearance'):
     sense -- under View for the six with a menu bar, under the launcher's '?'.
     """
     menu = _TMenu(title, parent)
+    menu.menuAction().setToolTip(
+        'Follow the desktop\'s light or dark setting, or override it here')
     follower = theme_follow_desktop()
     group = _TActionGroup(menu)
     group.setExclusive(True)
     for mode in THEME_MODES:
         act = menu.addAction(THEME_LABELS[mode])
         act.setCheckable(True)
+        if mode in THEME_HINTS:
+            act.setToolTip(THEME_HINTS[mode])
         group.addAction(act)
         act.triggered.connect(lambda _checked=False, m=mode: (
             follower.set_mode(m) if follower is not None else None))
@@ -2125,11 +2143,22 @@ def flat_scroll(w, level=1, extra=''):
 #     submenu in the desktop theme kit above -- so 737 menu actions could not
 #     have shown a hint whatever it said. `_MenuHints` is what fixes that.
 #
-# The filter sits on the *application*, not on each menu, because the menus that
-# most need it do not exist until they open: the canvas context menus build a
-# fresh QMenu per right-click, so there is no construction site to add a line
-# to. It also re-applies the authored text on the way open, which is what gets a
-# hint onto an action that was created inside the handler.
+# The hover is turned on **per menu**, by `hint_menu()` at the construction
+# site. The first cut of this kit put one filter on the QApplication instead --
+# one line, and it reaches even a menu built inside a right-click handler -- and
+# it crashed the app. An application-wide event filter makes PySide build a
+# Python wrapper for every C++ QObject in the process that receives an event;
+# recording a fresh wrapper sets a dynamic property, which sends a
+# QDynamicPropertyChangeEvent synchronously, which is delivered to the app-wide
+# filter, which needs a wrapper for its receiver. WEBcreator's device preview
+# loads a published site through QWebEngineView, which creates C++ objects by
+# the hundred, and `tools/build-webmanual.py` died there 6 runs out of 6:
+# unbounded C-stack recursion through `PySide::getWrapperForQObject`, SIGSEGV.
+#
+# So every QMenu one of these programs builds is passed through `hint_menu()`,
+# `m = hint_menu(QMenu(self))`, right-click menus included -- and
+# tools/check-hints.py reads the source to make sure none is missed, because a
+# menu that skips it is hint-blind in exactly the way Qt's default is.
 #
 # `CONTROL_HINTS` -- the prose -- is per-app and hand-authored further down this
 # file, keyed by `hint_key(label)`. This kit is the mechanism only and is
@@ -2137,12 +2166,13 @@ def flat_scroll(w, level=1, extra=''):
 # reports a drifted copy.
 import re as _hre
 
-from PySide6.QtCore import QEvent as _HEvent, QObject as _HObject
+from PySide6.QtCore import (QEvent as _HEvent, QObject as _HObject,
+                            QTimer as _HTimer)
 from PySide6.QtGui import QAction as _HAction
 from PySide6.QtWidgets import (QAbstractButton as _HButton,
                                QAbstractSlider as _HSlider,
                                QAbstractSpinBox as _HSpin,
-                               QApplication as _HApp, QComboBox as _HCombo,
+                               QComboBox as _HCombo,
                                QLineEdit as _HLineEdit, QMenu as _HMenu,
                                QPlainTextEdit as _HPlain, QScrollBar as _HScrollBar,
                                QTextEdit as _HTextEdit)
@@ -2250,7 +2280,12 @@ def apply_control_hints(obj):
     Qt's label echo is not that and is overwritten. Returns the number set, so a
     caller can assert it did something.
     """
-    install_menu_hints()
+    install_menu_hints(obj)
+    # And again once the window has been laid out. The menu bar's overflow menu
+    # -- the popup behind the chevron when the window is too narrow to show every
+    # title -- does not exist until the bar is first laid out, so a walk from
+    # __init__ cannot find it, and it is a real menu with real commands on it.
+    _HTimer.singleShot(0, lambda: install_menu_hints(obj))
     n = 0
     for c in hint_controls(obj):
         hint = control_hint(control_label(c))
@@ -2267,38 +2302,80 @@ def apply_control_hints(obj):
 
 
 class _MenuHints(_HObject):
-    """Turns a menu's tooltips on, and hints its actions, as it opens.
+    """Re-hints a menu's actions on the way open, for ones added since.
 
-    Qt's QMenu draws no tooltips at all by default, so this is the difference
-    between a hint existing and a hint appearing.
+    `fill_recent` and the right-click handlers add their actions to a menu that
+    already exists, so hinting only at construction would miss them. One
+    instance, installed by `hint_menu()` on each menu -- never on the
+    QApplication, for the reason at the head of this kit.
     """
 
     def eventFilter(self, obj, ev):
         if ev.type() == _HEvent.Show and isinstance(obj, _HMenu):
-            obj.setToolTipsVisible(True)
-            for a in obj.actions():
-                if a.isSeparator() or not a.text().strip():
-                    continue
-                hint = control_hint(a.text())
-                if hint and (not a.toolTip() or hint_echo(a.toolTip(), a.text())):
-                    a.setToolTip(hint)
+            hint_menu_actions(obj)
         return False
 
 
 _MENU_HINTS = []
 
 
-def install_menu_hints(app=None):
-    """Once per process; safe to call from every window that is built."""
-    if _MENU_HINTS:
-        return _MENU_HINTS[0]
-    app = app or _HApp.instance()
-    if app is None:
-        return None
-    f = _MenuHints(app)
-    app.installEventFilter(f)
-    _MENU_HINTS.append(f)
-    return f
+def _menu_hint_filter():
+    if not _MENU_HINTS:
+        _MENU_HINTS.append(_MenuHints())
+    return _MENU_HINTS[0]
+
+
+def hint_menu_actions(menu):
+    """Turn `menu`'s tooltips on and put the authored hints on its actions.
+
+    Qt's QMenu draws no tooltips **at all** unless told, so the first line is
+    the difference between a hint existing and a hint appearing. A tooltip
+    somebody set on the action itself wins; Qt's label echo does not.
+    """
+    menu.setToolTipsVisible(True)
+    for a in menu.actions():
+        if a.isSeparator() or not a.text().strip():
+            continue
+        hint = control_hint(a.text())
+        if hint and (not a.toolTip() or hint_echo(a.toolTip(), a.text())):
+            a.setToolTip(hint)
+        sub = a.menu()
+        if sub is not None and sub is not menu:
+            hint_menu(sub)
+    return menu
+
+
+def hint_menu(menu):
+    """Make `menu` show hover hints, now and every time it opens.
+
+    Wrap every QMenu this program builds -- `m = hint_menu(QMenu(self))` -- the
+    ones a right-click handler builds included. Returns the menu, so it reads as
+    a wrapper at the construction site, and is safe to call twice: Qt re-seats an
+    already-installed filter rather than adding a second copy.
+    """
+    if menu is None:
+        return menu
+    menu.installEventFilter(_menu_hint_filter())
+    return hint_menu_actions(menu)
+
+
+def install_menu_hints(win=None):
+    """Hint every menu already built under `win`; returns how many were found.
+
+    That is the menu bar and the drop-downs standing at the end of __init__.
+    Menus built later are reached by `hint_menu()` where they are constructed.
+    """
+    if win is None:
+        return 0
+    try:
+        menus = win.findChildren(_HMenu)
+    except RuntimeError:        # a deferred walk landing on a panel Qt has since
+        return 0                # deleted -- build_ctx() replaces one per selection
+    if isinstance(win, _HMenu):
+        menus.append(win)
+    for m in menus:
+        hint_menu(m)
+    return len(menus)
 # --- end control hints kit ----------------------------------------------------
 
 #: What each control DOES, for the hover (JAN-727). Keyed by `hint_key(label)`,
@@ -12337,7 +12414,7 @@ class TextEditor(QGraphicsTextItem):
         from PySide6.QtWidgets import QMenu
         c = self.textCursor(); cb = QApplication.clipboard()
         hassel = c.hasSelection()
-        m = QMenu()
+        m = hint_menu(QMenu())
         a_cut = m.addAction('Cut'); a_cut.setEnabled(hassel)
         a_copy = m.addAction('Copy'); a_copy.setEnabled(hassel)
         a_paste = m.addAction('Paste'); a_paste.setEnabled(bool(cb.text()))
@@ -13261,7 +13338,7 @@ class ColorButton(QToolButton):
         # Every colour button gets a dropdown: choose in a dialog, pick from the
         # screen (eyedropper), and — when allowed — clear to None. The plain click
         # still opens the colour dialog, so existing behaviour is unchanged.
-        m = QMenu(self)
+        m = hint_menu(QMenu(self))
         m.addAction('Choose colour…', self.pick)
         m.addAction(ticon(['color-picker', 'gtk-color-picker', 'tool-measure', 'input-tablet'], '⊙'),
                     'Pick from screen', self.pick_screen)
@@ -13578,7 +13655,7 @@ class StartupAssistant(QDialog):
         imp = _ITB(); imp.setText('Import…'); imp.setIcon(ticon(['document-import'], ''))
         imp.setToolButtonStyle(Qt.ToolButtonTextBesideIcon); imp.setPopupMode(_ITB.InstantPopup)
         imp.setToolTip('Import a Serif WebPlus site, a website folder, or a web page from its URL')
-        _im = _IM(imp)
+        _im = hint_menu(_IM(imp))
         _im.addAction('WebPlus publication (.wpp)…', self.open_wpp)
         _im.addAction('Website folder…', self.import_site)
         _im.addAction('Web page from a URL…', self.import_url)
@@ -14511,7 +14588,7 @@ class MainWindow(QMainWindow):
         menu('&Help', [self.a['userguide'], self.a['quickstart'], None, self.a['update'], self.a['checkupdate'], self.a['updatesettings'], None, a['about'], None, self.a['donate']])
 
     def recent_menu_action(self):
-        self.recent_menu = QMenu('Open &Recent', self)
+        self.recent_menu = hint_menu(QMenu('Open &Recent', self))
         self.recent_menu.aboutToShow.connect(self.fill_recent)
         return self.recent_menu.menuAction()
 
@@ -14565,7 +14642,7 @@ class MainWindow(QMainWindow):
         docs_btn = _QTB(); docs_btn.setText('Documents'); docs_btn.setIcon(ticon(['x-office-document', 'application-pdf'], '📄'))
         docs_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon); docs_btn.setPopupMode(_QTB.InstantPopup)
         docs_btn.setToolTip('just a… PAGEdesigner — make print documents and PDFs')
-        _dm = _QM(docs_btn)
+        _dm = hint_menu(_QM(docs_btn))
         _dm.addAction('Open PAGEdesigner (documents / PDF)', lambda: self.launch_app('pagecreator', 'PAGEdesigner'))
         docs_btn.setMenu(_dm); apps.addWidget(docs_btn)
         self.addToolBar(Qt.TopToolBarArea, apps)
@@ -14666,7 +14743,7 @@ class MainWindow(QMainWindow):
         tt.addSeparator()
         tt.addAction(self.a['newpage']); tt.addAction(self.a['index_page']); tt.addAction(self.a['newsfromlink'])
         from PySide6.QtWidgets import QToolButton, QMenu
-        cmenu = QMenu(self)
+        cmenu = hint_menu(QMenu(self))
         for fld, lbl in (('name', 'Author / Name'), ('email', 'Email'), ('phone', 'Phone'),
                          ('address', 'Address'), ('website', 'Website'), ('all', 'All contact details')):
             cmenu.addAction(lbl, lambda _=False, fk=fld: self.insert_contact(fk))
@@ -16010,7 +16087,7 @@ class MainWindow(QMainWindow):
             from PySide6.QtWidgets import QToolButton as _FTB, QMenu as _FM
             fb = _FTB(); fb.setIcon(ticon(['fill-color', 'color-fill', 'format-fill-color'], '▣'))
             fb.setToolTip('Fill type — solid, gradient or none'); fb.setPopupMode(_FTB.InstantPopup)
-            fm = _FM(fb)
+            fm = hint_menu(_FM(fb))
             fm.addAction('Solid colour…', self.fill_solid)
             fm.addAction('Linear gradient…', lambda: self.gradient_dialog('linear'))
             fm.addAction('Radial (circular) gradient…', lambda: self.gradient_dialog('radial'))
@@ -17815,7 +17892,7 @@ class MainWindow(QMainWindow):
         key = it.data(Qt.UserRole)
         if not key: return
         name = self.site.get('assetnames', {}).get(key, key)
-        m = QMenu(self)
+        m = hint_menu(QMenu(self))
         m.addAction(ticon(['insert-image', 'gtk-add'], ''), 'Insert on page', lambda: self.asset_insert(it))
         m.addAction(ticon(['draw-brush', 'krita'], '🖌'), 'Edit in PAINTcanvas', lambda: self.edit_in_paint(key))
         m.addSeparator()
@@ -20406,7 +20483,7 @@ class MainWindow(QMainWindow):
         ogpic = [seo.get('og_image') or '']
         ogb = QPushButton(self.site.get('assetnames', {}).get(ogpic[0], ogpic[0] or 'Site default / none')
                           if ogpic[0] else 'Site default / none')
-        ogm = QMenu(ogb)
+        ogm = hint_menu(QMenu(ogb))
         def choose_og():
             path, _ = QFileDialog.getOpenFileName(self, 'Social preview image', os.path.expanduser('~/Pictures'),
                                                   'Pictures (*.png *.jpg *.jpeg *.gif *.webp)')
@@ -20479,7 +20556,7 @@ class MainWindow(QMainWindow):
         ogpic = [seo.get('og_image') or '']
         ogb = QPushButton(self.site.get('assetnames', {}).get(ogpic[0], ogpic[0] or 'Choose picture…')
                           if ogpic[0] else 'Choose picture…')
-        ogm = QMenu(ogb)
+        ogm = hint_menu(QMenu(ogb))
         def choose_og():
             path, _ = QFileDialog.getOpenFileName(self, 'Default social image', os.path.expanduser('~/Pictures'),
                                                   'Pictures (*.png *.jpg *.jpeg *.gif *.webp)')
@@ -20830,7 +20907,7 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def context_menu(self, gpos, hit=None):
-        m = QMenu(self)
+        m = hint_menu(QMenu(self))
         if hit is not None and hit.master:
             # Master-page objects aren't selectable on a normal page, but the nav bar is the one
             # thing people routinely want to change, so offer it right here under the cursor.
@@ -22612,7 +22689,7 @@ class MainWindow(QMainWindow):
         bgb = ColorButton(bgc[0], lambda c: (bgc.__setitem__(0, c), bgb.setIcon(swatch_icon(c, 18))), 'Browser background')
         pic = [s.get('bgimage')]
         picb = QPushButton(s.get('assetnames', {}).get(pic[0], 'Choose picture…') if pic[0] else 'Choose picture…')
-        picm = QMenu(picb)
+        picm = hint_menu(QMenu(picb))
         def choose_pic():
             path, _ = QFileDialog.getOpenFileName(self, 'Background picture', os.path.expanduser('~/Pictures'), 'Pictures (*.png *.jpg *.jpeg *.gif *.webp)')
             uri = self.picture_uri(path) if path else None
@@ -22628,7 +22705,7 @@ class MainWindow(QMainWindow):
         # everything else (including a .ico) as PNG, which every browser reads.
         fav = [s.get('favicon')]
         favb = QPushButton(s.get('assetnames', {}).get(fav[0], 'Choose icon…') if fav[0] else 'Choose icon…')
-        favm = QMenu(favb)
+        favm = hint_menu(QMenu(favb))
         def choose_fav():
             path, _ = QFileDialog.getOpenFileName(self, 'Favourites icon', os.path.expanduser('~/Pictures'),
                                                   'Icons and pictures (*.png *.ico *.svg *.jpg *.jpeg *.gif *.webp)')
