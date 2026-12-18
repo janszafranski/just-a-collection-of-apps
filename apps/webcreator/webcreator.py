@@ -27,7 +27,8 @@ try:
                                    QStackedWidget, QFileDialog, QTabWidget, QScrollArea,
                                    QMessageBox, QColorDialog, QSlider, QPlainTextEdit, QTextEdit,
                                    QTableWidget, QTableWidgetItem, QMenu, QFrame, QSizePolicy,
-                                   QGroupBox, QAbstractItemView, QStyle, QInputDialog)
+                                   QGroupBox, QAbstractItemView, QStyle, QProxyStyle,
+                                   QInputDialog)
 except ImportError:
     print("just a... WEBcreator needs PySide6 (use your distro package, not pip, so it follows your theme):\n"
           "  Arch/CachyOS:        sudo pacman -S --needed pyside6\n"
@@ -2666,6 +2667,16 @@ CONTROL_HINTS = {
     'quickshapes': 'Place one of the ready-made shapes — arrows, stars, speech bubbles',
     'embed': 'Paste in a blog, forum, members area or form from another service',
 
+    # ---- Insert's flyout groups (JAN-749) -----------------------------------
+    # The group titles, which hover like anything else does. 'Text' and 'Pictures'
+    # already had an entry each and are not repeated here.
+    'shapes': 'Draw a rectangle, ellipse, line or panel on the page',
+    'navigation buttons': 'Place a menu, a button or a row of share links',
+    'forms payments': 'Place a contact form, a pop-up form or a product with a checkout',
+    'media': 'Place a video, a sound player or a map',
+    'panels lists': 'Place a panel, tab strip, slider or scrolling list of items',
+    'code embeds': 'Paste in your own HTML or CSS, or an embed from another service',
+
     # ---- QuickShapes --------------------------------------------------------
     'triangle': 'Place a triangle on the page',
     'right triangle': 'Place a right-angled triangle on the page',
@@ -3218,7 +3229,10 @@ def library_picker(parent, title='Picture from Library'):
 # v9: the hint bar arrived (JAN-620). A saved layout has never heard of its dock, and
 #     restoreState() drops a dock that is not in the state it is restoring -- so without
 #     the bump the new row is invisible to everyone who has ever closed the app before.
-LAYOUT_VERSION = 9
+# v10: the hint row stopped being a dock and became a bottom toolbar (JAN-749), which
+#      is a different object in a saved state -- and the row has to come back full
+#      width for everyone, not only for a first-ever run.
+LAYOUT_VERSION = 10
 
 #: The hint row's height, from PAGEdesigner's `--region-hint` (spec/tokens.json: 22px).
 #: The same number in all three apps is the point -- Jan reads them side by side.
@@ -3226,6 +3240,14 @@ REGION_HINT_H = 22
 #: Its left inset, from the same spec's `--space-3`, so the hint text starts on the
 #: same column as PAGEdesigner's.
 REGION_HINT_PAD = 6
+#: The menu bar's height, from PAGEdesigner's `--region-menubar` (spec/tokens.json: 48px).
+#:
+#: JAN-461 calls it *"the one region that is not sized by what it holds"*, and
+#: PAGEdesigner pins it with `menuBar()->setFixedHeight(Tokens::px("region-menubar"))`.
+#: WEBcreator never carried that across: its bar was whatever one row of chrome text
+#: came to -- **25px measured offscreen against PAGEdesigner's 48** -- which is Jan's
+#: *"the menu bar is still not tall enough (as PAGE shows)"* (JAN-749).
+REGION_MENU_H = 48
 
 
 def open_external(target, is_file=False):
@@ -12493,6 +12515,35 @@ TOOLS = [
 #: lives beside the tools rather than in the test.
 MODAL_TOOLS = ('pointer', 'hand', 'zoom', 'rotate', 'crop', 'imgpos', 'nodeedit', 'hotspot')
 
+#: The Insert menu's flyout groups: `(title, rows)`, where a row is a TOOLS id, a
+#: key of `build_menus`'s `extras` (a command rather than an object type), or None
+#: for a separator.
+#:
+#: JAN-749. Jan: *"Insert menu is too long … can you move some of the items to
+#: groups in a flyout option?"* Insert listed every one of the 44 insertable types
+#: in one column; it is nine flyouts now and no type left the menu.
+#:
+#: It lives here and not in `build_menus` because the thing it has to stay honest
+#: against is TOOLS directly above it: a type added there and not listed here is
+#: a type that cannot be inserted from the menu at all, and
+#: ``TheInertCensus.test_every_insertable_type_is_in_an_insert_group`` says so.
+#: The grouping itself follows the rail's own dividers where they say something --
+#: text, shapes, the picture family -- and splits the long run the rail leaves in
+#: one block by what the thing *is* rather than when it was added.
+INSERT_GROUPS = (
+    ('&Text', ('artistic', 'text', 'table', None, 'importtext')),
+    ('&Pictures', ('picture', 'lightbox', 'gallery', 'lbgallery', None,
+                   'imgzoom', 'beforeafter', 'spin360', 'pageflip', 'portfolio')),
+    ('&Shapes', ('rect', 'ellipse', 'line', 'panel')),
+    ('&Navigation && Buttons', ('nav', 'button', 'backtotop', 'search', 'share',
+                                None, 'link', 'coffee')),
+    ('&Forms && Payments', ('form', 'popupform', 'paypal')),
+    ('&Media', ('youtube', 'vimeo', 'videoplayer', 'audio', 'bgvideo', 'map')),
+    ('Pane&ls && Lists', ('accordion', 'tabs', 'slider', 'rotator', 'ticker',
+                          'skills', 'newsfeed', 'hitcounter')),
+    ('&Code && Embeds', ('html', 'css', None, 'embed')),
+)
+
 
 class LinelessTree(QTreeWidget):
     """A tree that draws ONLY a ▸/▾ expand arrow for parent rows and NO connector lines
@@ -13450,6 +13501,26 @@ class Ruler(QWidget):
         o = v.mapFromScene(QPointF(0, 0))
         origin = o.x() if self.horiz else o.y()
         length = self.width() if self.horiz else self.height()
+        # The page's own extent, a tone step off the bar grey so you can see where
+        # the page starts and stops without looking away from the scale.
+        #
+        # JAN-749. Jan: *"Ruler doesn't highlight (make darker) where the page aligns
+        # (and would be dark)."* PAGEdesigner's ruler has shaded its page extent since
+        # JAN-509 (`ui/Ruler.cpp`, `--surface-raised` over `--surface-toolbar`) and
+        # this one never did -- the whole strip was one grey, so the only thing on it
+        # that moved with the page was the selection band, and that is only there when
+        # something is selected.
+        #
+        # `flat_step(bg, 1)` and not a colour: one step toward the ink is *darker* on
+        # a light scheme, which is the word Jan used and the polarity he is reading
+        # it in, and lighter on a dark one, which is the same "stands out from the
+        # bar" the menu bar's own hover wears. A hard-coded dark grey would have been
+        # right in Light and invisible in Dark.
+        pr = v.page_rect()
+        pa, pb = (pr.left(), pr.right()) if self.horiz else (pr.top(), pr.bottom())
+        page_bg = flat_step(bg, 1)
+        if self.horiz: p.fillRect(QRectF(origin + pa * z, 0, (pb - pa) * z, 20), page_bg)
+        else: p.fillRect(QRectF(0, origin + pa * z, 20, (pb - pa) * z), page_bg)
         major = next((m for m in (10, 20, 50, 100, 200, 500, 1000, 2000) if m * z >= 70), 2000)
         minor = major / (10 if major * z >= 100 else 5)
         # selection extent
@@ -14376,6 +14447,80 @@ class _RevealStrip(QFrame):
         super().mouseReleaseEvent(e)
 
 
+class MenuBarVPad(QProxyStyle):
+    """Centres a menu bar's items in a bar whose height is pinned.
+
+    `QMenuBar` lays its items out at `PM_MenuBarPanelWidth + PM_MenuBarVMargin`
+    down from the top and then stops caring how tall the bar is, so a bar pinned
+    to `REGION_MENU_H` gets its items at the top with 23px of nothing underneath.
+    That is the fault JAN-461 names in PAGEdesigner's own words, and a taller bar
+    with the items still at the top of it is not the fix Jan asked for.
+
+    PAGEdesigner answers it with vertical padding in the bar's own sheet
+    (`DesktopTheme::stateBar`). **That route is closed here**:
+    `tools/check-flat.py` budgets app-level `QMenuBar` rules at zero, because a
+    rule in a sheet cannot hand the bar its palette back and keep it, so
+    `flat_menubar` is the only sheet in the suite allowed to speak about this
+    widget (JAN-218). A *style* can say it instead -- and unlike the toolbar
+    metrics `HintBarRow` is about, this one does survive the kit's sheet being
+    applied over the top of it. Measured both ways: item at `y 15` with the
+    proxy, `y 0` without, sheet on in each case.
+
+    The pad is read off an item that has actually been laid out rather than
+    computed from the font, because what an item comes to depends on the padding
+    in the bar's sheet as well -- and that is the kit's number to choose, not
+    this class's to keep a copy of. It is re-read on resize, font change and
+    style change, which is every moment that number can move.
+    """
+
+    def __init__(self, bar):
+        super().__init__()
+        self._pad = 0
+        self.setParent(bar)          # a style handed to a widget is not owned by it
+        bar.setStyle(self)
+        bar.installEventFilter(self)
+
+    def pixelMetric(self, metric, opt=None, widget=None):
+        if metric == QStyle.PM_MenuBarVMargin:
+            return self._pad
+        return super().pixelMetric(metric, opt, widget)
+
+    def eventFilter(self, obj, ev):
+        if ev.type() in (QEvent.Resize, QEvent.FontChange, QEvent.StyleChange):
+            self.centre(obj)
+        return False
+
+    def centre(self, bar):
+        """Half the slack, or nothing at all until there is an item to measure."""
+        acts = [a for a in bar.actions() if not a.isSeparator()]
+        item = bar.actionGeometry(acts[0]).height() if acts else 0
+        if item <= 0:
+            return
+        pad = max(0, (REGION_MENU_H - item) // 2)
+        if pad != self._pad:         # or updateGeometry() here is a resize loop
+            self._pad = pad
+            bar.updateGeometry()
+
+
+class HintBarRow(QToolBar):
+    """The row the hint bar rides in: a toolbar that keeps the margins it is given.
+
+    PAGEdesigner's `HintBarRow` (JAN-596), in Python, and here for the half of it
+    this app still needed. `QToolBarLayout` sets its own contents margins from
+    `PM_ToolBarItemMargin` plus `PM_ToolBarFrameWidth` and does it again on every
+    `StyleChange`, so margins taken off once at build time come back silently the
+    first time the desktop scheme moves -- which is every `theme_follow_desktop`
+    wake. Overriding the metrics in a style does not reach it either: with a
+    stylesheet applied `QStyleSheetStyle` answers both itself and never asks the
+    base style. So they come off here, where the layout actually reads them.
+    """
+
+    def changeEvent(self, ev):
+        super().changeEvent(ev)
+        if ev.type() == QEvent.StyleChange and self.layout() is not None:
+            self.layout().setContentsMargins(0, 0, 0, 0)
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -14653,7 +14798,15 @@ class MainWindow(QMainWindow):
         # The bar is the window's own rung, handed back off the application
         # palette: Jan's `darkly` puts a fixed #1d2027 on the one QMainWindow
         # builds, in both schemes (JAN-218).
-        mb = flat_menubar(self.menuBar()); a = self.a
+        #
+        # And it is `REGION_MENU_H` tall with its items centred in it, which is
+        # PAGEdesigner's `--region-menubar` arrangement and the one piece of JAN-461
+        # this app never carried across (JAN-749). `MenuBarVPad` does the centring
+        # and carries the argument for why it is a style and not a sheet.
+        bar = self.menuBar()
+        bar.setFixedHeight(REGION_MENU_H)
+        self._menu_vpad = MenuBarVPad(bar)
+        mb = flat_menubar(bar); a = self.a
         # The appearance control also sits at the right-hand end of the bar, where
         # Jan asked for it (JAN-737): same theme_menu(), just reachable without
         # opening View first.
@@ -14662,6 +14815,16 @@ class MainWindow(QMainWindow):
         # both in the Insert menu and on the left tool rail.
         a['css'] = QAction(ticon(['text-css', 'text-x-css'], '{ }'), 'Custom &CSS…', self)
         a['css'].setStatusTip('Add your own CSS style rules to the whole site'); a['css'].triggered.connect(self.css_dialog)
+        # The "drop a Buy me a coffee button on the page" command. It was an icon on
+        # the Insert toolbar and Jan asked for it off there (JAN-749): *"Remove 'buy
+        # me coffee' from icon bar."* The command itself is not the thing he objected
+        # to -- Help's own coffee item is the one he ticked -- so it keeps a home, in
+        # the Insert group where the other page buttons live, and only the icon goes.
+        a['coffee'] = QAction(ticon(['help-donate', 'emblem-favorite', 'face-smile-big'], '☕'),
+                              'Buy Me a Coffee Button…', self)
+        a['coffee'].setToolTip('Insert a “Buy me a coffee” button, matched to the site palette '
+                               '(asks for your page link the first time)')
+        a['coffee'].triggered.connect(self.insert_coffee_button)
         def menu(title, items):
             m = mb.addMenu(title)
             for it in items:
@@ -14683,20 +14846,40 @@ class MainWindow(QMainWindow):
         self.view_menu = menu('&View', [a['rulers'], a['grid'], a['snap'], a['crosshair'], None, a['zin'], a['zout'], a['z100'], a['zfit'], None])
         # Light/dark is automatic (JAN-206); this is where it can be overridden.
         self.view_menu.addMenu(theme_menu(self.view_menu))
-        ins = []
+        # Insert is groups in flyouts, not one column of everything (JAN-749). Jan:
+        # *"Insert menu is too long … can you move some of the items to groups in a
+        # flyout option?"* It was 44 object types plus eight commands stacked
+        # vertically -- a column taller than his screen, which is the state a menu
+        # gets into when every new object type is appended to the one it already has.
+        #
+        # Nothing is removed and nothing leaves the menu: every type is still reached from
+        # Insert, one hover further in. The groups are `INSERT_GROUPS`, next to TOOLS
+        # where the types themselves are, so a type added there has an obvious place
+        # to be listed -- and `test_parity` fails if one is added and not listed,
+        # which is the only thing that keeps a menu of groups honest.
+        ins_act = {}
         for tid, label, *_ in [t for t in TOOLS if t[0] and t[0] not in ('pointer', 'hand', 'zoom')]:
-            ins.append(self.act(label, lambda _=False, t=tid: self.insert_default(t), None, None))
-            if tid == 'html': ins.append(a['css'])   # Custom CSS sits right after Insert ▸ HTML Code
+            ins_act[tid] = self.act(label, lambda _=False, t=tid: self.insert_default(t), None, None)
         qs_acts = [self.act(lbl, lambda _=False, k=k: self.insert_quickshape(k), None, None) for k, lbl in QUICKSHAPES[2:]]
-        ins.append(('QuickShapes', qs_acts))   # the preset-shape gallery beyond Rectangle/Ellipse
         # Contact-details submenu: drops a text frame showing a field from Site Properties
         contact_acts = [self.act(lbl, lambda _=False, fk=fld: self.insert_contact(fk), None, None)
                         for fld, lbl in (('name', 'Author / Name'), ('email', 'Email'), ('phone', 'Phone'),
                                          ('address', 'Address'), ('website', 'Website'), ('all', 'All contact details'))]
+        # A group's rows: a tool id becomes its insert action, None a separator, and
+        # anything else (a QAction off `self.a`) is passed through as it is.
+        extras = {'css': a['css'], 'embed': a['embed'], 'importtext': a['importtext'],
+                  'link': a['link'], 'coffee': a['coffee']}
+        def group(rows):
+            return [None if r is None else (extras[r] if r in extras else ins_act[r]) for r in rows]
         menu('&Insert', [a['newpage'], a['index_page'], a['newsfromlink'],
                          self.act('Picture from &Library…', lambda: self.picture_from_library(), None,
                                   ['insert-image', 'image-x-generic', 'folder-pictures']), None]
-                        + ins + [a['embed'], None, ('Contact details', contact_acts), None, a['importtext'], a['link']])
+                        + [(title, group(rows)) for title, rows in INSERT_GROUPS]
+                        # The preset-shape gallery beyond Rectangle/Ellipse. It is already
+                        # a flyout and stays one of its own: it is a gallery of 20-odd
+                        # shapes, not a group of object types.
+                        + [('QuickShapes', qs_acts), None,
+                           ('Contact details', contact_acts)])
         list_sub = [a['list_disc'], a['list_circle'], a['list_square'], None,
                     a['list_decimal'], a['list_loweralpha'], a['list_upperalpha'],
                     a['list_lowerroman'], a['list_upperroman'], None, a['list_none']]
@@ -14786,12 +14969,9 @@ class MainWindow(QMainWindow):
         ins.addAction(ss); ins.widgetForAction(ss).setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         ins.addSeparator()
         for k in ('aleft', 'acenter', 'aright'): ins.addAction(self.a[k])
-        coffee = QAction(ticon(['help-donate', 'emblem-favorite', 'face-smile-big'], '☕'), 'Buy Me a Coffee', self)
-        coffee.setToolTip('Insert a “Buy me a coffee” button, matched to the site palette (asks for your page link the first time)')
-        coffee.triggered.connect(self.insert_coffee_button); self.a['coffee'] = coffee
-        ins.addSeparator(); ins.addAction(coffee)
-        cw = ins.widgetForAction(coffee)
-        if cw: cw.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        # No coffee icon here (JAN-749): *"Remove 'buy me coffee' from icon bar."*
+        # `a['coffee']` is built in build_menus and lives in Insert ▸ Navigation &
+        # Buttons; Help's own coffee item -- the one Jan ticked -- is untouched.
         self.addToolBar(Qt.TopToolBarArea, ins)
         # Companion "just a…" apps: edit images in PAINT, make documents/PDFs in PAGEdesigner.
         from PySide6.QtWidgets import QToolButton as _QTB, QMenu as _QM
@@ -14852,13 +15032,15 @@ class MainWindow(QMainWindow):
                           'alignment, zoom and rotation inside the frame.')
         prop_a.triggered.connect(lambda _=False: self.picture_frame_dialog())
         photo.addAction(prop_a); self.a['picframe'] = prop_a
-        for name, icons, glyph in (
-            ('PhotoLab (PAINTcanvas)', ['darktable', 'applications-graphics'], '◉'),
-            ('Cutout (PAINTcanvas)', ['edit-cut', 'gimp-tool-scissors'], '✂')):
-            pa = QAction(ticon(icons, glyph), name, self)
-            pa.setToolTip('Edit the selected picture in just a… PAINTcanvas')
-            pa.triggered.connect(lambda _=False: self.edit_in_paint())
-            photo.addAction(pa)
+        # No 'PhotoLab (PAINTcanvas)' and no 'Cutout (PAINTcanvas)' here (JAN-749).
+        # Jan: *"You have 'paint canvas' option 3 times on icon bar."* He was counting
+        # correctly -- those two plus Apps ▸ Edit in PAINTcanvas were three buttons
+        # with three different names calling one `edit_in_paint()`, so two of them
+        # offered a choice that did not exist. The hand-off keeps the one button it
+        # needs, on the Apps bar where the other companion apps are; what the two
+        # dropped ones named is covered beside them anyway -- Cutout Studio is in-app
+        # and right here, and PhotoLab's eleven adjustments are on the picture's own
+        # context menu (FEATURE-PARITY C).
         pos_a = QAction(ticon(['transform-move', 'object-align-horizontal-center'], '✥'),
                         'Position Image', self)
         pos_a.setCheckable(True)
@@ -14919,10 +15101,21 @@ class MainWindow(QMainWindow):
     def build_hint_bar(self):
         """The hint row under the canvas — PAGEdesigner's `HintBarRow` in Python.
 
-        A `QLabel` in a chromeless dock, deliberately not a `QToolBar`: a
-        `QToolBarLayout` re-reads its contents margins from the style on *every*
-        `StyleChange`, so a toolbar here would lose its left inset the first time
-        the desktop scheme moved, which is every `theme_follow_desktop` wake.
+        **A toolbar and not a dock, and that is the whole of JAN-749's last item.**
+        Jan: *"The bottom hint bar should go all the way to the left edge."* It was
+        a `QDockWidget` in the bottom dock area, and a dock area sits *inside* the
+        toolbar areas -- so the row started at the Tools rail's right edge and left
+        the first 128px of the base of the window (measured offscreen at 1456px
+        wide) wearing the status bar's tone instead. A bottom *toolbar* area spans
+        the full width, which is how PAGEdesigner's own row has been built since
+        JAN-596 and lines this one up with the status bar under it.
+
+        The reason it was a dock was a real one and is answered rather than
+        ignored: `QToolBarLayout` re-reads its contents margins from the style on
+        *every* `StyleChange`, so a toolbar here would lose its inset the first
+        time the desktop scheme moved, which is every `theme_follow_desktop` wake.
+        `HintBarRow` takes them off again when that happens, and the 6px the hint
+        text is inset by is the label's own margin, not the row's.
 
         **It wears the bar grey and draws no edge of its own**, both from
         `flat_hint` -- which is also why `flat_hint` has moved off the status bar
@@ -14941,19 +15134,22 @@ class MainWindow(QMainWindow):
         self.hint_bar.setTextInteractionFlags(Qt.NoTextInteraction)
         self.hint_bar.setFixedHeight(REGION_HINT_H)
         self.hint_bar.setContentsMargins(REGION_HINT_PAD, 0, 0, 0)
+        # The label *is* the row: it carries the grey, so it has to be the full width
+        # of the window and not the width of whatever sentence is in it. A toolbar
+        # layout hands its surplus to expanding items only, and a QLabel is Preferred
+        # -- which measured as 539px of grey and 917px of the row behind it.
+        self.hint_bar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         flat_hint(self.hint_bar)
 
-        d = QDockWidget('Hint Bar', self)
-        d.setObjectName('hintBarDock')
-        d.setTitleBarWidget(QWidget(d))          # no grab handle: it is a row, not a panel
-        d.setContentsMargins(0, 0, 0, 0)         # or the dock eats the label's last pixel
-        d.setFixedHeight(REGION_HINT_H)          # and the row reads a pixel short
-        d.setFeatures(QDockWidget.NoDockWidgetFeatures)
-        d.setAllowedAreas(Qt.BottomDockWidgetArea)
-        d.setWidget(self.hint_bar)
-        self.hint_dock = d
-        self.addDockWidget(Qt.BottomDockWidgetArea, d)
-        self.view_menu.addAction(d.toggleViewAction())
+        r = HintBarRow('Hint Bar', self)
+        r.setObjectName('hintBarRow')
+        r.setMovable(False); r.setFloatable(False)   # it is a row, not a panel
+        r.addWidget(self.hint_bar)
+        if r.layout() is not None:
+            r.layout().setContentsMargins(0, 0, 0, 0)
+        self.hint_row = r
+        self.addToolBar(Qt.BottomToolBarArea, r)
+        self.view_menu.addAction(r.toggleViewAction())
 
     def build_status(self):
         sb = self.statusBar()
