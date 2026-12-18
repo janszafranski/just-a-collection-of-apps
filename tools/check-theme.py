@@ -237,6 +237,49 @@ THEME_DISABLED = (
     ('HighlightedText', ('onSurfaceVariant', 'outline')),
 )
 
+#: The accent roles, and where a *mirrored* palette takes them from instead of
+#: from `theme_mirror` (JAN-743).
+#:
+#: Mirroring lightness is right for a surface. A surface is near-neutral, so
+#: 255 - l moves it and leaves it the colour it was: Window #0d0d0d -> #f2f2f2,
+#: L* 3.64 -> 95.49, which is the mirror of the lightness and nothing else.
+#:
+#: An accent is not a surface, and Jan found it: *"the highlight on the app in
+#: 'lightmode' is dark blue, rather than the correct system colour"*. Two things
+#: go wrong at once and both are measured on his own scheme. Material You's
+#: primary is tone 80 on a dark scheme and tone 40 on a light one, so the light
+#: one is not the dark one upside down to begin with; and HSL saturation is
+#: *relative* to lightness, so a pale tint mirrors into a vivid shade. His
+#: primary #c2c1ff is L* 80.1 and mirrors to #00003e at L* 3.1 -- not the L* 19.9
+#: even a lightness mirror would ask for, but a near-black fill, with his own
+#: window text unreadable on it at dL* 5.8. That is the dark blue, and it is also
+#: the dark-over-dark he reported in the same breath.
+#:
+#: The scheme carries the answer already, under Material You's own name for it:
+#: `inversePrimary` *is* primary for the opposite polarity. On the dark fixture
+#: it is #595992, L* 40.2, against the light fixture's own primary at L* 39.9; on
+#: the light fixture it is #ffb77a, L* 79.9, against the dark fixture's L* 80.1.
+#: A third of an L* either way, so this is the desktop's figure and not one this
+#: file invented -- which is the whole of JAN-206 and the reason there is no
+#: literal here to tune.
+#:
+#: The ink that goes on it comes from the scheme too, in `theme_mirror_accent`:
+#: whichever of its two surface extremes reads on the new fill, by contrast ratio
+#: rather than by lightness -- `theme_contrast` is where that distinction turns
+#: out not to be pedantry on this exact pair.
+#: A scheme carrying no `inversePrimary` keeps the mirrored accent, because a
+#: wrong-looking highlight is better than one with no relationship to the scheme
+#: at all; both fixtures carry it, as do caelestia's 110 roles and matugen's 50.
+THEME_MIRROR_ROLES = (
+    ('Highlight', ('inversePrimary',)),
+    ('Link',      ('inversePrimary',)),
+)
+
+#: Where the ink on a mirrored accent comes from: the scheme's two surface
+#: extremes, of which the one with more contrast against the new fill wins.
+#: Named rather than inlined so that the pair being chosen between is visible.
+THEME_ACCENT_INK = ('onSurface', 'onBackground', 'surface', 'background')
+
 
 def theme_scheme_path():
     """The file the desktop writes its live scheme into.
@@ -280,6 +323,28 @@ def theme_mirror(col):
     out = _TColor()
     out.setHsl(max(0, h), s, 255 - l, a)
     return out
+
+
+def theme_contrast(a, b):
+    """WCAG contrast ratio between two colours, 1.0 (same) to 21.0 (black/white).
+
+    `theme_polarity` decides which end of the range a colour is at and
+    `lightnessF` is good enough for that. Choosing the ink for a fill is a
+    different question and needs the perceptual answer: on the mirrored mocha
+    accent #595992, HSL lightness puts #000000 marginally further away than
+    #e5e1e7, while the contrast ratios are 3.35 and 6.31 -- so the measure that
+    is good enough for a polarity picks the unreadable one here. Measured on
+    JAN-743, which is where that ink became something this file chooses at all.
+    """
+    def y(col):
+        c = _TColor(col)
+        def lin(v):
+            v /= 255.0
+            return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+        return (0.2126 * lin(c.red()) + 0.7152 * lin(c.green())
+                + 0.0722 * lin(c.blue()))
+    lo, hi = sorted((y(a), y(b)))
+    return (hi + 0.05) / (lo + 0.05)
 
 
 def theme_read_scheme(path=None):
@@ -336,14 +401,63 @@ def theme_palette_from_scheme(scheme):
     return pal
 
 
-def theme_mirror_palette(pal):
-    """Every role in every group, mirrored. See `theme_mirror`."""
+def theme_mirror_palette(pal, scheme=None):
+    """Every role in every group, mirrored. See `theme_mirror`.
+
+    With the `scheme` the palette was built from, the accent roles are then put
+    back on the scheme's own opposite-polarity accent rather than left on the
+    mirror -- `THEME_MIRROR_ROLES` is why, and `theme_mirror_accent` is how. The
+    argument is optional because the other caller is mirroring Qt's palette,
+    where there is no scheme to ask.
+    """
     out = _TPalette(pal)
     for group in (_TPalette.Active, _TPalette.Inactive, _TPalette.Disabled):
         for role, _ in THEME_ROLES:
             r = getattr(_TPalette, role)
             out.setColor(group, r, theme_mirror(pal.color(group, r)))
+    if scheme is not None:
+        theme_mirror_accent(out, scheme)
     return out
+
+
+def theme_mirror_accent(pal, scheme):
+    """Put a mirrored palette's accent back on the scheme's own, in place.
+
+    Active and Inactive only: Disabled's Highlight is a *surface* role
+    (`THEME_DISABLED`), and mirroring a surface is the thing that works.
+
+    See `THEME_MIRROR_ROLES` for the measurements and for why `inversePrimary`
+    is the right role to read rather than a lightness this file picks.
+    """
+    colours = scheme['colours']
+
+    def pick(names):
+        for n in names:
+            if n in colours:
+                return _TColor(colours[n])
+        return None
+
+    groups = (_TPalette.Active, _TPalette.Inactive)
+    fill = None
+    for role, names in THEME_MIRROR_ROLES:
+        col = pick(names)
+        if col is None:
+            continue
+        for group in groups:
+            pal.setColor(group, getattr(_TPalette, role), col)
+        if role == 'Highlight':
+            fill = col
+    if fill is None:
+        return                              # no inversePrimary: keep the mirror
+    # The ink on it: whichever of the scheme's two surface extremes reads on the
+    # new fill. `theme_contrast` rather than lightness -- see the note there.
+    inks = [c for c in (pick(THEME_ACCENT_INK[:2]), pick(THEME_ACCENT_INK[2:]))
+            if c is not None]
+    if not inks:
+        return
+    ink = max(inks, key=lambda c: theme_contrast(c, fill))
+    for group in groups:
+        pal.setColor(group, _TPalette.HighlightedText, ink)
 
 
 def _theme_gtk_window_bg():
@@ -518,7 +632,11 @@ def theme_resolve(mode='auto'):
         else:
             now = theme_polarity(_TApp.palette().color(_TPalette.Window))
     if mode in ('light', 'dark') and mode != now:
-        pal = theme_mirror_palette(pal if pal is not None else _TApp.palette())
+        # The scheme goes in only when it is what `pal` was built from: mirroring
+        # Qt's palette against a scheme that could not fill one would put the
+        # desktop's accent on a palette with none of its other colours in it.
+        pal = theme_mirror_palette(pal if pal is not None else _TApp.palette(),
+                                   scheme if source == 'scheme.json' else None)
         now, source = mode, source + ' (mirrored)'
     return pal, now, source
 
@@ -841,6 +959,94 @@ def sheets(path):
     return out
 
 
+#: One rule of a stylesheet: `selector { declarations }`, with nothing nested,
+#: which is all Qt's subset of CSS can express.
+RULE = re.compile(r'([^{}]*)\{([^{}]*)\}')
+
+#: A fill taken from the scheme's selection colour.
+HIGHLIGHT_FILL = re.compile(r'background(?:-color)?\s*:\s*palette\(\s*highlight\s*\)')
+
+#: An ink stated in the same rule, whatever it is. Not required to *be*
+#: `highlighted-text`: a rule may have a reason for another colour, and this is
+#: asking that the question was answered rather than dictating the answer.
+RULE_INK = re.compile(r'(?<!-)\bcolor\s*:')
+
+#: Rules that fill with the highlight and state no ink, each because the ink is
+#: not theirs to state. Matched on the selector, per app, the way OUTLINE_EXEMPT
+#: in check-flat.py is -- a list with reasons rather than a silent skip.
+HIGHLIGHT_EXEMPT = (
+    ('collectionofapps', '#approw',
+     'the selected app row: its banner is artwork and its caption and badge each '
+     'carry an opaque background of their own, so nothing is drawn on this fill'),
+    ('movie', 'QSplitter::handle:hover',
+     'a splitter handle has no text on it'),
+    ('digitalartist', 'QSlider::handle:horizontal',
+     'a slider handle has no text on it'),
+)
+
+
+def unbrace(text):
+    """A sheet read back out of f-string source, with its braces as Qt sees them.
+
+    `sheets()` hands back the source segment where the sheet is not a plain
+    constant, so an f-string arrives with its CSS braces doubled and its
+    substitutions still in single ones -- `handle{{background:{flat_tone(-1)}}}`.
+    Rule-splitting on that finds nothing it can read. So the doubled pair is
+    parked, what is left in single braces is a substitution and goes, and the
+    pair comes back as the one brace it meant.
+
+    A doubled brace is what says this is f-string source at all, and a segment
+    without one is left alone -- its single braces are the sheet's own. Stripping
+    them regardless deletes whole rules: the launcher's selected row is
+    `'#approw{background:palette(highlight);}' if on else ...`, a plain string in
+    a conditional, and treating its one rule as a substitution made it vanish
+    from this check rather than fail it.
+    """
+    if '{{' not in text:
+        return text
+    text = text.replace('{{', '\x01').replace('}}', '\x02')
+    text = re.sub(r'\{[^{}]*\}', '', text)
+    return text.replace('\x01', '{').replace('\x02', '}')
+
+
+def dark_on_dark(path, app):
+    """Rules that fill with `palette(highlight)` and leave the ink unsaid.
+
+    JAN-743, the third of Jan's three light-mode faults: *"3 icons everywhere are
+    blocks ✗ ie selected highlight dark over dark icon"*, and *"most of
+    highlighted icons text should be light. It works here on icon bar
+    (horizontal) but not elsewhere"*. The icon bar he says works is
+    `flat_toolbar`, whose checked rule states
+    `background:palette(highlight);color:palette(highlighted-text)` -- the fill
+    and the ink together. The scheme designs those two as a pair; taking the fill
+    without the ink leaves whatever `window-text` happens to be on it, which on
+    his Light override is #1c181e on a #595992 fill at 2.80:1 -- measured, and
+    unreadable.
+
+    So a rule that takes the fill has to say something about the ink. It is not
+    told *what* to say: `HIGHLIGHT_EXEMPT` carries the three rules in the suite
+    that genuinely have no ink to state, each with the reason.
+
+    This cannot see a fill resolved into an f-string -- the kit's own menu sheet
+    is one, because a `palette()` reference there would resolve against the
+    palette `darkly` put on the bar (JAN-218). Those go through `--live`, which
+    measures pixels instead of reading source.
+    """
+    bad = []
+    exempt = {sel for a, sel, _ in HIGHLIGHT_EXEMPT if a == app}
+    for line, text in sheets(path):
+        if text is None:
+            continue
+        for m in RULE.finditer(unbrace(text)):
+            selector, body = m.group(1).strip(), m.group(2)
+            if not HIGHLIGHT_FILL.search(body) or RULE_INK.search(body):
+                continue
+            if any(sel in selector for sel in exempt):
+                continue
+            bad.append((line, ' '.join(selector.split())[:60]))
+    return bad
+
+
 def offences(path):
     bad = []
     for line, text in sheets(path):
@@ -885,7 +1091,7 @@ import importlib.util, json, os, shutil, sys, tempfile, time
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ['JUSTA_THEME'] = 'auto'
 from PySide6.QtWidgets import QApplication
-from PySide6.QtGui import QPalette
+from PySide6.QtGui import QColor, QPalette
 
 app_py, dark_fx, light_fx = sys.argv[1], sys.argv[2], sys.argv[3]
 work = tempfile.mkdtemp(prefix='check-theme-')
@@ -1019,6 +1225,28 @@ for fixture, mode in ((light_fx, 'dark'), (dark_fx, 'light')):
     # JAN-217 was reported on: mirroring mocha puts Window 13/255 off white, and
     # the desk used to clamp onto the paper and leave the page with no edge.
     assert_desk(pal, f'the {mode} override on {os.path.basename(fixture)}')
+
+# 3a. And the override's *accent* is the scheme's, not a mirror of it (JAN-743).
+#     Case 3 above asked only that the highlight pair stay apart in lightness,
+#     and the fault it missed satisfied that comfortably: mirroring mocha's
+#     #c2c1ff gave #00003e, L* 3.1, a near-black fill with a light ink on it --
+#     apart, and the dark blue Jan reported. So this asks the two questions case
+#     3 could not: where the fill came from, and whether anything can be read on
+#     it. 4.5 is WCAG AA for body text; the four arms measure 6.3 and up.
+MIN_ACCENT_CONTRAST = 4.5
+for fixture, mode in ((light_fx, 'dark'), (dark_fx, 'light')):
+    install(fixture)
+    want = mod.theme_read_scheme(fixture)['colours'].get('inversePrimary')
+    pal, _, _ = mod.theme_resolve(mode)
+    hi = pal.color(QPalette.Highlight)
+    assert hi.name() == QColor(want).name(), \
+        (f'the {mode} override highlight is {hi.name()}, not the scheme\'s own '
+         f'inversePrimary {QColor(want).name()} -- JAN-743')
+    ink = pal.color(QPalette.HighlightedText)
+    got = mod.theme_contrast(ink, hi)
+    assert got >= MIN_ACCENT_CONTRAST, \
+        (f'{ink.name()} on {hi.name()} is {got:.2f}:1 in the {mode} override -- '
+         f'a selection nothing can be read on')
 
 # 4. 'auto' with no scheme file anywhere does not crash and does not invent one.
 os.remove(live)
@@ -1313,6 +1541,18 @@ def main():
             faults.append(f'{rel}: {len(bad)} hardcoded colour(s) in chrome')
             for line, colour, context in bad:
                 faults.append(f'  {rel}:{line}: {colour}   {context}')
+
+    # 1a. And no selection fill with the ink left unsaid (JAN-743).
+    for f in files:
+        rel = os.path.relpath(f, REPO)
+        app = os.path.basename(os.path.dirname(f))
+        for line, selector in dark_on_dark(f, app):
+            faults.append(f'  {rel}:{line}: `{selector}` fills with '
+                          f'palette(highlight) and states no colour -- the ink '
+                          f'left on it is window-text, which is dark over dark '
+                          f'in the polarity the scheme did not design the fill '
+                          f'for (JAN-743). Say color:palette(highlighted-text), '
+                          f'or add it to HIGHLIGHT_EXEMPT with the reason.')
 
     # 2. Something fills the palette, in every app, from one source of truth.
     for app in APPS:
