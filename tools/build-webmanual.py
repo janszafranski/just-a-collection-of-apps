@@ -51,6 +51,10 @@ OUT = ROOT / "build" / "webcreator"
 #: what lets OUT move without the cover losing its artwork.
 SRC = APPDIR
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# The shortcut chapter every guide now carries (JAN-740). Beside this file,
+# so the import works wherever the generator is run from.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import guide_shortcuts                                             # noqa: E402
 _REAL_ARGS = sys.argv[1:]
 sys.argv = ["build-webmanual", "--no-startup"]   # the app reads this to skip its Startup Assistant
 
@@ -359,6 +363,11 @@ def capture(full=True):
     # --- workspace & panels (live window) --------------------------------
     _log("capture: workspace…")
     w = _win()
+    # The keys the app itself answers to, for the guide's shortcut chapter
+    # (JAN-740). Read off the live window, so a key that changes in the app
+    # changes in the guide at the next build and one that only ever existed in
+    # the guide cannot exist at all.
+    IM["shortcuts"] = guide_shortcuts.collect(w)
     PC_add(w, HOME)
     try:
         w.view.fit_width()
@@ -2258,6 +2267,11 @@ spot on the page, which is ideal for a long one-page site with "jump to section"
 of the way to give the page the full width and reappearing when you reach for them. <b>Pin</b> a panel to keep it
 open when you want it fixed. The behaviour is ported from PAGEdesigner, so the two apps now feel the same.</p>""")]))
 
+    # The app's own keys, collected from the live window in capture() and
+    # rendered here, so the guide answers Jan's "add keyboard shortcuts in all
+    # help bits" with the real list rather than a typed one (JAN-740).
+    ch.append(guide_shortcuts.chapter(IM.get("shortcuts"), K))
+
     parts.append(("Part VII", "Reference", ch))
     return parts
 
@@ -2332,6 +2346,7 @@ content. WEBcreator writes the sitemap and sharing tags for you.</p>"""))
 ({K('F7')}) and <b>Check Links</b>. Then click <b>Publish</b>: WEBcreator writes the whole site and walks you
 through putting it online &mdash; the drag-and-drop route needs no account at all.</p>
 {f('device', 'Preview your site at phone, tablet and desktop widths before publishing.')}"""))
+    S.append(guide_shortcuts.section(IM.get("shortcuts"), K))
     S.append(("Where to go next", """
 <p>That is the whole round trip: new site → pages → text, pictures, shapes and web objects → arrange → SEO →
 publish. The <b>User Guide</b> covers every feature in depth, with worked projects and a full reference. And
