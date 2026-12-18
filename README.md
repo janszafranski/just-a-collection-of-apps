@@ -156,6 +156,8 @@ just-a-collection-of-apps/
 │   │                            answers a right-*click*
 │   ├── check-layout-memory.py   every app opens where you left it: moves a
 │   │                            dock, quits, and reopens in a fresh process
+│   │                            (--closed also closes a panel and collapses a
+│   │                            side, the half the restore used to undo)
 │   ├── fixtures/             one dark scheme and one light, for that guard
 │   └── test-install-destinations.sh   their tests
 └── docs/                    the site at janszafranski.github.io
