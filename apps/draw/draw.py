@@ -8221,6 +8221,15 @@ class AutoHidePanels(QObject):
 
     def toggle_pinned(self): self.set_pinned(not self.pinned)
 
+    #: The width the side opens back to — what it was when the user collapsed it. In memory it is
+    #: learned by set_pinned() above; across a restart the window persists it, because otherwise
+    #: the first reveal of a side left collapsed fell back to the 260 literal below and then stuck
+    #: there, so a 320-wide Gallery panel came back 320 while pinned and 260 as a flyout (JAN-742).
+    def target_width(self): return self._target_w
+
+    def set_target_width(self, w):
+        self._target_w = int(w) or None
+
     def reveal(self):
         """Slide the side's panels into view (unpinned only). Stays open until a click collapses it."""
         if self.pinned or self.revealed: return
@@ -9118,6 +9127,9 @@ class Main(QMainWindow):
     def _apply_autohide_settings(self):
         for side, ah, act in (('pin_left', self.ah_left, self.act_pin_left),
                               ('pin_right', self.ah_right, self.act_pin_right)):
+            # Seed the flyout width BEFORE the pin state: an unpinned side hides its docks, and
+            # from then on the only record of how wide the user had them is this number.
+            ah.set_target_width(self.settings.value(side + '_width', 0, type=int))
             pinned = self.settings.value(side, True, type=bool)
             act.setChecked(pinned)
             ah.set_pinned(pinned)
@@ -9128,6 +9140,8 @@ class Main(QMainWindow):
         key = 'pin_left' if ah is getattr(self, 'ah_left', None) else 'pin_right'
         if act.isChecked() != ah.is_pinned(): act.setChecked(ah.is_pinned())
         self.settings.setValue(key, ah.is_pinned())
+        if ah.target_width():
+            self.settings.setValue(key + '_width', int(ah.target_width()))
 
     def _panel(self):
         """A scrollable panel body with a tidy vertical layout."""
