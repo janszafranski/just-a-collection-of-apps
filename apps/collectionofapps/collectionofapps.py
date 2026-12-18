@@ -2194,6 +2194,12 @@ HINT_FURNITURE = (
 )
 
 
+#: How many times apply_control_hints() has run. An app can carry a full
+#: CONTROL_HINTS and still hover to nothing if nobody calls it, and that failure
+#: is invisible to a count of the dict -- tools/check-hints.py reads this.
+_HINTS_APPLIED = 0
+
+
 def hint_key(text):
     """The key a control's label is looked up under in CONTROL_HINTS.
 
@@ -2267,6 +2273,8 @@ def apply_control_hints(obj):
     Qt's label echo is not that and is overwritten. Returns the number set, so a
     caller can assert it did something.
     """
+    global _HINTS_APPLIED
+    _HINTS_APPLIED += 1
     install_menu_hints(obj)
     # And again once the window has been laid out. The menu bar's overflow menu
     # -- the popup behind the chevron when the window is too narrow to show every
@@ -2364,6 +2372,33 @@ def install_menu_hints(win=None):
         hint_menu(m)
     return len(menus)
 # --- end control hints kit ----------------------------------------------------
+
+#: What each control DOES, for the hover (JAN-727). Keyed by `hint_key(label)`,
+#: which is the label lower-cased with the accelerator ampersand and any trailing
+#: ellipsis dropped -- so 'Save &As…' and 'Save as' are one entry.
+#:
+#: The house rule, and tools/check-hints.py enforces it over all seven apps:
+#: **say the effect, not the name**. A sentence that repeats its own label is a
+#: fault there rather than coverage -- that tautology, not an absent tooltip, was
+#: the defect JAN-723 reported.
+#:
+#: The launcher is a short list because it is a short program: one row per app
+#: and one pane of the things those apps made. Install and Update are the two
+#: that most needed a sentence, because the row says neither where the app comes
+#: from nor that the button has anything to download.
+CONTROL_HINTS = {
+    'install': 'Fetch this app and set it up on this computer, desktop entry and '
+               'all — it is not on the machine yet',
+    'update': 'Replace the installed copy of this app with the newer one that '
+              'was found',
+    '▾ recent': 'Show or hide the list of files these apps opened most recently',
+    'filelist': 'Everything the apps have saved into your "just a…" folders, '
+                'newest first — double-click one to open it in its app',
+    'user guide': "Open the launcher's own guide, in the window the apps share",
+    'about': 'Which build of the launcher this is, and where it came from',
+    'buy me a coffee ☕': 'Say thank you to the person who writes these — opens '
+                         'buymeacoffee.com in your browser',
+}
 
 #: The empty tone either side of the file pane's boxes, the same on both sides.
 #: 25 rather than 12 because the pane's left neighbour is the app column's
@@ -3592,6 +3627,12 @@ class Launcher(QMainWindow):
         self.setFixedSize(w, min(480, self._max_h))
         self._position_winbtns()
         self._center_on_screen()
+
+        # Every control exists by here, so the authored hint can go on anything
+        # still carrying Qt's label echo (JAN-727). A row built later -- the
+        # Windows check rewrites Install/Update below -- keeps its own text,
+        # because a tooltip set at the construction site wins over this.
+        apply_control_hints(self)
 
         if IS_WINDOWS:
             self.win_check_all()

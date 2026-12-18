@@ -2214,6 +2214,12 @@ HINT_FURNITURE = (
 )
 
 
+#: How many times apply_control_hints() has run. An app can carry a full
+#: CONTROL_HINTS and still hover to nothing if nobody calls it, and that failure
+#: is invisible to a count of the dict -- tools/check-hints.py reads this.
+_HINTS_APPLIED = 0
+
+
 def hint_key(text):
     """The key a control's label is looked up under in CONTROL_HINTS.
 
@@ -2287,6 +2293,8 @@ def apply_control_hints(obj):
     Qt's label echo is not that and is overwritten. Returns the number set, so a
     caller can assert it did something.
     """
+    global _HINTS_APPLIED
+    _HINTS_APPLIED += 1
     install_menu_hints(obj)
     # And again once the window has been laid out. The menu bar's overflow menu
     # -- the popup behind the chevron when the window is too narrow to show every
@@ -2384,6 +2392,104 @@ def install_menu_hints(win=None):
         hint_menu(m)
     return len(menus)
 # --- end control hints kit ----------------------------------------------------
+
+#: What each control DOES, for the hover (JAN-727). Keyed by `hint_key(label)`,
+#: which is the label lower-cased with the accelerator ampersand and any trailing
+#: ellipsis dropped -- so 'Save &As…' and 'Save as' are one entry.
+#:
+#: The house rule, and tools/check-hints.py enforces it over all seven apps:
+#: **say the effect, not the name**. 'Thinners' on a slider labelled Thinners is
+#: not a hint, and a sentence that repeats its own label is rejected rather than
+#: counted -- that tautology, not an absent tooltip, was the defect JAN-723
+#: reported. Start with a verb where the control acts, with a noun phrase where
+#: it only sets a value. No full stop: these read as labels, not prose.
+#:
+#: Half of this file's entries are tool-settings sliders, and they are the half
+#: worth most: ArtRage's model is that paint is a wet, lit, three-dimensional
+#: material, and Loading / Thinners / Thickness are the three knobs that say so.
+#: Nobody reading the word "Thinners" learns that thinning the paint is what lets
+#: the canvas show through it.
+#:
+#: A tooltip set at the construction site beats anything here, because that site
+#: knows which instance it is on -- the Layers pod's Opacity passes its own
+#: sentence to LabeledSlider, because how much of a *layer* shows through is not
+#: how solid the airbrush lays paint down, and the two sliders share a label.
+CONTROL_HINTS = {
+    # ---- menu bar: what is behind each title -------------------------------
+    'file': 'Start, open, save and export a painting',
+    'edit': 'Step back and forward through the strokes you have made',
+    'view': 'Zoom, flip the canvas to check it, and the light/dark override',
+    'canvas': 'The paper itself, and how the light falls across it',
+    'punch': 'Knock a shape through the paint without erasing any of it',
+    'help': 'The guide, what this build is, and where to say thank you',
+
+    # ---- File ---------------------------------------------------------------
+    'new': 'Start a fresh canvas at a size and paper you choose',
+    'open': 'Open a painting saved on this computer, layers and wet paint and all',
+    'save': 'Write the painting back to the file it came from',
+    'save as': 'Write the painting to a new file and carry on in that one',
+    'export image (png/jpg)': 'Write a flat picture for sharing — one layer, no '
+                              'wet paint, nothing to carry on painting from',
+    'quit': 'Close DIGITALartist',
+
+    # ---- Edit ---------------------------------------------------------------
+    'undo': 'Take back the last stroke',
+    'redo': 'Put back the stroke you just took back',
+
+    # ---- View ---------------------------------------------------------------
+    'zoom in': 'Look closer at the paint — the painting itself is unchanged',
+    'zoom out': 'Pull back to see more of the canvas at once',
+    'fit': 'Size the view so the whole canvas is on screen',
+    'quick flip horizontal': 'Mirror the view left-to-right, the old trick for '
+                             'spotting a drawing that has gone crooked — the '
+                             'painting is not flipped, only your view of it',
+    'quick flip vertical': 'Mirror the view top-to-bottom to check it; the '
+                           'painting itself is not flipped',
+
+    # ---- Canvas -------------------------------------------------------------
+    'lighting': 'Set where the light comes from, which decides the shadow thick '
+                'paint casts on the canvas',
+
+    # ---- Punch (CraftArtist's word for it, JAN-686) --------------------------
+    'punch from a png': 'Trace the see-through parts of a PNG and use that shape '
+                        'as the hole',
+    'punch through (all layers)': 'Take the hole all the way down to the bare '
+                                  'canvas, through every layer',
+    'punch this layer only': 'Cut the hole in the layer you picked it on and '
+                             'leave the ones underneath showing through',
+    'release punch': 'Take the hole back out — the paint under it was never erased',
+
+    # ---- Help ---------------------------------------------------------------
+    'about': 'Which build of DIGITALartist this is, and what it is modelled on',
+    'buy me a coffee ☕': 'Say thank you to the person who writes these — opens '
+                         'buymeacoffee.com in your browser',
+
+    # ---- Tools pod: the two that apply to every tool ------------------------
+    'size': 'How wide a mark the tool leaves, up to 100 pixels across',
+    'pressure': 'How hard the stroke presses — harder means more paint and, on '
+                'the tools that taper, a wider mark',
+
+    # ---- Tool settings: the wet-paint model, one slider at a time -----------
+    'loading': 'How much paint is on the brush before it starts to run dry',
+    'thinners': 'How far the paint is thinned — thin paint spreads further and '
+                'lets the canvas show through it',
+    'thickness': 'How far the paint stands off the canvas, which is what the '
+                 'lighting casts its shadow from',
+    'softness': 'How soft the edge of the mark is, from a crisp line to a smudge',
+    'grain': 'How much the texture of the paper breaks the mark up',
+    'tilt': 'How far the pencil is laid over, from drawing on its point to '
+            'shading with the side of the lead',
+    'color bleed': 'How far wet colour creeps into the colour beside it',
+    'paper wet': 'How wet the paper is, which is how far a wash runs before it '
+                 'stops',
+    'smudge': 'How much paint the knife lifts and drags along with it',
+    'opacity': 'How solid the paint goes down, from a veil to full cover',
+    'hardness': 'How sharp the airbrush edge is, from a soft cloud to a hard disc',
+    'insta-dry': 'Lay the next strokes on dry, so they sit on top instead of '
+                 'mixing into the paint already there',
+    'auto clean': 'Rinse the brush between strokes instead of carrying the last '
+                  'colour into the next one',
+}
 
 # --- right-drag pan kit -- generated by tools/check-right-drag-pan.py --write -
 # Right-drag moves the page, in every app (JAN-417). Jan, on JAN-412:
@@ -3731,11 +3837,17 @@ class LabeledSlider(QWidget):
     """A compact labelled 0..100 slider with a live value readout (Tool Settings strip)."""
     changed = Signal(float)
 
-    def __init__(self, label, value=0.5, parent=None):
+    def __init__(self, label, value=0.5, parent=None, tip=None):
         super().__init__(parent)
         lay = QHBoxLayout(self); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(6)
         self.lab = QLabel(label); self.lab.setFixedWidth(74)
         self.sld = QSlider(Qt.Horizontal); self.sld.setRange(0, 100)
+        # The slider is what the pointer lands on and it carries no text of its
+        # own -- the label beside it is a separate QLabel -- so its hint has to
+        # come from here, keyed by that label (JAN-727). `tip` is for the two
+        # sliders whose label means something different from the shared
+        # sentence: Opacity on a layer is not Opacity on the airbrush.
+        self.sld.setToolTip(tip or control_hint(label))
         self.sld.setValue(int(value * 100))
         self.val = QLabel('%d%%' % int(value * 100)); self.val.setFixedWidth(34)
         lay.addWidget(self.lab); lay.addWidget(self.sld, 1); lay.addWidget(self.val)
@@ -4051,6 +4163,11 @@ class Main(QMainWindow):
         self._build_punch_pod()
         self._reposition_pods()
         self.select_tool('oil')
+        # Last, because select_tool() builds the tool-settings strip: the
+        # authored hint goes on anything still carrying Qt's label echo
+        # (JAN-727). The strip is rebuilt per tool, and the sliders in it take
+        # their hint from LabeledSlider, so a later tool is covered too.
+        apply_control_hints(self)
 
     # ---------------------------------------------------------------- menu
     def _build_menu(self):
@@ -4191,6 +4308,8 @@ class Main(QMainWindow):
         row.addWidget(self.swatch)      # _refresh_swatch() paints it, below
         self.hex_edit = QLineEdit(); self.hex_edit.setFixedWidth(84)
         self.hex_edit.setPlaceholderText('#rrggbb')
+        self.hex_edit.setToolTip('Type a colour as #rrggbb and press Enter to '
+                                 'paint with it')
         self.hex_edit.returnPressed.connect(self._hex_entered)
         row.addWidget(self.hex_edit)
         eyeb = QToolButton(); eyeb.setText('⦿'); eyeb.setToolTip('Eyedropper (Alt-click canvas)')
@@ -4201,6 +4320,8 @@ class Main(QMainWindow):
         self.rgb_spins = []
         for ch in 'RGB':
             sp = QSpinBox(); sp.setRange(0, 255); sp.setPrefix(ch + ' ')
+            sp.setToolTip('How much %s is in the painting colour, 0 to 255'
+                          % {'R': 'red', 'G': 'green', 'B': 'blue'}[ch])
             sp.valueChanged.connect(self._rgb_spin_changed)
             rgbrow.addWidget(sp); self.rgb_spins.append(sp)
         self.colour_pod.body.addLayout(rgbrow)
@@ -4212,6 +4333,7 @@ class Main(QMainWindow):
                   '#2980b9', '#8e44ad', '#795548', '#ecf0f1', '#2c3e50', '#16a085']
         for i, c in enumerate(preset):
             b = QToolButton(); b.setFixedSize(20, 20); flat_swatch(b, c)
+            b.setToolTip('Paint with this colour (%s)' % c)
             b.clicked.connect(lambda _=False, cc=c: self._set_hex(cc))
             b.setContextMenuPolicy(Qt.CustomContextMenu)
             sw.addWidget(b, i // 6, i % 6)
@@ -4227,6 +4349,7 @@ class Main(QMainWindow):
         r, g, b = self.color_rgb()
         c = '#%02x%02x%02x' % (int(r * 255), int(g * 255), int(b * 255))
         b2 = QToolButton(); b2.setFixedSize(20, 20); flat_swatch(b2, c)
+        b2.setToolTip('Paint with this colour (%s)' % c)
         b2.clicked.connect(lambda _=False, cc=c: self._set_hex(cc))
         self._sample_grid.addWidget(b2, self._sample_n // 6, self._sample_n % 6)
         self._sample_n += 1
@@ -4282,9 +4405,15 @@ class Main(QMainWindow):
             btns.addWidget(b)
         self.layers_pod.body.addLayout(btns)
         self.blend_combo = QComboBox(); self.blend_combo.addItems(BLEND_MODES)
+        self.blend_combo.setToolTip("How this layer's paint mixes with the "
+                                    'layers under it')
         self.blend_combo.currentTextChanged.connect(self._blend_changed)
         self.layers_pod.body.addWidget(self.blend_combo)
-        self.op_sld = LabeledSlider('Opacity', 1.0)
+        # Not the shared 'opacity' sentence: on a layer it is how much of the
+        # layer shows, and on the airbrush it is how solid the paint goes down.
+        self.op_sld = LabeledSlider(
+            'Opacity', 1.0,
+            tip='How much of this layer shows through to the ones under it')
         self.op_sld.changed.connect(self._opacity_changed)
         self.layers_pod.body.addWidget(self.op_sld)
         self._refresh_layers()
@@ -4316,11 +4445,15 @@ class Main(QMainWindow):
         self.punch_spin = {}
         for col, (key, lbl, lo, hi) in enumerate((('x', 'X', -9999, 9999), ('y', 'Y', -9999, 9999))):
             sp = QSpinBox(); sp.setRange(lo, hi)
+            sp.setToolTip('Where the punch sits %s the canvas, in pixels'
+                          % ('across' if key == 'x' else 'down'))
             sp.valueChanged.connect(lambda _v, k=key: self._punch_moved(k))
             grid.addWidget(QLabel(lbl), 0, col * 2); grid.addWidget(sp, 0, col * 2 + 1)
             self.punch_spin[key] = sp
         self.punch_scale = QSpinBox(); self.punch_scale.setRange(5, 800); self.punch_scale.setSuffix(' %')
         self.punch_scale.setValue(100)
+        self.punch_scale.setToolTip('How big the hole is, against the picture it '
+                                    'was traced from')
         self.punch_scale.valueChanged.connect(lambda _v: self._punch_moved('scale'))
         grid.addWidget(QLabel('Size'), 1, 0); grid.addWidget(self.punch_scale, 1, 1, 1, 3)
         body.addLayout(grid)
