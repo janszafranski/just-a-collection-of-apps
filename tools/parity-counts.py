@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Count WEBcreator's parity register, so no card has to write a total down.
+"""Count an app's parity register, so no card has to write a total down.
 
-    python3 tools/parity-counts.py            # the totals and the sections
-    python3 tools/parity-counts.py --quiet    # the one-line total only
+    python3 tools/parity-counts.py            # every app, totals and sections
+    python3 tools/parity-counts.py --app paint
+    python3 tools/parity-counts.py --quiet    # the one-line totals only
 
 This is the recipe `docs/FEATURE-PARITY.md` used to carry in prose, run instead
 of asked for. Its own words, before this file existed:
@@ -40,6 +41,11 @@ from `def test_` in `test_parity.py`, which is what a case is — not from the
 suite's own run, so this stays a 30 ms text count rather than a PySide6 import.
 `python3 -m unittest -v test_parity` remains the thing that proves the cases
 pass; this only says how many there are to prove.
+
+*Why it takes an app.* It was WEBcreator-only until JAN-226, which gave
+PAINTcanvas its first register and its first suite. Both halves sit at a fixed
+place inside the app's own directory, so the second app cost one entry in
+`APPS` and no new arithmetic — and the third will cost the same.
 """
 import argparse
 import re
@@ -47,8 +53,15 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-REGISTER = ROOT / "apps" / "webcreator" / "docs" / "FEATURE-PARITY.md"
-SUITE = ROOT / "apps" / "webcreator" / "test_parity.py"
+
+#: Every app that keeps a register, by its directory name under ``apps/``.
+APPS = ("webcreator", "paint")
+
+
+def paths(app: str):
+    """``(register, suite)`` for one app. Both are at a fixed place inside it."""
+    base = ROOT / "apps" / app
+    return base / "docs" / "FEATURE-PARITY.md", base / "test_parity.py"
 
 #: A box, at the start of a line, with the indent the register uses.
 BOX = re.compile(r"^\s*- \[([x ])\]", re.MULTILINE)
@@ -81,22 +94,33 @@ def main() -> int:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--quiet", action="store_true",
-                    help="the one-line total only")
+                    help="the one-line totals only")
+    ap.add_argument("--app", choices=APPS, action="append",
+                    help="count one app (repeatable); default is all of them")
     args = ap.parse_args()
 
-    for path in (REGISTER, SUITE):
+    for app in (args.app or APPS):
+        if count(app, quiet=args.quiet) != 0:
+            return 2
+    return 0
+
+
+def count(app: str, quiet: bool = False) -> int:
+    """Print one app's totals, and its per-section breakdown unless quiet."""
+    register, suite = paths(app)
+    for path in (register, suite):
         if not path.is_file():
             print(f"not found: {path.relative_to(ROOT)}", file=sys.stderr)
             return 2
 
-    text = REGISTER.read_text(encoding="utf-8")
+    text = register.read_text(encoding="utf-8")
     marks = [m.group(1) for m in BOX.finditer(text)]
     ticked, opened = marks.count("x"), marks.count(" ")
-    cases = len(set(CASE.findall(SUITE.read_text(encoding="utf-8"))))
+    cases = len(set(CASE.findall(suite.read_text(encoding="utf-8"))))
 
-    print(f"{ticked} ticked, {opened} open or declined, {ticked + opened} boxes; "
-          f"{cases} cases in test_parity.py")
-    if args.quiet:
+    print(f"{app}: {ticked} ticked, {opened} open or declined, "
+          f"{ticked + opened} boxes; {cases} cases in test_parity.py")
+    if quiet:
         return 0
 
     rows = sections(text)
@@ -110,6 +134,7 @@ def main() -> int:
     if placed != ticked + opened:
         print(f"\n  note: {ticked + opened - placed} box(es) are above the first "
               f"'## X.' heading and are in the total but in no section")
+    print()
     return 0
 
 
