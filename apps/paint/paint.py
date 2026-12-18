@@ -10932,6 +10932,15 @@ class AutoHidePanels(QObject):
 
     def toggle_pinned(self): self.set_pinned(not self.pinned)
 
+    #: The width the side opens back to — what it was when the user collapsed it. In memory it is
+    #: learned by set_pinned() above; across a restart the window persists it, because otherwise
+    #: the first reveal of a side left collapsed fell back to the 260 literal below and then stuck
+    #: there, so a panel left 320px wide came back 320 while pinned and 260 as a flyout (JAN-742).
+    def target_width(self): return self._target_w
+
+    def set_target_width(self, w):
+        self._target_w = int(w) or None
+
     def reveal(self):
         """Slide the side's panels into view (unpinned only). Stays open until a click collapses it."""
         if self.pinned or self.revealed: return
@@ -12907,6 +12916,9 @@ class Main(QMainWindow):
         QTimer.singleShot(0, self._apply_autohide_settings)
 
     def _apply_autohide_settings(self):
+        # Seed the flyout width BEFORE the pin state: an unpinned side hides its docks, and from
+        # then on the only record of how wide the user had them is this number (JAN-742).
+        self.ah_right.set_target_width(self.settings.value('pin_right_width', 0, type=int))
         pinned = self.settings.value('pin_right', True, type=bool)
         self.act_pin_right.setChecked(pinned)
         self.ah_right.set_pinned(pinned)
@@ -12915,6 +12927,8 @@ class Main(QMainWindow):
         if self.act_pin_right.isChecked() != ah.is_pinned():
             self.act_pin_right.setChecked(ah.is_pinned())
         self.settings.setValue('pin_right', ah.is_pinned())
+        if ah.target_width():
+            self.settings.setValue('pin_right_width', int(ah.target_width()))
 
     def refresh_layers(self):
         if not hasattr(self, 'layer_list'): return
