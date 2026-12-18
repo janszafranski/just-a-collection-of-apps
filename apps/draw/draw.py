@@ -2539,6 +2539,278 @@ def install_menu_hints(win=None):
     return len(menus)
 # --- end control hints kit ----------------------------------------------------
 
+#: What each control DOES, for the hover (JAN-727). Keyed by `hint_key(label)`,
+#: which is the label lower-cased with the accelerator ampersand and any trailing
+#: ellipsis dropped -- so 'Save &As…' and 'Save as' are one entry.
+#:
+#: The house rule, and tools/check-hints.py enforces it over all seven apps:
+#: **say the effect, not the name**. 'Line Style' on a control labelled Line Style
+#: is not a hint, and a sentence that repeats its own label is a fault there
+#: rather than coverage -- that tautology, not an absent tooltip, was the defect
+#: JAN-723 reported. Start with a verb where the control acts, a noun phrase where
+#: it only sets a value, and no full stop.
+#:
+#: Two things about this app in particular.
+#:
+#: The **boolean and node commands are the ones worth the words**. Union,
+#: Subtract, Intersect and Difference are four names for four different shapes
+#: coming out of the same two going in, and nobody learns which is which from the
+#: names; Make Cusp / Smooth / Symmetric are three ways for a curve to pass
+#: through the same point. Those nine sentences are most of the value in this
+#: file.
+#:
+#: `TOOL_HINTS` beside the tool table is a **different thing and stays separate**:
+#: it is the HintLine text that goes in the status bar when a tool is picked, and
+#: it is written as an instruction for the next drag -- 'Rectangle: drag to draw;
+#: hold Shift when resizing for a square'. The entries here answer the pointer
+#: resting on the button, and on the Tools menu's copy of the same label, and they
+#: say what the tool is *for*. Neither reads well in the other's place, so they
+#: are not folded into one.
+CONTROL_HINTS = {
+    # ---- menu bar: what is behind each title -------------------------------
+    'file': 'Start, open, save, print and export a drawing',
+    'edit': 'Undo, the clipboard, and duplicating what is selected',
+    'view': 'Zoom, the grid and guides, the panels, and the light/dark override',
+    'arrange': 'Stacking order, alignment, grouping and the boolean shape commands',
+    'tools': 'Choose what the pointer draws with, from Select to the Knife',
+    'help': 'The guides, what this build is, and where to say thank you',
+
+    # ---- File ---------------------------------------------------------------
+    'new': 'Start an empty drawing',
+    'open svg': 'Open an SVG drawing from this computer, as editable objects',
+    'save as svg': 'Write the drawing out as SVG, which keeps every object '
+                   'editable and opens in any browser',
+    'print': 'Send the drawing to a printer, at paper size',
+    'export pdf': 'Write a PDF, with the colour profile chosen for print or screen',
+    'export png (quick)': 'Write a PNG of the whole drawing straight away, at '
+                          'screen resolution and with no questions',
+    'export as picture': 'Write a picture of the drawing, choosing the format, '
+                         'the size and whether the background stays transparent',
+    'quit': 'Close DRAWplus',
+
+    # ---- Edit ---------------------------------------------------------------
+    'undo': 'Take back the last change',
+    'redo': 'Put back the change you just took back',
+    'duplicate': 'Drop a copy of the selection a little off the original, '
+                 'selected and ready to move',
+    'replicate (grid of copies)': 'Fill a grid of rows and columns with copies of '
+                                  'the selection, spaced as you set',
+    'delete node': 'Take this point out of the path and let the curve close up '
+                   'through where it was',
+    'edit text': 'Put the cursor in this text so the words can be changed on the '
+                 'canvas',
+    'edit frame text': 'Open the paragraph text of this frame in a window, rather '
+                       'than typing into the box on the canvas',
+    'edit in paintcanvas': 'Hand this picture to PAINTcanvas to retouch, and take '
+                           'the result back into the drawing',
+
+    # ---- View ---------------------------------------------------------------
+    'zoom in': 'Look closer at the drawing — the objects are not resized',
+    'zoom out': 'Pull back to see more of the page at once',
+    'zoom +': 'Look closer at the drawing — the objects are not resized',
+    'zoom −': 'Pull back to see more of the page at once',
+    'zoom 100%': 'Show the drawing at its true size, one drawing unit to one '
+                 'screen pixel',
+    '100%': 'Show the drawing at its true size, one drawing unit to one screen pixel',
+    'show grid': 'Draw the measuring grid behind the objects — it never prints',
+    'grid spacing': 'How far apart the grid lines sit, in the current units',
+    'snap to grid guides': 'Make objects jump to the nearest grid line or guide '
+                            'as you drag, so edges line up exactly',
+    'add horizontal guide': 'Drop a guide line across the page to align objects '
+                            'against — it never prints',
+    'add vertical guide': 'Drop a guide line down the page to align objects '
+                          'against — it never prints',
+    'clear guides': 'Take every guide line off the page at once',
+    'measurement units': 'Which unit the rulers, the grid and every size box in '
+                         'the app count in',
+    'millimetres': 'Measure the page in millimetres, the usual choice for print',
+    'centimetres': 'Measure the page in centimetres',
+    'pixels': 'Measure the page in screen pixels, the usual choice for work that '
+              'stays on screen',
+    'show layers panel': 'Show the panel that lists the layers and which one new '
+                         'objects land on',
+    'gallery': 'Ready-made pictures and shapes to drag straight onto the page',
+    'style': 'Saved looks — line, fill and effects together — to apply in one click',
+    'colour': 'The fill and line colour of the selection, with the swatch '
+              'libraries and a picker',
+
+    # ---- the toolbars, by name ----------------------------------------------
+    'standard': 'The row of buttons for the commands used most',
+
+    # ---- Tools: what each one is FOR (TOOL_HINTS says how to drag it) --------
+    'select': 'Pick objects up, move them, and drag a handle to resize or rotate',
+    'node (edit curves)': 'Reshape a path by dragging the points it is made of, '
+                          'and the handles that curve it',
+    'node': 'Reshape a path by dragging the points it is made of',
+    'freehand': 'Draw a line that follows the pointer, as if with a pencil',
+    'brush (pressure)': 'Paint a ribbon that swells and tapers — a natural-media '
+                        'stroke, still a vector you can reshape afterwards',
+    'pen (bézier curves)': 'Build an exact curve point by point, pulling out the '
+                           'handles that bend it',
+    'b-spline (smooth control curve)': 'Draw a curve by dropping points it is '
+                                       'pulled towards rather than passes '
+                                       'through — easier for a long fair curve',
+    'line': 'Draw one straight segment between two points',
+    'rectangle': 'Draw a rectangle or, holding Shift, a square',
+    'ellipse': 'Draw an ellipse or, holding Shift, a circle',
+    'quickshape': 'Draw one of the ready-made shapes — stars, arrows, banners — '
+                  'and keep its handles to adjust the shape afterwards',
+    'text': 'Place artistic text: a line of type you can scale, rotate and put '
+            'on a path',
+    'frame text (word-wrap box)': 'Drag out a box that paragraph text flows and '
+                                  'wraps inside, for a block of copy',
+    'image': 'Put a picture from this computer on the page',
+    'picture': 'Put a picture from this computer on the page',
+    'insert picture': 'Put a picture from this computer on the page',
+    'replace picture': 'Swap in a different picture, keeping the frame, the size '
+                       'and the effects of the old one',
+    'vector flood fill (fill an enclosed region)': 'Click inside an area that '
+                                                   'lines enclose and get a new '
+                                                   'filled shape the exact size '
+                                                   'of that gap',
+    'dimension line': 'Draw a measured arrow between two points that reports the '
+                      'distance and keeps reporting it when the drawing changes',
+    'connector': 'Join two objects with a line that stays joined when either of '
+                 'them is moved',
+    'perspective (drag corners)': 'Pull the four corners of the selection about, '
+                                  'so it reads as lying at an angle',
+    'add perspective (drag corners)': 'Pull the four corners of the selection '
+                                      'about, so it reads as lying at an angle',
+    'reset perspective': 'Put the corners back square and drop the distortion',
+    'envelope (mesh warp)': 'Bend the selection on a mesh, so straight edges can '
+                           'curve',
+    'add envelope (mesh warp)': 'Bend the selection on a mesh, so straight edges '
+                                'can curve',
+    'reset envelope': 'Straighten the mesh out and drop the warp',
+    'envelope: arch': 'Bow the selection up in the middle, as on a curved banner',
+    'envelope: bulge': 'Swell the selection outwards from its centre',
+    'envelope: pinch': 'Squeeze the selection inwards towards its centre',
+    'envelope: wave': 'Ripple the selection along its length',
+    'distort (perspective / envelope)': 'The two ways to push a shape out of '
+                                        'true: corners for perspective, a mesh '
+                                        'for a warp',
+    'knife (cut shapes)': 'Drag a line across a shape to cut it into two separate '
+                          'shapes',
+    'bulge': 'A stroke heaviest in the middle and tapering at both ends',
+    'roughen': 'Shake the outline into a rough, hand-drawn edge, by an amount you set',
+
+    # ---- Arrange: order, alignment, grouping ---------------------------------
+    'bring to front': 'Put the selection in front of everything else on its layer',
+    'bring forward': 'Move the selection one place up the stack',
+    'send backward': 'Move the selection one place down the stack',
+    'send to back': 'Put the selection behind everything else on its layer',
+    'flip horizontal': 'Mirror the selection left-to-right, in place',
+    'flip vertical': 'Mirror the selection top-to-bottom, in place',
+    'group': 'Tie the selected objects together so they move, scale and rotate '
+             'as one',
+    'ungroup': 'Break a group back into the objects it was made of',
+    'lock / unlock': 'Stop the selection being picked up or dragged by accident — '
+                     'and let it be again',
+    'align': 'Line the selected objects up on one edge, or on their centres',
+    'align left': 'Line the selected objects up on their left edges',
+    'align right': 'Line the selected objects up on their right edges',
+    'align top': 'Line the selected objects up on their top edges',
+    'align bottom': 'Line the selected objects up on their bottom edges',
+    'align centre': 'Line the selected objects up on their vertical centres',
+    'align middle': 'Line the selected objects up on their horizontal centres',
+    'distribute': 'Space the selected objects out evenly between the two at the ends',
+    'distribute horizontally': 'Put equal gaps across, between the leftmost and '
+                               'rightmost objects',
+    'distribute vertically': 'Put equal gaps down, between the topmost and '
+                             'bottommost objects',
+
+    # ---- the boolean four, which is why this file exists ---------------------
+    'combine': 'Make the selected shapes one object with one outline, so where '
+               'they overlap becomes a hole',
+    'union (add)': 'Fuse the selected shapes into their combined outline — the '
+                   'overlap disappears',
+    'subtract (front from back)': 'Cut the shape in front out of the one behind '
+                                  'it, and throw the cutter away',
+    'intersect': 'Keep only the part where the selected shapes overlap and throw '
+                 'the rest away',
+    'difference (exclude overlap)': 'Keep everything the shapes do not have in '
+                                    'common, and make the overlap a hole',
+    'convert to curves': 'Turn a shape or a piece of text into an ordinary '
+                         'editable path — its own handles go, its nodes arrive',
+    'blend': 'Morph one selected object into the other through a row of in-between '
+             'steps',
+
+    # ---- nodes: three ways through the same point ----------------------------
+    'make cusp': 'Let the curve change direction sharply at this point — the two '
+                 'handles move independently',
+    'make smooth': 'Keep the curve flowing through this point, handles in line '
+                   'but free to differ in length',
+    'make symmetric': 'Keep the curve flowing through this point with handles of '
+                      'equal length either side, so the curvature matches',
+    'cycle node type (press c)': 'Step this point round cusp, smooth and '
+                                 'symmetric to see which the curve wants',
+
+    # ---- text on a path, and type ---------------------------------------
+    'add text': 'Place a line of artistic text at the middle of the page',
+    'fit text to path': 'Run the selected text along the selected line or curve, '
+                        'so it follows its shape',
+    'detach text from path': 'Take the text off its path and leave both, the text '
+                             'reading straight again',
+    'small caps': 'Set the lower-case letters as small capitals',
+    'b': 'Set the selected text in bold',
+    'i': 'Set the selected text in italic',
+
+    # ---- line, fill and transparency ----------------------------------------
+    'fill': 'The colour or pattern inside the selected shape',
+    'gradient fill': 'Fill the shape with a blend between colours, straight or '
+                     'radial, with the handles to aim it',
+    'texture / pattern fill': 'Fill the shape with a repeating picture or texture '
+                              'instead of a flat colour',
+    'picture fill': 'Fill the shape with a picture, cropped to the shape',
+    'line style (dashes arrows)': 'How the outline is drawn — its dashes, its '
+                                   'ends and whether it carries an arrowhead',
+    'opacity': 'How solid the selection is — below full, whatever is behind it '
+               'shows through',
+    'transparency gradient': 'Fade the selection out across itself, from solid to '
+                             'see-through',
+    'plain ink (no texture)': 'Lay the brush stroke down as flat ink, with none '
+                              'of the natural-media grain',
+    'calligraphic nib': 'Draw as a chisel nib would, thick across the stroke and '
+                        'thin along it',
+    'constant': 'Keep the stroke the same width from end to end',
+    'taper start': 'Start the stroke at a point and open out to full width',
+    'taper end': 'Hold full width and close the stroke to a point',
+    'taper both': 'Start and finish at a point, fullest in the middle',
+    'pressure studio (brush profile)': 'Draw the curve that says how the stroke '
+                                       'swells and tapers along its length',
+    'custom curve (pressure studio)': 'Use the profile you drew in the Pressure '
+                                      'studio for the width of the stroke',
+
+    # ---- pictures -----------------------------------------------------------
+    'photolab': 'Adjust the brightness, contrast and colour of the selected '
+                'picture, without leaving the drawing',
+    'cutout studio': 'Rub the background away from the selected picture and keep '
+                     'the subject on a transparent ground',
+    'autotrace / vectorise': 'Trace the selected picture into editable vector '
+                             'paths, so it can be recoloured and scaled cleanly',
+
+    # ---- the punch (CraftArtist's word for it) -------------------------------
+    'punch': 'Knock the punch shape through the picture or shape underneath, '
+             'leaving a hole rather than erasing anything',
+    'open the punch well': 'Show the well that holds the punch shapes this '
+                          'drawing can use',
+    'punch shape from a png': 'Trace the see-through parts of a PNG and keep that '
+                             'shape as a punch',
+    'shape → punch shape': 'Turn the selected shape into a punch, so it can knock '
+                           'its outline through something else',
+    'punch through (all layers below)': 'Take the hole down through every layer '
+                                        'under the punch, not just the one below it',
+    'release punch': 'Take the hole back out — what was under it was never erased',
+
+    # ---- Help ---------------------------------------------------------------
+    'quick start guide': 'The short guide: one drawing from a blank page to a '
+                         'finished file',
+    'user guide': 'The full guide, in the window the apps share',
+    'about': 'Which build of DRAWplus this is, and what it is modelled on',
+    'buy me a coffee ☕': 'Say thank you to the person who writes these — opens '
+                         'buymeacoffee.com in your browser',
+}
+
 # --- right-drag pan kit -- generated by tools/check-right-drag-pan.py --write -
 # Right-drag moves the page, in every app (JAN-417). Jan, on JAN-412:
 # *"ALSO can you make the right-click drag move the page/document in all the
@@ -8793,6 +9065,11 @@ class Main(QMainWindow):
         # and wears the bars' grey, with no seam drawn above its own text.
         flat_hint(self.statusBar())
         self.refresh_layers(); self.sync_props()
+        # Every control exists by here, so the authored hint can go on anything
+        # still carrying Qt's label echo (JAN-727). The tool rail's own two-line
+        # tooltips and the swatch hexes are set at their construction sites and
+        # win over this, because that site knows which instance it is on.
+        apply_control_hints(self)
         # HintLine starts with the default (Select) tool's hint.
         self.statusBar().showMessage(self.TOOL_HINTS.get('select', ''))
 
@@ -9223,6 +9500,8 @@ class Main(QMainWindow):
         tgt.addWidget(QLabel('Apply to:')); tgt.addWidget(self.sw_fill_rb); tgt.addWidget(self.sw_line_rb); tgt.addStretch(1)
         v.addLayout(tgt)
         self.pal_cb = QComboBox(); self.pal_cb.addItems(list(SWATCH_PALETTES.keys()))
+        self.pal_cb.setToolTip('Which library of ready-mixed colours the grid '
+                               'below shows')
         self.pal_cb.currentTextChanged.connect(self._fill_swatch_grid)
         v.addWidget(self.pal_cb)
         self.swatch_host = QWidget(); self.swatch_grid = QGridLayout(self.swatch_host)
@@ -9240,7 +9519,9 @@ class Main(QMainWindow):
             if w: w.deleteLater()
         cols = SWATCH_PALETTES.get(name, SWATCH_PALETTES['Standard'])
         for i, c in enumerate(cols):
-            b = QToolButton(); b.setFixedSize(26, 26); b.setToolTip(c); flat_swatch(b, c)
+            b = QToolButton(); b.setFixedSize(26, 26); flat_swatch(b, c)
+            b.setToolTip(f'Give the selection this colour ({c}) — as its fill or '
+                         f'its line, whichever "Apply to" is set to above')
             b.clicked.connect(lambda _=0, col=c: self._apply_colour(col, self._swatch_target()))
             self.swatch_grid.addWidget(b, i // 6, i % 6)
 
@@ -9260,12 +9541,20 @@ class Main(QMainWindow):
         sa, v = self._panel()
         form = QFormLayout()
         self.ln_w = QSpinBox(); self.ln_w.setRange(0, 200); self.ln_w.setSuffix(' px')
+        self.ln_w.setToolTip('How thick the outline is drawn, in pixels — 0 for '
+                             'no outline at all')
         self.ln_w.setValue(self.canvas.sw); self.ln_w.valueChanged.connect(self.set_sw)
         self.ln_dash = QComboBox()
+        self.ln_dash.setToolTip('Whether the outline is drawn solid or broken '
+                                'into dashes or dots')
         for k, lbl in (('solid', 'Solid'), ('dash', 'Dashed'), ('dot', 'Dotted'), ('dashdot', 'Dash-dot')):
             self.ln_dash.addItem(lbl, k)
         self.ln_dash.activated.connect(lambda _=0: self._set_line_prop('dash', self.ln_dash.currentData()))
         self.ln_a0 = QComboBox(); self.ln_a1 = QComboBox()
+        self.ln_a0.setToolTip('What is drawn at the start of the line — nothing, '
+                              'an arrowhead or a dot')
+        self.ln_a1.setToolTip('What is drawn at the end of the line — nothing, an '
+                              'arrowhead or a dot')
         for cb in (self.ln_a0, self.ln_a1):
             for k, lbl in (('none', 'None'), ('arrow', 'Arrow'), ('dot', 'Dot')):
                 cb.addItem(lbl, k)
@@ -9275,6 +9564,9 @@ class Main(QMainWindow):
         self.ln_calli = QCheckBox('Calligraphic nib')
         self.ln_calli.toggled.connect(self._set_calligraphic)
         self.ln_nib = QSpinBox(); self.ln_nib.setRange(0, 180); self.ln_nib.setSuffix('°'); self.ln_nib.setValue(45)
+        self.ln_nib.setToolTip('Which way the chisel nib is held, in degrees — '
+                               'the stroke is thickest across the nib and '
+                               'thinnest along it')
         self.ln_nib.valueChanged.connect(lambda v: self._set_line_prop('nib_angle', int(v)))
         # Hairline (X8): a cosmetic 1-device-pixel line, constant at any zoom.
         self.ln_hair = QCheckBox('Hairline (1 px at any zoom)')
@@ -9333,11 +9625,15 @@ class Main(QMainWindow):
         v.addWidget(QLabel('Opacity'))
         row = QHBoxLayout()
         self.op_slider = QSlider(Qt.Horizontal); self.op_slider.setRange(0, 100); self.op_slider.setValue(100)
+        self.op_slider.setToolTip('How solid the selection is — below 100% '
+                                  'whatever is behind it shows through')
         self.op_slider.valueChanged.connect(self._op_changed)
         self.op_lbl = QLabel('100%'); self.op_lbl.setFixedWidth(42)
         row.addWidget(self.op_slider, 1); row.addWidget(self.op_lbl); v.addLayout(row)
         v.addWidget(QLabel('Blend mode'))
         self.blend_cb = QComboBox()
+        self.blend_cb.setToolTip('How the selection mixes with what is behind it '
+                                 '— Multiply darkens, Screen lightens')
         for lbl, key, _css in BLEND_MODES: self.blend_cb.addItem(lbl, key)
         self.blend_cb.activated.connect(self._blend_changed)
         v.addWidget(self.blend_cb)
@@ -9374,6 +9670,17 @@ class Main(QMainWindow):
             s.setRange(-10000, 10000); s.setSuffix(' px'); s.setDecimals(0)
         self.tf_w.setRange(1, 10000); self.tf_h.setRange(1, 10000)
         self.tf_r.setRange(-360, 360); self.tf_r.setSuffix('°'); self.tf_r.setDecimals(1)
+        for sp, tip in ((self.tf_x, 'Where the left edge of the selection sits, '
+                                    'measured from the left of the page'),
+                        (self.tf_y, 'Where the top edge of the selection sits, '
+                                    'measured from the top of the page'),
+                        (self.tf_w, 'How wide the selection is — typing a number '
+                                    'resizes it'),
+                        (self.tf_h, 'How tall the selection is — typing a number '
+                                    'resizes it'),
+                        (self.tf_r, 'How far the selection is turned, in degrees '
+                                    'clockwise about its own centre')):
+            sp.setToolTip(tip)
         for s in (self.tf_x, self.tf_y, self.tf_w, self.tf_h, self.tf_r):
             s.editingFinished.connect(self._apply_transform)
         form.addRow('X:', self.tf_x); form.addRow('Y:', self.tf_y)
@@ -9626,10 +9933,13 @@ class Main(QMainWindow):
     def _fonts_panel(self):
         sa, v = self._panel()
         self.font_combo = GroupedFontCombo(); self.font_combo.setCurrentFamily('Noto Sans')
+        self.font_combo.setToolTip('Which typeface the selected text is set in — '
+                                   'grouped by kind, serif and sans and the rest')
         self.font_combo.familyChanged.connect(self._font_apply)
         v.addWidget(QLabel('Font')); v.addWidget(self.font_combo)
         row = QHBoxLayout()
         self.font_size = QSpinBox(); self.font_size.setRange(4, 800); self.font_size.setSuffix(' px'); self.font_size.setValue(48)
+        self.font_size.setToolTip('How tall the selected text is set, in pixels')
         self.font_size.valueChanged.connect(self._font_apply)
         row.addWidget(QLabel('Size')); row.addWidget(self.font_size, 1); v.addLayout(row)
         bi = QHBoxLayout()
@@ -9639,6 +9949,8 @@ class Main(QMainWindow):
         bi.addWidget(self.font_bold); bi.addWidget(self.font_italic); bi.addStretch(1); v.addLayout(bi)
         tr = QHBoxLayout()
         self.font_track = QSpinBox(); self.font_track.setRange(-50, 200); self.font_track.setSuffix(' px'); self.font_track.setValue(0)
+        self.font_track.setToolTip('Extra space between every pair of letters — '
+                                   'negative tightens the word up')
         self.font_track.valueChanged.connect(self._font_apply)
         tr.addWidget(QLabel('Letter spacing')); tr.addWidget(self.font_track, 1); v.addLayout(tr)
         self.font_smallcaps = QCheckBox('Small caps'); self.font_smallcaps.toggled.connect(self._font_apply)
@@ -10039,6 +10351,10 @@ class Main(QMainWindow):
         self.stroke_btn = QPushButton('Line'); self.stroke_btn.clicked.connect(self.pick_stroke); top.addWidget(self.stroke_btn)
         top.addWidget(QLabel(' Width '))
         self.sw_spin = QSpinBox(); self.sw_spin.setRange(0, 80); self.sw_spin.setValue(self.canvas.sw); self.sw_spin.setSuffix(' px')
+        # Labelled by the QLabel beside it, so the control the pointer lands on
+        # carries no text and CONTROL_HINTS cannot reach it (JAN-727).
+        self.sw_spin.setToolTip('How thick the outline is drawn, in pixels — 0 '
+                                'for no outline at all')
         self.sw_spin.valueChanged.connect(self.set_sw); top.addWidget(self.sw_spin)
         top.addSeparator()
         top.addSeparator()
