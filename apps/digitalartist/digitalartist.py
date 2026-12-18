@@ -2614,6 +2614,9 @@ CONTROL_HINTS = {
     'release punch': 'Take the hole back out — the paint under it was never erased',
 
     # ---- Help ---------------------------------------------------------------
+    'quick start': 'The short guide: one painting from the bare canvas to the '
+                   'exported picture',
+    'user guide': 'The full guide, in the window the apps share',
     'about': 'Which build of DIGITALartist this is, and what it is modelled on',
     'buy me a coffee ☕': 'Say thank you to the person who writes these — opens '
                          'buymeacoffee.com in your browser',
@@ -2809,6 +2812,17 @@ class RightDragPan:
 # --- end right-drag pan kit ---------------------------------------------------
 
 NATIVE_EXT = ".ardigital"
+
+# The bundled guides, built by tools/build-digitalmanual.py and installed beside the
+# app (JAN-744). Spelt the same way as in the other six: the PDF where there is one,
+# the HTML otherwise, and the .pdf path either way when neither was installed — so
+# open_guide() has a name to say and the published copy to fall back to.
+HERE = os.path.dirname(os.path.abspath(__file__))
+MANUAL = next((p for p in (os.path.join(HERE, 'manual.pdf'), os.path.join(HERE, 'manual.html'))
+               if os.path.isfile(p)), os.path.join(HERE, 'manual.pdf'))
+QUICKSTART = next((p for p in (os.path.join(HERE, 'quickstart.pdf'),
+                               os.path.join(HERE, 'quickstart.html'))
+                   if os.path.isfile(p)), os.path.join(HERE, 'quickstart.pdf'))
 
 
 # ===================================================================== shared plumbing
@@ -4412,11 +4426,23 @@ class Main(QMainWindow):
         km.addSeparator()
         km.addAction('&Release Punch', self.release_punch)
         hm = m.addMenu('&Help')
+        hm.addAction('&Quick Start', self.open_quickstart)
+        hm.addAction('&User Guide', self.open_manual)
         hm.addAction('&About', lambda: QMessageBox.about(self, APP,
             '%s %s\nA natural-media painting studio modelled on ArtRage 6.\n'
             'Paint is a 3-D, lit, wet material on a textured canvas.' % (APP, VERSION)))
         hm.addSeparator()
         hm.addAction('Buy Me a Coffee  ☕', self.buy_coffee)
+
+    # ---------------------------------------------------------------- help
+
+    def open_manual(self):
+        # The suite's one guide window (JAN-740): Close, Print, Full Screen, zoom
+        # and the remembered size, the same here as in the other six.
+        open_guide(self, MANUAL, f'{APP} — User Guide')
+
+    def open_quickstart(self):
+        open_guide(self, QUICKSTART, f'{APP} — Quick Start')
 
     # ---------------------------------------------------------------- tools pod
 
