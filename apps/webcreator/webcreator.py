@@ -13569,16 +13569,23 @@ class ColorButton(QToolButton):
         self.color, self.on_pick, self.title, self.allow_none = color, on_pick, title, allow_none
         self.setToolTip(title); self.setIcon(swatch_icon(color, 18)); self.setAutoRaise(True)
         # Every colour button gets a dropdown: choose in a dialog, pick from the
-        # screen (eyedropper), and — when allowed — clear to None. The plain click
-        # still opens the colour dialog, so existing behaviour is unchanged.
+        # screen (eyedropper), and — when allowed — clear to None. InstantPopup, so
+        # the whole swatch opens it: a split button hid the dropdown behind a
+        # four-pixel arrow, which is the thing Jan asked us to stop doing. The
+        # colour dialog is still what the menu opens first, so a click and Return
+        # lands where the plain click used to.
         m = hint_menu(QMenu(self))
         m.addAction('Choose colour…', self.pick)
         m.addAction(ticon(['color-picker', 'gtk-color-picker', 'tool-measure', 'input-tablet'], '⊙'),
                     'Pick from screen', self.pick_screen)
         if allow_none:
             m.addAction(swatch_icon('', 16), 'None', lambda: self.on_pick(''))
-        self.setMenu(m); self.setPopupMode(QToolButton.MenuButtonPopup)
-        self.clicked.connect(self.pick)
+        self.setMenu(m); self.setPopupMode(QToolButton.InstantPopup)
+        # The swatch is the control, so it gets the whole button: InstantPopup still
+        # draws a drop-down arrow beside it under Fusion, which is that same
+        # four-pixel arrow. No colour in here -- it only takes the subcontrol away,
+        # so the button is still whatever the desktop paints it.
+        self.setStyleSheet('QToolButton::menu-indicator { image: none; width: 0; }')
 
     def pick(self):
         # Build the colour dialog non-statically so we can drop an eyedropper
