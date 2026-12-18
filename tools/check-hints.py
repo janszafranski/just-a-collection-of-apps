@@ -384,7 +384,7 @@ REMAINING = {
     "draw": {"echo": 0, "blank": 0},
     "movie": {"echo": 0, "blank": 0},
     "pagecreator": {"echo": 250, "blank": 55},
-    "paint": {"echo": 193, "blank": 43},
+    "paint": {"echo": 0, "blank": 0},
     # WEBcreator is done and holds at zero -- apps/webcreator/test_hints.py is
     # the same line asserted from inside the app's own suite (JAN-727).
     "webcreator": {"echo": 0, "blank": 0},
