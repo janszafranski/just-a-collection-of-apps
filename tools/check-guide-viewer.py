@@ -666,21 +666,33 @@ if win.guide_kind == 'pdf' and os.path.isfile(out):
 #    they have one, and a stale PDF beside a fresh page is exactly how a section
 #    gets written and never seen. Two phrases, not one: "Keyboard shortcuts"
 #    alone is in the table of contents whether the chapter is there or not.
+#
+#    Matched with the spaces taken out of both sides, because the spaces in
+#    extracted PDF text are not the document's. QtWebEngine writes each run as
+#    a TJ array of positioned glyphs, and pdfium turns a position adjustment it
+#    thinks is wide enough back into a space -- so a row that lands on a
+#    near-empty page comes out "Fit t h e p a g e t o t h e win d o w" while
+#    the same row mid-page comes out clean. Measured on WEBcreator's
+#    manual.pdf, where those keys spill onto page 127 and render perfectly
+#    (JAN-760). Dropping the spaces keeps the glyphs and their order, which is
+#    what the check is actually asking about.
 WANT = ('Keyboard shortcuts', 'Fit the page to the window')
+def squash(text):
+    return ''.join(text.split())
 if win.guide_kind == 'pdf':
     pages = []
     for page in range(win.guide_doc.pageCount()):
         pages.append(win.guide_doc.getAllText(page).text())
-        if all(w in ' '.join(' '.join(pages).split()) for w in WANT):
+        if all(squash(w) in squash(' '.join(pages)) for w in WANT):
             break
     body = ' '.join(pages)
 else:
     with open(guide, encoding='utf-8', errors='replace') as fh:
         body = fh.read()
-body = ' '.join(body.split())
+body = squash(body)
 for want in WANT:
-    check(want in body, f'the guide this app opens does not say {want!r} -- its '
-                        f'keyboard shortcut section is missing or stale. {remedy}')
+    check(squash(want) in body, f'the guide this app opens does not say {want!r} -- its '
+                                f'keyboard shortcut section is missing or stale. {remedy}')
 
 # 5. The size survives being closed and opened again.
 win.resize(640, 480)
