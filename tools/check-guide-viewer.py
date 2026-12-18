@@ -44,10 +44,20 @@ first that was true. It asserts the actions are there, that Full Screen goes bot
 ways, that the window remembers the size it was left at, and that Print reaches
 a printer -- printed to a PDF in a temp directory, so the check needs no paper.
 
-DIGITALartist bundles no guides at all and has no Help entries to put them on, so
-it gets the kit and is exempt from the call-site rule until JAN-744 gives it the
-documents. The exemption is measured from the files on disk, not a name in a
-list, so it lapses by itself the day the guides land.
+**What each app is expected to ship is a table** (`EXPECTED`), not a reading of
+the disk. The difference is the whole of JAN-744's regression hole: while
+DIGITALartist shipped nothing, this check measured the exemption *from the files
+on disk*, so "has no guides" excused "has no Help entries" and the run still
+passed. The reasoning was that the exemption would lapse by itself the day the
+guides landed -- and it did. What it did not do was stop excusing them again if
+they ever went away: measured on 18 December, with JAN-744's four files deleted
+from the merged tree, the check printed `note: digitalartist ships no
+manual/quickstart` and exited **0**. A check that cannot tell a document that was
+deleted from one that was never written is not a guard on the document.
+
+So the expectation is written down. The one app that is genuinely short is the
+launcher, which has never had a Quick Start -- that is JAN-766, and it is named
+here rather than inferred.
 """
 from __future__ import annotations
 
@@ -80,6 +90,16 @@ ENTRIES = {
     'open_manual': 'manual',
     'open_quickstart': 'quickstart',
 }
+
+#: What each app is expected to ship, written down rather than read off the disk.
+#: See the note in the module docstring: measuring the expectation from the files
+#: present is what let DIGITALartist's absence excuse itself, and would have let
+#: JAN-744's four documents be deleted again without the check noticing.
+#:
+#: The launcher is the one genuine short: it has never had a Quick Start, which is
+#: JAN-766. Delete that line when the card lands -- the check will then require it.
+EXPECTED = {app: set(ENTRIES) for app in APPS}
+EXPECTED['collectionofapps'] = {'open_manual'}
 
 #: What to do about a guide whose shortcut section is missing or stale, by app.
 #: WEBcreator's is not the same answer as everyone else's: its four guides are
@@ -528,10 +548,14 @@ def static(app):
         if own:
             faults.append(f'{app}: {func}() builds its own window -- the guide window '
                           f'is GuideWindow in the kit, and there is one of it')
-    if not guides(app):
-        # DIGITALartist, until JAN-744. Not a fault, and not silence either.
-        faults.append(f'note: {app} ships no manual/quickstart, so it has no guide '
-                      f'entry points to check (JAN-744)')
+    have = set(guides(app))
+    for func in sorted(EXPECTED[app] - have):
+        faults.append(f'{app}: ships no {ENTRIES[func]}.pdf or .html, so Help has '
+                      f'nothing for {func}() to open (JAN-744)')
+    if set(ENTRIES) - EXPECTED[app]:
+        missing = ', '.join(sorted(ENTRIES[f] for f in set(ENTRIES) - EXPECTED[app]))
+        faults.append(f'note: {app} has never shipped a {missing} -- that is JAN-766, '
+                      f'and it is exempted by name in EXPECTED, not by absence')
     return faults
 
 
