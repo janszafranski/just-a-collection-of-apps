@@ -666,6 +666,49 @@ THEME_DISABLED = (
     ('HighlightedText', ('onSurfaceVariant', 'outline')),
 )
 
+#: The accent roles, and where a *mirrored* palette takes them from instead of
+#: from `theme_mirror` (JAN-743).
+#:
+#: Mirroring lightness is right for a surface. A surface is near-neutral, so
+#: 255 - l moves it and leaves it the colour it was: Window #0d0d0d -> #f2f2f2,
+#: L* 3.64 -> 95.49, which is the mirror of the lightness and nothing else.
+#:
+#: An accent is not a surface, and Jan found it: *"the highlight on the app in
+#: 'lightmode' is dark blue, rather than the correct system colour"*. Two things
+#: go wrong at once and both are measured on his own scheme. Material You's
+#: primary is tone 80 on a dark scheme and tone 40 on a light one, so the light
+#: one is not the dark one upside down to begin with; and HSL saturation is
+#: *relative* to lightness, so a pale tint mirrors into a vivid shade. His
+#: primary #c2c1ff is L* 80.1 and mirrors to #00003e at L* 3.1 -- not the L* 19.9
+#: even a lightness mirror would ask for, but a near-black fill, with his own
+#: window text unreadable on it at dL* 5.8. That is the dark blue, and it is also
+#: the dark-over-dark he reported in the same breath.
+#:
+#: The scheme carries the answer already, under Material You's own name for it:
+#: `inversePrimary` *is* primary for the opposite polarity. On the dark fixture
+#: it is #595992, L* 40.2, against the light fixture's own primary at L* 39.9; on
+#: the light fixture it is #ffb77a, L* 79.9, against the dark fixture's L* 80.1.
+#: A third of an L* either way, so this is the desktop's figure and not one this
+#: file invented -- which is the whole of JAN-206 and the reason there is no
+#: literal here to tune.
+#:
+#: The ink that goes on it comes from the scheme too, in `theme_mirror_accent`:
+#: whichever of its two surface extremes reads on the new fill, by contrast ratio
+#: rather than by lightness -- `theme_contrast` is where that distinction turns
+#: out not to be pedantry on this exact pair.
+#: A scheme carrying no `inversePrimary` keeps the mirrored accent, because a
+#: wrong-looking highlight is better than one with no relationship to the scheme
+#: at all; both fixtures carry it, as do caelestia's 110 roles and matugen's 50.
+THEME_MIRROR_ROLES = (
+    ('Highlight', ('inversePrimary',)),
+    ('Link',      ('inversePrimary',)),
+)
+
+#: Where the ink on a mirrored accent comes from: the scheme's two surface
+#: extremes, of which the one with more contrast against the new fill wins.
+#: Named rather than inlined so that the pair being chosen between is visible.
+THEME_ACCENT_INK = ('onSurface', 'onBackground', 'surface', 'background')
+
 
 def theme_scheme_path():
     """The file the desktop writes its live scheme into.
@@ -709,6 +752,28 @@ def theme_mirror(col):
     out = _TColor()
     out.setHsl(max(0, h), s, 255 - l, a)
     return out
+
+
+def theme_contrast(a, b):
+    """WCAG contrast ratio between two colours, 1.0 (same) to 21.0 (black/white).
+
+    `theme_polarity` decides which end of the range a colour is at and
+    `lightnessF` is good enough for that. Choosing the ink for a fill is a
+    different question and needs the perceptual answer: on the mirrored mocha
+    accent #595992, HSL lightness puts #000000 marginally further away than
+    #e5e1e7, while the contrast ratios are 3.35 and 6.31 -- so the measure that
+    is good enough for a polarity picks the unreadable one here. Measured on
+    JAN-743, which is where that ink became something this file chooses at all.
+    """
+    def y(col):
+        c = _TColor(col)
+        def lin(v):
+            v /= 255.0
+            return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+        return (0.2126 * lin(c.red()) + 0.7152 * lin(c.green())
+                + 0.0722 * lin(c.blue()))
+    lo, hi = sorted((y(a), y(b)))
+    return (hi + 0.05) / (lo + 0.05)
 
 
 def theme_read_scheme(path=None):
@@ -765,14 +830,63 @@ def theme_palette_from_scheme(scheme):
     return pal
 
 
-def theme_mirror_palette(pal):
-    """Every role in every group, mirrored. See `theme_mirror`."""
+def theme_mirror_palette(pal, scheme=None):
+    """Every role in every group, mirrored. See `theme_mirror`.
+
+    With the `scheme` the palette was built from, the accent roles are then put
+    back on the scheme's own opposite-polarity accent rather than left on the
+    mirror -- `THEME_MIRROR_ROLES` is why, and `theme_mirror_accent` is how. The
+    argument is optional because the other caller is mirroring Qt's palette,
+    where there is no scheme to ask.
+    """
     out = _TPalette(pal)
     for group in (_TPalette.Active, _TPalette.Inactive, _TPalette.Disabled):
         for role, _ in THEME_ROLES:
             r = getattr(_TPalette, role)
             out.setColor(group, r, theme_mirror(pal.color(group, r)))
+    if scheme is not None:
+        theme_mirror_accent(out, scheme)
     return out
+
+
+def theme_mirror_accent(pal, scheme):
+    """Put a mirrored palette's accent back on the scheme's own, in place.
+
+    Active and Inactive only: Disabled's Highlight is a *surface* role
+    (`THEME_DISABLED`), and mirroring a surface is the thing that works.
+
+    See `THEME_MIRROR_ROLES` for the measurements and for why `inversePrimary`
+    is the right role to read rather than a lightness this file picks.
+    """
+    colours = scheme['colours']
+
+    def pick(names):
+        for n in names:
+            if n in colours:
+                return _TColor(colours[n])
+        return None
+
+    groups = (_TPalette.Active, _TPalette.Inactive)
+    fill = None
+    for role, names in THEME_MIRROR_ROLES:
+        col = pick(names)
+        if col is None:
+            continue
+        for group in groups:
+            pal.setColor(group, getattr(_TPalette, role), col)
+        if role == 'Highlight':
+            fill = col
+    if fill is None:
+        return                              # no inversePrimary: keep the mirror
+    # The ink on it: whichever of the scheme's two surface extremes reads on the
+    # new fill. `theme_contrast` rather than lightness -- see the note there.
+    inks = [c for c in (pick(THEME_ACCENT_INK[:2]), pick(THEME_ACCENT_INK[2:]))
+            if c is not None]
+    if not inks:
+        return
+    ink = max(inks, key=lambda c: theme_contrast(c, fill))
+    for group in groups:
+        pal.setColor(group, _TPalette.HighlightedText, ink)
 
 
 def _theme_gtk_window_bg():
@@ -947,7 +1061,11 @@ def theme_resolve(mode='auto'):
         else:
             now = theme_polarity(_TApp.palette().color(_TPalette.Window))
     if mode in ('light', 'dark') and mode != now:
-        pal = theme_mirror_palette(pal if pal is not None else _TApp.palette())
+        # The scheme goes in only when it is what `pal` was built from: mirroring
+        # Qt's palette against a scheme that could not fill one would put the
+        # desktop's accent on a palette with none of its other colours in it.
+        pal = theme_mirror_palette(pal if pal is not None else _TApp.palette(),
+                                   scheme if source == 'scheme.json' else None)
         now, source = mode, source + ' (mirrored)'
     return pal, now, source
 
@@ -1585,11 +1703,16 @@ def flat_desk_colour(w=None, paper=None):
 
     On a light scheme the one step this lands on is also the L2 header/card tone.
     That is allowed and not an accident of rounding: the desk is derived from the
-    document and is not a rung of the panel ladder, and the two never meet --
-    every `flat_card` and `flat_header` in the suite sits on a panel, and every
-    `flat_desk` surface holds a page, a canvas, a cut-out or a preview. The gaps
-    are printed per palette by `--ladder` so the day one of them does meet, the
-    number is already on the page.
+    document and is not a rung of the panel ladder, and the panel rungs never meet
+    it -- every `flat_card` and `flat_header` in the suite sits on a panel, and
+    every `flat_desk` surface holds a page, a canvas, a cut-out or a preview. The
+    gaps are printed per palette by `--ladder` so the day one of them does meet,
+    the number is already on the page.
+
+    The day came for one surface, knowingly: JAN-743 moved `flat_menubar` onto the
+    chrome-bar rung because Jan asked for the menu bar in the ruler's grey, and in
+    DIGITALartist the canvas is directly under that bar. So on a light scheme that
+    one pair is flush. It is one token to move back, named in `flat_menubar`.
 
     `w` is the widget being painted, so the tone comes off the palette that
     widget actually resolves rather than the application's. A dialog given its
@@ -1965,7 +2088,7 @@ class _FlatBarPalette(_FQObject):
         return False
 
 
-def flat_menubar(w, level=1, extra=''):
+def flat_menubar(w, level=FLAT_BAR_LEVEL, extra=''):
     """The window's menu bar, on the ladder and following the scheme (JAN-218).
 
     The one piece of chrome in the suite a third-party Qt style will take off
@@ -2007,30 +2130,54 @@ def flat_menubar(w, level=1, extra=''):
         returning None is the sheet-goes-somewhere-else case `flat_restyle`
         documents.
 
-    `level` 1 is the window's own rung, and that is deliberate rather than the
-    short way out. A header is one step up from the panel it titles
-    (`flat_header`), and a step would read well here too -- except that on every
-    light palette in `check-flat.py`'s table the L1 tone is *byte-for-byte* the
-    desk, because a light scheme's desk steps toward the text to get away from
-    white paper (JAN-217). DIGITALartist's canvas is the central widget directly
-    under this bar, so a header rung would merge the two. The window rung cannot:
-    `flat_desk_colour` keeps the desk `FLAT_TONE_MIN_DL` clear of the window by
-    construction, on every palette. A menu bar is part of the window's own field
-    rather than a lid on it, and the surface it has to be told apart from is the
-    work below it.
+    **The bar and its pulldowns are one surface, and it is `FLAT_BAR_LEVEL`**
+    (JAN-743). Jan, in light mode: *"menu bar should be same colour as its
+    pulldowns: same grey as the highlighted ruler"*, and of WEBcreator, *"the
+    menu bar (in light view) and its pulldowns should be dk grey (as in PAGE)"*.
+    That names a colour this kit already has: the ruler is a chrome bar and wears
+    `flat_bar_tone()`, as the toolbars, the block headings and the hint line do.
+    So the menu bar wears it too, and the drop-downs with it -- one token, three
+    clauses of his answered at once, and nothing for a fourth surface to drift
+    from. On his Light override the bar moves `#f2f2f2` -> `#e5e5e5`, which is
+    the ruler beneath it byte-for-byte.
+
+    `level` was 1 -- the window's own rung -- until then, for a reason worth
+    keeping on the page because this trades it away knowingly. On every light
+    palette in `check-flat.py`'s table the L2 tone is *byte-for-byte* the desk,
+    because a light scheme's desk steps toward the text to get away from white
+    paper (JAN-217), and DIGITALartist's canvas is the central widget directly
+    under this bar. So in light mode that one app now has its menu bar flush
+    with the desk below it. Jan asked for the grey by name against a window where
+    the ruler, not the desk, is what the bar meets; the rung is the one token to
+    move if he wants the old reading back.
 
     Since JAN-471 the window's own rung is the *floored* window
     (`flat_ladder_base`), so on a near-black scheme this bar is a shade above the
-    window Qt paints behind it rather than flush with it. The argument above is
-    unaffected and the pair it is about gets further apart, not closer: on mocha
-    the bar and the canvas desk under it go from dL* 3.64 to 9.26, and on every
-    light palette -- the side the argument was made on -- nothing moves at all.
+    window Qt paints behind it rather than flush with it.
+
+    The pulldowns are stated here and not left to the palette, for the reason the
+    fill above is: a QMenu built by `menuBar().addMenu()` is a child of the bar,
+    so the bar's sheet reaches it, and stating it is the only thing `darkly`
+    cannot paint over. Their selected row takes the scheme's highlight *with*
+    `highlighted-text` on it -- JAN-743 again, the dark-over-dark half: an ink
+    left at `window-text` is unreadable on a highlight fill in the polarity the
+    scheme did not design it for.
+
+    Every colour in the sheet is resolved from the application palette here and
+    none of them is written as `palette(...)`, which is not a style choice: Qt
+    resolves a `palette()` reference when the *sheet* is parsed, against the
+    palette the widget has at that moment -- and at that moment this bar is still
+    wearing the one `darkly` polished onto it. A `palette(highlight)` in this one
+    sheet would therefore resolve to the style's green, which is the fault
+    JAN-218 is about; `flat_restyle` is what keeps the resolved values current.
     """
     def build(bar):
         pal = _FQApp.palette()
         body = flat_tone(level - 1)
         hover = flat_tone(level)
         ink = pal.color(_FQPalette.WindowText).name()
+        sel = pal.color(_FQPalette.Highlight).name()
+        sel_ink = pal.color(_FQPalette.HighlightedText).name()
         bar.setStyleSheet(
             f'QMenuBar{{background:{body};color:{ink};border:none;'
             f'border-radius:{FLAT_R_FLUSH}px;}}'
@@ -2038,6 +2185,14 @@ def flat_menubar(w, level=1, extra=''):
             f'border-radius:{FLAT_R_CARD}px;padding:4px 9px;}}'
             f'QMenuBar::item:selected,QMenuBar::item:pressed{{'
             f'background:{hover};}}'
+            f'QMenu{{background:{body};color:{ink};border:none;'
+            f'border-radius:{FLAT_R_CARD}px;padding:4px;}}'
+            f'QMenu::item{{background:transparent;color:{ink};border:none;'
+            f'border-radius:{FLAT_R_CARD}px;padding:4px 9px;}}'
+            f'QMenu::item:selected{{background:{sel};color:{sel_ink};}}'
+            f'QMenu::item:disabled{{color:'
+            f'{pal.color(_FQPalette.Disabled, _FQPalette.WindowText).name()};}}'
+            f'QMenu::separator{{background:transparent;height:6px;}}'
             + extra)
         bar.setPalette(pal)
         return None                         # already set, and in that order
@@ -2272,7 +2427,6 @@ def flat_scroll(w, level=1, extra=''):
     flat_restyle(w, sheet)
     return w
 # --- end flat chrome kit ------------------------------------------------------
-
 
 # --- control hints kit -- generated by tools/check-hints.py --write -----------
 # Hover hints (JAN-724, JAN-727). Jan, 16 December: *"there are no (or very
