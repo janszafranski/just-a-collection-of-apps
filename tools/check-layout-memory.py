@@ -15,9 +15,10 @@ apps Jan uses most *did* remember, so "the apps remember" looked true (JAN-741).
 
     tools/check-layout-memory.py             # non-zero if an app lost the wiring
     tools/check-layout-memory.py --live      # move a dock, quit, reopen: is it still there?
+    tools/check-layout-memory.py --closed    # close a panel, quit, reopen: is it still closed?
     tools/check-layout-memory.py --corrupt   # a junk settings blob must not stop a start
 
-Three jobs, for the three ways this can be wrong.
+Four jobs, for the four ways this can be wrong.
 
 **The wiring has to be there.** The static pass reads each app's source and
 requires the four calls, the version constant, and a `closeEvent` to save from.
@@ -35,6 +36,15 @@ and writes a throwaway settings file instead of Jan's: build the window, move a
 dock to the other side of the window, resize it, move it, close it — then start
 a *fresh process* and ask where the dock is. Nothing else proves the blob
 written at close is the blob read at open.
+
+**And a panel the user CLOSED has to stay closed.** That is the half WEBcreator
+and PAGEdesigner got wrong (JAN-742): both restore the layout correctly, and then
+a self-heal written to rescue a studio group collapsed to zero re-showed the
+Colour panel the user had closed on purpose -- and cut the Site/Pages panel they
+had given the whole column to back by its height to make room. Measured at 921px
+→ 573px. `--closed` is that case: close a panel, auto-hide a side, quit, reopen,
+and check the panel is still closed, the neighbour still has the column, and the
+flyout still opens to the width it was left at.
 
 The launcher is tested differently because it is a different kind of window: a
 frameless fixed-size popup with no docks, re-centred on every show(). Its size
@@ -59,11 +69,17 @@ class App:
 
     `dock` is the attribute of a QDockWidget the live pass drags to the left-hand
     dock area; None means the app has no docks and only its geometry is at stake.
+
+    `shut` is a dock the --closed pass closes before quitting; it must still be
+    closed on reopen. `neighbour` is a dock in the same column, whose height must
+    therefore not change either -- a panel that comes back squashes its neighbour.
     """
 
-    def __init__(self, key, cls, dock, geometry=True, state=True, size=True):
+    def __init__(self, key, cls, dock, geometry=True, state=True, size=True,
+                 shut=None, neighbour=None):
         self.key, self.cls, self.dock = key, cls, dock
         self.geometry, self.state, self.size = geometry, state, size
+        self.shut, self.neighbour = shut, neighbour
 
     @property
     def path(self):
@@ -74,9 +90,11 @@ class App:
 #: exactly as check-flat.py and check-theme.py list them.
 APPS = [
     # The five JAN-741 fixed.
-    App('draw', 'Main', 'd_layers'),
-    App('paint', 'Main', 'd_layers'),
-    App('movie', 'Main', 'fx_dock'),
+    App('draw', 'Main', 'd_layers', shut='d_colour'),
+    # Samples rather than Colour: PAINTcanvas pins its WHOLE right side, so a panel
+    # closed there is on the side the pass collapses -- see flyout() below.
+    App('paint', 'Main', 'd_layers', shut='d_samples'),
+    App('movie', 'Main', 'fx_dock', shut='prop_dock'),
     # No docks: its pods are pinned to the canvas corners by _reposition_pods, so
     # geometry is the whole of what there is to remember. `state` is still saved,
     # so the first dock it gains is remembered without a visit back here.
@@ -84,12 +102,13 @@ APPS = [
     # The launcher: frameless, fixed-size, no docks. Position only, and no
     # LAYOUT_VERSION because it saves no dock state to version.
     App('collectionofapps', 'Launcher', None, state=False, size=False),
-    # The two that already did it, guarded so they cannot stop. The dock checked
-    # is the Assets panel rather than the studio group, because what WEBcreator
-    # gets WRONG when it restores is a separate bug on JAN-742 and this check is
-    # not the place to litigate it.
-    App('pagecreator', 'MainWindow', 'd_assets'),
-    App('webcreator', 'MainWindow', 'd_assets'),
+    # The two that already did it, guarded so they cannot stop. These are also the
+    # two whose restore got the answer WRONG (JAN-742): their _ensure_studio_visible
+    # re-showed the Colour panel the user had closed and cut the Site/Pages panel
+    # back by its height to make room. Hence `shut`/`neighbour` -- the --closed pass
+    # below is that bug's regression guard.
+    App('pagecreator', 'MainWindow', 'd_assets', shut='d_colour', neighbour='d_site'),
+    App('webcreator', 'MainWindow', 'd_assets', shut='d_colour', neighbour='d_site'),
 ]
 
 BY_KEY = {a.key: a for a in APPS}
@@ -203,6 +222,144 @@ def phase_record(app):
 def phase_verify(app):
     _qapp, win = window(app)
     return observe(app, win)
+
+
+# ----------------------------------------------------------- closed-panel pass
+# A panel the user CLOSES is as much a part of the layout as one they move, and
+# it is the half the two incumbents got wrong (JAN-742): a self-heal written to
+# rescue a studio group collapsed to zero could not tell that from a panel that
+# was closed on purpose, so it re-showed it -- and the neighbour that had been
+# given the whole column was cut back by its height to make room for it.
+
+#: The width the --closed pass leaves an auto-hidden side at.
+FLYOUT_W = 420
+
+
+def flyout(win, shut):
+    """The side that auto-hides behind a 📌 pin, on the five apps that have one.
+
+    Either side will do -- all this pass needs is one collapsible group whose width
+    the user chose. GRAPHICartist, MOVIEeditor, PAGEdesigner and WEBcreator pin both
+    sides; PAINTcanvas pins only the right.
+
+    The side returned never contains the `shut` dock, and the APPS table picks `shut`
+    so that one exists. Collapsing a side the closed panel is ON is a DIFFERENT bug:
+    _show_docks() re-opens every dock on the side, including one the user closed from
+    the View menu, because once the side is collapsed nothing records which of the two
+    hid it. Measured on PAINTcanvas; it needs the collapsed set persisted, which is
+    more than JAN-742's restore path, so it is JAN-781 rather than something this pass
+    quietly folds in. When that lands, drop the `closed_dock not in ah.docks` test.
+    """
+    closed_dock = getattr(win, shut, None)
+    for name in ('ah_left', 'ah_right'):
+        ah = getattr(win, name, None)
+        if ah is not None and ah.docks and closed_dock not in ah.docks:
+            return ah
+    return None
+
+
+def flyout_width(ah):
+    return max((d.width() for d in ah.docks if not d.isFloating()), default=0)
+
+
+def observe_closed(app, win):
+    out = {'shut_visible': bool(getattr(win, app.shut).isVisible())}
+    if app.neighbour:
+        out['neighbour_h'] = getattr(win, app.neighbour).height()
+    ah = flyout(win, app.shut)
+    if ah:
+        out['flyout_w'] = flyout_width(ah)
+    return out
+
+
+def phase_shut(app):
+    from PySide6.QtCore import Qt
+    qapp, win = window(app)
+    ah = flyout(win, app.shut)
+    if ah:
+        # Give the auto-hiding side a width worth remembering before it collapses.
+        # Comfortably WIDER than any of these panels' own minimum -- PAINTcanvas's
+        # right group will not go below 326px, so at 320 the fallback width in
+        # reveal() clamps back up to the same number and the check cannot fail.
+        win.resizeDocks(ah.docks, [FLYOUT_W] * len(ah.docks), Qt.Horizontal)
+        for _ in range(5):
+            qapp.processEvents()
+    getattr(win, app.shut).hide()
+    for _ in range(5):
+        qapp.processEvents()
+    want = observe_closed(app, win)
+    if ah:
+        ah.set_pinned(False)      # auto-hide that side at the width just set
+        for _ in range(5):
+            qapp.processEvents()
+    win.close()
+    for _ in range(5):
+        qapp.processEvents()
+    return want
+
+
+def phase_reopen(app):
+    qapp, win = window(app)
+    ah = flyout(win, app.shut)
+    if ah:
+        # The flyout the edge-watch would open: it has to come back the width the
+        # user left it, not the fallback literal in reveal().
+        ah.reveal()
+        settle(qapp, 400)   # reveal() ANIMATES the width, so real time has to pass
+    return observe_closed(app, win)
+
+
+def settle(qapp, ms):
+    """Let `ms` of wall-clock run through the event loop.
+
+    processEvents() alone is not enough for anything on a QPropertyAnimation: no
+    time passes, so the animation never ticks and the width being measured is the
+    one from before it ran. That is how the flyout check below first passed
+    against the very mutant it was written to catch.
+    """
+    from PySide6.QtCore import QEventLoop, QTimer
+    loop = QEventLoop()
+    QTimer.singleShot(ms, loop.quit)
+    loop.exec()
+    for _ in range(5):
+        qapp.processEvents()
+
+
+def closed(args):
+    rc = 0
+    for app in APPS:
+        if args.app and app.key != args.app:
+            continue
+        if not app.shut:
+            continue
+        with tempfile.TemporaryDirectory(prefix=f'closed-{app.key}-') as home:
+            env = isolated_env(home)
+            want, err = run_phase(app, 'shut', env)
+            if err:
+                print(f'{app.key}: could not close a panel to remember\n{err}', file=sys.stderr)
+                rc = 1
+                continue
+            got, err = run_phase(app, 'reopen', env)
+            if err:
+                print(f'{app.key}: would not reopen\n{err}', file=sys.stderr)
+                rc = 1
+                continue
+            bad = []
+            if got['shut_visible'] != want['shut_visible']:
+                bad.append(f'the {app.shut} panel was closed on quit and came back open')
+            if app.neighbour and got.get('neighbour_h') != want.get('neighbour_h'):
+                bad.append(f"the {app.neighbour} panel had the column at "
+                           f"{want.get('neighbour_h')}px and reopened at {got.get('neighbour_h')}px")
+            if 'flyout_w' in want and got.get('flyout_w') != want['flyout_w']:
+                bad.append(f"the auto-hidden side was {want['flyout_w']}px wide and "
+                           f"flew out at {got.get('flyout_w')}px")
+            if bad:
+                rc = 1
+                for b in bad:
+                    print(f'{app.key}: {b}', file=sys.stderr)
+            else:
+                print(f'{app.key}: a closed panel stays closed, and its neighbour keeps the room')
+    return rc
 
 
 def run_phase(app, phase, env, strict=True):
@@ -344,22 +501,27 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--live', action='store_true',
                     help='move a dock, quit, reopen, and check it is still there')
+    ap.add_argument('--closed', action='store_true',
+                    help='close a panel, quit, reopen: it must still be closed')
     ap.add_argument('--corrupt', action='store_true',
                     help='a junk settings blob must not stop the app starting')
-    ap.add_argument('--app', help='limit the live/corrupt passes to one app')
-    ap.add_argument('--phase', choices=('record', 'verify'),
-                    help=argparse.SUPPRESS)   # the subprocess half of --live
+    ap.add_argument('--app', help='limit the live/closed/corrupt passes to one app')
+    ap.add_argument('--phase', choices=('record', 'verify', 'shut', 'reopen'),
+                    help=argparse.SUPPRESS)   # the subprocess half of --live/--closed
     args = ap.parse_args()
 
     if args.phase:
         app = BY_KEY[args.app]
-        fn = phase_record if args.phase == 'record' else phase_verify
+        fn = {'record': phase_record, 'verify': phase_verify,
+              'shut': phase_shut, 'reopen': phase_reopen}[args.phase]
         print(json.dumps(fn(app)))
         return 0
 
     rc = static(args)
     if args.live:
         rc |= live(args)
+    if args.closed:
+        rc |= closed(args)
     if args.corrupt:
         rc |= corrupt(args)
     return rc
