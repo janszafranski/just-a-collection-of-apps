@@ -502,6 +502,49 @@ THEME_DISABLED = (
     ('HighlightedText', ('onSurfaceVariant', 'outline')),
 )
 
+#: The accent roles, and where a *mirrored* palette takes them from instead of
+#: from `theme_mirror` (JAN-743).
+#:
+#: Mirroring lightness is right for a surface. A surface is near-neutral, so
+#: 255 - l moves it and leaves it the colour it was: Window #0d0d0d -> #f2f2f2,
+#: L* 3.64 -> 95.49, which is the mirror of the lightness and nothing else.
+#:
+#: An accent is not a surface, and Jan found it: *"the highlight on the app in
+#: 'lightmode' is dark blue, rather than the correct system colour"*. Two things
+#: go wrong at once and both are measured on his own scheme. Material You's
+#: primary is tone 80 on a dark scheme and tone 40 on a light one, so the light
+#: one is not the dark one upside down to begin with; and HSL saturation is
+#: *relative* to lightness, so a pale tint mirrors into a vivid shade. His
+#: primary #c2c1ff is L* 80.1 and mirrors to #00003e at L* 3.1 -- not the L* 19.9
+#: even a lightness mirror would ask for, but a near-black fill, with his own
+#: window text unreadable on it at dL* 5.8. That is the dark blue, and it is also
+#: the dark-over-dark he reported in the same breath.
+#:
+#: The scheme carries the answer already, under Material You's own name for it:
+#: `inversePrimary` *is* primary for the opposite polarity. On the dark fixture
+#: it is #595992, L* 40.2, against the light fixture's own primary at L* 39.9; on
+#: the light fixture it is #ffb77a, L* 79.9, against the dark fixture's L* 80.1.
+#: A third of an L* either way, so this is the desktop's figure and not one this
+#: file invented -- which is the whole of JAN-206 and the reason there is no
+#: literal here to tune.
+#:
+#: The ink that goes on it comes from the scheme too, in `theme_mirror_accent`:
+#: whichever of its two surface extremes reads on the new fill, by contrast ratio
+#: rather than by lightness -- `theme_contrast` is where that distinction turns
+#: out not to be pedantry on this exact pair.
+#: A scheme carrying no `inversePrimary` keeps the mirrored accent, because a
+#: wrong-looking highlight is better than one with no relationship to the scheme
+#: at all; both fixtures carry it, as do caelestia's 110 roles and matugen's 50.
+THEME_MIRROR_ROLES = (
+    ('Highlight', ('inversePrimary',)),
+    ('Link',      ('inversePrimary',)),
+)
+
+#: Where the ink on a mirrored accent comes from: the scheme's two surface
+#: extremes, of which the one with more contrast against the new fill wins.
+#: Named rather than inlined so that the pair being chosen between is visible.
+THEME_ACCENT_INK = ('onSurface', 'onBackground', 'surface', 'background')
+
 
 def theme_scheme_path():
     """The file the desktop writes its live scheme into.
@@ -545,6 +588,28 @@ def theme_mirror(col):
     out = _TColor()
     out.setHsl(max(0, h), s, 255 - l, a)
     return out
+
+
+def theme_contrast(a, b):
+    """WCAG contrast ratio between two colours, 1.0 (same) to 21.0 (black/white).
+
+    `theme_polarity` decides which end of the range a colour is at and
+    `lightnessF` is good enough for that. Choosing the ink for a fill is a
+    different question and needs the perceptual answer: on the mirrored mocha
+    accent #595992, HSL lightness puts #000000 marginally further away than
+    #e5e1e7, while the contrast ratios are 3.27 and 4.97 -- so the measure that
+    is good enough for a polarity picks the unreadable one here. Measured on
+    JAN-743, which is where that ink became something this file chooses at all.
+    """
+    def y(col):
+        c = _TColor(col)
+        def lin(v):
+            v /= 255.0
+            return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+        return (0.2126 * lin(c.red()) + 0.7152 * lin(c.green())
+                + 0.0722 * lin(c.blue()))
+    lo, hi = sorted((y(a), y(b)))
+    return (hi + 0.05) / (lo + 0.05)
 
 
 def theme_read_scheme(path=None):
@@ -601,14 +666,63 @@ def theme_palette_from_scheme(scheme):
     return pal
 
 
-def theme_mirror_palette(pal):
-    """Every role in every group, mirrored. See `theme_mirror`."""
+def theme_mirror_palette(pal, scheme=None):
+    """Every role in every group, mirrored. See `theme_mirror`.
+
+    With the `scheme` the palette was built from, the accent roles are then put
+    back on the scheme's own opposite-polarity accent rather than left on the
+    mirror -- `THEME_MIRROR_ROLES` is why, and `theme_mirror_accent` is how. The
+    argument is optional because the other caller is mirroring Qt's palette,
+    where there is no scheme to ask.
+    """
     out = _TPalette(pal)
     for group in (_TPalette.Active, _TPalette.Inactive, _TPalette.Disabled):
         for role, _ in THEME_ROLES:
             r = getattr(_TPalette, role)
             out.setColor(group, r, theme_mirror(pal.color(group, r)))
+    if scheme is not None:
+        theme_mirror_accent(out, scheme)
     return out
+
+
+def theme_mirror_accent(pal, scheme):
+    """Put a mirrored palette's accent back on the scheme's own, in place.
+
+    Active and Inactive only: Disabled's Highlight is a *surface* role
+    (`THEME_DISABLED`), and mirroring a surface is the thing that works.
+
+    See `THEME_MIRROR_ROLES` for the measurements and for why `inversePrimary`
+    is the right role to read rather than a lightness this file picks.
+    """
+    colours = scheme['colours']
+
+    def pick(names):
+        for n in names:
+            if n in colours:
+                return _TColor(colours[n])
+        return None
+
+    groups = (_TPalette.Active, _TPalette.Inactive)
+    fill = None
+    for role, names in THEME_MIRROR_ROLES:
+        col = pick(names)
+        if col is None:
+            continue
+        for group in groups:
+            pal.setColor(group, getattr(_TPalette, role), col)
+        if role == 'Highlight':
+            fill = col
+    if fill is None:
+        return                              # no inversePrimary: keep the mirror
+    # The ink on it: whichever of the scheme's two surface extremes reads on the
+    # new fill. `theme_contrast` rather than lightness -- see the note there.
+    inks = [c for c in (pick(THEME_ACCENT_INK[:2]), pick(THEME_ACCENT_INK[2:]))
+            if c is not None]
+    if not inks:
+        return
+    ink = max(inks, key=lambda c: theme_contrast(c, fill))
+    for group in groups:
+        pal.setColor(group, _TPalette.HighlightedText, ink)
 
 
 def _theme_gtk_window_bg():
@@ -783,7 +897,11 @@ def theme_resolve(mode='auto'):
         else:
             now = theme_polarity(_TApp.palette().color(_TPalette.Window))
     if mode in ('light', 'dark') and mode != now:
-        pal = theme_mirror_palette(pal if pal is not None else _TApp.palette())
+        # The scheme goes in only when it is what `pal` was built from: mirroring
+        # Qt's palette against a scheme that could not fill one would put the
+        # desktop's accent on a palette with none of its other colours in it.
+        pal = theme_mirror_palette(pal if pal is not None else _TApp.palette(),
+                                   scheme if source == 'scheme.json' else None)
         now, source = mode, source + ' (mirrored)'
     return pal, now, source
 
@@ -919,6 +1037,20 @@ def theme_follow_desktop(app=None):
     return follower
 
 
+#: What each mode does, for the hover. Said as an effect and not as the name of
+#: the mode: a tooltip reading "Light" on a control labelled Light is the defect
+#: JAN-723 reported, and these three actions are in all seven apps twice over --
+#: under View and behind the corner glyph -- so it was 42 controls hovering to
+#: their own name (JAN-727). 'auto' is set live by refresh() below instead, which
+#: says what following the desktop has resolved to at this moment.
+THEME_HINTS = {
+    'light': 'Override the desktop and use light window colours -- shared by '
+             'every app in the suite',
+    'dark': 'Override the desktop and use dark window colours -- shared by '
+            'every app in the suite',
+}
+
+
 def theme_menu(parent=None, title='&Appearance'):
     """A Follow desktop / Light / Dark submenu, already wired to the follower.
 
@@ -926,12 +1058,16 @@ def theme_menu(parent=None, title='&Appearance'):
     sense -- under View for the six with a menu bar, under the launcher's '?'.
     """
     menu = _TMenu(title, parent)
+    menu.menuAction().setToolTip(
+        'Follow the desktop\'s light or dark setting, or override it here')
     follower = theme_follow_desktop()
     group = _TActionGroup(menu)
     group.setExclusive(True)
     for mode in THEME_MODES:
         act = menu.addAction(THEME_LABELS[mode])
         act.setCheckable(True)
+        if mode in THEME_HINTS:
+            act.setToolTip(THEME_HINTS[mode])
         group.addAction(act)
         act.triggered.connect(lambda _checked=False, m=mode: (
             follower.set_mode(m) if follower is not None else None))
@@ -1403,11 +1539,16 @@ def flat_desk_colour(w=None, paper=None):
 
     On a light scheme the one step this lands on is also the L2 header/card tone.
     That is allowed and not an accident of rounding: the desk is derived from the
-    document and is not a rung of the panel ladder, and the two never meet --
-    every `flat_card` and `flat_header` in the suite sits on a panel, and every
-    `flat_desk` surface holds a page, a canvas, a cut-out or a preview. The gaps
-    are printed per palette by `--ladder` so the day one of them does meet, the
-    number is already on the page.
+    document and is not a rung of the panel ladder, and the panel rungs never meet
+    it -- every `flat_card` and `flat_header` in the suite sits on a panel, and
+    every `flat_desk` surface holds a page, a canvas, a cut-out or a preview. The
+    gaps are printed per palette by `--ladder` so the day one of them does meet,
+    the number is already on the page.
+
+    The day came for one surface, knowingly: JAN-743 moved `flat_menubar` onto the
+    chrome-bar rung because Jan asked for the menu bar in the ruler's grey, and in
+    DIGITALartist the canvas is directly under that bar. So on a light scheme that
+    one pair is flush. It is one token to move back, named in `flat_menubar`.
 
     `w` is the widget being painted, so the tone comes off the palette that
     widget actually resolves rather than the application's. A dialog given its
@@ -1783,7 +1924,7 @@ class _FlatBarPalette(_FQObject):
         return False
 
 
-def flat_menubar(w, level=1, extra=''):
+def flat_menubar(w, level=FLAT_BAR_LEVEL, extra=''):
     """The window's menu bar, on the ladder and following the scheme (JAN-218).
 
     The one piece of chrome in the suite a third-party Qt style will take off
@@ -1825,30 +1966,54 @@ def flat_menubar(w, level=1, extra=''):
         returning None is the sheet-goes-somewhere-else case `flat_restyle`
         documents.
 
-    `level` 1 is the window's own rung, and that is deliberate rather than the
-    short way out. A header is one step up from the panel it titles
-    (`flat_header`), and a step would read well here too -- except that on every
-    light palette in `check-flat.py`'s table the L1 tone is *byte-for-byte* the
-    desk, because a light scheme's desk steps toward the text to get away from
-    white paper (JAN-217). DIGITALartist's canvas is the central widget directly
-    under this bar, so a header rung would merge the two. The window rung cannot:
-    `flat_desk_colour` keeps the desk `FLAT_TONE_MIN_DL` clear of the window by
-    construction, on every palette. A menu bar is part of the window's own field
-    rather than a lid on it, and the surface it has to be told apart from is the
-    work below it.
+    **The bar and its pulldowns are one surface, and it is `FLAT_BAR_LEVEL`**
+    (JAN-743). Jan, in light mode: *"menu bar should be same colour as its
+    pulldowns: same grey as the highlighted ruler"*, and of WEBcreator, *"the
+    menu bar (in light view) and its pulldowns should be dk grey (as in PAGE)"*.
+    That names a colour this kit already has: the ruler is a chrome bar and wears
+    `flat_bar_tone()`, as the toolbars, the block headings and the hint line do.
+    So the menu bar wears it too, and the drop-downs with it -- one token, three
+    clauses of his answered at once, and nothing for a fourth surface to drift
+    from. On his Light override the bar moves `#f2f2f2` -> `#e5e5e5`, which is
+    the ruler beneath it byte-for-byte.
+
+    `level` was 1 -- the window's own rung -- until then, for a reason worth
+    keeping on the page because this trades it away knowingly. On every light
+    palette in `check-flat.py`'s table the L2 tone is *byte-for-byte* the desk,
+    because a light scheme's desk steps toward the text to get away from white
+    paper (JAN-217), and DIGITALartist's canvas is the central widget directly
+    under this bar. So in light mode that one app now has its menu bar flush
+    with the desk below it. Jan asked for the grey by name against a window where
+    the ruler, not the desk, is what the bar meets; the rung is the one token to
+    move if he wants the old reading back.
 
     Since JAN-471 the window's own rung is the *floored* window
     (`flat_ladder_base`), so on a near-black scheme this bar is a shade above the
-    window Qt paints behind it rather than flush with it. The argument above is
-    unaffected and the pair it is about gets further apart, not closer: on mocha
-    the bar and the canvas desk under it go from dL* 3.64 to 9.26, and on every
-    light palette -- the side the argument was made on -- nothing moves at all.
+    window Qt paints behind it rather than flush with it.
+
+    The pulldowns are stated here and not left to the palette, for the reason the
+    fill above is: a QMenu built by `menuBar().addMenu()` is a child of the bar,
+    so the bar's sheet reaches it, and stating it is the only thing `darkly`
+    cannot paint over. Their selected row takes the scheme's highlight *with*
+    `highlighted-text` on it -- JAN-743 again, the dark-over-dark half: an ink
+    left at `window-text` is unreadable on a highlight fill in the polarity the
+    scheme did not design it for.
+
+    Every colour in the sheet is resolved from the application palette here and
+    none of them is written as `palette(...)`, which is not a style choice: Qt
+    resolves a `palette()` reference when the *sheet* is parsed, against the
+    palette the widget has at that moment -- and at that moment this bar is still
+    wearing the one `darkly` polished onto it. A `palette(highlight)` in this one
+    sheet would therefore resolve to the style's green, which is the fault
+    JAN-218 is about; `flat_restyle` is what keeps the resolved values current.
     """
     def build(bar):
         pal = _FQApp.palette()
         body = flat_tone(level - 1)
         hover = flat_tone(level)
         ink = pal.color(_FQPalette.WindowText).name()
+        sel = pal.color(_FQPalette.Highlight).name()
+        sel_ink = pal.color(_FQPalette.HighlightedText).name()
         bar.setStyleSheet(
             f'QMenuBar{{background:{body};color:{ink};border:none;'
             f'border-radius:{FLAT_R_FLUSH}px;}}'
@@ -1856,6 +2021,14 @@ def flat_menubar(w, level=1, extra=''):
             f'border-radius:{FLAT_R_CARD}px;padding:4px 9px;}}'
             f'QMenuBar::item:selected,QMenuBar::item:pressed{{'
             f'background:{hover};}}'
+            f'QMenu{{background:{body};color:{ink};border:none;'
+            f'border-radius:{FLAT_R_CARD}px;padding:4px;}}'
+            f'QMenu::item{{background:transparent;color:{ink};border:none;'
+            f'border-radius:{FLAT_R_CARD}px;padding:4px 9px;}}'
+            f'QMenu::item:selected{{background:{sel};color:{sel_ink};}}'
+            f'QMenu::item:disabled{{color:'
+            f'{pal.color(_FQPalette.Disabled, _FQPalette.WindowText).name()};}}'
+            f'QMenu::separator{{background:transparent;height:6px;}}'
             + extra)
         bar.setPalette(pal)
         return None                         # already set, and in that order
@@ -2091,7 +2264,6 @@ def flat_scroll(w, level=1, extra=''):
     return w
 # --- end flat chrome kit ------------------------------------------------------
 
-
 # --- control hints kit -- generated by tools/check-hints.py --write -----------
 # Hover hints (JAN-724, JAN-727). Jan, 16 December: *"there are no (or very
 # little) hints on hover in the apps. Please add them to all apps as a matter of
@@ -2112,11 +2284,22 @@ def flat_scroll(w, level=1, extra=''):
 #     submenu in the desktop theme kit above -- so 737 menu actions could not
 #     have shown a hint whatever it said. `_MenuHints` is what fixes that.
 #
-# The filter sits on the *application*, not on each menu, because the menus that
-# most need it do not exist until they open: the canvas context menus build a
-# fresh QMenu per right-click, so there is no construction site to add a line
-# to. It also re-applies the authored text on the way open, which is what gets a
-# hint onto an action that was created inside the handler.
+# The hover is turned on **per menu**, by `hint_menu()` at the construction
+# site. The first cut of this kit put one filter on the QApplication instead --
+# one line, and it reaches even a menu built inside a right-click handler -- and
+# it crashed the app. An application-wide event filter makes PySide build a
+# Python wrapper for every C++ QObject in the process that receives an event;
+# recording a fresh wrapper sets a dynamic property, which sends a
+# QDynamicPropertyChangeEvent synchronously, which is delivered to the app-wide
+# filter, which needs a wrapper for its receiver. WEBcreator's device preview
+# loads a published site through QWebEngineView, which creates C++ objects by
+# the hundred, and `tools/build-webmanual.py` died there 6 runs out of 6:
+# unbounded C-stack recursion through `PySide::getWrapperForQObject`, SIGSEGV.
+#
+# So every QMenu one of these programs builds is passed through `hint_menu()`,
+# `m = hint_menu(QMenu(self))`, right-click menus included -- and
+# tools/check-hints.py reads the source to make sure none is missed, because a
+# menu that skips it is hint-blind in exactly the way Qt's default is.
 #
 # `CONTROL_HINTS` -- the prose -- is per-app and hand-authored further down this
 # file, keyed by `hint_key(label)`. This kit is the mechanism only and is
@@ -2124,12 +2307,13 @@ def flat_scroll(w, level=1, extra=''):
 # reports a drifted copy.
 import re as _hre
 
-from PySide6.QtCore import QEvent as _HEvent, QObject as _HObject
+from PySide6.QtCore import (QEvent as _HEvent, QObject as _HObject,
+                            QTimer as _HTimer)
 from PySide6.QtGui import QAction as _HAction
 from PySide6.QtWidgets import (QAbstractButton as _HButton,
                                QAbstractSlider as _HSlider,
                                QAbstractSpinBox as _HSpin,
-                               QApplication as _HApp, QComboBox as _HCombo,
+                               QComboBox as _HCombo,
                                QLineEdit as _HLineEdit, QMenu as _HMenu,
                                QPlainTextEdit as _HPlain, QScrollBar as _HScrollBar,
                                QTextEdit as _HTextEdit)
@@ -2162,6 +2346,12 @@ HINT_FURNITURE = (
     "ScrollLeftButton",
     "ScrollRightButton",
 )
+
+
+#: How many times apply_control_hints() has run. An app can carry a full
+#: CONTROL_HINTS and still hover to nothing if nobody calls it, and that failure
+#: is invisible to a count of the dict -- tools/check-hints.py reads this.
+_HINTS_APPLIED = 0
 
 
 def hint_key(text):
@@ -2237,7 +2427,14 @@ def apply_control_hints(obj):
     Qt's label echo is not that and is overwritten. Returns the number set, so a
     caller can assert it did something.
     """
-    install_menu_hints()
+    global _HINTS_APPLIED
+    _HINTS_APPLIED += 1
+    install_menu_hints(obj)
+    # And again once the window has been laid out. The menu bar's overflow menu
+    # -- the popup behind the chevron when the window is too narrow to show every
+    # title -- does not exist until the bar is first laid out, so a walk from
+    # __init__ cannot find it, and it is a real menu with real commands on it.
+    _HTimer.singleShot(0, lambda: install_menu_hints(obj))
     n = 0
     for c in hint_controls(obj):
         hint = control_hint(control_label(c))
@@ -2254,39 +2451,108 @@ def apply_control_hints(obj):
 
 
 class _MenuHints(_HObject):
-    """Turns a menu's tooltips on, and hints its actions, as it opens.
+    """Re-hints a menu's actions on the way open, for ones added since.
 
-    Qt's QMenu draws no tooltips at all by default, so this is the difference
-    between a hint existing and a hint appearing.
+    `fill_recent` and the right-click handlers add their actions to a menu that
+    already exists, so hinting only at construction would miss them. One
+    instance, installed by `hint_menu()` on each menu -- never on the
+    QApplication, for the reason at the head of this kit.
     """
 
     def eventFilter(self, obj, ev):
         if ev.type() == _HEvent.Show and isinstance(obj, _HMenu):
-            obj.setToolTipsVisible(True)
-            for a in obj.actions():
-                if a.isSeparator() or not a.text().strip():
-                    continue
-                hint = control_hint(a.text())
-                if hint and (not a.toolTip() or hint_echo(a.toolTip(), a.text())):
-                    a.setToolTip(hint)
+            hint_menu_actions(obj)
         return False
 
 
 _MENU_HINTS = []
 
 
-def install_menu_hints(app=None):
-    """Once per process; safe to call from every window that is built."""
-    if _MENU_HINTS:
-        return _MENU_HINTS[0]
-    app = app or _HApp.instance()
-    if app is None:
-        return None
-    f = _MenuHints(app)
-    app.installEventFilter(f)
-    _MENU_HINTS.append(f)
-    return f
+def _menu_hint_filter():
+    if not _MENU_HINTS:
+        _MENU_HINTS.append(_MenuHints())
+    return _MENU_HINTS[0]
+
+
+def hint_menu_actions(menu):
+    """Turn `menu`'s tooltips on and put the authored hints on its actions.
+
+    Qt's QMenu draws no tooltips **at all** unless told, so the first line is
+    the difference between a hint existing and a hint appearing. A tooltip
+    somebody set on the action itself wins; Qt's label echo does not.
+    """
+    menu.setToolTipsVisible(True)
+    for a in menu.actions():
+        if a.isSeparator() or not a.text().strip():
+            continue
+        hint = control_hint(a.text())
+        if hint and (not a.toolTip() or hint_echo(a.toolTip(), a.text())):
+            a.setToolTip(hint)
+        sub = a.menu()
+        if sub is not None and sub is not menu:
+            hint_menu(sub)
+    return menu
+
+
+def hint_menu(menu):
+    """Make `menu` show hover hints, now and every time it opens.
+
+    Wrap every QMenu this program builds -- `m = hint_menu(QMenu(self))` -- the
+    ones a right-click handler builds included. Returns the menu, so it reads as
+    a wrapper at the construction site, and is safe to call twice: Qt re-seats an
+    already-installed filter rather than adding a second copy.
+    """
+    if menu is None:
+        return menu
+    menu.installEventFilter(_menu_hint_filter())
+    return hint_menu_actions(menu)
+
+
+def install_menu_hints(win=None):
+    """Hint every menu already built under `win`; returns how many were found.
+
+    That is the menu bar and the drop-downs standing at the end of __init__.
+    Menus built later are reached by `hint_menu()` where they are constructed.
+    """
+    if win is None:
+        return 0
+    try:
+        menus = win.findChildren(_HMenu)
+    except RuntimeError:        # a deferred walk landing on a panel Qt has since
+        return 0                # deleted -- build_ctx() replaces one per selection
+    if isinstance(win, _HMenu):
+        menus.append(win)
+    for m in menus:
+        hint_menu(m)
+    return len(menus)
 # --- end control hints kit ----------------------------------------------------
+
+#: What each control DOES, for the hover (JAN-727). Keyed by `hint_key(label)`,
+#: which is the label lower-cased with the accelerator ampersand and any trailing
+#: ellipsis dropped -- so 'Save &As…' and 'Save as' are one entry.
+#:
+#: The house rule, and tools/check-hints.py enforces it over all seven apps:
+#: **say the effect, not the name**. A sentence that repeats its own label is a
+#: fault there rather than coverage -- that tautology, not an absent tooltip, was
+#: the defect JAN-723 reported.
+#:
+#: The launcher is a short list because it is a short program: one row per app
+#: and one pane of the things those apps made. Install and Update are the two
+#: that most needed a sentence, because the row says neither where the app comes
+#: from nor that the button has anything to download.
+CONTROL_HINTS = {
+    'install': 'Fetch this app and set it up on this computer, desktop entry and '
+               'all — it is not on the machine yet',
+    'update': 'Replace the installed copy of this app with the newer one that '
+              'was found',
+    '▾ recent': 'Show or hide the list of files these apps opened most recently',
+    'filelist': 'Everything the apps have saved into your "just a…" folders, '
+                'newest first — double-click one to open it in its app',
+    'user guide': "Open the launcher's own guide, in the window the apps share",
+    'about': 'Which build of the launcher this is, and where it came from',
+    'buy me a coffee ☕': 'Say thank you to the person who writes these — opens '
+                         'buymeacoffee.com in your browser',
+}
 
 #: The empty tone either side of the file pane's boxes, the same on both sides.
 #: 25 rather than 12 because the pane's left neighbour is the app column's
@@ -3382,7 +3648,7 @@ class Launcher(QMainWindow):
         self.help_btn = QToolButton(central); self.help_btn.setObjectName('winbtn')
         self.help_btn.setText('?'); self.help_btn.setCursor(Qt.PointingHandCursor); self.help_btn.setToolTip('Help')
         self.help_btn.setPopupMode(QToolButton.InstantPopup)
-        hm = QMenu(self.help_btn); hm.addAction('User Guide', self.open_manual); hm.addAction('About', self.about)
+        hm = hint_menu(QMenu(self.help_btn)); hm.addAction('User Guide', self.open_manual); hm.addAction('About', self.about)
         # The launcher has no menu bar, so the Appearance override lives here with
         # the other window-level things. Light/dark itself is automatic (JAN-206).
         hm.addSeparator(); hm.addMenu(theme_menu(hm))
@@ -3519,6 +3785,12 @@ class Launcher(QMainWindow):
         self.setFixedSize(w, min(480, self._max_h))
         self._position_winbtns()
         self._center_on_screen()
+
+        # Every control exists by here, so the authored hint can go on anything
+        # still carrying Qt's label echo (JAN-727). A row built later -- the
+        # Windows check rewrites Install/Update below -- keeps its own text,
+        # because a tooltip set at the construction site wins over this.
+        apply_control_hints(self)
 
         if IS_WINDOWS:
             self.win_check_all()

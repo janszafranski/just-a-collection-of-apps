@@ -494,11 +494,16 @@ def flat_desk_colour(w=None, paper=None):
 
     On a light scheme the one step this lands on is also the L2 header/card tone.
     That is allowed and not an accident of rounding: the desk is derived from the
-    document and is not a rung of the panel ladder, and the two never meet --
-    every `flat_card` and `flat_header` in the suite sits on a panel, and every
-    `flat_desk` surface holds a page, a canvas, a cut-out or a preview. The gaps
-    are printed per palette by `--ladder` so the day one of them does meet, the
-    number is already on the page.
+    document and is not a rung of the panel ladder, and the panel rungs never meet
+    it -- every `flat_card` and `flat_header` in the suite sits on a panel, and
+    every `flat_desk` surface holds a page, a canvas, a cut-out or a preview. The
+    gaps are printed per palette by `--ladder` so the day one of them does meet,
+    the number is already on the page.
+
+    The day came for one surface, knowingly: JAN-743 moved `flat_menubar` onto the
+    chrome-bar rung because Jan asked for the menu bar in the ruler's grey, and in
+    DIGITALartist the canvas is directly under that bar. So on a light scheme that
+    one pair is flush. It is one token to move back, named in `flat_menubar`.
 
     `w` is the widget being painted, so the tone comes off the palette that
     widget actually resolves rather than the application's. A dialog given its
@@ -874,7 +879,7 @@ class _FlatBarPalette(_FQObject):
         return False
 
 
-def flat_menubar(w, level=1, extra=''):
+def flat_menubar(w, level=FLAT_BAR_LEVEL, extra=''):
     """The window's menu bar, on the ladder and following the scheme (JAN-218).
 
     The one piece of chrome in the suite a third-party Qt style will take off
@@ -916,30 +921,54 @@ def flat_menubar(w, level=1, extra=''):
         returning None is the sheet-goes-somewhere-else case `flat_restyle`
         documents.
 
-    `level` 1 is the window's own rung, and that is deliberate rather than the
-    short way out. A header is one step up from the panel it titles
-    (`flat_header`), and a step would read well here too -- except that on every
-    light palette in `check-flat.py`'s table the L1 tone is *byte-for-byte* the
-    desk, because a light scheme's desk steps toward the text to get away from
-    white paper (JAN-217). DIGITALartist's canvas is the central widget directly
-    under this bar, so a header rung would merge the two. The window rung cannot:
-    `flat_desk_colour` keeps the desk `FLAT_TONE_MIN_DL` clear of the window by
-    construction, on every palette. A menu bar is part of the window's own field
-    rather than a lid on it, and the surface it has to be told apart from is the
-    work below it.
+    **The bar and its pulldowns are one surface, and it is `FLAT_BAR_LEVEL`**
+    (JAN-743). Jan, in light mode: *"menu bar should be same colour as its
+    pulldowns: same grey as the highlighted ruler"*, and of WEBcreator, *"the
+    menu bar (in light view) and its pulldowns should be dk grey (as in PAGE)"*.
+    That names a colour this kit already has: the ruler is a chrome bar and wears
+    `flat_bar_tone()`, as the toolbars, the block headings and the hint line do.
+    So the menu bar wears it too, and the drop-downs with it -- one token, three
+    clauses of his answered at once, and nothing for a fourth surface to drift
+    from. On his Light override the bar moves `#f2f2f2` -> `#e5e5e5`, which is
+    the ruler beneath it byte-for-byte.
+
+    `level` was 1 -- the window's own rung -- until then, for a reason worth
+    keeping on the page because this trades it away knowingly. On every light
+    palette in `check-flat.py`'s table the L2 tone is *byte-for-byte* the desk,
+    because a light scheme's desk steps toward the text to get away from white
+    paper (JAN-217), and DIGITALartist's canvas is the central widget directly
+    under this bar. So in light mode that one app now has its menu bar flush
+    with the desk below it. Jan asked for the grey by name against a window where
+    the ruler, not the desk, is what the bar meets; the rung is the one token to
+    move if he wants the old reading back.
 
     Since JAN-471 the window's own rung is the *floored* window
     (`flat_ladder_base`), so on a near-black scheme this bar is a shade above the
-    window Qt paints behind it rather than flush with it. The argument above is
-    unaffected and the pair it is about gets further apart, not closer: on mocha
-    the bar and the canvas desk under it go from dL* 3.64 to 9.26, and on every
-    light palette -- the side the argument was made on -- nothing moves at all.
+    window Qt paints behind it rather than flush with it.
+
+    The pulldowns are stated here and not left to the palette, for the reason the
+    fill above is: a QMenu built by `menuBar().addMenu()` is a child of the bar,
+    so the bar's sheet reaches it, and stating it is the only thing `darkly`
+    cannot paint over. Their selected row takes the scheme's highlight *with*
+    `highlighted-text` on it -- JAN-743 again, the dark-over-dark half: an ink
+    left at `window-text` is unreadable on a highlight fill in the polarity the
+    scheme did not design it for.
+
+    Every colour in the sheet is resolved from the application palette here and
+    none of them is written as `palette(...)`, which is not a style choice: Qt
+    resolves a `palette()` reference when the *sheet* is parsed, against the
+    palette the widget has at that moment -- and at that moment this bar is still
+    wearing the one `darkly` polished onto it. A `palette(highlight)` in this one
+    sheet would therefore resolve to the style's green, which is the fault
+    JAN-218 is about; `flat_restyle` is what keeps the resolved values current.
     """
     def build(bar):
         pal = _FQApp.palette()
         body = flat_tone(level - 1)
         hover = flat_tone(level)
         ink = pal.color(_FQPalette.WindowText).name()
+        sel = pal.color(_FQPalette.Highlight).name()
+        sel_ink = pal.color(_FQPalette.HighlightedText).name()
         bar.setStyleSheet(
             f'QMenuBar{{background:{body};color:{ink};border:none;'
             f'border-radius:{FLAT_R_FLUSH}px;}}'
@@ -947,6 +976,14 @@ def flat_menubar(w, level=1, extra=''):
             f'border-radius:{FLAT_R_CARD}px;padding:4px 9px;}}'
             f'QMenuBar::item:selected,QMenuBar::item:pressed{{'
             f'background:{hover};}}'
+            f'QMenu{{background:{body};color:{ink};border:none;'
+            f'border-radius:{FLAT_R_CARD}px;padding:4px;}}'
+            f'QMenu::item{{background:transparent;color:{ink};border:none;'
+            f'border-radius:{FLAT_R_CARD}px;padding:4px 9px;}}'
+            f'QMenu::item:selected{{background:{sel};color:{sel_ink};}}'
+            f'QMenu::item:disabled{{color:'
+            f'{pal.color(_FQPalette.Disabled, _FQPalette.WindowText).name()};}}'
+            f'QMenu::separator{{background:transparent;height:6px;}}'
             + extra)
         bar.setPalette(pal)
         return None                         # already set, and in that order
@@ -1889,12 +1926,14 @@ for window, text in (('#f2f2f2', '#1c181e'), ('#0d0d0d', '#e5e1e7'),
     assert got == window, (
         f'the menu bar palette is {got} on a window of {window} -- a scheme the '
         f'bar did not follow (dL*={abs(lstar(QColor(got)) - lstar(QColor(window))):.2f})')
-    # The L1 rung and not the raw window, which are the same colour on every
-    # light palette and no longer are at the dark end (JAN-471's floor). What this
-    # is for is unchanged: `darkly`'s frozen #1d2027 is neither.
-    assert bar_paint() == mod.flat_tone(0), (
-        f'the menu bar paints {bar_paint()} on a window of {window}, and the L1 '
-        f'rung it is supposed to be on is {mod.flat_tone(0)}')
+    # The chrome-bar rung, which is the ruler and the toolbars beside it and
+    # since JAN-743 this bar too -- Jan asked for the menu bar in *"same grey as
+    # the highlighted ruler"*, so the assertion is `flat_bar_tone()` and not a
+    # second spelling of it. It was the L1 rung until then. What this is for is
+    # unchanged: `darkly`'s frozen #1d2027 is neither.
+    assert bar_paint() == mod.flat_bar_tone(), (
+        f'the menu bar paints {bar_paint()} on a window of {window}, and the '
+        f'chrome-bar rung it is supposed to be on is {mod.flat_bar_tone()}')
     # The roles that decide what a menu bar and its drop-downs look like: the
     # fill, the titles on it, and the accent behind an open menu. Base, Text,
     # Button and ButtonText are deliberately not here -- Qt's stylesheet
@@ -1911,13 +1950,28 @@ for window, text in (('#f2f2f2', '#1c181e'), ('#0d0d0d', '#e5e1e7'),
     # right, because a bar palette the *style* installs is not inherited and an
     # explicitly set one is -- so handing the bar a palette back could have
     # broken them, and this is the assertion that says it did not.
-    for role in ('Window', 'WindowText', 'Base', 'Text', 'Highlight',
-                 'HighlightedText'):
+    #
+    # Window, Base and Text are not asked of the drop-down any more, and that is
+    # JAN-743 rather than a relaxation: the kit now *states* the menu's fill, so
+    # Qt writes the sheet's own `background` and `color` back into the menu's
+    # palette exactly as it already does for the bar -- which is why those four
+    # roles are absent from the bar's list two blocks up, for the same reason.
+    # That the menu's fill equals the bar's is the whole point -- Jan asked for
+    # the bar in the colour of its pulldowns -- so it is asserted below, where it
+    # says what it means instead of being a role that happened to match.
+    for role in ('WindowText', 'Highlight', 'HighlightedText'):
         r = getattr(QPalette, role)
         assert mmenu.palette().color(r).name() == app.palette().color(r).name(), (
             f'the drop-down inherited a stale {role} off the bar: '
             f'{mmenu.palette().color(r).name()} against the application\'s '
             f'{app.palette().color(r).name()}')
+    # The bar and its pulldowns are one surface (JAN-743). Measured off the two
+    # palettes rather than off the sheet text, so a rule that is written and then
+    # beaten by the style still fails here.
+    menu_bg = mmenu.palette().color(QPalette.Window).name()
+    assert menu_bg == mod.flat_bar_tone(), (
+        f'the drop-down is {menu_bg} and the bar above it is {mod.flat_bar_tone()}'
+        f' -- Jan asked for one colour for both (JAN-743)')
 assert 'solid' not in mbar.styleSheet(), 'flat_menubar drew a line under the bar'
 assert 'palette(' not in mbar.styleSheet(), (
     'flat_menubar left a palette() reference in the bar\'s own sheet, which '
@@ -1999,10 +2053,10 @@ for arm, window, text in ARMS + ARMS[:1]:       # and back, so a change is a cha
     r = bar.geometry()
     px = win.grab().toImage().pixelColor(r.x() + r.width() - 3,
                                          r.y() + r.height() // 2).name()
-    assert px == mod.flat_tone(0), (
-        f'{arm}: the menu bar paints {px} on a window of {window}, and the L1 '
-        f'rung it is supposed to be on is {mod.flat_tone(0)} -- a fill the style '
-        f'is still painting itself reads #1d2027 here (JAN-218)')
+    assert px == mod.flat_bar_tone(), (
+        f'{arm}: the menu bar paints {px} on a window of {window}, and the '
+        f'chrome-bar rung it is supposed to be on is {mod.flat_bar_tone()} -- a '
+        f'fill the style is still painting itself reads #1d2027 here (JAN-218)')
     ink = bar.palette().color(QPalette.WindowText).name()
     assert ink == text, (
         f'{arm}: the menu bar text is {ink} and the scheme says {text}')
@@ -2094,7 +2148,8 @@ for name, window, text in palettes:
         elif n in rungs and prev is not None and abs(lstar(c) - lstar(prev)) < min_dl:
             note = f'  <-- under dL* {min_dl}'
         if c.name() == desk.name():
-            note += '  (the desk lands here; they never meet -- see flat_desk_colour)'
+            note += ('  (the desk lands here; panels and cards never meet it -- '
+                     'see flat_desk_colour -- but the menu bar now does, JAN-743)')
         print(f'  {rung:<18}step({n:>2})  {c.name()}  L*={lstar(c):6.2f}  {gap}{note}')
         prev = c
 '''
@@ -2201,6 +2256,11 @@ def bar_levels(app: str) -> list[str]:
     launcher's Recent/Filelist headers are the documented case. A toolbar has no
     such case in this suite: a bar is a bar wherever it is hung.
 
+    `flat_menubar` is here too since JAN-743, for the same reason and not a new
+    one: Jan asked for the menu bar to be *"same grey as the highlighted ruler"*,
+    the ruler wears `FLAT_BAR_LEVEL`, and so now does the bar -- so an app
+    spelling out a rung of its own is once again one bar's worth of drift.
+
     The kit's own `def` line carries a default and is not a call, so taking the
     kit block out leaves only what the app asked for.
     """
@@ -2212,10 +2272,11 @@ def bar_levels(app: str) -> list[str]:
     for node in ast.walk(ast.parse(text)):
         if not isinstance(node, ast.Call):
             continue
-        if getattr(node.func, "id", None) != "flat_toolbar":
+        fn = getattr(node.func, "id", None)
+        if fn not in ("flat_toolbar", "flat_menubar"):
             continue
         if (len(node.args) > 1) or any(k.arg == "level" for k in node.keywords):
-            out.append(f"{app}.py:{node.lineno}: flat_toolbar() is given a level "
+            out.append(f"{app}.py:{node.lineno}: {fn}() is given a level "
                        f"of its own -- every chrome bar wears FLAT_BAR_LEVEL so "
                        f"they cannot drift apart a bar at a time (JAN-535)")
     return out
