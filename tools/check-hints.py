@@ -67,7 +67,8 @@ reading their label back or saying nothing. A number that goes *up* is a new
 control that arrived without a hint -- which is the half of this card Jan asked
 for by name, "remember to add them whenever something new is added" -- and a
 number that goes *down* wants pasting back from `--counts`, so the budget can
-never silently refill.
+never silently refill. Every app reached zero on 18 December 2026, so the only
+direction left is up, and any rise at all is now a fault rather than a budget.
 """
 
 from __future__ import annotations
@@ -377,16 +378,16 @@ def install_menu_hints(win=None):
 # than the number the census in JAN-727 reported.
 # =============================================================================
 REMAINING = {
-    # The launcher and DIGITALartist hold at zero alongside WEBcreator; the
-    # remaining four are carded one app each (JAN-727).
     "collectionofapps": {"echo": 0, "blank": 0},
     "digitalartist": {"echo": 0, "blank": 0},
     "draw": {"echo": 0, "blank": 0},
     "movie": {"echo": 0, "blank": 0},
-    "pagecreator": {"echo": 250, "blank": 55},
+    "pagecreator": {"echo": 0, "blank": 0},
     "paint": {"echo": 0, "blank": 0},
-    # WEBcreator is done and holds at zero -- apps/webcreator/test_hints.py is
-    # the same line asserted from inside the app's own suite (JAN-727).
+    # All seven are at zero as of JAN-727, so from here the ratchet only has one
+    # direction left to catch: a control that arrives without a hint. That is the
+    # half of the card Jan asked for by name. apps/webcreator/test_hints.py
+    # asserts the same line from inside that app's own suite as well.
     "webcreator": {"echo": 0, "blank": 0},
 }
 
@@ -816,7 +817,12 @@ def main() -> int:
         return 1
 
     left = sum(v for app in APPS for v in REMAINING[app].values())
-    print(f"hints: every app carries the kit; {left} controls still to author.")
+    if left:
+        print(f"hints: every app carries the kit; {left} controls still to author.")
+    else:
+        print("hints: OK -- all 7 apps carry the kit, every control says what it "
+              "does, and the hover was driven at a dozen of each app's controls "
+              "and at its fullest menu.")
     return 0
 
 
