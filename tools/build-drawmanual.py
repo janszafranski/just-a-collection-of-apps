@@ -25,6 +25,10 @@ ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "apps" / "draw" / "draw.py"
 OUT = ROOT / "apps" / "draw"
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# The shortcut chapter every guide now carries (JAN-740). Beside this file,
+# so the import works wherever the generator is run from.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import guide_shortcuts                                             # noqa: E402
 _REAL_ARGS = sys.argv[1:]
 sys.argv = ["build-drawmanual"]
 
@@ -803,6 +807,11 @@ def capture(full=True):
 
     # --- workspace & tool palette (live window) --------------------------
     w = _win()
+    # The keys the app itself answers to, for the guide's shortcut chapter
+    # (JAN-740). Read off the live window, so a key that changes in the app
+    # changes in the guide at the next build and one that only ever existed in
+    # the guide cannot exist at all.
+    IM["shortcuts"] = guide_shortcuts.collect(w)
     for _ in range(8):
         app.processEvents()
     full_ws = _grab(w)
@@ -2344,6 +2353,11 @@ this guide that covers it.</li>
 <dt>My effect vanished when I exported a PNG.</dt><dd>It should not — shadows and glows are drawn into the export. If a glow looks faint, raise its strength, then export again.</dd>
 </dl>""")]))
 
+    # The app's own keys, collected from the live window in capture() and
+    # rendered here, so the guide answers Jan's "add keyboard shortcuts in all
+    # help bits" with the real list rather than a typed one (JAN-740).
+    ch.append(guide_shortcuts.chapter(IM.get("shortcuts"), K))
+
     parts.append(("Part V", "Reference", ch))
     return parts
 
@@ -2460,6 +2474,7 @@ controls — <b>Edit ▸ Opacity…</b>, <b>Line Style</b> (dashes and arrowhead
 <p>Choose <b>File ▸ Save as SVG…</b> ({K('Ctrl')}+{K('S')}) to keep an editable master, and
 <b>File ▸ Export PNG…</b> for a ready-to-use bitmap. For a sharp document to send or print, use
 <b>File ▸ Export PDF…</b> or <b>File ▸ Print…</b> ({K('Ctrl')}+{K('P')}) — both stay vector-crisp.</p>"""))
+    S.append(guide_shortcuts.section(IM.get("shortcuts"), K))
     S.append(("Where to go next", """
 <p>That is the whole round trip: new canvas → shapes, lines and paths → colour and effects → save and
 export. The <b>User Guide</b> covers every feature in depth, with worked projects and a full reference.
