@@ -3474,6 +3474,72 @@ def checker():
     return CHECK
 
 
+# ========================================================= the canvas desk (JAN-757)
+#: The grey a picture stands on, the same in both schemes.
+#:
+#: Jan, 18 December 2026, of MOVIEeditor and then of this app: *"make the canvas
+#: dark grey in both light/dark modes"*. Every other desk in the suite is
+#: `flat_desk_colour` -- worked out from the window, stepping away from the paper
+#: -- and that is still right for a page, which is chrome holding a document. It
+#: is not right for a picture. The desk is the surround a colour is judged
+#: against, and a surround that is #000000 under one desktop scheme and #e5e5e5
+#: under the other judges the same photograph two different ways. One tone in
+#: both schemes, so what the picture looks like does not depend on what the
+#: desktop is doing.
+#:
+#: #303030 is argued rather than picked by eye:
+#:
+#:   * **Dark grey, not black.** The dark scheme's desk is mocha's own #000000
+#:     (JAN-208, measured), and dark *grey* is the thing Jan asked for in place
+#:     of it. At L* 19.9 this is a desk a dark picture still has an edge against.
+#:   * **It is PAINTcanvas's own rung.** The fixed slate this app painted before
+#:     JAN-208 was #2b2f36, L* 19.3 -- dL* 0.59 from here. The same tone Jan
+#:     looked at for most of this app's life, with the blue cast taken out,
+#:     because a desk a colour is judged against should not have a hue of its own.
+#:   * **It clears both floors in both schemes.** dL* 80.1 off white paper, where
+#:     `FLAT_DESK_MIN_DL` asks 8.0 -- and on PAINTcanvas the desk is the only
+#:     thing marking the edge of the picture, since nothing draws a line round
+#:     it. Off the window: dL* 16.2 on Jan's mocha #0d0d0d and 75.6 on his Light
+#:     override #f2f2f2, against `FLAT_TONE_MIN_DL` 2.0. On the dark scheme it
+#:     lands *lighter* than the panel beside it, which is the relationship
+#:     MOVIEeditor's letterbox desk has had since JAN-219 and not a new thing.
+#:
+#: Deliberately one constant and one line. If Jan looks at it and wants it
+#: lighter, darker or gone again, this is the only place it is written.
+CANVAS_DESK = '#303030'
+
+
+def canvas_desk_colour():
+    """The canvas desk as a QColor, for the surfaces that paint themselves.
+
+    `flat_desk_colour`'s opposite number for this app: same job, no palette to
+    read, because the whole point is that the tone does not move.
+    """
+    return QColor(CANVAS_DESK)
+
+
+def canvas_desk(w, extra=''):
+    """Paint `w` -- the stage the picture is scrolled on -- as the canvas desk.
+
+    The shape of `flat_desk`, with the tone fixed. Still through `flat_restyle`,
+    and not a bare `setStyleSheet`: a scroll area's viewport is Qt's to draw, and
+    being in the kit's bookkeeping is what keeps the sheet stamped back on after
+    a scheme change rather than quietly reverting to the palette.
+
+    The colour is concatenated in rather than interpolated so that
+    `check-theme.py` reads `#303030` in the sheet and holds it against its
+    ALLOWED list, where the reason for it is written down. Spelt
+    `background:{CANVAS_DESK}` it would match that check's SWATCH pattern and be
+    waved through as a colour the app is only displaying, which is not what this
+    is -- it is a chrome colour that is deliberately not a palette role, and it
+    should have to say so out loud like the paper and the letterbox do.
+    """
+    flat_restyle(w, lambda _v: ('QAbstractScrollArea{background:' + CANVAS_DESK
+                                + ';border:none;border-radius:'
+                                + str(FLAT_R_FLUSH) + 'px;}' + extra))
+    return w
+
+
 # ---------------------------------------------------------------- image engine (Pillow)
 # PhotoPlus-style adjustments and filters run through Pillow; QImage <-> PIL below.
 try:
@@ -7183,10 +7249,10 @@ class Canvas(QWidget):
     def paintEvent(self, e):
         p = QPainter(self)
         r = QRectF(0, 0, self.img.width() * self.zoom, self.img.height() * self.zoom)
-        # The desk around the picture, in the desktop's own grey rather than a
-        # fixed #2b2f36 slate — it is chrome, not part of the picture. The
-        # picture itself sits on the chequerboard above and is untouched.
-        p.fillRect(self.rect(), flat_desk_colour(self))
+        # The desk around the picture: one dark grey in both schemes, because it
+        # is the surround the colours are read against (JAN-757, `CANVAS_DESK`).
+        # The picture itself sits on the chequerboard above and is untouched.
+        p.fillRect(self.rect(), canvas_desk_colour())
         p.setBrush(QBrush(checker())); p.setPen(Qt.NoPen); p.drawRect(r)
         p.setRenderHint(QPainter.SmoothPixmapTransform, self.zoom < 1)
         comp = self.composited()
@@ -8972,7 +9038,7 @@ class FlarePreview(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.fillRect(self.rect(), flat_desk_colour(self))
+        p.fillRect(self.rect(), canvas_desk_colour())
         r, s = self._rect()
         p.drawImage(r, self.base, QRectF(0, 0, self.base.width(), self.base.height()))
         if self.flare is not None:
@@ -10522,7 +10588,7 @@ class _LiquifyCanvas(QWidget):
         self.setMinimumSize(360, 300); self._last = None
 
     def paintEvent(self, _e):
-        qp = QPainter(self); qp.fillRect(self.rect(), flat_desk_colour(self))
+        qp = QPainter(self); qp.fillRect(self.rect(), canvas_desk_colour())
         pm = self.dlg.preview_pm
         if pm is None: return
         scaled = pm.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
@@ -12302,7 +12368,7 @@ class Main(QMainWindow):
         self.load_bundled_fonts()
         from PySide6.QtWidgets import QScrollArea
         sa = QScrollArea(); sa.setWidget(self.canvas); sa.setAlignment(Qt.AlignCenter)
-        flat_desk(sa)                          # the stage, one rung under the docks
+        canvas_desk(sa)                        # the stage: one dark grey, both schemes
         self.scroll = sa                       # kept so Canvas.wheelEvent can zoom-at-cursor
         self.canvas.scroll = sa
         self.setCentralWidget(sa)
