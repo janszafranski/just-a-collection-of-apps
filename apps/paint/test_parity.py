@@ -1101,6 +1101,322 @@ class TestColour(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------
+# H (continued). Colour modes  (guide ch. 8, pp. 104-105)
+#
+# The six modes are three spaces by two depths, and the point of every case
+# below is that none of the six is a label: switching one rewrites pixels, and
+# 16 bits means 16 bits are actually there. Where the depth lives, and why the
+# deep modes carry a smaller command set, is docs/COLOUR-MODES.md.
+# --------------------------------------------------------------------------
+
+def rgb8_doc(w=8, h=8, rgb=(128, 128, 128)):
+    """fresh_doc() that also puts the shared window back into RGB 8 Bits/Channel.
+
+    The mode is document state on the one shared ``Canvas``, so a case that
+    leaves it in Lab would be a case that breaks every case after it. Every
+    colour-mode case starts here.
+    """
+    win = window()
+    c = fresh_doc(win, w, h, rgb)
+    c.space, c.depth = 'rgb', 8
+    c.layers[0].img = solid(w, h, rgb)
+    win.sync_colour_mode()
+    win.update_title()
+    return c
+
+
+def f32(img):
+    """``QImage`` -> HxWx4 float32 in 0..1 at the buffer's own depth."""
+    return P.q_to_f32(img)
+
+
+class TestColourModes(unittest.TestCase):
+    def tearDown(self):
+        rgb8_doc()
+
+    def test_colour_mode_menu_is_the_guides_six(self):
+        """Guide p. 105's Image ▸ Colour Mode table, exactly: RGB, Lab and
+        Greyscale at 8 and 16 bits per channel. Not CMYK, not indexed colour
+        and not duotone -- none of those three is a mode in X8, which is what
+        this register used to claim (docs/COLOUR-MODES.md)."""
+        win = window()
+        got = [_plain(a.text()) for a in win.mode_menu.actions()
+               if not a.isSeparator() and a.text().endswith('Bits/Channel')]
+        self.assertEqual(got, ['RGB 8 Bits/Channel', 'RGB 16 Bits/Channel',
+                               'Lab 8 Bits/Channel', 'Lab 16 Bits/Channel',
+                               'Greyscale 8 Bits/Channel', 'Greyscale 16 Bits/Channel'])
+        self.assertNotIn('CMYK', ' '.join(got))
+
+    def test_sixteen_bit_mode_widens_every_layer(self):
+        """Switching to 16 bits moves the buffers, not a flag: every layer comes
+        out Format_RGBA64, and the tick follows the document."""
+        c = rgb8_doc()
+        c.add_layer()
+        self.assertTrue(all(P.image_depth(l.img) == 8 for l in c.layers))
+        window().set_colour_mode('rgb', 16)
+        self.assertEqual(c.mode(), ('rgb', 16))
+        self.assertTrue(all(l.img.format() == QImage.Format_RGBA64 for l in c.layers),
+                        'a layer stayed 8-bit in a 16-bit document')
+        self.assertTrue(window().mode_actions[('rgb', 16)].isChecked())
+
+    def test_sixteen_bit_levels_keeps_more_than_eight_bits_of_tone(self):
+        """The one case that says 16-bit is real rather than wide. Push a
+        1024-step ramp through the same gamma at both depths: 8 bits cannot hold
+        more than 256 levels and a gamma collapses it well below that, while the
+        depth-aware tier keeps every step."""
+        if np is None:
+            self.skipTest('needs numpy')
+        c = rgb8_doc(1, 1)
+        wide = 1024
+        ramp = np.zeros((4, wide, 4), np.float32)
+        ramp[..., 3] = 1.0
+        ramp[..., :3] = np.linspace(0, 1, wide, dtype=np.float32)[None, :, None]
+
+        c.space, c.depth = 'rgb', 16
+        c.layers = [P.Layer(P.f32_to_q(ramp, 16), 'Background')]
+        c.active = 0
+        c.apply_deep(P.deep_levels(0, 255, 1.6))
+        deep_levels_out = len(np.unique((f32(c.layers[0].img)[..., 0] * 65535).round()))
+
+        c.space, c.depth = 'rgb', 8
+        c.layers = [P.Layer(P.f32_to_q(ramp, 8), 'Background')]
+        c.active = 0
+        c.apply_region(P.adj_levels(0, 255, 1.6))
+        flat_out = len(np.unique((f32(c.layers[0].img)[..., 0] * 255).round()))
+
+        self.assertEqual(deep_levels_out, wide,
+                         'the 16-bit path lost steps the input had')
+        self.assertLess(flat_out, 256, 'an 8-bit buffer cannot hold more than 256 levels')
+        self.assertGreater(deep_levels_out, 4 * flat_out)
+
+    def test_lab_mode_really_encodes_and_decodes(self):
+        """Lab is a storage mode, not a view: the stored channels change to
+        L*/a*/b*, and the displayed composite comes back the colour it was."""
+        if np is None:
+            self.skipTest('needs numpy')
+        c = rgb8_doc(8, 8, (200, 80, 40))
+        window().set_colour_mode('lab', 16)
+        enc = f32(c.layers[0].img)[0, 0]
+        lstar = enc[0] * 100.0
+        self.assertNotEqual(px(c.layers[0].img)[:3], (200, 80, 40),
+                            'the stored pixels are still sRGB -- Lab is a label')
+        self.assertAlmostEqual(lstar, 49.7, delta=1.0,
+                               msg=f'L* of #c85028 should be about 49.7, got {lstar:.1f}')
+        self.assertEqual(px(c.composited())[:3], (200, 80, 40),
+                         'the Lab document did not display as the colour it holds')
+        window().set_colour_mode('rgb', 8)
+        self.assertEqual(px(c.layers[0].img)[:3], (200, 80, 40),
+                         'the Lab round trip did not come back')
+
+    def test_greyscale_mode_desaturates_the_pixels(self):
+        """Greyscale as a *mode* (p. 105), distinct from Adjust ▸ Greyscale: it
+        applies to every layer and the pixels really come out with equal
+        channels."""
+        c = rgb8_doc(8, 8, (200, 80, 40))
+        c.add_layer()
+        c.layers[1].img = solid(8, 8, (10, 220, 30))
+        window().set_colour_mode('grey', 8)
+        for i, l in enumerate(c.layers):
+            r, g, b, _ = px(l.img)
+            self.assertEqual((r, g), (g, b), f'layer {i} kept its colour in Greyscale mode')
+
+    def test_sixteen_bit_project_round_trips(self):
+        """A .pcanvas written from a 16-bit document reads back at 16 bits, to
+        the exact numbers -- which is the whole reason the layers are PNG."""
+        if np is None:
+            self.skipTest('needs numpy')
+        import json
+        a = np.zeros((4, 4, 4), np.float32)
+        a[..., 3] = 1.0
+        a[..., :3] = 0.5
+        a[0, 0, :3] = 0.5 + 1.0 / 65535      # one step apart: invisible at 8 bits
+        src = P.f32_to_q(a, 16)
+        c = rgb8_doc(4, 4)
+        c.space, c.depth = 'rgb', 16
+        c.layers = [P.Layer(src.copy(), 'Background')]
+        c.active = 0
+        blob = json.loads(json.dumps(c.serialize_project()))
+
+        c.space, c.depth = 'rgb', 8          # a cold document, as an open would be
+        c.layers = [P.Layer(solid(4, 4), 'Background')]
+        self.assertTrue(c.load_project_data(blob))
+        self.assertEqual(c.mode(), ('rgb', 16))
+        before = (f32(src) * 65535).round()
+        after = (f32(c.layers[0].img) * 65535).round()
+        self.assertTrue(np.array_equal(before, after),
+                        'the 16-bit layer did not survive the save/load')
+        self.assertNotEqual(after[0, 0, 0], after[0, 1, 0],
+                            'the two one-step-apart pixels merged -- it saved at 8 bits')
+
+    def test_a_sixteen_bit_file_opens_as_a_sixteen_bit_document(self):
+        """Guide p. 104: "If you already have 16-bit images, you'll probably want
+        to benefit from that deep colour ... from opening, through editing, to
+        saving". So opening one switches the document, with no menu visit."""
+        if np is None:
+            self.skipTest('needs numpy')
+        a = np.zeros((8, 8, 4), np.float32)
+        a[..., 3] = 1.0
+        a[..., :3] = 0.25
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'deep.png')
+            self.assertTrue(P.f32_to_q(a, 16).save(path, 'PNG'))
+            c = rgb8_doc()
+            c.load(QImage(path))
+        self.assertEqual(c.mode(), ('rgb', 16))
+        self.assertEqual(c.layers[0].img.format(), QImage.Format_RGBA64)
+
+    def test_sixteen_bit_compositing_stays_sixteen_bit(self):
+        """The compositor is the one place a depth is easiest to lose, because
+        the NumPy blend modes used to go through Pillow and Pillow has no 16-bit
+        RGB mode. Multiply a half-grey layer over white and read 32768, not 128."""
+        if np is None:
+            self.skipTest('needs numpy')
+        c = rgb8_doc(8, 8, (255, 255, 255))
+        window().set_colour_mode('rgb', 16)
+        c.add_layer()
+        half = np.full((8, 8, 4), 0.5, np.float32)
+        half[..., 3] = 1.0
+        c.layers[1].img = P.f32_to_q(half, 16)
+        c.layers[1].blend = 'multiply'
+        deep = c.composited_deep()
+        self.assertEqual(deep.format(), QImage.Format_RGBA64)
+        self.assertEqual(int((f32(deep)[0, 0, 0] * 65535).round()), 32768)
+        self.assertEqual(c.composited().format(), QImage.Format_ARGB32,
+                         'the display composite must still be 8-bit sRGB')
+
+    def test_deep_mode_restricts_the_command_set(self):
+        """Guide p. 105 says 8-bit mode is what "allows you to use PhotoPlus's
+        full range of special filter effects" -- so the deep modes carry fewer
+        commands, here as there. Filter / Photo FX / Effects go dim, Sepia (an
+        8-bit Pillow op) goes with them, and Greyscale (which has a depth-aware
+        form) does not."""
+        win = rgb8_doc() and window()
+        self.assertTrue(menu(win, 'Filter').menuAction().isEnabled())
+        win.set_colour_mode('rgb', 16)
+        for name in ('Filter', 'Photo FX', 'Effects'):
+            self.assertFalse(menu(win, name).menuAction().isEnabled(),
+                             f'{name} stayed available in a 16-bit document')
+        state = {_plain(a.text()): a.isEnabled() for a in menu(win, 'Adjust').actions()
+                 if not a.isSeparator() and a.menu() is None}
+        self.assertFalse(state['Sepia'])
+        self.assertTrue(state['Greyscale'])
+        self.assertTrue(state['Levels…'])
+        win.set_colour_mode('rgb', 8)
+        self.assertTrue(menu(win, 'Filter').menuAction().isEnabled())
+
+    def test_the_adjustments_panel_is_gated_with_the_menu(self):
+        """The Adjustments panel is a second route to the same commands, so it
+        needs the same gate -- without it a 16-bit document could reach an 8-bit
+        Pillow op from a button and lose half its bits without going near a menu."""
+        win = rgb8_doc() and window()
+        gated = {b.text(): b for b in win._adjust_panel_8bit}
+        self.assertIn('Sepia', gated)
+        self.assertIn('PhotoFix Studio…', gated)
+        self.assertTrue(all(b.isEnabled() for b in gated.values()))
+        win.set_colour_mode('rgb', 16)
+        self.assertTrue(all(not b.isEnabled() for b in gated.values()),
+                        'a panel button stayed live in a 16-bit document')
+        win.set_colour_mode('rgb', 8)
+        self.assertTrue(all(b.isEnabled() for b in gated.values()))
+
+    def test_a_live_preview_dialog_cannot_truncate_a_deep_layer(self):
+        """The dialogs preview by calling the funnel directly rather than through
+        apply_region, so the guard sits at the funnel. Drive one that has no
+        depth-aware form over a 16-bit layer: it reverts, and the layer keeps its
+        depth rather than coming back 8-bit."""
+        c = rgb8_doc(8, 8, (90, 140, 200))
+        window().set_colour_mode('rgb', 16)
+        before = f32(c.layers[0].img).copy() if np is not None else None
+        dlg = P.ChannelMixerDialog(window())
+        try:
+            dlg._apply()
+        finally:
+            dlg.reject()
+        self.assertEqual(c.layers[0].img.format(), QImage.Format_RGBA64)
+        if np is not None:
+            self.assertTrue(np.array_equal(before, f32(c.layers[0].img)),
+                            'the dialog changed a layer it was not allowed to touch')
+
+    def test_the_eight_bit_funnel_refuses_rather_than_truncating(self):
+        """The backstop behind the dimmed menus: apply_region() is where every
+        Pillow op reaches a layer, and in a deep mode it raises instead of
+        quietly handing back an 8-bit image."""
+        c = rgb8_doc()
+        window().set_colour_mode('rgb', 16)
+        with self.assertRaises(P.Canvas.DeepModeError):
+            c.apply_region(P.adj_invert)
+        self.assertEqual(c.layers[0].img.format(), QImage.Format_RGBA64,
+                         'the refused op still touched the layer')
+
+    def test_title_bar_carries_the_mode_after_name_zoom_and_size(self):
+        """Guide p. 105, closing the chapter: "To check which mode is currently
+        set, the Title bar shows the mode after the file name, zoom, and image
+        size." All four, in that order."""
+        c = rgb8_doc(64, 48)
+        win = window()
+        c.set_zoom(0.5)
+        self.assertEqual(win.windowTitle(),
+                         f'Untitled — 50% — 64 × 48 — RGB 8 Bits/Channel — {P.APP}')
+        win.set_colour_mode('grey', 16)
+        self.assertEqual(win.windowTitle(),
+                         f'Untitled — 50% — 64 × 48 — Greyscale 16 Bits/Channel — {P.APP}')
+        c.set_zoom(1.0)
+
+    def test_new_image_offers_colour_mode_and_bit_depth(self):
+        """Guide p. 105's table, first row: a new image is created with a Colour
+        Mode of RGB, Lab or Greyscale and a Bit Depth of 8 or 16. Driven through
+        the back end File ▸ New and the Startup Assistant share, because the
+        dialog itself is modal."""
+        win = window()
+        win.new_in_mode(40, 30, QColor('#808080'), 'lab', 16)
+        self.assertEqual(win.canvas.mode(), ('lab', 16))
+        self.assertEqual((win.canvas.doc_w(), win.canvas.doc_h()), (40, 30))
+        self.assertEqual(win.canvas.layers[0].img.format(), QImage.Format_RGBA64)
+        win.new_in_mode(16, 16, QColor('#808080'), 'rgb', 8)
+        self.assertEqual(win.canvas.mode(), ('rgb', 8))
+
+
+class TestSwatchSet(unittest.TestCase):
+    """A saveable palette -- register H's third open box, and the only one of
+    the three that never touched a pixel."""
+
+    def test_the_swatch_set_takes_a_colour_and_gives_it_back(self):
+        win = window()
+        before = list(win.swatches())
+        try:
+            win.add_swatch(QColor('#123456'))
+            self.assertEqual(win.swatches()[-1], '#123456')
+            win.add_swatch(QColor('#123456'))
+            self.assertEqual(win.swatches().count('#123456'), 1, 'a duplicate got in')
+            win.remove_swatch('#123456')
+            self.assertNotIn('#123456', win.swatches())
+        finally:
+            win.set_swatches(before)
+
+    def test_a_swatch_set_saves_and_loads(self):
+        """The set written out as a file and read back, which is what makes it a
+        *saveable* palette rather than a list in the source."""
+        win = window()
+        before = list(win.swatches())
+        try:
+            win.set_swatches(['#ff0000', '#00ff00', '#0000ff'])
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, 'set' + P.Main.SWATCH_SUFFIX)
+                self.assertTrue(win.write_swatch_set(path))
+                win.set_swatches(['#ffffff'])
+                self.assertEqual(win.read_swatch_set(path),
+                                 ['#ff0000', '#00ff00', '#0000ff'])
+                # a file that is not a swatch set leaves the set that is loaded alone
+                bad = os.path.join(d, 'bad' + P.Main.SWATCH_SUFFIX)
+                with open(bad, 'w') as fh:
+                    fh.write('this is not JSON')
+                self.assertIsNone(win.read_swatch_set(bad))
+                self.assertEqual(win.swatches(), ['#ff0000', '#00ff00', '#0000ff'])
+        finally:
+            win.set_swatches(before)
+
+
+# --------------------------------------------------------------------------
 # I. Printing and Exporting  (guide ch. 9, p. 107)
 # --------------------------------------------------------------------------
 
