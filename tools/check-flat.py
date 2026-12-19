@@ -1295,6 +1295,17 @@ REMAINING = {
 #:            four previews are four calls to it, so counting only the single
 #:            `flat_desk` inside it would let three of them be deleted without
 #:            the ratchet moving.
+#:            PAINTcanvas's `canvas_desk` / `canvas_desk_colour` count here too
+#:            (JAN-757), and they are the one case where a desk deliberately does
+#:            *not* follow the desktop: Jan asked for "dark grey in both
+#:            light/dark modes" because a picture's colours are read against the
+#:            desk, so a desk that is #000000 under one scheme and #e5e5e5 under
+#:            the other shows him the same photograph two different ways. That is
+#:            an argument about the document, which is the argument the rest of
+#:            this rule is made of, so it belongs in the count rather than outside
+#:            it -- its tone is `CANVAS_DESK` and the floors it has to clear are
+#:            still DESK_MIN_DL off the paper and LADDER_MIN_DL off the window,
+#:            measured in that constant's own note.
 #:   menubar  the one surface a third-party Qt style takes off the suite
 #:            (`flat_menubar`, JAN-218). Six apps have a menu bar and all six
 #:            have to go through it; the launcher has none, so its 0 is the
@@ -1307,7 +1318,8 @@ RATCHET = {
     "hint": ("flat_hint",),
     "card": ("flat_card",),
     "swatch": ("flat_swatch",),
-    "desk": ("flat_desk", "flat_desk_colour", "letterbox_desk"),
+    "desk": ("flat_desk", "flat_desk_colour", "letterbox_desk",
+             "canvas_desk", "canvas_desk_colour"),
     "scroll": ("flat_scroll",),
     "menubar": ("flat_menubar",),
 }
