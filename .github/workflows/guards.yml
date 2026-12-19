@@ -68,18 +68,6 @@ jobs:
             libgl1 libglib2.0-0 poppler-utils \
             fonts-dejavu-core fonts-noto-core fontconfig
 
-      - name: What Qt can and cannot import here
-        continue-on-error: true
-        env:
-          QT_QPA_PLATFORM: offscreen
-        # Diagnostic, not a gate. check-hints.py reports "movie: could not be
-        # measured" when MOVIEeditor exits on its own dependency message, and
-        # that message does not say which import failed -- so ask directly.
-        run: |
-          python3 -c "from PySide6.QtWidgets import QApplication; print('QtWidgets ok')"
-          python3 -c "from PySide6.QtMultimedia import QMediaPlayer; print('QtMultimedia ok')"
-          python3 -c "from PySide6.QtMultimediaWidgets import QVideoWidget; print('QtMultimediaWidgets ok')"
-
       - name: Install the union of the apps' dependencies
         run: |
           python -m pip install --upgrade pip
@@ -87,6 +75,20 @@ jobs:
           # and opencv for paint. Kept in step with windows-build.yml.
           python -m pip install PySide6 numpy Pillow beautifulsoup4 \
                                 opencv-python-headless
+
+      - name: What Qt can and cannot import here
+        continue-on-error: true
+        env:
+          QT_QPA_PLATFORM: offscreen
+        # Diagnostic, not a gate, and it must come *after* the pip install --
+        # it was put before it once and duly reported that PySide6 was missing.
+        # check-hints.py reports "movie: could not be measured" when MOVIEeditor
+        # exits on its own dependency message, and that message does not say
+        # which import failed, so ask the imports directly.
+        run: |
+          python3 -c "from PySide6.QtWidgets import QApplication; print('QtWidgets ok')"
+          python3 -c "from PySide6.QtMultimedia import QMediaPlayer; print('QtMultimedia ok')"
+          python3 -c "from PySide6.QtMultimediaWidgets import QVideoWidget; print('QtMultimediaWidgets ok')"
 
       - name: Run every guard
         env:
