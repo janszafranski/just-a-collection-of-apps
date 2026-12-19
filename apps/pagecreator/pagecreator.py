@@ -9953,6 +9953,42 @@ def add_button_icon():
     p.setPen(QPen(col, 2.4)); p.drawLine(16, 13, 16, 19); p.drawLine(13, 16, 19, 16)
     p.end(); return QIcon(pm)
 
+def page_action_icon(kind):
+    """The page-level Insert entries that sit at the foot of the icon rail: Page,
+    Index Page, News from a Link and Hyperlink. Their theme names (document-new,
+    view-list-tree, application-rss+xml, insert-link) are missing from most icon
+    themes, so `ticon` handed back an empty icon and the rail fell back to each
+    action's *text* — four words standing among the icons (JAN-782). Drawn, like
+    list_icon() and add_button_icon() beside them, so they are there whatever the
+    theme has. `kind` is 'page', 'index', 'news' or 'link'."""
+    pm = QPixmap(32, 32); pm.fill(Qt.transparent)
+    p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+    col = QApplication.palette().color(QPalette.WindowText)
+    p.setBrush(Qt.NoBrush)
+    if kind == 'link':
+        # Two half-capsules with a bar between them: a chain link, on the diagonal.
+        pen = QPen(col, 3); pen.setCapStyle(Qt.RoundCap); p.setPen(pen)
+        p.translate(16, 16); p.rotate(-45)
+        p.drawArc(QRectF(-11, -4.5, 9, 9), 90 * 16, 180 * 16)
+        p.drawArc(QRectF(2, -4.5, 9, 9), -90 * 16, 180 * 16)
+        for y in (-4.5, 4.5):
+            p.drawLine(QPointF(-6.5, y), QPointF(-2.5, y)); p.drawLine(QPointF(6.5, y), QPointF(2.5, y))
+        p.drawLine(QPointF(-3.5, 0), QPointF(3.5, 0))
+        p.end(); return QIcon(pm)
+    p.setPen(QPen(col, 2)); p.drawRoundedRect(QRectF(7, 4, 18, 24), 2, 2)   # the sheet
+    if kind == 'page':          # a new page: the sheet and a '+'
+        p.setPen(QPen(col, 2.4)); p.drawLine(16, 11, 16, 21); p.drawLine(11, 16, 21, 16)
+    elif kind == 'index':       # an index page: a contents list on the sheet
+        for y in (11, 16, 21):
+            p.setPen(Qt.NoPen); p.setBrush(col); p.drawEllipse(QRectF(10.3, y - 1.4, 2.8, 2.8))
+            p.setPen(QPen(col, 1.6)); p.setBrush(Qt.NoBrush); p.drawLine(QPointF(15, y), QPointF(21.5, y))
+    else:                       # news from a link: the feed mark on the sheet
+        p.setPen(Qt.NoPen); p.setBrush(col); p.drawEllipse(QRectF(10.3, 21.3, 3.4, 3.4))
+        p.setPen(QPen(col, 1.8)); p.setBrush(Qt.NoBrush)
+        for r in (6.5, 11.5):
+            p.drawArc(QRectF(12 - r, 23 - r, r * 2, r * 2), 0, 90 * 16)
+    p.end(); return QIcon(pm)
+
 def swatch_icon(col, size=16):
     pm = QPixmap(size, size); pm.fill(Qt.transparent); p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
     pal = QApplication.palette()
@@ -12893,9 +12929,14 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(1)
         if 'htmlview' in self.a: self.a['htmlview'].setChecked(True)
 
-    def act(self, text, slot, shortcut=None, icon=None, checkable=False, tip=None):
+    def act(self, text, slot, shortcut=None, icon=None, checkable=False, tip=None, drawn=None):
         a = QAction(text, self)
         if icon: a.setIcon(ticon(icon if isinstance(icon, list) else [icon], ''))
+        # `drawn` names a painted stand-in for an action whose theme icon is absent
+        # on most desktops. Theme first, so the icon still follows yours where you
+        # have one; drawn second, so the icon rail never shows the text instead of
+        # an icon the way Page and Hyperlink used to (JAN-782).
+        if drawn and a.icon().isNull(): a.setIcon(page_action_icon(drawn))
         if shortcut: a.setShortcut(QKeySequence(shortcut))
         if checkable: a.setCheckable(True)
         if tip: a.setStatusTip(tip)
@@ -12941,12 +12982,12 @@ class MainWindow(QMainWindow):
             zout=A('Zoom &Out', lambda: self.view.set_zoom(self.view.zoom / 1.25), QKeySequence.ZoomOut, 'zoom-out'),
             z100=A('&Actual Size', lambda: self.view.set_zoom(1.0), 'Ctrl+1', 'zoom-original'),
             zfit=A('&Fit Page Width', self.view.fit_width, 'Ctrl+0', 'zoom-fit-width'),
-            newpage=A('&Page…', self.insert_page_dialog, 'Ctrl+Shift+N', 'document-new'),
+            newpage=A('&Page…', self.insert_page_dialog, 'Ctrl+Shift+N', 'document-new', drawn='page'),
             pagenum=A('Page &Number Field', self.insert_page_number, None, ['insert-page-number', 'text-field', 'insert-text']),
             placepdf=A('Place P&DF…', self.place_pdf, None, ['application-pdf', 'insert-image']),
-            index_page=A('&Index Page', self.insert_index_page, None, ['view-list-tree', 'view-list-text', 'format-list-unordered']),
-            newsfromlink=A('News from a &Link…', self.news_from_link_dialog, None, ['application-rss+xml', 'download', 'insert-link']),
-            link=A('&Hyperlink…', self.link_action, 'Ctrl+K', ['insert-link', 'link']),
+            index_page=A('&Index Page', self.insert_index_page, None, ['view-list-tree', 'view-list-text', 'format-list-unordered'], drawn='index'),
+            newsfromlink=A('News from a &Link…', self.news_from_link_dialog, None, ['application-rss+xml', 'download', 'insert-link'], drawn='news'),
+            link=A('&Hyperlink…', self.link_action, 'Ctrl+K', ['insert-link', 'link'], drawn='link'),
             pageprops=A('Page P&roperties…', lambda: self.page_props(self.page()), None, 'document-properties'),
             bold=A('&Bold', lambda: self.text_style('bold'), QKeySequence.Bold, 'format-text-bold', True),
             italic=A('&Italic', lambda: self.text_style('italic'), QKeySequence.Italic, 'format-text-italic', True),
