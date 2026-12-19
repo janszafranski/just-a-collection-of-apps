@@ -194,6 +194,19 @@ def drag(c, a, b):
                                     Qt.NoButton, Qt.NoModifier))
 
 
+def click(w, at, button=Qt.LeftButton):
+    """Press and release one button on ``w`` without moving, through the real
+    handlers. The gesture half of the register's colour-pair boxes: a left-click
+    and a right-click on the same pixel have to end up in different places."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QMouseEvent
+    p = QPointF(float(at[0]), float(at[1]))
+    w.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, p, button,
+                                  button, Qt.NoModifier))
+    w.mouseReleaseEvent(QMouseEvent(QEvent.MouseButtonRelease, p, button,
+                                    Qt.NoButton, Qt.NoModifier))
+
+
 def _row_gaps(c, brush, size, y=20, x0=10, x1=110):
     """Paint one horizontal stroke with ``brush`` and count the pixels along it
     the paint never reached. The measurement behind the spacing case."""
@@ -2667,6 +2680,327 @@ class TestSwatchSet(unittest.TestCase):
                 self.assertEqual(win.swatches(), ['#ff0000', '#00ff00', '#0000ff'])
         finally:
             win.set_swatches(before)
+
+
+class TestColourTab(unittest.TestCase):
+    """The Colour tab itself: the working colour model you pick *in*, the
+    Colour Spectrum you drag a dropper around, and the foreground/background
+    pair -- register H, guide p. 100.
+
+    None of this converts anything about the document. The document's own six
+    colour modes are `TestColourModes` above and `docs/COLOUR-MODES.md`; this is
+    the panel, which is why CMYK is here and not there."""
+
+    def test_the_colour_tab_offers_the_guides_eight_working_models(self):
+        """Guide p. 100: "The Colour tab makes it possible to set the working
+        colour model before colour selection: RGB; CMYK; HSB sliders; HSL
+        sliders; HSL Colour Wheel; HSL Colour Box; Greyscale; or Lab." Eight,
+        and the drop-down carries those eight and no inventions -- and selecting
+        each one really rebuilds the panel into that model's channels, which is
+        the difference between a list and a working model."""
+        win = window()
+        was = win.colour_model()
+        try:
+            offered = [win.model_cb.itemText(i) for i in range(win.model_cb.count())]
+            self.assertEqual(offered, list(P.COLOUR_MODELS),
+                             'the Colour tab is not offering the guide\'s eight')
+            for model in P.COLOUR_MODELS:
+                win.set_colour_model(model)
+                self.assertEqual(win.colour_model(), model)
+                labels = [lbl for lbl, _lo, _hi, _sfx in P.COLOUR_MODEL_CHANNELS[model]]
+                self.assertEqual(len(win._model_spins), len(labels),
+                                 f'{model} built {len(win._model_spins)} channel rows, '
+                                 f'not the {len(labels)} it has')
+                for sp, (_lbl, lo, hi, _sfx) in zip(win._model_spins,
+                                                    P.COLOUR_MODEL_CHANNELS[model]):
+                    self.assertEqual((sp.minimum(), sp.maximum()), (lo, hi))
+        finally:
+            win.set_colour_model(was)
+
+    #: How far a colour can move when it is decomposed into a model's channels
+    #: and recomposed from them, in levels of 255. Not guesses: the worst case
+    #: over 4000 random colours, measured on this machine, 19 December 2026.
+    #: These are the models' own coarseness and not a defect in the conversions
+    #: -- whole-degree hue is four levels at full saturation, whole-percent CMYK
+    #: is two, and integer Lab a/b is tens of levels out at the edge of sRGB's
+    #: gamut, where one Lab step crosses many RGB ones. X8's panel shows the
+    #: same integers and pays the same price.
+    MODEL_RGB_TOLERANCE = {'RGB': 0, 'CMYK': 2, 'HSB sliders': 4, 'HSL sliders': 4,
+                           'HSL Colour Wheel': 4, 'HSL Colour Box': 4,
+                           'Greyscale': 0, 'Lab': 21}
+
+    def test_switching_model_leaves_no_rows_of_the_old_one_behind(self):
+        """Taking an item out of a layout does not unparent the widget, and a
+        widget that still has a parent is still *drawn*, at the geometry it had.
+        So CMYK's four rows survived a switch to Greyscale's one and were
+        painted over it. The suite did not catch that -- a screenshot of the
+        real panel did -- which is why the case exists now: every row the
+        rebuild drops has to leave the panel, not merely leave the layout."""
+        win = window()
+        was = win.colour_model()
+        try:
+            win.set_colour_model('CMYK')
+            orphans = list(win._model_spins) + list(win._model_sliders)
+            self.assertEqual(len(win._model_spins), 4)
+            win.set_colour_model('Greyscale')
+            self.assertEqual(len(win._model_spins), 1)
+            for wdg in orphans:
+                self.assertIsNone(wdg.parent(),
+                                  'a row of the old model is still parented into '
+                                  'the panel, so it is still on screen')
+        finally:
+            win.set_colour_model(was)
+
+    def test_every_working_colour_model_round_trips_a_colour(self):
+        """A model you can read a colour out in but not put one back in is a
+        readout, not a model. Each of the eight decomposes a colour into its own
+        channels and recomposes a colour from them.
+
+        Checked twice, because the two halves say different things. In the
+        *model's own channels* the trip is exact for seven of the eight and one
+        step for Lab, which is the real claim -- the model is a coordinate system
+        and not a lossy guess. Back in RGB it is only exact for RGB itself, and
+        how far each model moves a colour is its quantisation, pinned above.
+
+        Greyscale is not round-tripped from a colour: it is a *projection*, and
+        what it has to get right is which grey, asserted below."""
+        shades = ('#1f2a30', '#ff0000', '#7f3fbf', '#008040', '#ffffff', '#000000',
+                  '#0a0a0a', '#f5c800')
+        for model in P.COLOUR_MODELS:
+            for hexc in shades:
+                c = QColor(hexc)
+                chans = P.colour_to_channels(model, c)
+                back = P.colour_from_channels(model, chans)
+                again = P.colour_to_channels(model, back)
+                self.assertEqual(len(chans), len(P.COLOUR_MODEL_CHANNELS[model]))
+                for a, b, (label, _lo, _hi, _sfx) in zip(chans, again,
+                                                         P.COLOUR_MODEL_CHANNELS[model]):
+                    self.assertLessEqual(abs(a - b), 1,
+                                         f'{model} is not stable in its own {label}: '
+                                         f'{chans} came back as {again}')
+                if model == 'Greyscale':
+                    continue
+                worst = max(abs(back.red() - c.red()), abs(back.green() - c.green()),
+                            abs(back.blue() - c.blue()))
+                self.assertLessEqual(worst, self.MODEL_RGB_TOLERANCE[model],
+                                     f'{model} turned {hexc} into {chans} and back into '
+                                     f'{back.name()}, further than its quantisation')
+        # Greyscale: a colour projects to its luminance, and that grey is neutral.
+        for hexc, want in (('#ff0000', 76), ('#808080', 128), ('#ffffff', 255)):
+            got = P.colour_to_channels('Greyscale', QColor(hexc))
+            self.assertEqual(got, (want,), f'{hexc} is not {want} grey')
+            back = P.colour_from_channels('Greyscale', got)
+            self.assertEqual((back.red(), back.green(), back.blue()), (want, want, want))
+
+    def test_a_working_model_edits_in_its_own_channels(self):
+        """Moving one channel has to move the colour the way *that* channel
+        means, or the panel is RGB sliders with other words on them. One
+        measured move per model that has a direction to check."""
+        # CMYK: more cyan, less red -- and the black channel darkens everything.
+        more_cyan = P.colour_from_channels('CMYK', (60, 0, 0, 0))
+        less_cyan = P.colour_from_channels('CMYK', (10, 0, 0, 0))
+        self.assertLess(more_cyan.red(), less_cyan.red(), 'cyan did not take red out')
+        darker = P.colour_from_channels('CMYK', (0, 0, 0, 80))
+        self.assertLess(darker.lightness(), 80, 'the K channel did not darken')
+        # HSB: brightness is value, so dropping it darkens at the same hue.
+        bright = P.colour_from_channels('HSB sliders', (120, 255, 255))
+        dim = P.colour_from_channels('HSB sliders', (120, 255, 60))
+        self.assertEqual(bright.toHsv().hue(), dim.toHsv().hue())
+        self.assertLess(dim.value(), bright.value())
+        # HSL: lightness 255 is white whatever the hue and saturation are, which
+        # is what distinguishes it from HSB's brightness.
+        self.assertEqual(P.colour_from_channels('HSL sliders', (120, 255, 255)).name(),
+                         '#ffffff')
+        # Lab: L is lightness alone, so raising it lightens without moving a/b.
+        dark = P.colour_from_channels('Lab', (20, 40, -30))
+        light = P.colour_from_channels('Lab', (80, 40, -30))
+        self.assertLess(dark.lightness(), light.lightness())
+        back = P.colour_to_channels('Lab', light)
+        self.assertAlmostEqual(back[1], 40, delta=3)
+        self.assertAlmostEqual(back[2], -30, delta=3)
+
+    def test_switching_the_working_model_leaves_the_colour_alone(self):
+        """The whole point of the correction JAN-788 made: this is a *picking*
+        model and it converts nothing. Switch through all eight with a colour
+        selected and the colour is the same colour at the end -- the channels
+        are what changed."""
+        win = window()
+        was, was_col = win.colour_model(), QColor(win.canvas.color)
+        try:
+            win.set_colour_model('RGB')
+            win.set_color(QColor('#7f3fbf'))
+            for model in P.COLOUR_MODELS:
+                win.set_colour_model(model)
+                self.assertEqual(win.canvas.color.name(), '#7f3fbf',
+                                 f'selecting {model} moved the colour')
+        finally:
+            win.set_colour_model(was)
+            win.set_color(was_col)
+
+    def test_the_working_model_is_remembered(self):
+        """"Set the working colour model *before* colour selection" is a setting
+        about the next pick, so it outlives the session that made it."""
+        win = window()
+        was = win.colour_model()
+        try:
+            win.set_colour_model('Lab')
+            self.assertEqual(str(QSettings(P.ORG, 'PAINT').value('colour_model')), 'Lab')
+            del win._colour_model                       # as a fresh session would read it
+            self.assertEqual(win.colour_model(), 'Lab')
+        finally:
+            win.set_colour_model(was)
+
+    @unittest.skipIf(np is None, 'needs NumPy')
+    def test_the_scalar_and_array_lab_paths_agree(self):
+        """``paint.py`` has two Lab conversions: ``_rgb_to_lab``/``_lab_to_rgb``
+        for whole images, and ``_srgb_to_lab``/``_lab_to_srgb`` for the one
+        colour the Colour tab is picking, which must work with no NumPy. Two
+        implementations of one transform drift, so this pins them together."""
+        for rgb in ((31, 42, 48), (255, 0, 0), (127, 63, 191), (0, 128, 64), (255, 255, 255)):
+            arr = P._rgb_to_lab(np.array([[list(rgb)]], np.float32))[0, 0]
+            scalar = P._srgb_to_lab(*rgb)
+            for a, s, ch in zip(arr, scalar, 'Lab'):
+                self.assertAlmostEqual(float(a), s, delta=0.05,
+                                       msg=f'{rgb} disagrees on {ch}')
+            back = P._lab_to_srgb(*scalar)
+            self.assertEqual(tuple(int(round(v)) for v in back), rgb)
+
+    def test_the_hsl_wheel_and_box_are_surfaces_over_their_channels(self):
+        """The guide lists the wheel and the box as models of their own, not as
+        decoration over sliders, so each has to *be* the mapping it claims: on
+        the wheel hue is the angle and saturation the radius; on the box
+        saturation runs across and lightness down."""
+        wheel = P.ColourSurface('wheel')
+        wheel.resize(128, 128)
+        wheel.set_fixed(light=128)
+        self.assertEqual(wheel.colour_at(64, 64).toHsl().saturation(), 0,
+                         'the middle of the wheel is not unsaturated')
+        rim = wheel.colour_at(126, 64)
+        self.assertGreater(rim.toHsl().saturation(), 200, 'the rim is not saturated')
+        self.assertLess(rim.toHsl().hue(), 6, 'the rim at 3 o\'clock is not red')
+        self.assertLess(wheel.colour_at(64, 2).toHsl().hue() - 90, 6,
+                        'the top of the wheel is not the quarter-turn hue')
+        self.assertIsNone(wheel.colour_at(2, 2), 'the wheel has colour off its disc')
+        # ...and a drag that leaves the disc keeps picking, at the rim.
+        self.assertIsNotNone(wheel.nearest_colour_at(2, 2))
+
+        box = P.ColourSurface('box')
+        box.resize(128, 128)
+        box.set_fixed(hue=0)
+        mid_left = box.colour_at(0, 64)
+        mid_right = box.colour_at(127, 64)
+        self.assertLess(mid_left.toHsl().saturation(), 4,
+                        'the left of the box is not unsaturated')
+        self.assertGreater(mid_right.toHsl().saturation(), 200,
+                           'the right of the box is not saturated')
+        self.assertGreater(box.colour_at(64, 4).lightness(),
+                           box.colour_at(64, 123).lightness(),
+                           'the box does not run light to dark')
+        box.set_fixed(hue=240)
+        self.assertGreater(box.colour_at(127, 64).blue(), box.colour_at(127, 64).red(),
+                           'the hue slider does not reach the box')
+
+    def test_the_colour_spectrum_picks_with_both_buttons(self):
+        """The guide's Colour Spectrum (p. 100): a band you drag a dropper
+        around, left-click setting the foreground colour and right-click the
+        background. Driven through the real mouse handlers, and the colour that
+        lands is the colour the surface says is under the dropper."""
+        win = window()
+        was_fg, was_bg = QColor(win.canvas.color), QColor(win.canvas.bg_color)
+        try:
+            spec = win.spectrum
+            spec.resize(360, 100)
+            self.assertEqual(spec.colour_at(0, 0).name(), '#ffffff',
+                             'the spectrum does not start white at the top')
+            self.assertEqual(spec.colour_at(0, 99).name(), '#000000',
+                             'the spectrum does not end black at the bottom')
+            left_target = spec.colour_at(180, 50)
+            right_target = spec.colour_at(60, 50)
+            self.assertNotEqual(left_target.name(), right_target.name())
+            click(spec, (180, 50), Qt.LeftButton)
+            self.assertEqual(win.canvas.color.name(), left_target.name(),
+                             'a left-click on the spectrum did not set the foreground')
+            self.assertEqual(win.canvas.bg_color.name(), was_bg.name(),
+                             'a left-click moved the background colour too')
+            click(spec, (60, 50), Qt.RightButton)
+            self.assertEqual(win.canvas.bg_color.name(), right_target.name(),
+                             'a right-click on the spectrum did not set the background')
+            self.assertEqual(win.canvas.color.name(), left_target.name(),
+                             'a right-click moved the foreground colour too')
+        finally:
+            win.set_color(was_fg)
+            win.set_bg_color(was_bg)
+
+    def test_the_colour_surface_is_drawn_from_the_same_mapping_it_picks_from(self):
+        """A painted widget offscreen can only be held up by reading what it
+        painted. Render the spectrum and compare its pixels with ``colour_at``:
+        if the two ever part, the dropper is picking a colour that is not the
+        one under it."""
+        spec = P.ColourSurface('spectrum')
+        spec.resize(120, 120)
+        img = spec._render()
+        self.assertEqual((img.width(), img.height()), (spec.width(), spec.height()))
+        for x, y in ((0, 0), (59, 30), (119, 119), (30, 45), (90, 10)):
+            self.assertEqual(QColor(img.pixelColor(x, y)).name(),
+                             spec.colour_at(x, y).name(),
+                             f'the pixel at {x},{y} is not what colour_at says it is')
+
+    # -- the foreground and background colour pair -------------------------
+
+    def test_the_colour_pair_swaps_and_resets(self):
+        """X8's Colour tab is a *pair* with a swap arrow and a reset between
+        them. Until 1.35 there was no second colour in ``paint.py`` at all."""
+        win = window()
+        was_fg, was_bg = QColor(win.canvas.color), QColor(win.canvas.bg_color)
+        try:
+            win.set_color(QColor('#102030'))
+            win.set_bg_color(QColor('#a0b0c0'))
+            fg, bg = win.swap_colours()
+            self.assertEqual((fg.name(), bg.name()), ('#a0b0c0', '#102030'),
+                             'the swap arrow did not exchange the pair')
+            self.assertEqual(win.canvas.color.name(), '#a0b0c0')
+            self.assertEqual(win.canvas.bg_color.name(), '#102030')
+            fg, bg = win.reset_colours()
+            self.assertEqual((fg.name(), bg.name()), ('#000000', '#ffffff'),
+                             'reset is not black over white')
+        finally:
+            win.set_color(was_fg)
+            win.set_bg_color(was_bg)
+
+    def test_the_picker_tool_right_click_sets_the_background_colour(self):
+        """The guide's gesture, on the image rather than on the panel: the
+        colour picker's left-click samples into the foreground and its
+        right-click into the background. Driven through the canvas's own mouse
+        handlers, over a document of a known colour, so what is asserted is the
+        gesture and not a helper.
+
+        The right button on this canvas is also the pan candidate (JAN-417), so
+        this case is the proof that a right *click* still picks while a right
+        *drag* still pans: the pick runs off the release, which is where
+        ``RightDragPan`` puts the behaviour a pan would have replaced."""
+        win = window()
+        was_fg, was_bg = QColor(win.canvas.color), QColor(win.canvas.bg_color)
+        try:
+            c = fresh_doc(win, 40, 40, (10, 20, 30))
+            c.tool = 'picker'
+            win.set_color(QColor('#ffffff'))
+            win.set_bg_color(QColor('#ffffff'))
+            at = (c.width() // 2, c.height() // 2)
+            click(c, at, Qt.LeftButton)
+            self.assertEqual(win.canvas.color.getRgb()[:3], (10, 20, 30),
+                             'a left-click with the picker did not sample')
+            self.assertEqual(win.canvas.bg_color.name(), '#ffffff',
+                             'a left-click moved the background colour')
+            win.set_color(QColor('#ffffff'))
+            click(c, at, Qt.RightButton)
+            self.assertEqual(win.canvas.bg_color.getRgb()[:3], (10, 20, 30),
+                             'a right-click with the picker did not set the background')
+            self.assertEqual(win.canvas.color.name(), '#ffffff',
+                             'a right-click moved the foreground colour')
+        finally:
+            win.set_color(was_fg)
+            win.set_bg_color(was_bg)
+            fresh_doc(win)
 
 
 # --------------------------------------------------------------------------
