@@ -164,3 +164,33 @@ this is three facts the guide asked for, not one.
   HSL Wheel / HSL Box / Greyscale / Lab for *picking*. A new open box, because
   the old register had no box for it at all and the CMYK claim it did have
   pointed at the wrong feature.
+
+## What became of those three — JAN-816, 19 December 2026
+
+All three are closed, and none of them turned out to need anything from this
+file's depth decision, which is worth recording because 1.34 expected two of
+them to.
+
+* **The saveable palette** landed with 1.34 itself.
+* **The Colour tab's working colour model** is built in 1.35: the guide's eight,
+  the Colour Spectrum, the HSL wheel and box, and the foreground/background pair
+  the tab is a pair of. `COLOUR_MODELS` and `colour_to_channels` /
+  `colour_from_channels` in `paint.py` are the whole of it, and it is twelve
+  cases in section H of the register. **It converts nothing**, which is the
+  point: the drop-down above and this file's six document modes never meet, and
+  that is why CMYK is on one list and not the other.
+* **ICC colour management** is declined rather than built, and the reason is
+  that there is nothing left to build. The p. 40 sentence this file re-cited it
+  to is *about* Import Raw's Colour Space drop-down — and JAN-789 built that
+  dialog between 1.34 and 1.35, so the drop-down, its four spaces and the Bit
+  Depth list beside it are all ticked in register section D. The two words the
+  old p. 105 citation invented, *soft-proofing* and *profile*, have no feature
+  anywhere in the guide to be held up by. See [`RAW-DECODER.md`](RAW-DECODER.md)
+  for the raw-importer scope decision, which was taken there and not here.
+
+One correction to 1.34's expectation while it is in view: this file said the raw
+importer's Bit Depth list was where the 16-bit work would "have somewhere to
+land". It landed the other way round — JAN-789 built the develop at 16 bits and
+the join between a 16-bit develop and a 16-bit *document* is still the one open
+box in section D's raw block. The depth decision in this file held; what moved
+was which card did the joining.

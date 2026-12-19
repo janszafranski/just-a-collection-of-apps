@@ -84,6 +84,19 @@ PC = _load()
 if not hasattr(PC.Canvas, "tf"):
     PC.Canvas.tf = None
 
+# ...and the same for the document's colour mode, which 1.34 added. Without it,
+# four demos -- the magic wand, the lens flare, the layer stack and the
+# overlay/texture pair -- raised inside `_apply_to`, were swallowed by their own
+# `except`, and their figures quietly vanished from the shipped manual.
+#
+# Set unconditionally, and *not* behind `hasattr` like `tf` above: `Canvas` is a
+# QWidget and **QWidget already has a `depth()`** -- the paint device's colour
+# depth. So `hasattr(PC.Canvas, "depth")` is True, a guarded assignment does
+# nothing at all, and `mode_name` then gets handed a bound method where it wants
+# an int. A real Canvas shadows it per instance in `__init__`; these do not.
+PC.Canvas.space = "rgb"
+PC.Canvas.depth = 8
+
 try:
     from PIL import Image
 except Exception:
@@ -1210,7 +1223,30 @@ useful for placing something precisely, or reading off a size.</p>"""),
   'Click the <b>Colour</b> button on the paint toolbar and pick a colour (by swatch, by sliders, or by typing a hex value).',
   'Set the <b>Size</b> spinner to the width you want, in pixels.',
   'Both apply to the brush, eraser, line, rectangle, ellipse and gradient from now on.')}
-{tip('To match a colour already in the picture, use the <b>Pick colour</b> (eyedropper) tool and click the pixel you want — the colour becomes the current colour.')}"""),
+{tip('To match a colour already in the picture, use the <b>Pick colour</b> (eyedropper) tool and click the pixel you want — the colour becomes the current colour. <b>Right-click</b> instead and it becomes the background colour.')}"""),
+      ("The Colour panel", """
+<p>The <b>Colour</b> panel in the studio is the fuller way to choose a colour, and it is where the
+<b>pair</b> of colours lives: the large <b>Colour</b> button is the foreground — what the brush, the
+shapes and the text are drawn in — and the small plate beside it is the <b>background</b>. The
+<b>⇄</b> button swaps the two over, and the one next to it resets them to black over white.</p>
+<p>The <b>Model</b> drop-down sets the <i>working colour model</i> — which numbers you would rather
+think in when you pick. It changes the panel and nothing else: your picture is untouched whichever
+one you choose.</p>
+<table class="ref">
+<tr><th>Model</th><th>What you set</th></tr>
+<tr><td>RGB</td><td>Red, Green and Blue, 0–255 each — how a screen makes the colour</td></tr>
+<tr><td>CMYK</td><td>Cyan, Magenta, Yellow and Black as percentages — how ink makes it</td></tr>
+<tr><td>HSB sliders</td><td>Hue, Saturation and Brightness</td></tr>
+<tr><td>HSL sliders</td><td>Hue, Saturation and Lightness — lightness runs all the way to white</td></tr>
+<tr><td>HSL Colour Wheel</td><td>The same three, with hue round the wheel and saturation out from the middle</td></tr>
+<tr><td>HSL Colour Box</td><td>The same three, with saturation across the box and lightness down it</td></tr>
+<tr><td>Greyscale</td><td>One slider, black to white</td></tr>
+<tr><td>Lab</td><td>Lightness on its own, with a and b carrying the colour</td></tr>
+</table>
+<p>Below the model is the <b>Colour Spectrum</b>. Drag across it to pick: <b>left</b> button sets the
+foreground colour and <b>right</b> button the background, and the same is true of the wheel and the
+box. Under that, <b>Swatches</b> is a set you can add to and save, and <b>Recent</b> remembers the
+last eight colours you used.</p>"""),
       ("The Brush and Eraser", f"""
 <p>The <b>Brush</b> paints a soft round stroke in the current colour; drag to draw freehand. The
 <b>Eraser</b> works the same way but removes pixels instead — on a layer with transparency it erases to
