@@ -16545,7 +16545,7 @@ class MainWindow(QMainWindow):
     def map_dialog(self, o):
         from PySide6.QtWidgets import QSpinBox
         place = QLineEdit(o.get('place', ''))
-        place.setPlaceholderText('e.g.  14 Ladywell Apartments, Dover CT16 1DJ   or   London')
+        place.setPlaceholderText('e.g.  221B Baker Street, London NW1 6XE   or   Paris')
         marker = QLineEdit(o.get('marker', ''))
         marker.setPlaceholderText('(optional) exact pin label / address if different')
         zoom = QSpinBox(); zoom.setRange(1, 21); zoom.setValue(int(o.get('zoom', 14) or 14))

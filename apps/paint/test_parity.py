@@ -28,15 +28,20 @@ skips when the reader or the sample is absent. Everything else runs on any
 machine that can run the app.
 """
 
+import contextlib
+import io
 import os
+import re
+import struct
 import sys
 import tempfile
 import unittest
+import zipfile
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from PySide6.QtCore import QPoint, Qt                                # noqa: E402
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSettings, Qt   # noqa: E402
 from PySide6.QtGui import QColor, QImage, QPainter                   # noqa: E402
 from PySide6.QtWidgets import QApplication, QDockWidget, QMenu       # noqa: E402
 
@@ -167,6 +172,39 @@ def px(img, x=0, y=0):
     return (c.red(), c.green(), c.blue(), c.alpha())
 
 
+def _ink(img):
+    """How many pixels of ``img`` are not fully transparent. A coarse but honest
+    answer to 'did this render anything, and did it change'."""
+    return sum(1 for x in range(img.width()) for y in range(img.height())
+               if img.pixelColor(x, y).alpha() > 0)
+
+
+def drag(c, a, b):
+    """Press, move and release the left button on the canvas, through the real
+    handlers -- which is the only way to assert that a tool does what the guide
+    says the *gesture* does, rather than that its helper exists."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QMouseEvent
+    pa, pb = QPointF(float(a[0]), float(a[1])), QPointF(float(b[0]), float(b[1]))
+    c.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, pa, Qt.LeftButton,
+                                  Qt.LeftButton, Qt.NoModifier))
+    c.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, pb, Qt.NoButton,
+                                 Qt.LeftButton, Qt.NoModifier))
+    c.mouseReleaseEvent(QMouseEvent(QEvent.MouseButtonRelease, pb, Qt.LeftButton,
+                                    Qt.NoButton, Qt.NoModifier))
+
+
+def _row_gaps(c, brush, size, y=20, x0=10, x1=110):
+    """Paint one horizontal stroke with ``brush`` and count the pixels along it
+    the paint never reached. The measurement behind the spacing case."""
+    c.layers[0].img.fill(QColor(255, 255, 255))
+    c.brush = dict(brush); c.size = size
+    c.tool = 'brush'; c.color = QColor(0, 0, 0)
+    c._dab_carry = None; c._pressure = 1.0
+    c._stroke(QPoint(x0, y), QPoint(x1, y))
+    return sum(1 for x in range(x0 + 4, x1 - 4) if px(c.layers[0].img, x, y)[0] > 240)
+
+
 def fresh_doc(win, w=32, h=32, rgb=(128, 128, 128)):
     """Reset the shared window to a one-layer document of a known colour.
 
@@ -195,8 +233,12 @@ _SPP_ROOTS = (
     '/home/jan/Documents/Development/serif-archive/documents/photoeditor/passports',
     os.path.join(os.path.expanduser('~'), 'Documents/Development/serif-linux/corpus/synthetic'),
 )
-#: Serif's own shipped layered assets -- all X3-or-later, so all unreadable.
-_SPP_X3_ROOT = '/home/jan/.local/share/justapps/textures/Edge Library Backgrounds'
+#: Serif's own shipped layered assets. All X3-or-later, so all of them in the
+#: SerifXML container -- which is what JAN-786 taught this import path to read.
+_SPP_X3_ROOTS = (
+    '/home/jan/.local/share/justapps/frames/Extreme Edges',
+    '/home/jan/.local/share/justapps/textures/Edge Library Backgrounds',
+)
 
 
 def _spp_candidates(root):
@@ -223,18 +265,63 @@ def _spp_sample():
     return None
 
 
-def _spp_x3_sample():
-    """The first X3-or-later ``.spp`` -- the container the reader declines."""
+def _spp_x3_sample(*, clean=False):
+    """The smallest Serif-authored X3-or-later ``.spp`` that opens.
+
+    Smallest by the bytes of picture inside it, because every pixel of one is
+    JPEG XR and decoding is what the case spends its time on -- the smallest
+    asset here is 1.5 MB of it and the largest 707 MB, so picking by size is
+    the difference between a case that runs in the suite and one that does not.
+
+    ``clean=True`` additionally demands that the reader had nothing to say
+    about the document: the cases that compare against Serif's own flattened
+    render need one where every layer is a plain raster layer, since an
+    unapplied drop shadow or adjustment layer is a real difference between this
+    app's composite and PhotoPlus's and would be read as a failure.
+    """
     if not P.spp_reader_root():
         return None
-    for path in _spp_candidates(_SPP_X3_ROOT):
+    found = []
+    for root in _SPP_X3_ROOTS:
+        for path in _spp_candidates(root):
+            try:
+                with zipfile.ZipFile(path) as archive:
+                    if 'flattened.png' not in archive.namelist():
+                        continue
+                    pixels = sum(i.file_size for i in archive.infolist()
+                                 if i.filename.startswith('images/'))
+            except (zipfile.BadZipFile, OSError):
+                continue
+            found.append((pixels, path))
+    for _size, path in sorted(found):
         try:
-            P.spp_document(path)
-        except P.SppError as exc:
-            if 'X3-or-later' in str(exc):
-                return path
+            _layers, notes = P.spp_document(path)
         except Exception:
             continue
+        if clean and notes:
+            continue
+        return path
+    return None
+
+
+def _spp_unreadable_sample():
+    """A ``.spp`` that still cannot be opened -- the refusal's own evidence.
+
+    Two of the 45 on this machine are left after JAN-786: a damaged compound
+    file and a SerifXML container with no ``document.xml`` in it. Both must be
+    declined by name with somewhere to go, which is what the comment at
+    ``paint.py``'s PhotoPlus section says that code path exists for.
+    """
+    if not P.spp_reader_root():
+        return None
+    for root in _SPP_ROOTS:
+        for path in _spp_candidates(root):
+            try:
+                P.spp_document(path)
+            except P.SppError as exc:
+                return path, str(exc)
+            except Exception:
+                continue
     return None
 
 
@@ -244,6 +331,174 @@ def run(fn, img=None):
     ``QImage``."""
     out = fn(P.q2pil(img if img is not None else ramp()))
     return P.pil2q(out)
+
+
+# --------------------------------------------------------------------------
+# A camera raw file, synthesised
+#
+# There is no raw file on this machine. ``~/psp-archive`` is 184 ``.psp`` and 45
+# ``.pspimage`` -- PaintShop Pro, not raw -- and a sweep of the whole home
+# directory for the twenty-odd raw extensions returns nothing. A camera raw case
+# therefore either ships a vendor sample (a binary blob in the repo, of unclear
+# licence, that nobody can read) or it builds one, and building one is what this
+# does.
+#
+# A DNG is a TIFF whose image is one undemosaiced sensor reading per pixel, so
+# writing one is writing TIFF tags. The ~25 tags below are the minimum LibRaw
+# needs to recognise the file as a camera raw, and they are the reason this
+# proves anything: LibRaw is not told a format, it sniffs the file, so a fixture
+# it accepts is a fixture that went through the same recognition a Canon .cr2
+# does.
+#
+# The *content* is chosen so each of the guide's filters has something to bite
+# on, because a flat field cannot tell white balance from exposure:
+#
+#   * a dark third, a hard edge into a bright field (chromatic aberration is a
+#     per-channel rescale -- with no edge, nothing moves),
+#   * a corner at full sensor saturation (highlight recovery has nothing to
+#     recover from an image with no clipping),
+#   * a mild colour matrix, near identity, so a white-balance shift is not
+#     swallowed by matrix clipping.
+# --------------------------------------------------------------------------
+
+#: TIFF field types, by their numbers in the TIFF 6.0 spec.
+_T_BYTE, _T_ASCII, _T_SHORT, _T_LONG, _T_RATIONAL = 1, 2, 3, 4, 5
+_T_SRATIONAL = 10
+
+
+def _dng_bytes(w=64, h=48, pattern=(0, 1, 1, 2), dim=False):
+    """A minimal uncompressed Bayer DNG as bytes. ``pattern`` is the colour
+    filter array in TIFF's own encoding (0=red, 1=green, 2=blue), RGGB here.
+
+    ``dim`` writes the underexposed variant: the same scene an eighth as bright
+    and with no blown corner. It exists for one case -- the guide's levels
+    preprocessing. Auto-levelling looks at how much of the picture is already
+    clipped and does nothing when that is over its threshold, so on the standard
+    fixture, whose corner is at full saturation, it correctly declines to lift
+    anything and the case could not tell it apart from not running.
+    """
+    rows = []
+    for y in range(h):
+        row = []
+        for x in range(w):
+            c = pattern[(y % 2) * 2 + (x % 2)]
+            if dim:
+                v = [1700, 2100, 1400][c] + (x * 31 + y * 7) % 200
+            elif x > w - 9 and y < 9:
+                v = 65535                                    # blown corner
+            elif x < w // 3:
+                v = [2600, 3000, 2400][c] + (x * 29 + y * 13) % 300
+            elif x < 2 * w // 3:
+                v = [52000, 58000, 47000][c]                 # the bright field
+            else:
+                v = [14000, 17000, 11000][c] + (x * 37 + y * 11) % 900
+            row.append(min(65535, v))
+        rows.append(row)
+    raw = b''.join(struct.pack('<%dH' % w, *r) for r in rows)
+
+    # A near-identity camera-to-XYZ matrix, as 1/10000ths.
+    cm = [10500, -400, -100, -300, 10600, -300, -100, -500, 10600]
+    tags = [
+        (254, _T_LONG, [0]),                      # NewSubfileType: the main image
+        (256, _T_LONG, [w]),                      # ImageWidth
+        (257, _T_LONG, [h]),                      # ImageLength
+        (258, _T_SHORT, [16]),                    # BitsPerSample
+        (259, _T_SHORT, [1]),                     # Compression: none
+        (262, _T_SHORT, [32803]),                 # PhotometricInterpretation: CFA
+        (271, _T_ASCII, b'just a... PAINTcanvas\x00'),
+        (272, _T_ASCII, b'parity fixture\x00'),
+        (273, _T_LONG, None),                     # StripOffsets (patched below)
+        (277, _T_SHORT, [1]),                     # SamplesPerPixel
+        (278, _T_LONG, [h]),                      # RowsPerStrip: one strip
+        (279, _T_LONG, [len(raw)]),               # StripByteCounts
+        (284, _T_SHORT, [1]),                     # PlanarConfiguration
+        (33421, _T_SHORT, [2, 2]),                # CFARepeatPatternDim
+        (33422, _T_BYTE, bytes(pattern)),         # CFAPattern
+        (50706, _T_BYTE, bytes([1, 4, 0, 0])),    # DNGVersion
+        (50707, _T_BYTE, bytes([1, 1, 0, 0])),    # DNGBackwardVersion
+        (50708, _T_ASCII, b'JACA Synthetic Bayer\x00'),
+        (50710, _T_BYTE, bytes([0, 1, 2])),       # CFAPlaneColor
+        (50711, _T_SHORT, [1]),                   # CFALayout: rectangular
+        (50714, _T_SHORT, [0]),                   # BlackLevel
+        (50717, _T_LONG, [65535]),                # WhiteLevel
+        (50721, _T_SRATIONAL, [(v, 10000) for v in cm]),       # ColorMatrix1
+        (50728, _T_RATIONAL, [(5000, 10000), (10000, 10000),    # AsShotNeutral
+                              (7000, 10000)]),
+        (50778, _T_SHORT, [21]),                  # CalibrationIlluminant1: D65
+    ]
+    tags.sort(key=lambda t: t[0])                 # TIFF wants the IFD tag-ordered
+
+    n = len(tags)
+    pool_off = 8 + 2 + n * 12 + 4                 # header + IFD, then the >4-byte values
+    pool = b''
+    entries = []
+    for tag, typ, val in tags:
+        if val is None:                           # StripOffsets: needs the pool size first
+            entries.append((tag, typ, 1, None))
+            continue
+        if isinstance(val, bytes):
+            data, count = val, len(val)
+        elif typ in (_T_RATIONAL, _T_SRATIONAL):
+            count = len(val)
+            fmt = '<ll' if typ == _T_SRATIONAL else '<LL'
+            data = b''.join(struct.pack(fmt, a, b) for a, b in val)
+        else:
+            count = len(val)
+            data = b''.join(struct.pack({_T_SHORT: '<H', _T_LONG: '<L'}[typ], v)
+                            for v in val)
+        if len(data) <= 4:
+            entries.append((tag, typ, count, data.ljust(4, b'\x00')))
+        else:
+            entries.append((tag, typ, count, pool_off + len(pool)))
+            pool += data + (b'\x00' if len(data) % 2 else b'')
+
+    strip_off = pool_off + len(pool)
+    out = bytearray(b'II' + struct.pack('<HL', 42, 8))        # little-endian TIFF, IFD at 8
+    out += struct.pack('<H', n)
+    for tag, typ, count, payload in entries:
+        if payload is None:
+            payload = struct.pack('<L', strip_off)
+        elif isinstance(payload, int):
+            payload = struct.pack('<L', payload)
+        out += struct.pack('<HHL', tag, typ, count) + payload
+    out += struct.pack('<L', 0)                                # no next IFD
+    return bytes(out) + pool + raw
+
+
+_RAW_DIR = []
+
+
+def raw_fixture(suffix='.dng', dim=False):
+    """The synthesised raw file on disk, written once per run.
+
+    ``suffix`` names the copy: the same bytes under ``.cr2`` or ``.nef`` is how
+    the extension-routing cases check that the open path recognises a Canon or
+    Nikon extension, which is honest because LibRaw identifies a raw file by its
+    content and not by its name.
+    """
+    if not _RAW_DIR:
+        _RAW_DIR.append(tempfile.mkdtemp(prefix='paint-parity-raw-'))
+    name = ('fixture-dim' if dim else 'fixture') + suffix
+    path = os.path.join(_RAW_DIR[0], name)
+    if not os.path.exists(path):
+        with open(path, 'wb') as fh:
+            fh.write(_dng_bytes(dim=dim))
+    return path
+
+
+def develop(_path=None, **filters):
+    """Develop the fixture with named filters merged over the defaults.
+
+    ``develop(lighting={'on': True, 'exposure': 2.0})`` is 'the dialog with
+    Lighting enabled and exposure pushed two stops' and nothing else touched.
+    Returns the pixels as ``HxWx3`` float, which is what every comparison below
+    wants.
+    """
+    settings = P.raw_settings_defaults()
+    for key, over in filters.items():
+        settings[key].update(over)
+    pil, info = P.raw_develop(_path or raw_fixture(), settings)
+    return np.asarray(pil).astype(float), info
 
 
 # --------------------------------------------------------------------------
@@ -369,30 +624,158 @@ class TestOpenSave(unittest.TestCase):
         self.assertIsInstance(notes, list)
         self.assertGreater(layers[0].img.width(), 0)
 
-    def test_spp_reader_declines_the_x8_container_by_name(self):
-        """And here is the honest half of that line, measured rather than
-        assumed.
+    def test_spp_reader_opens_an_x8_serif_asset(self):
+        """An X8-era ``.spp`` opens, which until JAN-786 none did.
 
-        PhotoPlus X3 and later -- which is to say **the target version** --
-        saves into Serif's newer SerifXML container, and the reader behind this
-        import path handles only the pre-X3 OLE2 one. Of the 45 ``.spp``/
-        ``.Spp`` files on this machine (JAN-226, measured), **3** open: two
-        synthetic fixtures and Jan's own pre-X3 ``passports.Spp``. The other 42
-        are Serif-shipped X3-or-later assets and a damaged file.
+        This case replaces the one that used to sit here and assert the
+        opposite. PhotoPlus changed container at X3 and kept the extension, so
+        the target version saves a ZIP of SerifXML parts with its pixels in
+        JPEG XR, and for a year this import path read only the pre-X3 compound
+        file. Of the 45 ``.spp``/``.Spp`` files on this machine, **3** opened;
+        **43** do now, and the two that do not are a damaged file and a
+        SerifXML container with no ``document.xml`` in it -- both still
+        declined by name, which the case below pins.
 
-        So this case does not pretend the import works. It pins the thing that
-        actually has to hold: when the reader cannot open an X8-era document it
-        says *which container* and *what to do instead*, rather than handing
-        back an empty window -- which is the regression the comment at
-        ``paint.py:8494`` says this code path exists to prevent.
+        What is asserted here is that the document arrives as a *stack*: more
+        than one layer, each one a canvas-sized image, at the canvas size the
+        document header states. A reader that returned one flattened layer
+        would pass "it opened" and fail this.
         """
         sample = _spp_x3_sample()
         if sample is None:
             self.skipTest('no X3-or-later .spp on this machine')
-        with self.assertRaises(P.SppError) as caught:
-            P.spp_document(sample)
-        message = str(caught.exception)
-        self.assertIn('X3-or-later', message)
+        with zipfile.ZipFile(sample) as archive:
+            header = archive.read('document.xml').lstrip(b'\xef\xbb\xbf')
+        declared = re.search(rb'DocSize="(\d+),(\d+)"', header)
+        layers, notes = P.spp_document(sample)
+        self.assertIsInstance(notes, list)
+        self.assertGreater(len(layers), 1, f'{sample} opened as a single layer')
+        self.assertEqual(
+            (layers[0].img.width(), layers[0].img.height()),
+            (int(declared.group(1)), int(declared.group(2))),
+            'the stack did not arrive at the size the document header states')
+        for layer in layers:
+            self.assertEqual((layer.img.width(), layer.img.height()),
+                             (layers[0].img.width(), layers[0].img.height()),
+                             f'layer {layer.name!r} is not canvas-sized')
+
+    def test_spp_stack_matches_serifs_own_flattened_render(self):
+        """The whole import, held against PhotoPlus itself.
+
+        An X3-or-later ``.spp`` carries ``flattened.png`` -- Serif's own render
+        of the whole document, at the document's own pixel size, made by
+        PhotoPlus. So this is not a plausibility check against a thumbnail, the
+        way the pre-X3 case has to be: the layers are read, loaded into a real
+        ``Canvas``, composited by the app's own compositor and compared with
+        what PhotoPlus produced from the same file.
+
+        That makes it the one case in this file that can catch the whole import
+        being subtly wrong at once -- a stack in the wrong order, a layer at the
+        wrong offset, a hidden layer drawn, a blend mode read as the wrong one,
+        a mask dropped. Measured on this machine (JAN-786): ``filmstrip_02``
+        matches at correlation +1.000 and mean absolute difference 0.000, and
+        ``metals02`` -- six blend modes, Burn through Multiply -- at +0.9999.
+        The reader's own Normal-only composite scores ``metals02`` at +0.21, so
+        the margin here is this app's compositor, not luck.
+        """
+        sample = _spp_x3_sample(clean=True)
+        if sample is None:
+            self.skipTest('no X3-or-later .spp on this machine that reads clean')
+        root = P.spp_reader_root()
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        try:
+            from serif.previewcheck import compare
+        except ImportError:                                     # pragma: no cover
+            self.skipTest('the reader on this machine has no previewcheck')
+
+        layers, _notes = P.spp_document(sample)
+        c = window().canvas
+        c.layers = list(layers)
+        c.active = len(layers) - 1
+        c.sel = None
+        c.edit_mask = False
+        ours = P.q2pil(c.composited())
+        with zipfile.ZipFile(sample) as archive:
+            theirs = archive.read('flattened.png')
+
+        buffer = io.BytesIO()
+        ours.convert('RGB').save(buffer, format='PNG')
+        # grid=128 rather than previewcheck's default 32: both images are the
+        # same full-size render of the same document, so there is no thumbnail
+        # blur to hide a misplaced layer behind and no reason to be coarse.
+        found = compare(buffer.getvalue(), theirs, grid=128)
+        self.assertGreaterEqual(
+            found.correlation, 0.99,
+            f'{os.path.basename(sample)} composited to {found.describe()}')
+        self.assertLessEqual(found.mean_abs_difference, 0.01, found.describe())
+
+    def test_spp_layer_lands_at_its_stored_offset(self):
+        """A layer smaller than the canvas goes where the document put it.
+
+        The gap this closes was real and was reported rather than hidden: every
+        such layer used to be drawn at the top-left corner, because no offset
+        field had been found. The X3-or-later container keeps one in the
+        layer's own ``Transform``, and this reads the pixels back out of the
+        composited stack to prove it is honoured -- a patch of known colour at a
+        known offset, found at that offset and nowhere near the origin.
+
+        On a synthetic container rather than one of Serif's, so the geometry is
+        exact and the case needs no asset pack and no JPEG XR decoder.
+        """
+        root = P.spp_reader_root()
+        if root is None:
+            self.skipTest('no Serif reader on this machine')
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        try:
+            from tools.make_photoplus import serifxml_fixture
+        except ImportError:
+            self.skipTest('the reader on this machine ships no fixture builder')
+
+        patch, at = (0x00, 0xFF, 0x00, 0xFF), (10, 7)
+        with tempfile.TemporaryDirectory() as work:
+            sample = serifxml_fixture(
+                os.path.join(work, 'offset.spp'),
+                size=(24, 16),
+                layers=[{'name': 'Background', 'colour': (0xFF, 0x00, 0x00, 0xFF)},
+                        {'name': 'Patch', 'colour': patch, 'size': (8, 6), 'at': at}],
+            )
+            layers, _notes = P.spp_document(str(sample))
+
+        self.assertEqual(len(layers), 2)
+        c = window().canvas
+        c.layers = list(layers)
+        c.active = 1
+        c.sel = None
+        c.edit_mask = False
+        out = c.composited()
+        green = QColor(*patch[:3]).rgb()
+        red = QColor(0xFF, 0x00, 0x00).rgb()
+        self.assertEqual(out.pixel(at[0], at[1]) & 0xFFFFFF, green & 0xFFFFFF,
+                         'the patch is not at its stored offset')
+        self.assertEqual(out.pixel(at[0] + 7, at[1] + 5) & 0xFFFFFF, green & 0xFFFFFF,
+                         'the patch does not reach its far corner')
+        self.assertEqual(out.pixel(0, 0) & 0xFFFFFF, red & 0xFFFFFF,
+                         'the patch was drawn at the top-left corner after all')
+
+    def test_spp_reader_declines_a_container_it_cannot_read_by_name(self):
+        """And here is the half that is still honest about a limit.
+
+        Two of the 45 ``.spp``/``.Spp`` files here are still unreadable -- a
+        damaged compound file, and a SerifXML container with no
+        ``document.xml``. Neither may open as an empty window: each has to be
+        declined with the file's own name and somewhere for Jan to go, which is
+        the regression the comment at ``paint.py``'s PhotoPlus section says
+        this code path exists to prevent. That requirement outlived the gap it
+        was written for, so the case does too.
+        """
+        found = _spp_unreadable_sample()
+        if found is None:
+            self.skipTest('every .spp on this machine opens')
+        sample, message = found
+        self.assertIn(os.path.basename(sample), message,
+                      'the refusal does not name the file')
         self.assertIn('PNG', message, 'the refusal does not say what to do instead')
 
 
@@ -694,6 +1077,365 @@ class TestAdjustments(unittest.TestCase):
     def test_lens_correction_studio_reachable(self):
         self.assertTrue(has_action(window(), 'Lens Correction', 'Effects'))
 
+    # ---- adjustment layers restricted by a mask (guide p. 35) --------------
+
+    def test_an_adjustment_layer_mask_restricts_it_to_the_masked_area(self):
+        """An adjustment layer with a mask adjusts only where the mask reveals.
+
+        The register carried this as an open box reading 'the layer takes a
+        mask, but the adjustment applies to the whole composite below it'. It
+        does not: ``_apply_adjust_layer`` has gated the adjustment on
+        ``opacity * mask/255`` per pixel since adjustment layers were built. The
+        box was written from reading the code rather than running it, which is
+        exactly the failure mode the top of this file exists to prevent, and it
+        is closed by measurement here rather than by a fix.
+        """
+        c = fresh_doc(window(), 40, 20, (120, 120, 120))
+        al = c.add_adjust_layer('threshold')
+        al.adj['params'] = {'t': 250}                 # everything below becomes black
+        self.assertEqual(px(c.composited(), 5, 10)[:3], (0, 0, 0),
+                         'the unmasked adjustment did not reach the composite')
+        c.add_mask(False)
+        mask = c.layers[c.active].mask
+        for y in range(mask.height()):                # hide the left half
+            for x in range(mask.width() // 2):
+                mask.setPixelColor(x, y, QColor(0, 0, 0))
+        out = c.composited()
+        self.assertEqual(px(out, 5, 10)[:3], (120, 120, 120),
+                         'the mask did not hold the adjustment back')
+        self.assertEqual(px(out, 35, 10)[:3], (0, 0, 0),
+                         'the adjustment stopped where the mask reveals')
+        self.assertEqual(px(c.layers[0].img, 5, 10)[:3], (120, 120, 120),
+                         'the masked adjustment burned into the layer below')
+
+    def test_an_adjustment_layer_takes_a_mask_from_the_layers_panel(self):
+        """The route Jan has: the Layers panel's own Add Mask button.
+
+        A masked adjustment layer that can only be built in Python is not a
+        feature, so this drives the real button on the real panel and then reads
+        the composite -- including that the brush is redirected to the mask,
+        which is what makes the mask paintable at all.
+        """
+        win = window()
+        c = fresh_doc(win, 24, 12, (200, 60, 60))
+        al = c.add_adjust_layer('black_white')
+        win.refresh_layers()
+        self.assertTrue(win.add_mask_btn.isEnabled(),
+                        'Add Mask is greyed out for an adjustment layer')
+        win.add_mask_btn.click()
+        al = c.layers[c.active]
+        self.assertIsNotNone(al.mask, 'the button gave the layer no mask')
+        self.assertIs(c.paint_target(), al.mask,
+                      'the brush still paints the layer, not its mask')
+        self.assertTrue(win.edit_mask_cb.isEnabled())
+
+    def test_an_adjustment_layer_mask_from_a_selection_follows_the_selection(self):
+        """From Selection on an adjustment layer: adjusted inside, not outside."""
+        c = fresh_doc(window(), 40, 20, (120, 120, 120))
+        al = c.add_adjust_layer('threshold')
+        al.adj['params'] = {'t': 250}
+        c.sel = {'kind': 'rect', 'rect': QRect(20, 0, 20, 20)}
+        c.add_mask(True)
+        out = c.composited()
+        self.assertEqual(px(out, 5, 10)[:3], (120, 120, 120),
+                         'the adjustment leaked outside the selection')
+        self.assertEqual(px(out, 30, 10)[:3], (0, 0, 0),
+                         'the adjustment did not reach inside the selection')
+
+    def test_a_partial_adjustment_layer_mask_gives_a_partial_adjustment(self):
+        """A mid-grey mask is a half-strength adjustment, not an on/off one --
+        which is what makes a feathered mask worth having."""
+        c = fresh_doc(window(), 16, 16, (120, 120, 120))
+        al = c.add_adjust_layer('threshold')
+        al.adj['params'] = {'t': 250}
+        c.add_mask(False)
+        mask = c.layers[c.active].mask
+        for y in range(mask.height()):
+            for x in range(mask.width()):
+                mask.setPixelColor(x, y, QColor(128, 128, 128))
+        got = px(c.composited(), 8, 8)[0]
+        self.assertTrue(50 <= got <= 70,
+                        f'a 50% mask gave {got}, not about half of 120')
+
+
+# --------------------------------------------------------------------------
+# D (continued). Adjusting raw images  (guide ch. 4, p. 38)
+#
+# Every case here develops the synthesised sensor file at the top of this module
+# through the real LibRaw decode and reads the pixels that came out. None of
+# them asserts that a parameter was accepted.
+# --------------------------------------------------------------------------
+
+class TestRawImages(unittest.TestCase):
+    def setUp(self):
+        if not P.HAS_RAWPY:
+            self.skipTest('no raw decoder installed (pip install rawpy)')
+        if np is None:
+            self.skipTest('NumPy absent')
+
+    def test_a_raw_file_decodes_to_a_picture(self):
+        """The whole of this section rests on one thing: a camera raw file comes
+        out of the decoder as pixels, and they are the scene."""
+        rgb, info = develop()
+        self.assertEqual(rgb.shape, (48, 64, 3))
+        self.assertEqual(info['full_size'], (64, 48))
+        self.assertEqual(info['sensor'], 'RGBG',
+                         'the colour filter array was not read off the file')
+        self.assertGreater(rgb.std(), 10, 'the develop came out flat')
+
+    def test_the_import_raw_settings_and_not_qts_defaults_are_what_open(self):
+        """The chosen develop reaches the document, not the decoder's defaults.
+
+        This is the case that says what the raw path is *for*, and it needs
+        saying, because on this machine Qt already reads camera raw: KDE's
+        kimageformats ships a LibRaw-backed plugin that registers dng, cr2, nef,
+        arw, raf, orf and twenty more, so ``QImage('shot.dng')`` came back with
+        a picture before any of this was written. What it came back with was
+        LibRaw at its defaults -- no white balance, no exposure, no highlight
+        recovery, none of guide ch. 4 p. 38. So the measurement that matters is
+        not 'a raw file opens'; it is that what Import Raw was set to is what
+        ends up in the document.
+        """
+        win = window()
+        settings = P.raw_settings_defaults()
+        settings['lighting'].update({'on': True, 'auto_level': False, 'exposure': -2.0})
+        self.assertTrue(win.open_raw_path(raw_fixture(), quiet=True, settings=settings),
+                        win.open_error)
+        mine = np.asarray(P.q2pil(win.canvas.layers[0].img).convert('RGB')).astype(float)
+        qt_default = QImage(raw_fixture())
+        if not qt_default.isNull():
+            theirs = np.asarray(P.q2pil(qt_default).convert('RGB')).astype(float)
+            self.assertGreater(float(np.abs(mine - theirs).mean()), 10.0,
+                               'the document holds the default develop, not the chosen one')
+        self.assertFalse(win.raw_info['undeveloped'])
+        fresh_doc(win)
+
+    def test_the_open_path_recognises_the_raw_extensions(self):
+        """``.dng``, ``.cr2`` and ``.nef`` route to the raw path, and a ``.png``
+        does not -- which is the difference between 'that is not a picture' and
+        'install a raw decoder', and they are not interchangeable answers."""
+        for suffix in ('.dng', '.cr2', '.nef', '.arw', '.raf', '.orf'):
+            self.assertTrue(P.is_raw_path('shot' + suffix), suffix)
+            self.assertTrue(P.is_raw_path('SHOT' + suffix.upper()), suffix)
+        for suffix in ('.png', '.jpg', '.spp', '.pcanvas', ''):
+            self.assertFalse(P.is_raw_path('file' + suffix), suffix)
+
+    def test_opening_a_raw_file_builds_a_document(self):
+        """``Main.open_path`` on a raw file: a real document, the real size,
+        named after the shot. Driven under the same ``.cr2`` and ``.nef`` names
+        a camera would write, because routing by extension is the half of this
+        that a ``.dng``-only case would not have checked."""
+        win = window()
+        for suffix in ('.dng', '.cr2', '.nef'):
+            path = raw_fixture(suffix)
+            self.assertTrue(win.open_path(path, quiet=True),
+                            f'{suffix} did not open: {win.open_error}')
+            self.assertEqual((win.canvas.doc_w(), win.canvas.doc_h()), (64, 48), suffix)
+            self.assertEqual(win.path, path, suffix)
+            self.assertIsNone(win.open_error, suffix)
+        fresh_doc(win)
+
+    def test_import_raw_is_on_the_file_menu(self):
+        self.assertTrue(has_action(window(), 'Import Raw', 'File'))
+
+    def test_the_import_raw_dialog_builds_over_a_raw_file(self):
+        """The dialog itself: it develops a preview, reads a histogram off it
+        and puts the size, the sensor and the clipping figure on screen."""
+        dlg = P.ImportRawDialog(window(), raw_fixture())
+        try:
+            self.assertIn('64 × 48', dlg.readout.text())
+            self.assertIn('RGBG', dlg.readout.text())
+            self.assertIn('clipped', dlg.readout.text())
+            self.assertIsNotNone(dlg.histo._bins,
+                                 'the histogram got no data from the develop')
+            self.assertFalse(dlg.preview.pixmap().isNull(),
+                             'the preview developed nothing')
+        finally:
+            dlg.deleteLater()
+
+    def test_every_import_raw_filter_is_in_the_dialog_and_reaches_the_decoder(self):
+        """The guide's five filters (p. 40) each have a box, each box enables
+        and collapses on its own, and what the boxes say is what
+        ``read_settings`` hands the decoder."""
+        dlg = P.ImportRawDialog(window(), raw_fixture())
+        try:
+            boxes = {dlg.b_wb.title(): dlg.b_wb, dlg.b_light.title(): dlg.b_light,
+                     dlg.b_high.title(): dlg.b_high, dlg.b_noise.title(): dlg.b_noise,
+                     dlg.b_ca.title(): dlg.b_ca}
+            self.assertEqual(sorted(boxes), ['Chromatic aberration', 'Highlight recovery',
+                                             'Lighting', 'Noise reduction', 'White balance'])
+            for title, box in boxes.items():
+                self.assertTrue(box.isCheckable(), f'{title} cannot be enabled')
+                self.assertTrue(box.is_expanded(), f'{title} started collapsed')
+                was_on = box.isChecked()
+                box.arrow.setChecked(False)
+                self.assertFalse(box.is_expanded(), f'{title} would not collapse')
+                # Enabling and collapsing are separate controls, which is the
+                # point of having both: a collapsed filter is still applied.
+                self.assertEqual(box.isChecked(), was_on,
+                                 f'collapsing {title} also disabled it')
+            dlg.b_noise.setChecked(True)
+            dlg.nr_fbdd.setCurrentText('Full')
+            dlg.b_ca.setChecked(True)
+            dlg.ca_red.setValue(980)
+            got = dlg.read_settings()
+            self.assertEqual(got['noise']['on'], True)
+            self.assertEqual(got['noise']['fbdd'], 'Full')
+            self.assertEqual(got['ca'], {'on': True, 'red': 0.98, 'blue': 1.0})
+        finally:
+            dlg.deleteLater()
+
+    def test_white_balance_moves_the_colour_cast(self):
+        """Guide p. 38, white balance. Warm and cool are opposite directions in
+        the red-to-blue ratio, and the as-shot multipliers come off the file."""
+        warm, _ = develop(wb={'on': True, 'source': 'Custom', 'temp': 80.0})
+        cool, _ = develop(wb={'on': True, 'source': 'Custom', 'temp': -80.0})
+        def rb(a):
+            return a[..., 0].mean() / max(1.0, a[..., 2].mean())
+        self.assertGreater(rb(warm), rb(cool) * 1.5,
+                           'warming and cooling gave the same colour')
+        _, info = develop()
+        self.assertAlmostEqual(info['camera_wb'][0], 2.0, places=3,
+                               msg='the as-shot white balance was not read')
+
+    def test_the_white_balance_sources_are_not_all_the_same_develop(self):
+        """As shot, Auto and Daylight are three different white balances, which
+        is the only reason the drop-down is worth having."""
+        shot, _ = develop(wb={'on': True, 'source': 'As shot'})
+        auto, _ = develop(wb={'on': True, 'source': 'Auto'})
+        day, _ = develop(wb={'on': True, 'source': 'Daylight'})
+        self.assertGreater(np.abs(shot - day).max(), 4,
+                           'as shot and daylight developed identically')
+        self.assertGreater(np.abs(auto - day).max(), 4,
+                           'auto and daylight developed identically')
+
+    def test_raw_exposure_runs_in_stops(self):
+        """Lighting's exposure, in the stops a photographer counts in: two down
+        is darker than flat, which is darker than two up."""
+        base = {'on': True, 'auto_level': False}
+        dark, _ = develop(lighting=dict(base, exposure=-2.0))
+        flat, _ = develop(lighting=dict(base))
+        lift, _ = develop(lighting=dict(base, exposure=2.0))
+        self.assertLess(dark.mean(), flat.mean() - 20)
+        self.assertGreater(lift.mean(), flat.mean() + 20)
+
+    def test_raw_auto_levelling_is_the_guides_preprocessing(self):
+        """Guide p. 39: 'Import Raw performs some preprocessing to attempt to
+        correct the levels'. That is on by default and can be turned off, and on
+        an underexposed shot the two are very different pictures.
+
+        The dim fixture, and not the standard one, for the reason in
+        ``_dng_bytes``: levelling an already-clipped picture correctly does
+        nothing, so the standard fixture cannot tell it apart from not running.
+        """
+        self.assertTrue(P.RAW_DEFAULTS['lighting']['auto_level'])
+        path = raw_fixture(dim=True)
+        on, _ = develop(path, lighting={'on': True, 'auto_level': True})
+        off, _ = develop(path, lighting={'on': True, 'auto_level': False})
+        self.assertGreater(on.mean(), off.mean() + 20,
+                           'auto-levelling did not lift an underexposed shot')
+
+    def test_highlight_recovery_changes_the_blown_corner(self):
+        """Guide p. 38, highlight recovery. The fixture has a corner at full
+        sensor saturation precisely so there is something to recover."""
+        clip, _ = develop(highlight={'on': True, 'mode': 'Clip'})
+        blend, _ = develop(highlight={'on': True, 'mode': 'Blend', 'preserve': 1.0})
+        self.assertGreater(np.abs(clip - blend).max(), 20,
+                           'recovering highlights changed nothing')
+
+    def test_the_histogram_reports_highlight_clipping(self):
+        """Guide p. 38: the histogram is there to 'spot any highlight clipping
+        (suggesting image overexposure)'. The figure is reported outright."""
+        _, info = develop()
+        self.assertGreater(info['clipped'], 0.0,
+                           'a fixture with a blown corner reported no clipping')
+        self.assertLessEqual(info['clipped'], 1.0)
+        white = np.full((4, 4, 3), 255, np.uint8)
+        black = np.zeros((4, 4, 3), np.uint8)
+        self.assertEqual(P.raw_highlight_clipping(white), 1.0)
+        self.assertEqual(P.raw_highlight_clipping(black), 0.0)
+
+    def test_raw_noise_reduction_changes_the_pixels(self):
+        """Guide p. 38, noise reduction -- and it runs before demosaic, where
+        sensor noise actually is, which is the whole reason it belongs to the
+        develop and not to the Filter menu."""
+        off, _ = develop()
+        full, _ = develop(noise={'on': True, 'fbdd': 'Full'})
+        self.assertGreater(np.abs(full - off).max(), 10,
+                           'noise reduction was a no-op')
+
+    def test_raw_chromatic_aberration_rescales_the_outer_channels(self):
+        """Guide p. 38, removal of chromatic aberration: red and blue are
+        rescaled against green, so an edge is where it shows."""
+        off, _ = develop()
+        on, _ = develop(ca={'on': True, 'red': 0.99, 'blue': 1.01})
+        self.assertGreater(np.abs(on - off).max(), 10,
+                           'the chromatic-aberration correction did nothing')
+
+    def test_a_disabled_filter_is_not_an_identity_filter(self):
+        """Enabling a filter and leaving it alone is a choice; not enabling it
+        is a default. The settings dict keeps them apart, which is what the
+        guide's per-filter Enable means."""
+        kw_off = P._raw_params({'noise': {'on': False, 'fbdd': 'Full'}})
+        kw_on = P._raw_params({'noise': {'on': True, 'fbdd': 'Full'}})
+        self.assertNotIn('fbdd_noise_reduction', kw_off)
+        self.assertEqual(kw_on['fbdd_noise_reduction'], 2)
+
+    def test_the_output_bit_depth_is_honoured(self):
+        """Guide p. 40, Output Format > Bit Depth. 16 is the default ('optimum
+        raw colour information is preserved') and 8 is the reduction. The
+        document is 8-bit either way on this branch, and the info dict says so
+        rather than the register claiming a depth the buffer has not got."""
+        self.assertEqual(P.RAW_DEFAULTS['output']['bps'], 16)
+        _, hi = develop(output={'bps': 16})
+        _, lo = develop(output={'bps': 8})
+        self.assertEqual((hi['bps'], lo['bps']), (16, 8))
+        self.assertTrue(hi['reduced_to_8bit'],
+                        'a 16-bit develop did not report its down-conversion')
+        self.assertFalse(lo['reduced_to_8bit'])
+
+    def test_the_output_colour_space_is_honoured(self):
+        """Guide p. 40, Output Format > Colour Space: sRGB, AdobeRGB, ProPhoto
+        and WideGamut are four different develops of the same sensor data."""
+        seen = {}
+        for space in P.RAW_COLOUR_SPACES:
+            rgb, info = develop(output={'bps': 8, 'space': space})
+            self.assertEqual(info['space'], space)
+            seen[space] = rgb.mean(axis=(0, 1))
+        for other in P.RAW_COLOUR_SPACES[1:]:
+            self.assertGreater(float(np.abs(seen['sRGB'] - seen[other]).max()), 1.0,
+                               f'{other} developed the same as sRGB')
+
+    def test_without_a_decoder_the_raw_file_still_opens_undeveloped(self):
+        """No rawpy is not 'no picture'.
+
+        Where Qt can read the file (see the case above), the no-decoder path
+        opens it at the decoder's defaults and marks the document undeveloped,
+        rather than refusing a file the app can plainly read. Where Qt cannot,
+        the message names what to install -- and it names *rawpy*, not 'this
+        isn't a picture in a format this app reads', which is false about a
+        ``.dng`` and is what an extension-free open path would have said.
+        """
+        win = window()
+        real = P.HAS_RAWPY
+        P.HAS_RAWPY = False
+        try:
+            opened = win.open_path(raw_fixture(), quiet=True)
+            if opened:
+                self.assertTrue(win.raw_info['undeveloped'],
+                                'an undeveloped open did not say so')
+            else:
+                self.assertIn('raw decoder', win.open_error)
+                self.assertIn('rawpy', win.open_error)
+            # The decoder-free message itself, which is what a machine with no
+            # Qt raw plugin either gets on screen.
+            with self.assertRaises(P.RawError) as caught:
+                P.raw_develop(raw_fixture())
+            self.assertIn('rawpy', str(caught.exception))
+        finally:
+            P.HAS_RAWPY = real
+        fresh_doc(win)
+
 
 # --------------------------------------------------------------------------
 # E. Adding Image Effects  (guide ch. 5, p. 47)
@@ -766,6 +1508,220 @@ class TestEffects(unittest.TestCase):
                      'emboss', 'pillow_emboss', 'colour_fill', 'outline'):
             out = P._layer_effect_2d(arr, kind, {})
             self.assertEqual(out.shape, arr.shape, kind)
+
+    # ---- filter layers (guide p. 48) ----
+
+    def test_filter_layer_menu_offers_the_guide_filters(self):
+        """Guide p. 48 'Using filter layers'. The submenu exists under Layer and
+        carries the filters a filter layer can be made of."""
+        names = action_names(menu(window(), 'Layer'))
+        self.assertTrue(any('filter layer' in n.lower() for n in names),
+                        f'no Add Filter Layer submenu; Layer holds {names}')
+        for item in ('Gaussian Blur', 'Unsharp Mask', 'Median', 'Add Noise'):
+            self.assertTrue(any(n.startswith(item) for n in names), item)
+
+    def test_filter_layers_are_non_destructive(self):
+        """The whole point of a filter *layer*: the filter is in the stack, so the
+        pixels underneath are not touched and only the composite is filtered. The
+        destructive Filter menu is the other half of this contrast."""
+        c = fresh_doc(window())
+        c.layers = [P.Layer(edge(16, 16), 'Background')]
+        c.active = 0
+        before = px(c.layers[0].img, 7, 8)
+        self.assertEqual(before[:3], (0, 0, 0), 'the fixture is not a hard edge')
+        self.assertIsNotNone(c.add_adjust_layer('f_gaussian_blur'))
+        self.assertEqual(px(c.layers[0].img, 7, 8), before,
+                         'the filter layer burned into the pixels')
+        self.assertNotIn(px(c.composited(), 7, 8)[0], (0, 255),
+                         'the filter layer did not filter the composite')
+
+    def test_filter_layer_is_re_editable_after_the_fact(self):
+        """And it stays editable: drop the radius on a filter layer that is already
+        in the stack and the composite follows, with no second application and no
+        undo. This is what `AdjustLayerDialog` drives for the user."""
+        c = fresh_doc(window())
+        c.layers = [P.Layer(edge(16, 16), 'Background')]
+        c.active = 0
+        l = c.add_adjust_layer('f_gaussian_blur')
+        soft = px(c.composited(), 7, 8)[0]
+        l.adj['params']['r'] = 0.1                       # what the dialog's slider writes
+        self.assertNotEqual(px(c.composited(), 7, 8)[0], soft,
+                            're-editing the filter layer changed nothing')
+
+    def test_every_filter_layer_type_builds_a_working_filter(self):
+        """Every type in Layer > Add Filter Layer resolves to a pil->pil callable that
+        returns an image of the same size -- not merely to something callable."""
+        self.assertGreaterEqual(len(P.FILTER_LAYER_TYPES), 8)
+        src = P.q2pil(ramp(16, 16)).convert('RGBA')
+        for t in P.FILTER_LAYER_TYPES:
+            fn = P.adj_layer_fn(t, {})
+            self.assertTrue(callable(fn), t)
+            out = fn(src)
+            self.assertEqual(out.size, src.size, t)
+
+    def test_filter_layer_survives_a_project_round_trip(self):
+        """A filter layer that did not survive a save would be re-editable only until
+        the file was closed, which is not re-editable."""
+        import json
+        c = fresh_doc(window())
+        c.add_adjust_layer('f_surface_blur')
+        c.layers[-1].adj['params']['th'] = 42
+        data = json.loads(json.dumps(c.serialize_project()))
+        self.assertTrue(c.load_project_data(data))
+        back = c.layers[-1]
+        self.assertEqual(back.adj['type'], 'f_surface_blur')
+        self.assertEqual(back.adj['params']['th'], 42)
+
+    # ---- 3D layer effects (guide p. 58) ----
+
+    def test_3d_layer_effects_are_reachable(self):
+        """Guide p. 58 'Applying 3D layer effects'."""
+        names = [a.lower() for a in action_names(menu(window(), 'Effects'))]
+        for item in ('3d layer effects', 'bump map', 'pattern map'):
+            self.assertTrue(any(item in n for n in names), item)
+
+    def test_3d_bump_map_lights_the_layers_own_luminance(self):
+        """Bump Map takes its height from the layer's own luminance, so a tonal ramp
+        comes back with relief on it -- and a layer with no tonal variation has no
+        height field and comes back unshaded by the relief (only lit flat)."""
+        if np is None:
+            self.skipTest('NumPy absent')
+        lit = P._layer_effect_3d(rgba(ramp(64, 32)), 'bump_map', {})
+        self.assertGreater(int(np.abs(lit.astype(int) - rgba(ramp(64, 32)).astype(int)).max()), 4,
+                           'the bump map left the ramp alone')
+        flat = P._layer_effect_3d(rgba(solid(32, 32, (128,) * 3)), 'bump_map', {})
+        self.assertEqual(float(flat[..., 0].std()), 0.0,
+                         'a flat layer has no height field, so no relief')
+
+    def test_3d_pattern_map_reliefs_a_flat_layer(self):
+        """Pattern Map is the other height source, and the difference is exactly
+        this: it reliefs a layer that holds no variation of its own. Every pattern
+        in the gallery produces one."""
+        if np is None:
+            self.skipTest('NumPy absent')
+        src = rgba(solid(32, 32, (128,) * 3))
+        for pat in P.PATTERN_MAPS_3D:
+            out = P._layer_effect_3d(src, 'pattern_map', {'pattern': pat})
+            self.assertEqual(out.shape, src.shape, pat)
+            self.assertGreater(float(out[..., 0].std()), 1.0,
+                               f'the {pat} pattern left the layer flat')
+
+    def test_3d_lighting_model_answers_to_the_light(self):
+        """The third thing p. 58 asks for, on its own: a lighting model. Move the
+        light round to the opposite bearing and the render changes -- and at depth 0
+        there is no surface to light, so the same two bearings render identically.
+        Both halves, because only the pair says it is lighting a height field and
+        not just tinting."""
+        if np is None:
+            self.skipTest('NumPy absent')
+        src = rgba(ramp(64, 32))
+        near = P._layer_effect_3d(src, 'bump_map', {'angle': 0})
+        far = P._layer_effect_3d(src, 'bump_map', {'angle': 180})
+        self.assertGreater(int(np.abs(near.astype(int) - far.astype(int)).max()), 8,
+                           'moving the light changed nothing')
+        flat_near = P._layer_effect_3d(src, 'bump_map', {'angle': 0, 'depth': 0})
+        flat_far = P._layer_effect_3d(src, 'bump_map', {'angle': 180, 'depth': 0})
+        self.assertTrue(np.array_equal(flat_near, flat_far),
+                        'with no depth there is no surface, so the bearing must not matter')
+
+    # ---- effects as re-editable layer properties ----
+
+    def test_layer_effects_are_re_editable_properties(self):
+        """The third open box of chapter 5: an effect that is a layer *property*, not
+        a one-shot application. It sits on the layer, the layer's own pixels are never
+        written, and switching it off returns the composite to the plain layer --
+        which is the test the Effects menu's destructive dialogs cannot pass."""
+        c = fresh_doc(window())
+        c.layers = [P.Layer(ramp(32, 32), 'Background')]
+        c.active = 0
+        plain = px(c.composited(), 20, 16)
+        before = px(c.layers[0].img, 20, 16)
+        c.layers[0].effects.append(
+            {'kind': 'bump_map', 'params': P.layer_effect_defaults('bump_map'), 'on': True})
+        self.assertEqual(px(c.layers[0].img, 20, 16), before,
+                         'the effect burned into the layer pixels')
+        self.assertNotEqual(px(c.composited(), 20, 16), plain,
+                            'the effect did nothing to the composite')
+        c.layers[0].effects[0]['on'] = False
+        self.assertEqual(px(c.composited(), 20, 16), plain,
+                         'switching the effect off did not restore the layer')
+
+    def test_layer_effect_stack_editor_opens_every_kind(self):
+        """The real `LayerEffectsDialog`, opened on each of the ten kinds in turn:
+        it pushes the effect, builds its settings rows from the live params dict, and
+        Cancel takes the effect back off -- so the editor's own undo point is the
+        pre-add state and not the post-add one."""
+        win = window()
+        for kind in P.LAYER_EFFECT_LABELS:
+            c = fresh_doc(win)
+            dlg = P.LayerEffectsDialog(win, 0, kind)
+            self.assertIsNotNone(dlg.added, kind)
+            self.assertEqual(dlg.added['kind'], kind)
+            self.assertEqual(sorted(dlg.added['params']),
+                             sorted(P.layer_effect_defaults(kind)), kind)
+            self.assertEqual(sorted(dlg.widgets),
+                             sorted(r[1] for r in P.LAYER_EFFECT_ROWS[kind]),
+                             f'{kind} built the wrong settings rows')
+            dlg.reject()
+            self.assertEqual(c.layers[0].effects, [],
+                             f'cancelling the {kind} editor left the effect behind')
+
+    def test_layer_effect_editor_shows_only_the_selected_effects_rows(self):
+        """Select the other effect in the stack and the first one's controls have to
+        go. They did not: a nested `QFormLayout` comes back from `takeAt()` with
+        `widget()` of None, so clearing the box item by item left the previous
+        effect's sliders on screen underneath the new one's. Counted, not eyeballed,
+        because the two sets overlap and the overlap is what hid it."""
+        from PySide6.QtWidgets import QSlider
+        win = window()
+        c = fresh_doc(win)
+        dlg = P.LayerEffectsDialog(win, 0, 'colour_fill')      # no sliders at all
+        dlg._add('pattern_map')                                # eight of them
+        wide = len(dlg.rows_host.findChildren(QSlider))
+        self.assertEqual(wide, sum(1 for r in P.LAYER_EFFECT_ROWS['pattern_map']
+                                   if r[0] == 's'))
+        dlg.lst.setCurrentRow(0)                               # back to Colour Fill
+        self.assertEqual(len(dlg.rows_host.findChildren(QSlider)), 0,
+                         'the previous effect left its sliders behind')
+        dlg.reject()
+
+    def test_layer_effect_stack_round_trips_through_a_project(self):
+        """Two effects, one switched off, through the `.pcanvas` serialiser and back
+        -- order, params and the off flag all intact. And a layer with no effects
+        must not grow an `effects` key, so an old file and a new one are the same
+        file."""
+        import json
+        c = fresh_doc(window())
+        c.layers[0].effects = [
+            {'kind': 'drop_shadow', 'params': P.layer_effect_defaults('drop_shadow'),
+             'on': True},
+            {'kind': 'pattern_map', 'params': dict(P.layer_effect_defaults('pattern_map'),
+                                                   pattern='waves'), 'on': False},
+        ]
+        data = json.loads(json.dumps(c.serialize_project()))
+        self.assertTrue(c.load_project_data(data))
+        fx = c.layers[0].effects
+        self.assertEqual([e['kind'] for e in fx], ['drop_shadow', 'pattern_map'])
+        self.assertEqual([e['on'] for e in fx], [True, False])
+        self.assertEqual(fx[1]['params']['pattern'], 'waves')
+        self.assertNotIn('effects', P.Layer(solid(), 'Plain').to_dict())
+
+    def test_layer_effects_bake_down_on_merge(self):
+        """Merging a layer down has to take its effect stack with it: the effects
+        belong to that layer's own pixels, so leaving them live would re-render them
+        over the merged result -- the layer that landed on top included."""
+        c = fresh_doc(window())
+        c.layers = [P.Layer(ramp(32, 32), 'Background')]
+        c.active = 0
+        c.layers[0].effects = [{'kind': 'bump_map',
+                                'params': P.layer_effect_defaults('bump_map'), 'on': True}]
+        want = px(c.layers[0].masked_img(), 20, 16)
+        c.add_layer()                                    # a transparent layer over it
+        c.active = 1
+        c.merge_down()
+        self.assertEqual(c.layers[0].effects, [], 'the effects stayed live after a merge')
+        self.assertEqual(px(c.layers[0].img, 20, 16), want,
+                         'the merge did not bake the effect it removed')
 
     def test_effects_menu_has_bevels_distort_and_textures(self):
         """The three Effects submenus the guide's effects chapter lists."""
@@ -1052,6 +2008,244 @@ class TestPaintDrawText(unittest.TestCase):
         for t in ('dodge', 'burn', 'heal', 'sponge', 'redeye'):
             self.assertIn(t, ids)
 
+    # ---- vector shape layers (guide pp. 89-93) ---------------------------
+    def test_a_quickshape_lands_on_an_editable_shape_layer(self):
+        """Guide p. 89: "both QuickShapes and lines are vector objects that
+        occupy shape layers". Drive the tool the way a hand does -- press,
+        drag, release -- and what is left behind must still know it is a
+        pentagon, not a patch of pixels shaped like one.
+
+        Guide p. 91 also says "The Node Edit Tool is automatically selected
+        once you draw a QuickShape", which is asserted here too: that is the
+        difference between a shape you can still change and one you are
+        merely looking at.
+        """
+        c = fresh_doc(window(), 200, 200, (255, 255, 255))
+        window().set_tool('shape')
+        c.shape_kind = 'polygon'; c.shape_target = 'shape'; c.shape_combine = 'new'
+        before = len(c.layers)
+        drag(c, (20, 20), (180, 180))
+        self.assertEqual(len(c.layers), before + 1, 'no shape layer was added')
+        layer = c.layers[c.active]
+        self.assertTrue(layer.is_shape(), 'the QuickShape rasterised instead')
+        self.assertEqual(layer.shape['shapes'][0]['kind'], 'polygon')
+        self.assertEqual(c.tool, 'node',
+                         'the Node Edit Tool was not picked after the shape was drawn')
+        self.assertTrue(any(px(layer.img, x, 100)[3] > 0 for x in range(20, 180)),
+                        'the shape layer rendered nothing')
+
+    def test_dragging_a_node_handle_morphs_the_shape(self):
+        """Guide p. 92, the pentagon worked example: "Dragging the top control
+        handle to the right will morph the shape to a hexagon, heptagon,
+        octagon, and so on." Drag the real handle with the real Node Edit Tool
+        and count the sides afterwards -- and check the layer re-rendered, so
+        the nodes are driving the pixels and not just a number in a dict.
+        """
+        c = fresh_doc(window(), 200, 200, (255, 255, 255))
+        window().set_tool('shape')
+        c.shape_kind = 'polygon'; c.shape_target = 'shape'; c.shape_combine = 'new'
+        drag(c, (20, 20), (180, 180))
+        layer = c.layers[c.active]
+        shape = layer.shape['shapes'][0]
+        self.assertEqual(P.shape_props(shape)['sides'], 5, 'a Quick Polygon starts at five')
+        handles = {h['prop']: h['pos'] for h in P.shape_handles(shape)}
+        self.assertIn('sides', handles)
+        self.assertIn('turn', handles, 'the guide gives the polygon two controls')
+        was = layer.img.copy()
+        drag(c, handles['sides'], (175, handles['sides'][1]))     # the top handle, rightwards
+        after = P.shape_props(c.layers[c.active].shape['shapes'][0])['sides']
+        self.assertGreater(after, 5, 'dragging the top handle right added no sides')
+        self.assertNotEqual(_ink(layer.img), _ink(was),
+                            'the layer did not re-render from its new nodes')
+
+    def test_a_rectangle_has_one_control_and_an_ellipse_none(self):
+        """Guide p. 91: "the rectangle has just one control, the polygon has
+        two". An ellipse has no intelligent property to vary, so it has none."""
+        box = {'kind': 'rect', 'rect': (0, 0, 40, 30)}
+        self.assertEqual([h['prop'] for h in P.shape_handles(box)], ['round'])
+        self.assertEqual(P.shape_handles({'kind': 'ellipse', 'rect': (0, 0, 40, 30)}), [])
+        self.assertEqual(len(P.shape_handles({'kind': 'polygon', 'rect': (0, 0, 40, 30)})), 2)
+
+    def test_shapes_combine_on_one_shape_layer(self):
+        """Guide p. 90, "Creating additional shapes": a second shape meets the
+        first as Add, Subtract, Intersect or Exclude. Subtract a disc out of a
+        box and the middle must go while a corner stays."""
+        c = fresh_doc(window(), 120, 120, (255, 255, 255))
+        layer = c.add_shape_layer({'kind': 'rect', 'rect': (10, 10, 100, 100)},
+                                  fill=(0, 0, 0, 255))
+        idx = c.layers.index(layer)
+        self.assertEqual(px(layer.img, 60, 60)[3], 255)
+        c.add_shape_to_layer(idx, {'kind': 'ellipse', 'rect': (40, 40, 40, 40)}, 'subtract')
+        self.assertEqual(px(c.layers[idx].img, 60, 60)[3], 0, 'subtract left the overlap behind')
+        self.assertEqual(px(c.layers[idx].img, 15, 15)[3], 255, 'subtract ate the whole shape')
+        self.assertEqual(len(c.layers[idx].shape['shapes']), 2)
+
+    def test_a_shape_can_be_drawn_as_a_path_or_as_a_bitmap(self):
+        """Guide p. 89: Shape Layer, Paths and Fill Bitmaps are the three
+        destinations the context toolbar offers. A path must not land on the
+        stack; a filled bitmap must land on the layer already selected."""
+        c = fresh_doc(window(), 120, 120, (255, 255, 255))
+        window().set_tool('shape'); c.shape_kind = 'ellipse'
+        c.paths = []
+        c.shape_target = 'path'
+        n = len(c.layers)
+        drag(c, (10, 10), (100, 100))
+        self.assertEqual(len(c.layers), n, 'a path should not add a layer')
+        self.assertEqual(len(c.paths), 1, 'the path was not kept')
+        c.shape_target = 'bitmap'
+        c.color = QColor(0, 0, 255)
+        window().set_tool('shape')
+        drag(c, (20, 20), (90, 90))
+        self.assertEqual(len(c.layers), n, 'a filled bitmap should not add a layer')
+        self.assertEqual(px(c.layers[0].img, 55, 55)[:3], (0, 0, 255),
+                         'the filled bitmap did not reach the selected layer')
+
+    def test_a_shape_layer_survives_a_project_roundtrip(self):
+        """A vector layer that forgets its nodes when it is saved is a raster
+        layer with extra steps, so the spec goes through to_dict/from_dict."""
+        c = fresh_doc(window(), 80, 80, (255, 255, 255))
+        layer = c.add_shape_layer({'kind': 'star', 'rect': (5, 5, 70, 70),
+                                   'props': {'sides': 7, 'inner': 0.3}})
+        back = P.Layer.from_dict(layer.to_dict())
+        self.assertTrue(back.is_shape())
+        self.assertEqual(P.shape_props(back.shape['shapes'][0])['sides'], 7)
+        self.assertEqual(back.shape['shapes'][0]['kind'], 'star')
+
+    def test_rasterizing_keeps_the_pixels_and_drops_the_nodes(self):
+        """Guide p. 96, "To convert any text layer to a standard layer", which
+        X8 offers on shape layers too. The picture must not change."""
+        c = fresh_doc(window(), 80, 80, (255, 255, 255))
+        layer = c.add_shape_layer({'kind': 'rect', 'rect': (10, 10, 60, 60)},
+                                  fill=(0, 0, 0, 255))
+        idx = c.layers.index(layer)
+        before = _ink(layer.img)
+        self.assertTrue(c.rasterize_layer(idx))
+        self.assertFalse(c.layers[idx].is_shape(), 'the nodes outlived the rasterise')
+        self.assertEqual(c.layers[idx].kind, 'raster')
+        self.assertEqual(_ink(c.layers[idx].img), before, 'rasterising changed the pixels')
+
+    # ---- the brush library (guide p. 80) ----------------------------------
+    def test_the_brush_library_is_grouped_and_fully_specified(self):
+        """Guide p. 80: "a comprehensive collection of brush presets grouped
+        into various categories ... the number indicates the brush diameter".
+        Every preset must come out of the library complete -- a brush missing
+        its spacing or its dynamics is a brush the engine cannot paint with."""
+        lib = P.brush_library()
+        self.assertGreaterEqual(len(lib), 4, 'a library needs more than one category')
+        total = 0
+        for cat, brushes in lib:
+            self.assertTrue(brushes, f'category {cat!r} is empty')
+            for b in brushes:
+                total += 1
+                for k in ('name', 'size', 'hardness', 'opacity', 'flow', 'spacing',
+                          'roundness', 'angle', 'texture', 'dynamics'):
+                    self.assertIn(k, b, f'{b.get("name")} has no {k}')
+                self.assertIn(b['texture'], P.BRUSH_TEXTURES)
+                self.assertIn(str(b['size']), b['name'],
+                              f'{b["name"]!r} does not say its diameter')
+        self.assertGreaterEqual(total, 12)
+
+    def test_picking_a_brush_from_the_library_paints_with_it(self):
+        """The gallery is wired to the canvas: load a brush and the next real
+        stroke is that brush, not the one before it."""
+        win = window()
+        c = fresh_doc(win, 64, 64, (255, 255, 255))
+        win.apply_brush(P.brush_by_name('Airbrush 40'))
+        self.assertEqual(c.brush['name'], 'Airbrush 40')
+        self.assertEqual(c.size, 40, 'the brush did not set the live diameter')
+        self.assertEqual(c.brush['texture'], 'smooth')
+        win.apply_brush(P.brush_by_name('Chalk 20'))
+        self.assertEqual(c.brush['texture'], 'chalk', 'the gallery did not change the tip')
+        self.assertEqual(c.size, 20)
+
+    def test_a_brush_of_your_own_joins_the_library(self):
+        """Guide p. 80: "You can also create your own brush from within the
+        tab." A saved brush must come back out of the library by name."""
+        c = fresh_doc(window(), 32, 32)
+        c.user_brushes = [dict(P.brush_defaults(), name='Jan 12', size=12, texture='grain')]
+        mine = P.brush_by_name('Jan 12', c.user_brushes)
+        self.assertIsNotNone(mine, 'a saved brush is not in the library')
+        self.assertEqual(mine['texture'], 'grain')
+        self.assertIn('Mine', [cat for cat, _b in P.brush_library(c.user_brushes)])
+
+    def test_brush_spacing_changes_the_stroke(self):
+        """Spacing is a tip attribute (guide p. 80) and it has to do something:
+        the same brush at wide spacing leaves gaps a tight one does not."""
+        c = fresh_doc(window(), 120, 40, (255, 255, 255))
+        c.tool = 'brush'; c.color = QColor(0, 0, 0); c.size = 6
+        tight = _row_gaps(c, dict(P.brush_defaults(), spacing=10), 6)
+        loose = _row_gaps(c, dict(P.brush_defaults(), spacing=400), 6)
+        self.assertEqual(tight, 0, 'a tight-spaced brush left gaps in the line')
+        self.assertGreater(loose, 10, 'a wide-spaced brush painted a solid line')
+
+    def test_brush_hardness_changes_the_edge(self):
+        """Hardness is the soft-to-hard-disc control the Tool Options already
+        showed and nothing read before JAN-791. A hard tip has no partly
+        covered pixels; a soft one is almost all edge."""
+        hard = P.brush_tip_mask(31, 100)
+        soft = P.brush_tip_mask(31, 10)
+        self.assertEqual(int(((hard > 0.02) & (hard < 0.98)).sum()), 0,
+                         'a hard tip should have no soft edge at all')
+        self.assertGreater(int(((soft > 0.02) & (soft < 0.98)).sum()), 100,
+                           'a soft tip came out hard-edged')
+
+    def test_a_textured_tip_leaves_the_paper_showing(self):
+        """Per-brush texture, the third thing the register's box asks for. A
+        chalk or spatter tip must have holes in it where a smooth one is
+        solid -- measured inside the disc, not at the edge."""
+        if np is None:
+            self.skipTest('NumPy absent')
+        n = 31
+        yy, xx = np.mgrid[0:n, 0:n]
+        inside = (yy - 15) ** 2 + (xx - 15) ** 2 <= 100
+        smooth = P.brush_tip_mask(n, 100, texture='smooth')[inside]
+        self.assertEqual(float(smooth.min()), 1.0, 'a smooth tip is not solid')
+        for tex in ('chalk', 'spatter'):
+            holed = P.brush_tip_mask(n, 100, texture=tex)[inside]
+            self.assertGreater(float((holed < 0.02).mean()), 0.05,
+                               f'the {tex} tip left no paper showing')
+        for tex in ('grain', 'bristle'):
+            mottled = P.brush_tip_mask(n, 100, texture=tex)[inside]
+            self.assertLess(float(mottled.mean()), 0.95,
+                            f'the {tex} tip came out as flat as a smooth one')
+
+    def test_pressure_dynamics_narrow_the_stroke(self):
+        """The Controller mapping the guide names at pp. 81 and 83 ("ensure the
+        Controller drop-down list is set to 'Pressure' on selected attributes").
+
+        This is the dynamics half of the brush-library box and it is honest
+        about what it proves: the mapping from a pressure to a stroke width,
+        driven through the real stroke engine. It does **not** prove a tablet
+        reaches it -- offscreen has no tablet, and section G keeps that box
+        open for a hand-check.
+        """
+        c = fresh_doc(window(), 80, 160, (255, 255, 255))
+        brush = dict(P.brush_defaults(), size=40, hardness=100,
+                     dynamics={'size': 'pressure'})
+        self.assertAlmostEqual(P.brush_dynamics(brush, 1.0)[0], 40.0, places=3)
+        self.assertLess(P.brush_dynamics(brush, 0.25)[0], 15.0)
+        widths = []
+        for pressure in (1.0, 0.5, 0.15):
+            c.layers[0].img.fill(QColor(255, 255, 255))
+            c.brush = dict(brush); c.size = 40
+            c.tool = 'brush'; c.color = QColor(0, 0, 0)
+            c._dab_carry = None; c._pressure = pressure
+            c._stroke(QPoint(40, 80), QPoint(40, 80))
+            widths.append(sum(1 for x in range(80) if px(c.layers[0].img, x, 80)[0] < 250))
+        self.assertGreater(widths[0], widths[1], 'half pressure painted as wide as full')
+        self.assertGreater(widths[1], widths[2], 'a light touch painted as wide as a firm one')
+        c._pressure = 1.0
+
+    def test_a_brush_sample_shows_its_own_tip_and_stroke(self):
+        """Guide p. 80: "each sample clearly shows the brush tip and stroke".
+        The gallery row has to be a rendering of that brush, so a spatter
+        sample must be broken where a round one is solid."""
+        solid_shot = P.brush_stroke_preview(P.brush_by_name('Round 24'))
+        broken = P.brush_stroke_preview(P.brush_by_name('Spatter 36'))
+        self.assertGreater(_ink(solid_shot), 0, 'the sample rendered empty')
+        self.assertGreater(_ink(solid_shot), _ink(broken),
+                           'the spatter sample is as solid as the round one')
+
     def test_red_eye_takes_the_red_out(self):
         c = fresh_doc(window(), 32, 32, (255, 255, 255))
         p = QPainter(c.layers[0].img)
@@ -1099,6 +2293,381 @@ class TestColour(unittest.TestCase):
     def test_greyscale_conversion_is_offered(self):
         self.assertTrue(has_action(window(), 'Greyscale', 'Adjust'))
 
+    def test_a_grey_photo_is_colourised_by_selecting_and_filling(self):
+        """The forum's t1030 and t1224 -- *"I mostly use it for colourising
+        comics, using the Select and Fill functions, and I haven't found those
+        anywhere else"*, and a whole topic where nobody could name an in-app
+        answer and everyone reached for a web service.
+
+        The in-app answer is three parts composed, so this drives all three:
+        wand-select a tone, mask a colour layer to that selection, and blend it
+        as Colour. The point of Colour rather than Normal is that the
+        photograph's own luminance has to survive -- flat blue laid over the
+        subject would be a paint job, not a colourisation -- so the assertion
+        is on the luminance as much as on the hue.
+        """
+        c = fresh_doc(window(), 32, 32, (120, 120, 120))
+        p = QPainter(c.layers[0].img)                 # the 'subject', a lighter tone
+        p.fillRect(8, 8, 16, 16, QColor(200, 200, 200))
+        p.end()
+        c.wand_select(QPoint(16, 16), 20)
+        self.assertIsNotNone(c.sel, 'the wand selected no subject to colourise')
+        c.add_layer()
+        c.add_mask(True)                              # masked to what the wand found
+        blue = QImage(32, 32, QImage.Format_ARGB32)
+        blue.fill(QColor(30, 60, 220))
+        c.layers[c.active].img = blue
+        c.set_layer_prop(blend='color')
+
+        comp = c.composited()
+        inside, outside = px(comp, 16, 16)[:3], px(comp, 2, 2)[:3]
+        self.assertGreater(inside[2], inside[0], 'no colour reached the subject')
+        self.assertGreater(inside[2], inside[1], 'no colour reached the subject')
+        self.assertEqual(outside, (120, 120, 120),
+                         'the colour leaked outside the selection')
+        lum = 0.2126 * inside[0] + 0.7152 * inside[1] + 0.0722 * inside[2]
+        self.assertGreater(lum, 180.0,
+                          "the subject's own tone was painted over rather than tinted")
+
+
+# --------------------------------------------------------------------------
+# H (continued). Colour modes  (guide ch. 8, pp. 104-105)
+#
+# The six modes are three spaces by two depths, and the point of every case
+# below is that none of the six is a label: switching one rewrites pixels, and
+# 16 bits means 16 bits are actually there. Where the depth lives, and why the
+# deep modes carry a smaller command set, is docs/COLOUR-MODES.md.
+# --------------------------------------------------------------------------
+
+def rgb8_doc(w=8, h=8, rgb=(128, 128, 128)):
+    """fresh_doc() that also puts the shared window back into RGB 8 Bits/Channel.
+
+    The mode is document state on the one shared ``Canvas``, so a case that
+    leaves it in Lab would be a case that breaks every case after it. Every
+    colour-mode case starts here.
+    """
+    win = window()
+    c = fresh_doc(win, w, h, rgb)
+    c.space, c.depth = 'rgb', 8
+    c.layers[0].img = solid(w, h, rgb)
+    win.sync_colour_mode()
+    win.update_title()
+    return c
+
+
+def f32(img):
+    """``QImage`` -> HxWx4 float32 in 0..1 at the buffer's own depth."""
+    return P.q_to_f32(img)
+
+
+class TestColourModes(unittest.TestCase):
+    def tearDown(self):
+        rgb8_doc()
+
+    def test_colour_mode_menu_is_the_guides_six(self):
+        """Guide p. 105's Image ▸ Colour Mode table, exactly: RGB, Lab and
+        Greyscale at 8 and 16 bits per channel. Not CMYK, not indexed colour
+        and not duotone -- none of those three is a mode in X8, which is what
+        this register used to claim (docs/COLOUR-MODES.md)."""
+        win = window()
+        got = [_plain(a.text()) for a in win.mode_menu.actions()
+               if not a.isSeparator() and a.text().endswith('Bits/Channel')]
+        self.assertEqual(got, ['RGB 8 Bits/Channel', 'RGB 16 Bits/Channel',
+                               'Lab 8 Bits/Channel', 'Lab 16 Bits/Channel',
+                               'Greyscale 8 Bits/Channel', 'Greyscale 16 Bits/Channel'])
+        self.assertNotIn('CMYK', ' '.join(got))
+
+    def test_sixteen_bit_mode_widens_every_layer(self):
+        """Switching to 16 bits moves the buffers, not a flag: every layer comes
+        out Format_RGBA64, and the tick follows the document."""
+        c = rgb8_doc()
+        c.add_layer()
+        self.assertTrue(all(P.image_depth(l.img) == 8 for l in c.layers))
+        window().set_colour_mode('rgb', 16)
+        self.assertEqual(c.mode(), ('rgb', 16))
+        self.assertTrue(all(l.img.format() == QImage.Format_RGBA64 for l in c.layers),
+                        'a layer stayed 8-bit in a 16-bit document')
+        self.assertTrue(window().mode_actions[('rgb', 16)].isChecked())
+
+    def test_a_live_layer_added_in_a_deep_mode_is_deep(self):
+        """A filter or adjustment layer created *while* the document is deep comes
+        out at the document's depth.
+
+        The case above widens the layers that already exist; this is the other
+        half, and it is the one the two December branches disagreed about.
+        JAN-788 routed every new-layer buffer through ``Canvas.blank()`` so a
+        16-bit document cannot acquire an 8-bit layer by accident; JAN-790 added
+        filter layers off a base that predated it, and still wrote
+        ``QImage(w, h, Format_ARGB32)`` directly. Both sides touched the same two
+        lines, so whichever one a merge took whole, the other was lost --
+        silently, because the placeholder is transparent and nothing downstream
+        complains about its depth. Nothing guarded it; this does (JAN-835).
+        """
+        c = rgb8_doc()
+        window().set_colour_mode('rgb', 16)
+        for kind in (next(iter(P.FILTER_LAYER_TYPES)), next(iter(P.ADJ_LAYER_TYPES))):
+            with self.subTest(kind=kind):
+                layer = c.add_adjust_layer(kind)
+                self.assertIsNotNone(layer, kind)
+                self.assertEqual(layer.img.format(), QImage.Format_RGBA64,
+                                 f'{kind} came out 8-bit in a 16-bit document')
+
+    def test_sixteen_bit_levels_keeps_more_than_eight_bits_of_tone(self):
+        """The one case that says 16-bit is real rather than wide. Push a
+        1024-step ramp through the same gamma at both depths: 8 bits cannot hold
+        more than 256 levels and a gamma collapses it well below that, while the
+        depth-aware tier keeps every step."""
+        if np is None:
+            self.skipTest('needs numpy')
+        c = rgb8_doc(1, 1)
+        wide = 1024
+        ramp = np.zeros((4, wide, 4), np.float32)
+        ramp[..., 3] = 1.0
+        ramp[..., :3] = np.linspace(0, 1, wide, dtype=np.float32)[None, :, None]
+
+        c.space, c.depth = 'rgb', 16
+        c.layers = [P.Layer(P.f32_to_q(ramp, 16), 'Background')]
+        c.active = 0
+        c.apply_deep(P.deep_levels(0, 255, 1.6))
+        deep_levels_out = len(np.unique((f32(c.layers[0].img)[..., 0] * 65535).round()))
+
+        c.space, c.depth = 'rgb', 8
+        c.layers = [P.Layer(P.f32_to_q(ramp, 8), 'Background')]
+        c.active = 0
+        c.apply_region(P.adj_levels(0, 255, 1.6))
+        flat_out = len(np.unique((f32(c.layers[0].img)[..., 0] * 255).round()))
+
+        self.assertEqual(deep_levels_out, wide,
+                         'the 16-bit path lost steps the input had')
+        self.assertLess(flat_out, 256, 'an 8-bit buffer cannot hold more than 256 levels')
+        self.assertGreater(deep_levels_out, 4 * flat_out)
+
+    def test_lab_mode_really_encodes_and_decodes(self):
+        """Lab is a storage mode, not a view: the stored channels change to
+        L*/a*/b*, and the displayed composite comes back the colour it was."""
+        if np is None:
+            self.skipTest('needs numpy')
+        c = rgb8_doc(8, 8, (200, 80, 40))
+        window().set_colour_mode('lab', 16)
+        enc = f32(c.layers[0].img)[0, 0]
+        lstar = enc[0] * 100.0
+        self.assertNotEqual(px(c.layers[0].img)[:3], (200, 80, 40),
+                            'the stored pixels are still sRGB -- Lab is a label')
+        self.assertAlmostEqual(lstar, 49.7, delta=1.0,
+                               msg=f'L* of #c85028 should be about 49.7, got {lstar:.1f}')
+        self.assertEqual(px(c.composited())[:3], (200, 80, 40),
+                         'the Lab document did not display as the colour it holds')
+        window().set_colour_mode('rgb', 8)
+        self.assertEqual(px(c.layers[0].img)[:3], (200, 80, 40),
+                         'the Lab round trip did not come back')
+
+    def test_greyscale_mode_desaturates_the_pixels(self):
+        """Greyscale as a *mode* (p. 105), distinct from Adjust ▸ Greyscale: it
+        applies to every layer and the pixels really come out with equal
+        channels."""
+        c = rgb8_doc(8, 8, (200, 80, 40))
+        c.add_layer()
+        c.layers[1].img = solid(8, 8, (10, 220, 30))
+        window().set_colour_mode('grey', 8)
+        for i, l in enumerate(c.layers):
+            r, g, b, _ = px(l.img)
+            self.assertEqual((r, g), (g, b), f'layer {i} kept its colour in Greyscale mode')
+
+    def test_sixteen_bit_project_round_trips(self):
+        """A .pcanvas written from a 16-bit document reads back at 16 bits, to
+        the exact numbers -- which is the whole reason the layers are PNG."""
+        if np is None:
+            self.skipTest('needs numpy')
+        import json
+        a = np.zeros((4, 4, 4), np.float32)
+        a[..., 3] = 1.0
+        a[..., :3] = 0.5
+        a[0, 0, :3] = 0.5 + 1.0 / 65535      # one step apart: invisible at 8 bits
+        src = P.f32_to_q(a, 16)
+        c = rgb8_doc(4, 4)
+        c.space, c.depth = 'rgb', 16
+        c.layers = [P.Layer(src.copy(), 'Background')]
+        c.active = 0
+        blob = json.loads(json.dumps(c.serialize_project()))
+
+        c.space, c.depth = 'rgb', 8          # a cold document, as an open would be
+        c.layers = [P.Layer(solid(4, 4), 'Background')]
+        self.assertTrue(c.load_project_data(blob))
+        self.assertEqual(c.mode(), ('rgb', 16))
+        before = (f32(src) * 65535).round()
+        after = (f32(c.layers[0].img) * 65535).round()
+        self.assertTrue(np.array_equal(before, after),
+                        'the 16-bit layer did not survive the save/load')
+        self.assertNotEqual(after[0, 0, 0], after[0, 1, 0],
+                            'the two one-step-apart pixels merged -- it saved at 8 bits')
+
+    def test_a_sixteen_bit_file_opens_as_a_sixteen_bit_document(self):
+        """Guide p. 104: "If you already have 16-bit images, you'll probably want
+        to benefit from that deep colour ... from opening, through editing, to
+        saving". So opening one switches the document, with no menu visit."""
+        if np is None:
+            self.skipTest('needs numpy')
+        a = np.zeros((8, 8, 4), np.float32)
+        a[..., 3] = 1.0
+        a[..., :3] = 0.25
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'deep.png')
+            self.assertTrue(P.f32_to_q(a, 16).save(path, 'PNG'))
+            c = rgb8_doc()
+            c.load(QImage(path))
+        self.assertEqual(c.mode(), ('rgb', 16))
+        self.assertEqual(c.layers[0].img.format(), QImage.Format_RGBA64)
+
+    def test_sixteen_bit_compositing_stays_sixteen_bit(self):
+        """The compositor is the one place a depth is easiest to lose, because
+        the NumPy blend modes used to go through Pillow and Pillow has no 16-bit
+        RGB mode. Multiply a half-grey layer over white and read 32768, not 128."""
+        if np is None:
+            self.skipTest('needs numpy')
+        c = rgb8_doc(8, 8, (255, 255, 255))
+        window().set_colour_mode('rgb', 16)
+        c.add_layer()
+        half = np.full((8, 8, 4), 0.5, np.float32)
+        half[..., 3] = 1.0
+        c.layers[1].img = P.f32_to_q(half, 16)
+        c.layers[1].blend = 'multiply'
+        deep = c.composited_deep()
+        self.assertEqual(deep.format(), QImage.Format_RGBA64)
+        self.assertEqual(int((f32(deep)[0, 0, 0] * 65535).round()), 32768)
+        self.assertEqual(c.composited().format(), QImage.Format_ARGB32,
+                         'the display composite must still be 8-bit sRGB')
+
+    def test_deep_mode_restricts_the_command_set(self):
+        """Guide p. 105 says 8-bit mode is what "allows you to use PhotoPlus's
+        full range of special filter effects" -- so the deep modes carry fewer
+        commands, here as there. Filter / Photo FX / Effects go dim, Sepia (an
+        8-bit Pillow op) goes with them, and Greyscale (which has a depth-aware
+        form) does not."""
+        win = rgb8_doc() and window()
+        self.assertTrue(menu(win, 'Filter').menuAction().isEnabled())
+        win.set_colour_mode('rgb', 16)
+        for name in ('Filter', 'Photo FX', 'Effects'):
+            self.assertFalse(menu(win, name).menuAction().isEnabled(),
+                             f'{name} stayed available in a 16-bit document')
+        state = {_plain(a.text()): a.isEnabled() for a in menu(win, 'Adjust').actions()
+                 if not a.isSeparator() and a.menu() is None}
+        self.assertFalse(state['Sepia'])
+        self.assertTrue(state['Greyscale'])
+        self.assertTrue(state['Levels…'])
+        win.set_colour_mode('rgb', 8)
+        self.assertTrue(menu(win, 'Filter').menuAction().isEnabled())
+
+    def test_the_adjustments_panel_is_gated_with_the_menu(self):
+        """The Adjustments panel is a second route to the same commands, so it
+        needs the same gate -- without it a 16-bit document could reach an 8-bit
+        Pillow op from a button and lose half its bits without going near a menu."""
+        win = rgb8_doc() and window()
+        gated = {b.text(): b for b in win._adjust_panel_8bit}
+        self.assertIn('Sepia', gated)
+        self.assertIn('PhotoFix Studio…', gated)
+        self.assertTrue(all(b.isEnabled() for b in gated.values()))
+        win.set_colour_mode('rgb', 16)
+        self.assertTrue(all(not b.isEnabled() for b in gated.values()),
+                        'a panel button stayed live in a 16-bit document')
+        win.set_colour_mode('rgb', 8)
+        self.assertTrue(all(b.isEnabled() for b in gated.values()))
+
+    def test_a_live_preview_dialog_cannot_truncate_a_deep_layer(self):
+        """The dialogs preview by calling the funnel directly rather than through
+        apply_region, so the guard sits at the funnel. Drive one that has no
+        depth-aware form over a 16-bit layer: it reverts, and the layer keeps its
+        depth rather than coming back 8-bit."""
+        c = rgb8_doc(8, 8, (90, 140, 200))
+        window().set_colour_mode('rgb', 16)
+        before = f32(c.layers[0].img).copy() if np is not None else None
+        dlg = P.ChannelMixerDialog(window())
+        try:
+            dlg._apply()
+        finally:
+            dlg.reject()
+        self.assertEqual(c.layers[0].img.format(), QImage.Format_RGBA64)
+        if np is not None:
+            self.assertTrue(np.array_equal(before, f32(c.layers[0].img)),
+                            'the dialog changed a layer it was not allowed to touch')
+
+    def test_the_eight_bit_funnel_refuses_rather_than_truncating(self):
+        """The backstop behind the dimmed menus: apply_region() is where every
+        Pillow op reaches a layer, and in a deep mode it raises instead of
+        quietly handing back an 8-bit image."""
+        c = rgb8_doc()
+        window().set_colour_mode('rgb', 16)
+        with self.assertRaises(P.Canvas.DeepModeError):
+            c.apply_region(P.adj_invert)
+        self.assertEqual(c.layers[0].img.format(), QImage.Format_RGBA64,
+                         'the refused op still touched the layer')
+
+    def test_title_bar_carries_the_mode_after_name_zoom_and_size(self):
+        """Guide p. 105, closing the chapter: "To check which mode is currently
+        set, the Title bar shows the mode after the file name, zoom, and image
+        size." All four, in that order."""
+        c = rgb8_doc(64, 48)
+        win = window()
+        c.set_zoom(0.5)
+        self.assertEqual(win.windowTitle(),
+                         f'Untitled — 50% — 64 × 48 — RGB 8 Bits/Channel — {P.APP}')
+        win.set_colour_mode('grey', 16)
+        self.assertEqual(win.windowTitle(),
+                         f'Untitled — 50% — 64 × 48 — Greyscale 16 Bits/Channel — {P.APP}')
+        c.set_zoom(1.0)
+
+    def test_new_image_offers_colour_mode_and_bit_depth(self):
+        """Guide p. 105's table, first row: a new image is created with a Colour
+        Mode of RGB, Lab or Greyscale and a Bit Depth of 8 or 16. Driven through
+        the back end File ▸ New and the Startup Assistant share, because the
+        dialog itself is modal."""
+        win = window()
+        win.new_in_mode(40, 30, QColor('#808080'), 'lab', 16)
+        self.assertEqual(win.canvas.mode(), ('lab', 16))
+        self.assertEqual((win.canvas.doc_w(), win.canvas.doc_h()), (40, 30))
+        self.assertEqual(win.canvas.layers[0].img.format(), QImage.Format_RGBA64)
+        win.new_in_mode(16, 16, QColor('#808080'), 'rgb', 8)
+        self.assertEqual(win.canvas.mode(), ('rgb', 8))
+
+
+class TestSwatchSet(unittest.TestCase):
+    """A saveable palette -- register H's third open box, and the only one of
+    the three that never touched a pixel."""
+
+    def test_the_swatch_set_takes_a_colour_and_gives_it_back(self):
+        win = window()
+        before = list(win.swatches())
+        try:
+            win.add_swatch(QColor('#123456'))
+            self.assertEqual(win.swatches()[-1], '#123456')
+            win.add_swatch(QColor('#123456'))
+            self.assertEqual(win.swatches().count('#123456'), 1, 'a duplicate got in')
+            win.remove_swatch('#123456')
+            self.assertNotIn('#123456', win.swatches())
+        finally:
+            win.set_swatches(before)
+
+    def test_a_swatch_set_saves_and_loads(self):
+        """The set written out as a file and read back, which is what makes it a
+        *saveable* palette rather than a list in the source."""
+        win = window()
+        before = list(win.swatches())
+        try:
+            win.set_swatches(['#ff0000', '#00ff00', '#0000ff'])
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, 'set' + P.Main.SWATCH_SUFFIX)
+                self.assertTrue(win.write_swatch_set(path))
+                win.set_swatches(['#ffffff'])
+                self.assertEqual(win.read_swatch_set(path),
+                                 ['#ff0000', '#00ff00', '#0000ff'])
+                # a file that is not a swatch set leaves the set that is loaded alone
+                bad = os.path.join(d, 'bad' + P.Main.SWATCH_SUFFIX)
+                with open(bad, 'w') as fh:
+                    fh.write('this is not JSON')
+                self.assertIsNone(win.read_swatch_set(bad))
+                self.assertEqual(win.swatches(), ['#ff0000', '#00ff00', '#0000ff'])
+        finally:
+            win.set_swatches(before)
+
 
 # --------------------------------------------------------------------------
 # I. Printing and Exporting  (guide ch. 9, p. 107)
@@ -1116,6 +2685,56 @@ class TestOutput(unittest.TestCase):
             self.assertEqual((back.width(), back.height()), (16, 16))
             self.assertEqual(px(back, 8, 8)[:3], (12, 34, 56))
 
+    def test_the_screen_and_the_exported_file_are_the_same_composite(self):
+        """The forum's t272: *"PhotoPlus X8 Layer Mask visible on screen but not
+        exporting"* -- fine on screen, fine to PDF, and only half the image
+        masked in the JPEG.
+
+        It cannot happen here, and the reason is one function: ``paintEvent``
+        and ``Main._write`` both call ``composited()``, so there is no second
+        flattener to disagree with the first. That is an argument, though, and
+        the register does not tick arguments -- so this builds t272's exact
+        shape (a layer masked over half its width), takes what the screen would
+        show, writes the file through the app's own save path, reads it back and
+        compares every pixel.
+
+        ``_justapps_recent`` is stubbed for the write: it appends to the shared
+        CREATORsuite recents log, and a test case has no business putting a
+        temp directory in Jan's Recent list.
+        """
+        win = window()
+        c = fresh_doc(win, 16, 16, (200, 40, 40))
+        c.add_layer()
+        green = QImage(16, 16, QImage.Format_ARGB32)
+        green.fill(QColor(40, 200, 40))
+        c.layers[1].img = green
+        c.set_active(1)
+        c.add_mask(False)
+        p = QPainter(c.layers[1].mask)                # right half hidden, left half shown
+        p.fillRect(8, 0, 8, 16, QColor(0, 0, 0))
+        p.end()
+
+        screen = c.composited()
+        self.assertEqual(px(screen, 4, 8)[:3], (40, 200, 40), 'the mask showed nothing')
+        self.assertEqual(px(screen, 12, 8)[:3], (200, 40, 40), 'the mask hid nothing')
+
+        recent = P._justapps_recent
+        P._justapps_recent = lambda *a, **k: None
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                out = os.path.join(d, 'masked.png')
+                win._write(out)
+                back = QImage(out)
+        finally:
+            P._justapps_recent = recent
+
+        self.assertFalse(back.isNull(), 'the app wrote nothing')
+        self.assertEqual((back.width(), back.height()), (16, 16))
+        differing = [(x, y) for y in range(16) for x in range(16)
+                     if back.pixelColor(x, y) != screen.pixelColor(x, y)]
+        self.assertEqual(differing, [],
+                         'the exported file is not the picture that was on screen')
+
     def test_export_dialog_reachable(self):
         self.assertTrue(has_action(window(), 'Export', 'File'))
 
@@ -1131,6 +2750,327 @@ class TestOutput(unittest.TestCase):
         small = P.optimize_bytes(src, 'JPEG', quality=20)
         self.assertLess(len(small[0] if isinstance(small, tuple) else small),
                         len(big[0] if isinstance(big, tuple) else big))
+
+
+class TestPrinting(unittest.TestCase):
+    """Print Studio (guide pp. 108-111), the chapter-level feature that had no
+    counterpart at all before JAN-787.
+
+    Two kinds of case here, and the split is deliberate. The layout ones read
+    the rects out of ``print_sheet_plan``, which is arithmetic and needs no
+    printer. The rest paint -- either onto a QImage and read the pixels back,
+    or onto a **real QPrinter** set to write a PDF, which is a printer as far
+    as Qt is concerned and gives a page count and a file off disk. So "it
+    prints" is not asserted from a menu entry; there is a document to look at.
+    """
+
+    #: A sheet in page units. Not a real A4 at a real resolution, because none
+    #: of the layout arithmetic has a unit in it -- the one case that needs a
+    #: real page asks a real QPrinter for one.
+    PAGE = QRectF(0, 0, 600, 900)
+
+    def _sheet(self, w=600, h=900):
+        """A white page to paint onto, and a painter over it."""
+        img = QImage(int(w), int(h), QImage.Format_ARGB32)
+        img.fill(QColor('white'))
+        return img
+
+    @staticmethod
+    @contextlib.contextmanager
+    def scratch_settings():
+        """Print Studio remembers itself between runs on purpose (guide p. 111
+        step 9: Close saves the settings), which would otherwise make every
+        case below read and overwrite Jan's own preferences -- and read them
+        *in*, so the suite's answer would depend on what he last printed.
+        Each case gets an empty key of its own, removed on the way out."""
+        real, P.PrintStudio.SETTINGS_KEY = P.PrintStudio.SETTINGS_KEY, 'printstudio-test'
+        QSettings(P.ORG, P.APP).remove('printstudio-test')
+        try:
+            yield
+        finally:
+            QSettings(P.ORG, P.APP).remove('printstudio-test')
+            P.PrintStudio.SETTINGS_KEY = real
+
+    def test_print_puts_a_page_through_a_real_printer(self):
+        """Guide p. 108 'Printing'. A QPrinter writing a PDF *is* a printer:
+        drive the window's own print path with one and read the file that
+        comes out. Before this card there was no print path for the document
+        at all -- QPrinter appeared once in the app, printing the manual."""
+        from PySide6.QtPrintSupport import QPrinter
+        win = window()
+        c = fresh_doc(win, 64, 48, (20, 90, 160))
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, 'sheet.pdf')
+            pr = QPrinter(QPrinter.HighResolution)
+            pr.setOutputFormat(QPrinter.PdfFormat)
+            pr.setOutputFileName(out)
+            sheets = win.print_to(pr, c.composited(), {}, {})
+            self.assertEqual(sheets, 1)
+            self.assertTrue(os.path.exists(out))
+            # A PDF, not an empty file Qt opened and never wrote to.
+            with open(out, 'rb') as fh:
+                head = fh.read(5)
+            self.assertEqual(head, b'%PDF-')
+            self.assertGreater(os.path.getsize(out), 400)
+
+    def test_print_studio_offers_the_three_modes(self):
+        """Guide p. 109: Single Image, Print Layout, Contact Sheet. Each one is
+        asserted by the grid it lays out, not by its name in a combo box."""
+        win = window()
+        fresh_doc(win, 40, 30)
+        self.assertTrue(has_action(win, 'Print Studio', 'File'))
+        with self.scratch_settings():
+            studio = P.PrintStudio(win)
+            try:
+                seen = {}
+                for nth, (key, _label, _c, _r) in enumerate(P.PRINT_MODES):
+                    studio.mode_cb.setCurrentIndex(nth)
+                    seen[key] = len(studio.plans()[0])
+                self.assertEqual(seen['single'], 1)
+                self.assertGreater(seen['layout'], 1)
+                self.assertGreater(seen['contact'], seen['layout'])
+            finally:
+                studio.deleteLater()
+
+    def test_multiple_up_fills_one_sheet_with_cells(self):
+        """Guide p. 110, the Print Layout mode: several pictures on one sheet.
+        The cells must tile the page without overlapping each other, which is
+        the thing that makes it worth the expensive paper."""
+        plan = P.print_sheet_plan(self.PAGE, 40, 30, mode='layout',
+                                  cols=3, rows=4, gap=6, margin=10)
+        self.assertEqual(len(plan), 1)
+        cells = [cell for cell, _t, _turn, _src in plan[0]]
+        self.assertEqual(len(cells), 12)
+        for cell in cells:
+            self.assertTrue(QRectF(self.PAGE).contains(cell))
+        for i, a in enumerate(cells):
+            for b in cells[i + 1:]:
+                self.assertTrue(a.intersected(b).isEmpty())
+
+    def test_contact_sheet_is_a_grid_of_thumbnails(self):
+        """Guide p. 109's third mode. Same engine, a finer grid -- so each cell
+        is genuinely thumbnail-sized next to the layout mode's."""
+        fine = P.print_sheet_plan(self.PAGE, 40, 30, mode='contact', cols=4, rows=5)
+        coarse = P.print_sheet_plan(self.PAGE, 40, 30, mode='layout', cols=2, rows=2)
+        self.assertEqual(len(fine[0]), 20)
+        self.assertLess(fine[0][0][0].width(), coarse[0][0][0].width())
+
+    def test_a_standard_print_size_is_honoured(self):
+        """Guide p. 109 'custom or standard print sizes'. Ask for 6x4 inches at
+        a known resolution and measure the cell that comes back in inches."""
+        dpi = 300.0
+        label, mm_w, mm_h = next(s for s in P.PRINT_SIZES if s[0].startswith('6 x 4'))
+        plan = P.print_sheet_plan(QRectF(0, 0, 8.5 * dpi, 11 * dpi), 40, 30,
+                                  cell_mm=(mm_w, mm_h), dpi=dpi)
+        cell = plan[0][0][0]
+        self.assertAlmostEqual(cell.width() / dpi, 6.0, places=1)
+        self.assertAlmostEqual(cell.height() / dpi, 4.0, places=1)
+
+    def test_fit_to_cell_and_fill_cell_differ_as_the_guide_says(self):
+        """Guide p. 110: 'Fit image to cell' keeps the whole picture inside the
+        cell; 'Fill cell with image' scales it until the cell is covered. A
+        square cell and a wide picture is the case that tells them apart."""
+        cell = QRectF(0, 0, 100, 100)
+        fit, _ = P.print_place(cell, 200, 50, 'fit')
+        fill, _ = P.print_place(cell, 200, 50, 'fill')
+        self.assertTrue(cell.contains(fit))                    # all of it, inside
+        self.assertAlmostEqual(fit.width() / fit.height(), 4.0)   # aspect kept
+        self.assertTrue(fill.contains(cell))                   # cell covered
+        self.assertAlmostEqual(fill.width() / fill.height(), 4.0)
+        stretch, _ = P.print_place(cell, 200, 50, 'stretch')
+        self.assertEqual((stretch.width(), stretch.height()), (100.0, 100.0))
+
+    def test_rotate_for_best_fit_turns_a_portrait_into_a_landscape_cell(self):
+        """Guide p. 111: 'Rotate for best fit ... to make maximum use of cell
+        space'. So it must turn the picture *and* the turn must be worth it --
+        the area on the paper has to go up."""
+        cell = QRectF(0, 0, 200, 100)                     # landscape cell
+        upright, turned_off = P.print_place(cell, 50, 200, 'fit', rotate=False)
+        rotated, turned_on = P.print_place(cell, 50, 200, 'fit', rotate=True)
+        self.assertFalse(turned_off)
+        self.assertTrue(turned_on)
+        self.assertGreater(rotated.width() * rotated.height(),
+                           upright.width() * upright.height())
+        # And it leaves a matching cell alone: a landscape picture in a
+        # landscape cell is already the best fit.
+        _r, turned = P.print_place(cell, 200, 50, 'fit', rotate=True)
+        self.assertFalse(turned)
+
+    def test_rotated_picture_really_lands_on_its_side(self):
+        """The rect arithmetic above says 'turned'; this reads the paper. A
+        picture with one red corner comes out with that corner moved a quarter
+        turn round, which no amount of scaling could do."""
+        src = QImage(80, 40, QImage.Format_ARGB32)
+        src.fill(QColor(230, 230, 230))
+        p = QPainter(src); p.fillRect(0, 0, 20, 10, QColor(255, 0, 0)); p.end()
+        sheet = self._sheet(100, 200)
+        plan = P.print_sheet_plan(QRectF(0, 0, 100, 200), 80, 40,
+                                  how='fill', rotate=True)
+        p = QPainter(sheet); P.draw_print_sheet(p, plan[0], src); p.end()
+        self.assertEqual(px(sheet, 95, 5)[:3], (255, 0, 0))     # top-RIGHT now
+        self.assertNotEqual(px(sheet, 5, 5)[:3], (255, 0, 0))   # not top-left
+
+    def test_tiling_spreads_one_picture_over_several_sheets(self):
+        """Guide p. 109 'tiling'. Printed at 300%, a picture needs more than one
+        sheet; every sheet must be at the *same* scale or the pasted-up result
+        does not line up, and between them they must cover the whole picture."""
+        plan = P.print_sheet_plan(self.PAGE, 400, 300, mode='single',
+                                  tile=True, scale=3.0, margin=10)
+        self.assertGreater(len(plan), 1)
+        scales = set()
+        covered_x, covered_y = set(), set()
+        for sheet in plan:
+            self.assertEqual(len(sheet), 1)
+            _cell, target, _turned, source = sheet[0]
+            scales.add(round(target.width() / source.width(), 6))
+            covered_x.update(range(source.x(), source.x() + source.width()))
+            covered_y.update(range(source.y(), source.y() + source.height()))
+        self.assertEqual(len(scales), 1, f'tiles printed at {scales}')
+        self.assertEqual(len(covered_x), 400)
+        self.assertEqual(len(covered_y), 300)
+
+    def test_tiling_leaves_an_overlap_to_trim_to(self):
+        """Sheets are pasted up by hand, so neighbouring tiles repeat a strip of
+        the picture: ask for 20 pixels of it and measure 20."""
+        plain = P.print_tiles(1000, 100, 300, 100, 0)
+        lapped = P.print_tiles(1000, 100, 300, 100, 20)
+        self.assertEqual(plain[1].x() - plain[0].x(), 300)
+        self.assertEqual(lapped[1].x() - lapped[0].x(), 280)
+        # and a picture that already fits is one tile, not a special case
+        self.assertEqual(len(P.print_tiles(100, 50, 300, 300, 0)), 1)
+
+    def test_a_tiled_print_drops_the_border_and_the_caption(self):
+        """A tiled print is one picture pasted up out of several sheets, so a
+        frame round sheet 4 of 6 and a filename under it both end up in the
+        middle of the finished thing. Crop marks are the opposite -- they are
+        what the sheets are trimmed to -- so they survive."""
+        win = window()
+        fresh_doc(win, 400, 300)
+        with self.scratch_settings():
+            studio = P.PrintStudio(win)
+            try:
+                studio.border_sp.setValue(3.0)
+                studio.label_cb.setCurrentIndex(P.PRINT_LABELS.index('Filename'))
+                studio.crop_cb.setChecked(True)
+                self.assertGreater(studio.ink_options()['border'], 0)
+                self.assertEqual(studio.ink_options()['label'], 'Filename')
+                studio.tile_cb.setChecked(True)
+                self.assertEqual(studio.ink_options()['border'], 0.0)
+                self.assertEqual(studio.ink_options()['label'], 'None')
+                self.assertTrue(studio.ink_options()['crop_marks'])
+                self.assertFalse(studio.label_cb.isEnabled())
+            finally:
+                studio.deleteLater()
+
+    def test_a_border_is_drawn_in_the_chosen_colour(self):
+        """Guide p. 111 step 7: 'a border of a configurable width and Colour'.
+        Read the border pixel off the sheet."""
+        src = QImage(40, 40, QImage.Format_ARGB32); src.fill(QColor(0, 200, 0))
+        sheet = self._sheet(200, 200)
+        plan = P.print_sheet_plan(QRectF(0, 0, 200, 200), 40, 40, margin=20)
+        p = QPainter(sheet)
+        P.draw_print_sheet(p, plan[0], src, border=6.0, border_colour=QColor(255, 0, 0))
+        p.end()
+        frame = plan[0][0][1]
+        edge_y = int(frame.center().y())
+        self.assertEqual(px(sheet, int(frame.left()) + 2, edge_y)[:3], (255, 0, 0))
+        self.assertEqual(px(sheet, int(frame.center().x()), edge_y)[:3], (0, 200, 0))
+
+    def test_labels_say_date_filename_sequence_or_custom(self):
+        """Guide p. 111 step 8: Date, Filename or Sequence number under each
+        picture, or a Custom combination assembled from tokens."""
+        import datetime
+        when = datetime.date(2026, 12, 19)
+        self.assertEqual(P.print_label_text('Sequence number', index=4), '5')
+        self.assertEqual(P.print_label_text('Filename', '/pics/beach.png'), 'beach.png')
+        self.assertIn('2026', P.print_label_text('Date', when=when))
+        self.assertEqual(
+            P.print_label_text('Custom', '/pics/beach.png', 0, '{name} — {n}'),
+            'beach.png — 1')
+        self.assertEqual(P.print_label_text('None', '/pics/beach.png'), '')
+
+    def test_a_label_is_actually_printed_under_the_picture(self):
+        """And it reaches the paper: with a caption on, there is ink below the
+        picture that is not there with it off."""
+        src = QImage(40, 20, QImage.Format_ARGB32); src.fill(QColor(0, 200, 0))
+        plan = P.print_sheet_plan(QRectF(0, 0, 200, 200), 40, 20, margin=10)
+
+        def ink(label):
+            sheet = self._sheet(200, 200)
+            p = QPainter(sheet)
+            P.draw_print_sheet(p, plan[0], src, label=label, path='/pics/beach.png',
+                               label_px=14)
+            p.end()
+            frame = plan[0][0][1]
+            band = range(int(frame.bottom()) + 1, min(199, int(frame.bottom()) + 24))
+            return sum(1 for y in band for x in range(10, 190)
+                       if px(sheet, x, y)[:3] != (255, 255, 255))
+
+        self.assertEqual(ink('None'), 0)
+        self.assertGreater(ink('Filename'), 0)
+
+    def test_print_studio_keeps_its_settings_when_closed(self):
+        """Guide p. 111 step 9: 'click Close to save settings (without
+        printing)'. So Close is not Cancel -- open it again and the settings
+        are the ones left behind."""
+        win = window()
+        fresh_doc(win, 40, 30)
+        with self.scratch_settings():
+            first = P.PrintStudio(win)
+            try:
+                first.mode_cb.setCurrentIndex(1)
+                first.margin_sp.setValue(11.5)
+                first.label_cb.setCurrentIndex(P.PRINT_LABELS.index('Filename'))
+                first.reject()                   # Close, not Cancel
+            finally:
+                first.deleteLater()
+            second = P.PrintStudio(win)
+            try:
+                self.assertEqual(second.mode_cb.currentIndex(), 1)
+                self.assertAlmostEqual(second.margin_sp.value(), 11.5, places=2)
+                self.assertEqual(second.label_cb.currentText(), 'Filename')
+            finally:
+                second.deleteLater()
+
+    def test_the_preview_is_the_print(self):
+        """The preview does not get its own renderer. It asks the studio for the
+        same plan the printer is handed, which is the only reason it cannot
+        show one thing and print another."""
+        win = window()
+        fresh_doc(win, 40, 30)
+        with self.scratch_settings():
+            studio = P.PrintStudio(win)
+            try:
+                studio.mode_cb.setCurrentIndex(1)
+                plan = studio.plans()
+                sheet = QImage(240, 320, QImage.Format_ARGB32)
+                sheet.fill(QColor('white'))
+                p = QPainter(sheet)
+                drawn = P.draw_print_sheet(p, plan[0], studio.img, **studio.ink_options())
+                p.end()
+                self.assertEqual(drawn, len(plan[0]))
+                self.assertGreater(drawn, 1)
+                self.assertIs(studio.preview.studio, studio)
+            finally:
+                studio.deleteLater()
+
+    def test_crop_marks_land_outside_the_picture(self):
+        """Section K, not section I: `grep -i 'crop mark'` over the whole X8
+        guide finds nothing, so this is PAINTcanvas's own. The thing that makes
+        it useful is that the marks never touch the picture they bound."""
+        src = QImage(60, 60, QImage.Format_ARGB32); src.fill(QColor(0, 160, 0))
+        sheet = self._sheet(200, 200)
+        rect = QRectF(60, 60, 80, 80)
+        p = QPainter(sheet)
+        p.drawImage(rect, src)
+        P.draw_crop_marks(p, rect, length=12)
+        p.end()
+        inside = [px(sheet, x, y)[:3]
+                  for x in range(65, 136) for y in range(65, 136)]
+        self.assertTrue(all(c == (0, 160, 0) for c in inside), 'a mark ran onto the picture')
+        corner = [px(sheet, x, int(rect.top()))[:3]
+                  for x in range(int(rect.left()) - 16, int(rect.left()) - 3)]
+        self.assertTrue(any(c != (255, 255, 255) for c in corner), 'no mark beside the corner')
 
 
 # --------------------------------------------------------------------------
@@ -1214,6 +3154,31 @@ class TestX8NewFeatures(unittest.TestCase):
         out = run(P.adj_transfer_colour((20, 40, 200), 1.0), solid(16, 16, (200, 100, 50)))
         self.assertNotEqual(px(out, 8, 8)[:3], (200, 100, 50))
 
+    def test_filter_engine_benchmark_meets_the_interactive_floor(self):
+        """X8's 'a new filter engine' is a *performance* claim, and until JAN-790
+        there was no number to tick or decline it against. ``bench_filters.py`` is
+        that number: it times every ``flt_*`` the Filter menu, the Filter Gallery
+        and the filter layers all run, and reports megapixels per second.
+
+        What this case asserts is the half that is ours -- that the engine clears a
+        floor low enough not to be a flaky wall-clock assertion and high enough to
+        catch an engine that has stopped being usable (a lost NumPy fast path, an
+        accidental per-pixel Python loop). The *comparative* half of Serif's claim,
+        'faster than X7', needs a PhotoPlus binary to settle and the clean room
+        forbids one, which is why its box in the register is declined and not
+        ticked. Run on a 1 Mpx image so the suite stays under a second.
+        """
+        if np is None:
+            self.skipTest('NumPy absent')
+        import bench_filters as B
+        r = B.run_bench(mpx=1.0)
+        self.assertEqual(sorted(r['filters']), sorted(B.BENCH_FILTERS),
+                         'the benchmark skipped a filter')
+        for name, m in r['filters'].items():
+            self.assertGreater(m['mpx_s'], B.INTERACTIVE_FLOOR_MPX_S,
+                               f'{name} fell under the interactive floor at '
+                               f'{m["mpx_s"]:.2f} Mpx/s')
+
 
 # --------------------------------------------------------------------------
 # K. Beyond X8 -- what PAINTcanvas has that PhotoPlus never had
@@ -1248,6 +3213,61 @@ class TestBeyondX8(unittest.TestCase):
         ids = [t[0] for t in P.Main.TOOLS]
         self.assertIn('oil', ids)
         self.assertIn('smudge', ids)
+
+    def test_a_text_frame_reflows_when_it_is_narrowed(self):
+        """Text in a frame that re-breaks. **Not an X8 feature**: `path` occurs
+        eleven times in the X8 guide and every one of them is the *shape* sense
+        (p. 89's Shape Layer / Paths / Fill Bitmaps), and nothing in chapter 7
+        puts type in a reflowing box -- p. 97, which the register used to cite
+        for it, is the Text Selection Tool. Registered here rather than ticked
+        against a page that does not describe it (JAN-791).
+
+        The layer stays a text layer across the reflow, which is the point: the
+        words are still words afterwards.
+        """
+        c = fresh_doc(window(), 240, 160, (255, 255, 255))
+        words = 'the quick brown fox jumps over the lazy dog'
+        spec = {'string': words, 'family': 'Sans', 'px': 14, 'colour': (0, 0, 0, 255),
+                'x': 8, 'y': 8, 'frame': [8, 8, 200, 140]}
+        layer = c.add_text_layer(spec)
+        idx = c.layers.index(layer)
+        wide = len(P.text_frame_lines(spec))
+        narrow = len(P.text_frame_lines(dict(spec, frame=[8, 8, 80, 140])))
+        self.assertGreater(narrow, wide, 'narrowing the frame did not re-break the lines')
+        c.update_text_layer(idx, dict(spec, frame=[8, 8, 80, 140]))
+        self.assertTrue(c.layers[idx].is_text(), 'the reflow rasterised the layer')
+        self.assertGreater(_ink(c.layers[idx].img), 0, 'the framed text rendered empty')
+        # and the frame holds the words: nothing is drawn to the right of it
+        self.assertFalse(any(px(c.layers[idx].img, x, y)[3] > 0
+                             for x in range(100, 240) for y in range(0, 160)),
+                         'the words ran out of the frame')
+
+    def test_text_runs_along_a_path(self):
+        """Type on a curve -- also not in the X8 guide, and registered here for
+        the same reason as the frame above. The arch has to actually arch: the
+        middle of the string must sit higher than its ends.
+        """
+        c = fresh_doc(window(), 240, 160, (255, 255, 255))
+        spec = {'string': 'ARCHED', 'family': 'Sans', 'px': 26, 'colour': (0, 0, 0, 255),
+                'align': 'centre', 'path': [[20, 130], [120, 40], [220, 130]]}
+        layer = c.add_text_layer(spec)
+        idx = c.layers.index(layer)
+        self.assertTrue(layer.is_text(), 'text on a path stopped being a text layer')
+        img = c.layers[idx].img
+        self.assertGreater(_ink(img), 0, 'the path text rendered empty')
+
+        def top_of(x0, x1):
+            ys = [y for x in range(x0, x1) for y in range(160)
+                  if img.pixelColor(x, y).alpha() > 0]
+            return min(ys) if ys else 999
+
+        middle, left, right = top_of(100, 140), top_of(20, 70), top_of(170, 220)
+        self.assertLess(middle, min(left, right),
+                        'the text on the arch came out flat')
+        # the same string straight down from a point is the X8 layout, unchanged
+        plain = P.render_text_layer({'string': 'ARCHED', 'family': 'Sans', 'px': 26,
+                                     'colour': (0, 0, 0, 255), 'x': 20, 'y': 60}, 240, 160)
+        self.assertGreater(_ink(plain), 0)
 
     def test_film_look_and_art_style(self):
         self.assertTrue(has_action(window(), 'Film Look', 'Photo FX'))

@@ -2859,17 +2859,99 @@ LETTERBOX = '#000000'
 #: column it is in, and the window gains a frame rather than a second rhythm.
 LETTERBOX_M = 6
 
+#: The grey the film stands on, the same in both schemes (JAN-747).
+#:
+#: Jan, 18 December 2026, of this app: *"make the canvas dark grey in both
+#: light/dark modes"*. Until now the desk round the film was
+#: `flat_desk(paper=LETTERBOX)` -- derived from the document the way every other
+#: desk in the suite is, stepping *away* from the black film. That rule is right
+#: for a page, which is a document held by chrome, and chrome is the desktop's
+#: business (JAN-206). It is wrong for a picture, and this app's document is a
+#: picture: the desk is the surround the frame's colours are read against, so a
+#: surround the desktop moves shows Jan the same footage two different ways and
+#: which one he gets depends on when his scheme last switched.
+#:
+#: And here the rule did not merely move the desk, it inverted it. Measured on
+#: this branch's parent, the two ends of Jan's own desktop (JAN-206):
+#:
+#:     light  window #f2f2f2  ->  desk #ffffff   L* 100.0
+#:     dark   window #0d0d0d  ->  desk #1a1a1a   L*   9.3
+#:
+#: dL* 90.7 between the two. Because the film is black, "away from the document"
+#: on a light scheme points at white and then clamps there, so the canvas Jan
+#: grades his footage against was *pure white* -- the single worst surround a
+#: video frame can have, and precisely the thing he wrote the line about.
+#:
+#: #303030 rather than a tone of this app's own, because PAINTcanvas was asked
+#: the same question on the same page of the same review and answered it with
+#: this number (JAN-757), where it is argued at length: dark grey rather than
+#: the dark scheme's black (JAN-208), L* 19.9, clearing dL* 80.1 off white paper
+#: against `FLAT_DESK_MIN_DL` 8.0 and dL* 16.2 / 75.6 off the window on mocha
+#: and the Light override against `FLAT_TONE_MIN_DL` 2.0. Two apps Jan asked for
+#: one thing in one sentence should not come back two different greys.
+#:
+#: Against the black film it is dL* 19.9, well over the 8.0 page-edge floor -- so
+#: the frame keeps the boundary JAN-219 gave it, and keeps it in both schemes
+#: rather than only the dark one. On the dark scheme it still lands *lighter*
+#: than the panel beside it, which is the relationship this desk has had since
+#: JAN-219 and not a new thing.
+#:
+#: Deliberately one constant and one line. If Jan looks at it and wants it
+#: lighter, darker or gone again, this is the only place it is written.
+CANVAS_DESK = '#303030'
+
+
+def canvas_desk_colour():
+    """The canvas desk as a QColor, for a surface that paints itself.
+
+    `flat_desk_colour`'s opposite number: same job, no palette to read, because
+    the whole point is that the tone does not move. Nothing in this app paints
+    its own film surround today -- all four are `letterbox_desk` wrappers -- so
+    this has no caller here; it is the documented half of the pair that
+    `canvas_desk` is the other of, and the shape PAINTcanvas uses, kept so that
+    the first MOVIEeditor surface to need a brush gets the constant rather than
+    reaching for `flat_desk_colour` and quietly putting the scheme back in.
+    """
+    return _FQColor(CANVAS_DESK)
+
+
+def canvas_desk(w, extra=''):
+    """Paint `w` as the canvas desk, and keep it painted across scheme changes.
+
+    `flat_desk`'s shape with the tone fixed, including its scroll-area branch:
+    the film surrounds in this app are plain wrappers, but a desk is a desk and
+    the next one may be scrolled. Still through `flat_restyle` and not a bare
+    `setStyleSheet` -- being in the kit's bookkeeping is what re-stamps the sheet
+    after a scheme change instead of letting it revert to the palette.
+
+    The colour is concatenated in rather than interpolated so that
+    `check-theme.py` reads `#303030` in the sheet and holds it against its
+    ALLOWED list, where the reason is written down. Spelt
+    `background:{CANVAS_DESK}` it would match that check's SWATCH pattern and be
+    waved through as a colour the app is only displaying, which is not what this
+    is -- it is a chrome colour deliberately outside the palette, and it should
+    have to say so out loud the way the paper and the letterbox do.
+    """
+    def sheet(v):
+        if isinstance(v, _FQScrollArea):
+            return ('QAbstractScrollArea{background:' + CANVAS_DESK
+                    + ';border:none;border-radius:'
+                    + str(FLAT_R_FLUSH) + 'px;}' + extra)
+        return 'background:' + CANVAS_DESK + ';' + extra
+
+    flat_restyle(w, sheet)
+    return w
+
 
 def letterbox_desk(box, margin=LETTERBOX_M):
     """Return `box` -- a letterbox -- standing on a desk, in a widget to be laid out.
 
-    The desk is `flat_desk(paper=LETTERBOX)`, so it is worked out from the film
-    the way every other desk in the suite is worked out from the page: away from
-    the document, far enough to clear `FLAT_DESK_MIN_DL` off it and
-    `FLAT_TONE_MIN_DL` off the window it sits in. Because the document here is
-    black rather than white, "away" points the other way -- on Jan's mocha the
-    desk comes out #1a1a1a, *lighter* than the #0d0d0d panel, where a page would
-    send it to #000000.
+    The desk is `CANVAS_DESK`: one dark grey in both schemes, because it is the
+    surround the frame's colours are read against (JAN-747). It used to be
+    `flat_desk(paper=LETTERBOX)`, worked out from the film the way every other
+    desk in the suite is worked out from the page -- which on a light scheme sent
+    it to #ffffff, since "away from the document" from black points at white. The
+    note on `CANVAS_DESK` has the measurements.
 
     A wrapper widget rather than a margin on `box` itself: a margin inside a
     QLabel is still the label's own background, so there would be nothing for the
@@ -2879,7 +2961,7 @@ def letterbox_desk(box, margin=LETTERBOX_M):
     lay = QVBoxLayout(wrap)
     lay.setContentsMargins(margin, margin, margin, margin)
     lay.addWidget(box, 1)
-    return flat_desk(wrap, paper=LETTERBOX)
+    return canvas_desk(wrap)
 
 
 # ===================================================================== font grouping
@@ -8459,7 +8541,12 @@ class Main(QMainWindow):
         # no boundary at all. The light arm never had the problem (95.49) and
         # does not lose it: the desk is derived from the document, so there it
         # comes out lighter than the panel rather than darker.
-        ph.addWidget(letterbox_desk(vid_wrap), 1); ph.addWidget(self.level_meter)
+        # Kept as an attribute, not just added and forgotten: this is the canvas
+        # desk of the four that is the canvas -- the big one, the surround Jan
+        # grades footage against -- and `tools/check-canvas-desk.py` reads the
+        # sheet and the pixels back off it to prove the grey reached the glass.
+        self.preview_desk = letterbox_desk(vid_wrap)
+        ph.addWidget(self.preview_desk, 1); ph.addWidget(self.level_meter)
         v.addWidget(prow, 1)
         self.video.hide()
         # levels-meter envelope (computed from the cached preview; driven by playback pos)

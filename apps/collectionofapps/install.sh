@@ -87,7 +87,14 @@ fi
 log "Installing the launcher app"
 install -Dm755 "$SELF/collectionofapps.py" "$DATA/collectionofapps/collectionofapps.py"
 install -Dm644 "$SELF/banner.png" "$DATA/collectionofapps/banner.png"
-[[ -f "$SELF/manual.html" ]] && install -Dm644 "$SELF/manual.html" "$DATA/collectionofapps/manual.html"
+# The guides: the User Guide, and the Quick Start in both forms (JAN-766). The
+# app opens the PDF when it is there and the HTML when it is not, so both are
+# installed. `continue` rather than `&&` as the body's last command, because
+# under `set -e` a missing file on the final pass would end the install here.
+for d in manual.html quickstart.pdf quickstart.html; do
+  [[ -f "$SELF/$d" ]] || continue
+  install -Dm644 "$SELF/$d" "$DATA/collectionofapps/$d"
+done
 
 # Jan's own licensed typefaces, installed into the session's font directory so
 # every program sees them (assets/README.md). Shared by the whole suite, so any
