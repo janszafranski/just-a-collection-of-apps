@@ -320,11 +320,61 @@ with a reason when it is absent; on this machine both ran.
 - [x] An export optimiser (Reduce File Size) — `test_optimiser_reachable`
 - [x] And it optimises: quality 20 comes out smaller than quality 95 —
       `test_optimiser_actually_shrinks`
-- [ ] **Printing the image (p. 108).** There is no print path for the document
-      at all. `QPrinter` appears exactly once in `paint.py`, inside the help
-      viewer, which prints the *manual*. The one chapter-level feature in the
-      guide with no counterpart whatsoever.
-- [ ] Print layout: tiling, multiple-up, crop marks (p. 110).
+- [x] **Printing the image (p. 108).** File ▸ Print Studio… (Ctrl+P) and
+      File ▸ Print Image… (Shift+Ctrl+P). Until JAN-787 there was no print path
+      for the document at all — `QPrinter` appeared exactly once in `paint.py`,
+      inside the help viewer, printing the *manual*. The case drives a real
+      `QPrinter` writing a PDF and reads the file back off disk —
+      `test_print_puts_a_page_through_a_real_printer`
+- [x] Print Studio's three print modes: single image, print layout, contact
+      sheet (pp. 108–109) — `test_print_studio_offers_the_three_modes`
+- [x] Multiple-up: several pictures to one sheet, in cells that do not overlap
+      (p. 110) — `test_multiple_up_fills_one_sheet_with_cells`
+- [x] The contact sheet is the same engine at a finer grid (p. 109) —
+      `test_contact_sheet_is_a_grid_of_thumbnails`
+- [x] Standard print sizes — ask for 6×4 in, measure 6×4 in (p. 109) —
+      `test_a_standard_print_size_is_honoured`
+- [x] Tiling: one picture across several sheets, every sheet at one scale and
+      the picture wholly covered (p. 109) —
+      `test_tiling_spreads_one_picture_over_several_sheets`
+- [x] …with an overlap between neighbouring tiles, to trim to when they are
+      pasted up — `test_tiling_leaves_an_overlap_to_trim_to`
+- [x] …and a tiled print drops the border and the caption, which would land in
+      the middle of the pasted-up picture —
+      `test_a_tiled_print_drops_the_border_and_the_caption`
+- [x] Fit image to cell / fill cell with image (p. 110) —
+      `test_fit_to_cell_and_fill_cell_differ_as_the_guide_says`
+- [x] Rotate for best fit, and only when it buys area (p. 111) —
+      `test_rotate_for_best_fit_turns_a_portrait_into_a_landscape_cell`
+- [x] …and the picture really lands on its side on the paper, read off the
+      pixels — `test_rotated_picture_really_lands_on_its_side`
+- [x] A border of a configurable width and colour (p. 111) —
+      `test_a_border_is_drawn_in_the_chosen_colour`
+- [x] A label under each picture: date, filename, sequence number, or a custom
+      combination of tokens (p. 111) —
+      `test_labels_say_date_filename_sequence_or_custom`
+- [x] …and the caption reaches the paper —
+      `test_a_label_is_actually_printed_under_the_picture`
+- [x] Close saves the settings without printing (p. 111, step 9) —
+      `test_print_studio_keeps_its_settings_when_closed`
+- [x] The preview is the print: one plan feeds both, so it cannot show one
+      thing and print another — `test_the_preview_is_the_print`
+
+**Two things section I deliberately does not claim.**
+
+*Several documents on one sheet.* The guide's Print Studio prints the
+**currently open documents** and can **Add Images** from disk (p. 109), so a
+Print Layout sheet in X8 can hold several *different* pictures. PAINTcanvas has
+one document open at a time, so every cell on a multiple-up sheet is the same
+picture. That is a real gap, but it is the tabbed-document gap wearing a print
+hat — it is section B's open box, not a second one here.
+
+*Crop marks.* The original wording of this section's second open box read
+"tiling, multiple-up, **crop marks**". Tiling and multiple-up are the guide's
+(p. 109, p. 110); crop marks are not — `grep -i 'crop mark'` over the whole
+extracted guide returns nothing. They are built and they are tested, but as
+section K, because ticking them here would be ticking X8 parity against a
+feature X8 has no record of (JAN-787).
 
 ## J. X8's own *New features* list  (guide ch. 1, pp. 3–5)
 
@@ -380,6 +430,9 @@ happened to WEBcreator's watermarker before JAN-677 found it.
 - [x] A seasonal sticker library — resources X8 never shipped —
       `test_sticker_library_renders`
 - [x] Auto-hiding dock edges — `test_autohiding_panels`
+- [x] Crop marks on a printed sheet — X8's Print Studio has none, and the
+      sheet it tiles or cuts up is the sheet that wants them —
+      `test_crop_marks_land_outside_the_picture`
 - [x] Every menu entry explains itself in a sentence (JAN-727) —
       `test_menu_entries_explain_themselves`
 

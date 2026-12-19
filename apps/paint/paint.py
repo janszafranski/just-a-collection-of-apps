@@ -2742,6 +2742,9 @@ CONTROL_HINTS = {
               'quality you pick',
     'reduce file size (optimise)': 'Try quality settings against the file size '
                                    'they produce, and keep the one you choose',
+    'print studio': 'Lay the picture out on paper — one to a sheet, several to a '
+                    'sheet, or tiled across sheets, with a border and a caption',
+    'print image': 'Send the picture straight to a printer, fitted to one sheet',
     'quit': 'Close PAINTcanvas',
 
     # ---- Edit / selection ---------------------------------------------------
@@ -5278,6 +5281,303 @@ def optimize_bytes(pil_image, fmt, quality=None, target_kb=None, max_dim=None, s
 
     q = 80 if quality is None else int(quality)
     return _opt_encode(pil, fmt, q, strip_meta)
+
+
+# ---- printing: the page-layout engine (guide ch. 9, pp. 108-111) ------------
+# X8's Print Studio is three print modes over one layout: a sheet is divided
+# into cells, each cell is given a picture, and the picture is fitted to the
+# cell. Single Image is that layout with one cell; Print Layout and Contact
+# Sheet are the same arithmetic with more of them. So the whole of it is the
+# four pure functions below, and the dialog and the QPrinter are a shell round
+# them -- which is the only reason the parity suite can drive any of this with
+# no printer, no compositor and no sheet of paper in the room.
+#
+# Everything here works in *page units* (whatever the caller's QRectF is in:
+# device pixels off QPrinter.pageRect, or screen pixels in the preview). None
+# of it knows what a printer is.
+
+#: 25.4 mm to the inch. Print sizes are quoted in millimetres because that is
+#: what a photo paper packet says, and converted here once.
+MM_PER_INCH = 25.4
+
+#: The standard photo sizes the Layout section offers (guide p. 109 "custom or
+#: standard print sizes"), as (label, width_mm, height_mm). "Whole page" is the
+#: first entry and means "no fixed size -- use the sheet".
+PRINT_SIZES = [
+    ('Whole page', 0.0, 0.0),
+    ('6 x 4 in  (152 x 102 mm)', 152.4, 101.6),
+    ('7 x 5 in  (178 x 127 mm)', 177.8, 127.0),
+    ('10 x 8 in  (254 x 203 mm)', 254.0, 203.2),
+    ('A5  (210 x 148 mm)', 210.0, 148.0),
+    ('A4  (297 x 210 mm)', 297.0, 210.0),
+    ('Passport  (45 x 35 mm)', 45.0, 35.0),
+]
+
+#: The three print modes, as (key, label, columns, rows). The cell counts are
+#: the mode's *default* grid; Print Layout and Contact Sheet both let the grid
+#: be changed, which is what the guide's "create your own custom template from
+#: an existing template" (p. 109) amounts to.
+PRINT_MODES = [
+    ('single', 'Single image', 1, 1),
+    ('layout', 'Print layout (several per sheet)', 2, 2),
+    ('contact', 'Contact sheet (thumbnails)', 4, 5),
+]
+
+#: What a label under a picture can say (guide p. 111 step 8).
+PRINT_LABELS = ['None', 'Date', 'Filename', 'Sequence number', 'Custom']
+
+
+def print_grid_cells(page, cols, rows, gap=0.0, margin=0.0):
+    """Divide `page` (a QRectF) into `cols` x `rows` cells, row-major.
+
+    `margin` is inset off every edge of the sheet and `gap` is the space left
+    between neighbours, both in page units. Returns a list of QRectF of length
+    cols*rows -- empty if either count is below 1, because a zero-cell sheet is
+    a caller bug and silently printing one cell would hide it.
+    """
+    cols, rows = int(cols), int(rows)
+    if cols < 1 or rows < 1:
+        return []
+    inner = QRectF(page).adjusted(margin, margin, -margin, -margin)
+    cw = (inner.width() - gap * (cols - 1)) / cols
+    ch = (inner.height() - gap * (rows - 1)) / rows
+    if cw <= 0 or ch <= 0:
+        return []
+    return [QRectF(inner.x() + c * (cw + gap), inner.y() + r * (ch + gap), cw, ch)
+            for r in range(rows) for c in range(cols)]
+
+
+def print_place(cell, img_w, img_h, how='fit', rotate=False):
+    """Where a picture of `img_w` x `img_h` lands inside `cell`.
+
+    Returns `(QRectF, turned)`. `turned` is True when "rotate for best fit"
+    (guide p. 111) decided the picture goes on its side, in which case the
+    returned rect is the *upright* target and the caller rotates the painter
+    about its centre -- so its width and height are the picture's own way round.
+
+    `how` is the guide's pair of image options plus the obvious third:
+      'fit'     -- fit image to cell: the whole picture, inside the cell, aspect kept
+      'fill'    -- fill cell with image: the cell is covered, the picture is cropped
+      'stretch' -- neither, distort to the cell exactly
+    """
+    cell = QRectF(cell)
+    img_w, img_h = float(img_w), float(img_h)
+    if img_w <= 0 or img_h <= 0 or cell.width() <= 0 or cell.height() <= 0:
+        return QRectF(cell), False
+    # "Rotate for best fit": turn the picture only when its own orientation
+    # disagrees with the cell's, which is exactly what makes a portrait photo
+    # fill a landscape cell (guide p. 111).
+    turned = bool(rotate) and ((img_w >= img_h) != (cell.width() >= cell.height()))
+    avail_w = cell.height() if turned else cell.width()
+    avail_h = cell.width() if turned else cell.height()
+    if how == 'stretch':
+        w, h = avail_w, avail_h
+    else:
+        pick = max if how == 'fill' else min
+        scale = pick(avail_w / img_w, avail_h / img_h)
+        w, h = img_w * scale, img_h * scale
+    return QRectF(cell.center().x() - w / 2, cell.center().y() - h / 2, w, h), turned
+
+
+def print_tiles(doc_w, doc_h, tile_w, tile_h, overlap=0.0):
+    """Source rects that cut a `doc_w` x `doc_h` picture into printable tiles.
+
+    This is the guide's "tiling" (p. 109): a picture too big for one sheet is
+    printed across several and pasted up. Tiles come back row-major, each
+    `tile_w` x `tile_h` of source pixels except at the right and bottom edges
+    where the remainder is shorter; `overlap` repeats that many source pixels
+    into the next tile so there is something to trim to.
+
+    One tile covering the whole picture is the answer when it already fits --
+    so a caller can tile unconditionally and get single-sheet printing back.
+    """
+    doc_w, doc_h = int(doc_w), int(doc_h)
+    tile_w, tile_h = float(tile_w), float(tile_h)
+    if doc_w <= 0 or doc_h <= 0 or tile_w <= 0 or tile_h <= 0:
+        return []
+    # The overlap is paid for out of the stride, not added to the tile, or the
+    # tiles would no longer fit the sheet they were sized for.
+    overlap = max(0.0, min(float(overlap), min(tile_w, tile_h) - 1))
+    xs = _print_spans(doc_w, tile_w, tile_w - overlap, overlap)
+    ys = _print_spans(doc_h, tile_h, tile_h - overlap, overlap)
+    return [QRect(x, y, w, h) for y, h in ys for x, w in xs]
+
+
+def _print_spans(extent, tile, step, overlap):
+    """`(start, width)` for every tile along one axis, in whole source pixels.
+
+    Each tile's width is measured to its *neighbour's* start rather than
+    rounded off `tile` independently, because rounding both ends separately
+    leaves a one-pixel column of the picture on no sheet at all -- which is
+    exactly what the tiling case caught the first time it was run. Contiguity
+    is the invariant; being a pixel off the nominal tile width is not.
+    """
+    starts, at = [], 0.0
+    while True:
+        starts.append(int(round(at)))
+        if at + tile >= extent - 1e-9 or len(starts) > 4096:
+            break
+        at += step
+    lap = int(round(overlap))
+    out = []
+    for i, s in enumerate(starts):
+        nxt = starts[i + 1] if i + 1 < len(starts) else extent
+        out.append((s, max(1, min(extent, nxt + lap) - s)))
+    return out
+
+
+def draw_crop_marks(painter, rect, length=None, pen=None):
+    """Four corner marks for `rect`, the way a press sheet carries them.
+
+    Not in the X8 guide -- `grep -i 'crop mark'` over the whole of it finds
+    nothing, and the register says so (section K). It is here because a tiled
+    or multiple-up sheet is cut up by hand afterwards and wants a line to cut
+    along. The marks sit *outside* the rect with a gap, so they never land on
+    the picture, and they are drawn with a cosmetic hairline so the printer's
+    own resolution decides how fine they are.
+    """
+    rect = QRectF(rect)
+    if length is None:
+        length = max(4.0, min(rect.width(), rect.height()) * 0.06)
+    gap = length * 0.35
+    if pen is None:
+        pen = QPen(QColor(0, 0, 0)); pen.setCosmetic(True); pen.setWidth(0)
+    painter.save(); painter.setPen(pen)
+    for x, sx in ((rect.left(), -1), (rect.right(), 1)):
+        for y, sy in ((rect.top(), -1), (rect.bottom(), 1)):
+            painter.drawLine(QPointF(x + sx * gap, y), QPointF(x + sx * (gap + length), y))
+            painter.drawLine(QPointF(x, y + sy * gap), QPointF(x, y + sy * (gap + length)))
+    painter.restore()
+
+
+def print_label_text(kind, path=None, index=0, custom='', when=None):
+    """The caption that goes under one picture (guide p. 111 step 8).
+
+    `kind` is one of PRINT_LABELS. 'Custom' expands the tokens the guide's
+    Modify dialog assembles a sample name from -- {date}, {name}, {n} -- which
+    is the same three facts the fixed choices offer, in any order the user
+    likes.
+    """
+    import datetime
+    when = when or datetime.date.today()
+    date = when.strftime('%d %b %Y')
+    name = os.path.basename(path) if path else 'Untitled'
+    if kind == 'Date':
+        return date
+    if kind == 'Filename':
+        return name
+    if kind == 'Sequence number':
+        return str(int(index) + 1)
+    if kind == 'Custom':
+        return (custom or '{name}').format(date=date, name=name, n=int(index) + 1)
+    return ''
+
+
+def print_sheet_plan(page, doc_w, doc_h, mode='single', cols=1, rows=1, gap=0.0,
+                     margin=0.0, cell_mm=(0.0, 0.0), dpi=300.0, how='fit',
+                     rotate=False, tile=False, overlap=0.0, scale=1.0):
+    """Everything a sheet needs, worked out before a drop of ink: a list of
+    sheets, each a list of `(cell, target, turned, source)` placements.
+
+    `source` is the sub-rect of the picture that goes in that cell -- the whole
+    picture normally, one tile of it when `tile` is on. Tiling makes *sheets*;
+    the grid makes *cells*; the two compose, which is why this returns a list
+    of lists and not one list.
+
+    `cell_mm` pins the cell to a standard print size (guide p. 109) at `dpi`
+    page units to the inch; (0, 0) means the grid cell keeps the size the sheet
+    gave it.
+    """
+    cells = print_grid_cells(page, cols, rows, gap, margin)
+    if not cells:
+        return []
+    mm_w, mm_h = cell_mm
+    if mm_w > 0 and mm_h > 0:
+        # A fixed print size is centred in the cell the grid handed out, so
+        # "6x4 prints, two up" is two 6x4s on the half-sheets and not two
+        # half-sheets (guide p. 109 "custom or standard print sizes").
+        px_w, px_h = mm_w / MM_PER_INCH * dpi, mm_h / MM_PER_INCH * dpi
+        cells = [QRectF(c.center().x() - px_w / 2, c.center().y() - px_h / 2, px_w, px_h)
+                 for c in cells]
+    if tile and mode == 'single':
+        # Tiling (guide p. 109). One picture, printed at one scale, across as
+        # many sheets as that scale needs -- so every sheet is drawn at the
+        # *same* magnification and the sheets butt up when they are pasted
+        # together. That is the whole invariant, and it is why the scale is
+        # worked out once here and never again per sheet.
+        #
+        # "Rotate for best fit" is deliberately not honoured on a tiled print:
+        # turning sheet 3 of 6 on its side would break the paste-up.
+        inner = QRectF(page).adjusted(margin, margin, -margin, -margin)
+        target, _turned = print_place(cells[0], doc_w, doc_h, how, False)
+        sx = target.width() / max(1, doc_w) * max(0.01, float(scale))
+        sy = target.height() / max(1, doc_h) * max(0.01, float(scale))
+        out = []
+        for s in print_tiles(doc_w, doc_h, inner.width() / sx, inner.height() / sy, overlap):
+            out.append([(QRectF(inner),
+                         QRectF(inner.x(), inner.y(), s.width() * sx, s.height() * sy),
+                         False, s)])
+        return out
+    whole = QRect(0, 0, int(doc_w), int(doc_h))
+    sheet = []
+    for cell in cells:
+        target, turned = print_place(cell, doc_w, doc_h, how, rotate)
+        sheet.append((cell, target, turned, whole))
+    return [sheet]
+
+
+def draw_print_sheet(painter, sheet, image, border=0.0, border_colour=None,
+                     crop_marks=False, label='None', path=None, first_index=0,
+                     custom='', label_px=None):
+    """Paint one sheet of `print_sheet_plan` output onto `painter`.
+
+    Returns the number of pictures drawn. The painter is left as it was found.
+    """
+    drawn = 0
+    for nth, (cell, target, turned, source) in enumerate(sheet):
+        painter.save()
+        # The clip goes on in *page* coordinates, before any rotation, because
+        # the thing being clipped to is the cell on the sheet and not the
+        # picture's own frame. 'fill' is the case that needs it: the picture is
+        # deliberately bigger than the cell and the overhang must not run into
+        # the neighbour.
+        painter.setClipRect(cell)
+        if turned:
+            painter.translate(target.center())
+            painter.rotate(90)
+            painter.translate(-target.center())
+        painter.drawImage(target, image, QRectF(source))
+        painter.restore()
+        # What the eye actually sees: a turned picture occupies the 90-degree
+        # rotation of `target` about its own centre, so its extents swap.
+        shown = (QRectF(target.center().x() - target.height() / 2,
+                        target.center().y() - target.width() / 2,
+                        target.height(), target.width()) if turned else QRectF(target))
+        frame = shown.intersected(QRectF(cell))
+        if border and border > 0:
+            pen = QPen(border_colour or QColor(0, 0, 0))
+            pen.setWidthF(float(border)); pen.setJoinStyle(Qt.MiterJoin)
+            painter.save(); painter.setPen(pen); painter.setBrush(Qt.NoBrush)
+            painter.drawRect(frame.adjusted(border / 2, border / 2, -border / 2, -border / 2))
+            painter.restore()
+        if crop_marks:
+            draw_crop_marks(painter, frame)
+        text = print_label_text(label, path, first_index + nth, custom)
+        if text:
+            painter.save()
+            font = painter.font()
+            font.setPixelSize(int(label_px or max(6, cell.height() * 0.05)))
+            painter.setFont(font)
+            painter.setPen(QColor(0, 0, 0))
+            strip = QRectF(cell.x(), frame.bottom(), cell.width(),
+                           max(0.0, cell.bottom() - frame.bottom()))
+            if strip.height() < 2:          # no room under the picture: sit on it
+                strip = QRectF(cell.x(), frame.bottom() - cell.height() * 0.08,
+                               cell.width(), cell.height() * 0.08)
+            painter.drawText(strip, int(Qt.AlignHCenter | Qt.AlignVCenter), text)
+            painter.restore()
+        drawn += 1
+    return drawn
 
 
 # ---- one-shot adjustments: pil(RGBA) -> pil(RGBA) ----
@@ -10884,6 +11184,351 @@ class OptimiseDialog(QDialog):
             QMessageBox.warning(self, APP, f"Couldn't save the image.\n{e}")
 
 
+class PrintSheetPreview(QWidget):
+    """The sheet as it will come out, drawn by the same code that prints it.
+
+    Deliberately not a second renderer: it asks the window for the identical
+    plan the printer gets and runs `draw_print_sheet` over it, scaled to fit.
+    A preview that paints its own idea of the page is a preview that lies, and
+    this one cannot -- if the print is wrong the preview is wrong the same way.
+    """
+    def __init__(self, studio):
+        super().__init__(studio)
+        self.studio = studio
+        self.setMinimumSize(260, 330)
+
+    def paintEvent(self, _ev):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        page = self.studio.page_rect()
+        if page.width() <= 0 or page.height() <= 0:
+            return
+        box = QRectF(self.rect()).adjusted(6, 6, -6, -6)
+        k = min(box.width() / page.width(), box.height() / page.height())
+        sheet = QRectF(box.center().x() - page.width() * k / 2,
+                       box.center().y() - page.height() * k / 2,
+                       page.width() * k, page.height() * k)
+        p.fillRect(sheet, QColor('#ffffff'))
+        p.setPen(QPen(QColor(0, 0, 0, 90))); p.drawRect(sheet)
+        plans = self.studio.plans()
+        if not plans:
+            return
+        nth = min(self.studio.sheet_index(), len(plans) - 1)
+        p.save()
+        p.translate(sheet.topLeft() - QPointF(page.x() * k, page.y() * k))
+        p.scale(k, k)
+        draw_print_sheet(p, plans[nth], self.studio.img, **self.studio.ink_options(nth))
+        p.restore()
+
+
+class PrintStudio(QDialog):
+    """File ▸ Print Studio… — X8's Print Studio (guide ch. 9, pp. 108-111).
+
+    Three print modes over one layout engine: Single image (with standard print
+    sizes and tiling), Print layout (several per sheet), Contact sheet
+    (thumbnails). Per-image options are the guide's own three -- fit to cell,
+    fill cell, rotate for best fit -- plus a border and a caption.
+
+    The dialog owns no geometry of its own. Every rect it shows and every rect
+    it prints comes out of `print_sheet_plan`, so the preview, the PDF and the
+    paper are the same arithmetic three times over. **Close keeps the settings
+    without printing** (guide p. 111 step 9), which is why `reject` saves.
+    """
+    def __init__(self, win):
+        super().__init__(win)
+        from PySide6.QtWidgets import QLineEdit, QSplitter
+        self.win = win; self.canvas = win.canvas
+        self.setWindowTitle('Print Studio'); self.setMinimumWidth(720)
+        self.img = self.canvas.composited()
+        from PySide6.QtPrintSupport import QPrinter
+        self.printer = QPrinter(QPrinter.HighResolution)
+        self._loading = True
+
+        outer = QVBoxLayout(self)
+        split = QSplitter(Qt.Horizontal); outer.addWidget(split, 1)
+        left = QWidget(); form = QFormLayout(left); split.addWidget(left)
+
+        self.mode_cb = QComboBox()
+        for _k, label, *_ in PRINT_MODES: self.mode_cb.addItem(label)
+        form.addRow('Mode:', self.mode_cb)
+
+        self.size_cb = QComboBox()
+        for label, *_ in PRINT_SIZES: self.size_cb.addItem(label)
+        form.addRow('Print size:', self.size_cb)
+
+        self.land_cb = QCheckBox('Landscape sheet')
+        form.addRow('', self.land_cb)
+
+        grid = QHBoxLayout()
+        self.cols_sp = QSpinBox(); self.cols_sp.setRange(1, 20); self.cols_sp.setPrefix('')
+        self.rows_sp = QSpinBox(); self.rows_sp.setRange(1, 20)
+        grid.addWidget(QLabel('across')); grid.addWidget(self.cols_sp, 1)
+        grid.addWidget(QLabel('down')); grid.addWidget(self.rows_sp, 1)
+        gh = QWidget(); gh.setLayout(grid)
+        form.addRow('Cells:', gh)
+
+        self.fit_cb = QComboBox()
+        self.fit_cb.addItems(['Fit image to cell', 'Fill cell with image', 'Stretch to cell'])
+        form.addRow('Image:', self.fit_cb)
+
+        self.rot_cb = QCheckBox('Rotate for best fit')
+        form.addRow('', self.rot_cb)
+
+        self.margin_sp = QDoubleSpinBox(); self.margin_sp.setRange(0, 50)
+        self.margin_sp.setValue(5.0); self.margin_sp.setSuffix(' mm')
+        form.addRow('Sheet margin:', self.margin_sp)
+        self.gap_sp = QDoubleSpinBox(); self.gap_sp.setRange(0, 50)
+        self.gap_sp.setValue(2.0); self.gap_sp.setSuffix(' mm')
+        form.addRow('Gap between:', self.gap_sp)
+
+        brow = QHBoxLayout()
+        self.border_sp = QDoubleSpinBox(); self.border_sp.setRange(0, 20)
+        self.border_sp.setSuffix(' mm')
+        self.border_btn = QPushButton(); self.border_btn.setFixedWidth(44)
+        self.border_colour = QColor('#000000')
+        self.border_btn.clicked.connect(self._pick_border_colour)
+        brow.addWidget(self.border_sp, 1); brow.addWidget(self.border_btn)
+        bh = QWidget(); bh.setLayout(brow)
+        form.addRow('Border:', bh)
+
+        self.label_cb = QComboBox(); self.label_cb.addItems(PRINT_LABELS)
+        form.addRow('Label:', self.label_cb)
+        self.custom_ed = QLineEdit('{name}  {n}')
+        self.custom_ed.setToolTip('Tokens: {date}, {name}, {n}')
+        form.addRow('Custom label:', self.custom_ed)
+
+        self.crop_cb = QCheckBox('Crop marks (not an X8 feature — see register §K)')
+        form.addRow('', self.crop_cb)
+
+        self.tile_cb = QCheckBox('Tile across several sheets')
+        form.addRow('', self.tile_cb)
+        trow = QHBoxLayout()
+        self.scale_sp = QDoubleSpinBox(); self.scale_sp.setRange(10, 2000)
+        self.scale_sp.setValue(100.0); self.scale_sp.setSuffix(' %')
+        self.overlap_sp = QSpinBox(); self.overlap_sp.setRange(0, 500)
+        self.overlap_sp.setSuffix(' px')
+        trow.addWidget(QLabel('at')); trow.addWidget(self.scale_sp, 1)
+        trow.addWidget(QLabel('overlap')); trow.addWidget(self.overlap_sp, 1)
+        self.tile_holder = QWidget(); self.tile_holder.setLayout(trow)
+        form.addRow('', self.tile_holder)
+
+        right = QWidget(); rv = QVBoxLayout(right); split.addWidget(right)
+        self.preview = PrintSheetPreview(self); rv.addWidget(self.preview, 1)
+        nav = QHBoxLayout(); rv.addLayout(nav)
+        self.prev_btn = QPushButton('‹'); self.next_btn = QPushButton('›')
+        self.prev_btn.setFixedWidth(34); self.next_btn.setFixedWidth(34)
+        self.sheet_lbl = QLabel('Sheet 1 of 1'); self.sheet_lbl.setAlignment(Qt.AlignCenter)
+        self.prev_btn.clicked.connect(lambda: self._step_sheet(-1))
+        self.next_btn.clicked.connect(lambda: self._step_sheet(1))
+        nav.addWidget(self.prev_btn); nav.addWidget(self.sheet_lbl, 1); nav.addWidget(self.next_btn)
+        split.setStretchFactor(1, 1)
+
+        bb = QDialogButtonBox()
+        self.print_btn = bb.addButton('Print…', QDialogButtonBox.AcceptRole)
+        bb.addButton('Close', QDialogButtonBox.RejectRole)
+        bb.accepted.connect(self._do_print); bb.rejected.connect(self.reject)
+        outer.addWidget(bb)
+
+        self._nth = 0
+        self._plans = None
+        for w, sig in ((self.mode_cb, 'currentIndexChanged'), (self.size_cb, 'currentIndexChanged'),
+                       (self.fit_cb, 'currentIndexChanged'), (self.label_cb, 'currentIndexChanged'),
+                       (self.cols_sp, 'valueChanged'), (self.rows_sp, 'valueChanged'),
+                       (self.margin_sp, 'valueChanged'), (self.gap_sp, 'valueChanged'),
+                       (self.border_sp, 'valueChanged'), (self.scale_sp, 'valueChanged'),
+                       (self.overlap_sp, 'valueChanged'), (self.land_cb, 'toggled'),
+                       (self.rot_cb, 'toggled'), (self.crop_cb, 'toggled'),
+                       (self.tile_cb, 'toggled'), (self.custom_ed, 'textChanged')):
+            getattr(w, sig).connect(self._changed)
+        self.mode_cb.currentIndexChanged.connect(self._mode_changed)
+        self._restore()
+        self._loading = False
+        self._changed()
+
+    # -- the settings the guide says Close keeps ----------------------------
+
+    #: Where Print Studio remembers itself between runs, so "click Close to
+    #: save settings (without printing)" (guide p. 111, step 9) means something.
+    SETTINGS_KEY = 'printstudio'
+
+    def _settings(self):
+        return QSettings(ORG, APP)
+
+    def options(self):
+        """The plan's keyword arguments, as the controls currently read."""
+        mode = PRINT_MODES[self.mode_cb.currentIndex()][0]
+        _label, mm_w, mm_h = PRINT_SIZES[self.size_cb.currentIndex()]
+        dpi = float(self.printer.resolution() or 300)
+        per_mm = dpi / MM_PER_INCH
+        return dict(mode=mode, cols=self.cols_sp.value(), rows=self.rows_sp.value(),
+                    gap=self.gap_sp.value() * per_mm, margin=self.margin_sp.value() * per_mm,
+                    cell_mm=(mm_w, mm_h), dpi=dpi,
+                    how=('fit', 'fill', 'stretch')[self.fit_cb.currentIndex()],
+                    rotate=self.rot_cb.isChecked(), tile=self.tile_cb.isChecked(),
+                    overlap=float(self.overlap_sp.value()),
+                    scale=self.scale_sp.value() / 100.0)
+
+    def ink_options(self, first_index=0):
+        """What `draw_print_sheet` needs on top of the plan.
+
+        A border and a caption are dropped while tiling, because a tiled print
+        is one picture pasted up out of several sheets: a frame round sheet 4
+        of 6 and the filename under it both land in the *middle* of the
+        finished thing. Crop marks are the opposite -- they are what the sheets
+        are trimmed to -- so they stay.
+        """
+        per_mm = float(self.printer.resolution() or 300) / MM_PER_INCH
+        tiling = self._tiling()
+        return dict(border=0.0 if tiling else self.border_sp.value() * per_mm,
+                    border_colour=QColor(self.border_colour),
+                    crop_marks=self.crop_cb.isChecked(),
+                    label='None' if tiling else self.label_cb.currentText(),
+                    path=self.win.path,
+                    first_index=first_index, custom=self.custom_ed.text())
+
+    def _tiling(self):
+        return (self.tile_cb.isChecked()
+                and PRINT_MODES[self.mode_cb.currentIndex()][0] == 'single')
+
+    def _save(self):
+        s = self._settings(); s.beginGroup(self.SETTINGS_KEY)
+        for key, value in (('mode', self.mode_cb.currentIndex()),
+                           ('size', self.size_cb.currentIndex()),
+                           ('cols', self.cols_sp.value()), ('rows', self.rows_sp.value()),
+                           ('fit', self.fit_cb.currentIndex()),
+                           ('rotate', self.rot_cb.isChecked()),
+                           ('landscape', self.land_cb.isChecked()),
+                           ('margin', self.margin_sp.value()), ('gap', self.gap_sp.value()),
+                           ('border', self.border_sp.value()),
+                           ('colour', self.border_colour.name()),
+                           ('label', self.label_cb.currentIndex()),
+                           ('custom', self.custom_ed.text()),
+                           ('crop', self.crop_cb.isChecked()),
+                           ('tile', self.tile_cb.isChecked()),
+                           ('scale', self.scale_sp.value()),
+                           ('overlap', self.overlap_sp.value())):
+            s.setValue(key, value)
+        s.endGroup()
+
+    def _restore(self):
+        s = self._settings(); s.beginGroup(self.SETTINGS_KEY)
+
+        def flag(key, default=False):
+            v = s.value(key, default)
+            return v in (True, 'true', 'True', 1, '1')
+
+        def num(key, default):
+            try:
+                return type(default)(s.value(key, default))
+            except (TypeError, ValueError):
+                return default
+
+        self.mode_cb.setCurrentIndex(max(0, min(num('mode', 0), len(PRINT_MODES) - 1)))
+        self._mode_changed()
+        self.size_cb.setCurrentIndex(max(0, min(num('size', 0), len(PRINT_SIZES) - 1)))
+        self.cols_sp.setValue(num('cols', self.cols_sp.value()))
+        self.rows_sp.setValue(num('rows', self.rows_sp.value()))
+        self.fit_cb.setCurrentIndex(max(0, min(num('fit', 0), 2)))
+        self.rot_cb.setChecked(flag('rotate'))
+        self.land_cb.setChecked(flag('landscape'))
+        self.margin_sp.setValue(num('margin', 5.0))
+        self.gap_sp.setValue(num('gap', 2.0))
+        self.border_sp.setValue(num('border', 0.0))
+        self.border_colour = QColor(s.value('colour', '#000000') or '#000000')
+        self.label_cb.setCurrentIndex(max(0, min(num('label', 0), len(PRINT_LABELS) - 1)))
+        self.custom_ed.setText(s.value('custom', '{name}  {n}') or '{name}  {n}')
+        self.crop_cb.setChecked(flag('crop'))
+        self.tile_cb.setChecked(flag('tile'))
+        self.scale_sp.setValue(num('scale', 100.0))
+        self.overlap_sp.setValue(num('overlap', 0))
+        s.endGroup()
+
+    def reject(self):
+        self._save()
+        super().reject()
+
+    # -- the plan, which the preview and the printer share -------------------
+
+    def page_rect(self):
+        """The sheet, in printer device pixels, at the chosen orientation."""
+        from PySide6.QtGui import QPageLayout
+        from PySide6.QtPrintSupport import QPrinter
+        self.printer.setPageOrientation(QPageLayout.Landscape if self.land_cb.isChecked()
+                                        else QPageLayout.Portrait)
+        return QRectF(self.printer.pageRect(QPrinter.DevicePixel))
+
+    def plans(self):
+        if self._plans is None:
+            self._plans = print_sheet_plan(self.page_rect(), self.img.width(),
+                                           self.img.height(), **self.options())
+        return self._plans
+
+    def sheet_index(self):
+        return self._nth
+
+    def _step_sheet(self, by):
+        self._nth = max(0, min(self._nth + by, max(0, len(self.plans()) - 1)))
+        self._refresh_nav()
+        self.preview.update()
+
+    def _refresh_nav(self):
+        n = max(1, len(self.plans()))
+        self.sheet_lbl.setText(f'Sheet {min(self._nth, n - 1) + 1} of {n}')
+        self.prev_btn.setEnabled(self._nth > 0)
+        self.next_btn.setEnabled(self._nth < n - 1)
+
+    def _mode_changed(self):
+        """A mode carries its own default grid, so picking one rewrites the cell
+        counts. The rewrite is done quietly and `_changed` is re-run by hand
+        afterwards: Qt delivers `currentIndexChanged` to `_changed` *first*, so
+        without this the plan would be cached off the previous mode's grid."""
+        _key, _label, cols, rows = PRINT_MODES[self.mode_cb.currentIndex()]
+        was, self._loading = self._loading, True
+        self.cols_sp.setValue(cols); self.rows_sp.setValue(rows)
+        self._loading = was
+        self._changed()
+
+    def _changed(self, *_):
+        if self._loading:
+            return
+        single = PRINT_MODES[self.mode_cb.currentIndex()][0] == 'single'
+        tiling = self._tiling()
+        self.cols_sp.setEnabled(not single); self.rows_sp.setEnabled(not single)
+        self.gap_sp.setEnabled(not single)
+        self.tile_cb.setEnabled(single)
+        self.tile_holder.setEnabled(tiling)
+        self.border_sp.setEnabled(not tiling); self.border_btn.setEnabled(not tiling)
+        self.label_cb.setEnabled(not tiling)
+        self.custom_ed.setEnabled(not tiling and self.label_cb.currentText() == 'Custom')
+        flat_swatch(self.border_btn, self.border_colour.name())
+        self._plans = None
+        self._nth = 0
+        self._refresh_nav()
+        self.preview.update()
+
+    def _pick_border_colour(self):
+        col = QColorDialog.getColor(self.border_colour, self, 'Border colour')
+        if col.isValid():
+            self.border_colour = col
+            self._changed()
+
+    def _do_print(self):
+        from PySide6.QtPrintSupport import QPrintDialog
+        self.page_rect()                      # push the orientation onto the printer
+        if QPrintDialog(self.printer, self).exec() != QPrintDialog.Accepted:
+            return
+        self._save()
+        sheets = self.win.print_to(self.printer, self.img,
+                                   self.options(), self.ink_options())
+        if sheets:
+            self.win.status.showMessage(
+                f'Printed {sheets} sheet{"s" if sheets != 1 else ""}', 4000)
+            self.accept()
+        else:
+            QMessageBox.warning(self, APP, "Couldn't start the print job.")
+
+
 class AutoHidePanels(QObject):
     """Auto-hide for one side of a QMainWindow's dock area. When UNPINNED the side's docks are
     HIDDEN so the canvas reclaims the width — with NO visible strip or bar. Moving the pointer to
@@ -13211,6 +13856,9 @@ class Main(QMainWindow):
         f.addAction(self.act('Save &As…', self.save_as, QKeySequence.SaveAs))
         f.addAction(self.act('&Export…', self.export, 'Ctrl+Shift+E'))
         f.addAction(self.act('&Reduce File Size (optimise)…', self.reduce_filesize, 'Ctrl+Shift+R'))
+        f.addSeparator()
+        f.addAction(self.act('&Print Studio…', self.print_studio, QKeySequence.Print))
+        f.addAction(self.act('Print &Image…', self.print_image, 'Ctrl+Shift+P'))
         f.addSeparator(); f.addAction(self.act('&Quit', self.close, QKeySequence.Quit))
         e = m.addMenu('&Edit')
         e.addAction(self.act('&Undo', self.canvas.do_undo, QKeySequence.Undo))
@@ -14288,6 +14936,60 @@ class Main(QMainWindow):
         """Shrink the picture's file size for web/email — modern codec (AVIF/WebP),
         a target size or quality, optional downscale, metadata stripping."""
         OptimiseDialog(self).exec()
+
+    # ---- printing (guide ch. 9, pp. 108-111) -------------------------------
+
+    def print_studio(self):
+        """Ctrl+P. The picture onto paper — print modes, templates, layout,
+        image fitting, border and caption (guide pp. 108-111)."""
+        PrintStudio(self).exec()
+
+    def print_image(self):
+        """Shift+Ctrl+P. The one-key print: the picture, fitted to the sheet,
+        straight to the printer dialog. Print Studio for anything more."""
+        from PySide6.QtPrintSupport import QPrinter, QPrintDialog
+        printer = QPrinter(QPrinter.HighResolution)
+        printer.setDocName(os.path.basename(self.path) if self.path else APP)
+        if QPrintDialog(printer, self).exec() != QPrintDialog.Accepted:
+            return 0
+        dpi = float(printer.resolution() or 300)
+        sheets = self.print_to(printer, self.canvas.composited(),
+                               dict(margin=5.0 / MM_PER_INCH * dpi, dpi=dpi), {})
+        if sheets:
+            self.status.showMessage('Printed 1 sheet', 4000)
+        return sheets
+
+    def print_to(self, printer, image=None, options=None, ink=None):
+        """Paint the picture onto an already-configured QPrinter. Returns the
+        number of sheets painted, 0 if the painter would not start.
+
+        Split out from both dialogs for the same reason the help viewer's
+        `guide_print_to` is (paint.py:264): a QPrinter set to write a PDF is a
+        printer, so the parity suite can print for real -- paper, page breaks,
+        tiling and all -- and then read the file that came out.
+        """
+        from PySide6.QtPrintSupport import QPrinter
+        image = self.canvas.composited() if image is None else image
+        plans = print_sheet_plan(QRectF(printer.pageRect(QPrinter.DevicePixel)),
+                                 image.width(), image.height(), **(options or {}))
+        if not plans:
+            return 0
+        painter = QPainter()
+        if not painter.begin(printer):
+            return 0
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        done = 0
+        try:
+            for nth, sheet in enumerate(plans):
+                if nth and not printer.newPage():
+                    break
+                draw_print_sheet(painter, sheet, image,
+                                 **{**(ink or {}), 'first_index': done})
+                done += len(sheet)
+        finally:
+            painter.end()
+        return len(plans)
 
     def open_manual(self):
         open_guide(self, MANUAL, f'{APP} — User Guide')
