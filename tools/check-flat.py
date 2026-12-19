@@ -1335,7 +1335,7 @@ APPLIED = {
     "draw": {"list": 2, "tabs": 1, "toolbar": 4, "header": 2, "hint": 2, "card": 1, "swatch": 4, "desk": 3, "scroll": 1, "menubar": 1},
     "movie": {"list": 1, "tabs": 1, "toolbar": 2, "header": 1, "hint": 1, "card": 2, "swatch": 0, "desk": 6, "scroll": 1, "menubar": 1},
     "pagecreator": {"list": 2, "tabs": 1, "toolbar": 10, "header": 1, "hint": 1, "card": 2, "swatch": 2, "desk": 5, "scroll": 1, "menubar": 1},
-    "paint": {"list": 2, "tabs": 1, "toolbar": 4, "header": 3, "hint": 1, "card": 7, "swatch": 4, "desk": 4, "scroll": 1, "menubar": 1},
+    "paint": {"list": 2, "tabs": 1, "toolbar": 4, "header": 3, "hint": 1, "card": 7, "swatch": 5, "desk": 4, "scroll": 1, "menubar": 1},
     "webcreator": {"list": 4, "tabs": 1, "toolbar": 10, "header": 1, "hint": 1, "card": 2, "swatch": 2, "desk": 4, "scroll": 1, "menubar": 1},
 }
 
