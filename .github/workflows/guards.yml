@@ -113,4 +113,9 @@ jobs:
         # and a pull request that is red by construction is a pull request
         # nobody reads the check on. They are named in the log on the way past
         # and they are covered by the pre-push hook, which runs all fourteen.
-        run: python3 tools/check-all.py --push --portable
+        #
+        # --timeout 180: the slowest guard that runs here took 23s, and a guard
+        # that hangs on a runner should cost three minutes rather than the ten
+        # check-hints.py cost before it was marked unportable. The hook keeps
+        # the looser default, because a slow box there is Jan's box being busy.
+        run: python3 tools/check-all.py --push --portable --timeout 180

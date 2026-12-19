@@ -5,7 +5,7 @@
 | | runs | covers | authoritative? |
 |---|---|---|---|
 | `pre-push` (this directory) | all **14**, `--push`, **77s** | the clone it is installed into | **yes** |
-| `.github/workflows/guards.yml` | **12**, `--push --portable`, ~60s | every clone, including one nobody installed the hook into | no |
+| `.github/workflows/guards.yml` | **11**, `--push --portable`, ~35s | every clone, including one nobody installed the hook into | no |
 
 Install the hook with `tools/install-hooks.sh`; `--check` says how it stands and
 `--uninstall` takes it off. One run covers every worktree of the clone, because
@@ -28,7 +28,7 @@ template:
 | `libgstreamer1.0-0`, `libgstreamer-plugins-base1.0-0`, `libva2`, `libva-drm2` | `check-hints.py`. `from PySide6.QtMultimedia import ...` raised `libva-drm.so.2: cannot open shared object file`, MOVIEeditor exited on its own dependency message, and the guard could only say `movie: could not be measured`. |
 | `libegl1`, `libxkbcommon0`, `libnss3` and the rest | the offscreen platform plugin, and QtWebEngine for the two generators. |
 
-**Twelve of the fourteen then pass on a foreign machine. Two cannot, ever:**
+**Eleven of the fourteen then pass on a foreign machine. Three cannot:**
 
 * `check-banners.py` re-renders each banner through Pillow/FreeType and
   compares the bytes. With identical Noto faces installed, **both** of the two
@@ -37,9 +37,19 @@ template:
 * `check-site-fresh.py` re-renders `docs/` and compares about a hundred preview
   JPEGs pixel for pixel. **Every one** differs, e.g.
   `docs/previews/theme-layouts-mobile-websites-bygone.jpg: pixels differ in (15, 15, 440, 689)`.
+* `check-hints.py` drives each app's live widget tree, and MOVIEeditor's holds a
+  `QMediaPlayer` and a `QVideoWidget`. Once `libva` made that import succeed,
+  the guard **had not returned after 600 seconds** there — against 12.5s here.
+  Installing less does not help: without QtMultimedia the app exits on its own
+  dependency message and the guard can only report
+  `movie: could not be measured`. This is the entry the `--portable` design
+  predicted — a guard CI finds it cannot answer gets one line with the
+  measurement beside it — and it is also why CI now passes `--timeout 180`, so
+  the next such guard costs three minutes rather than ten.
 
-This is not news to the repository. `tools/test-check-site-fresh.sh` already
-excludes the two `chooser.png` photographs for exactly this, in as many words:
+The first two are not news to the repository. `tools/test-check-site-fresh.sh`
+already excludes the two `chooser.png` photographs for exactly this, in as many
+words:
 
 > they are shot from a live dialog and render differently offscreen, so
 > checking them would fail forever on anything but the machine that committed
@@ -48,12 +58,14 @@ excludes the two `chooser.png` photographs for exactly this, in as many words:
 A guard that compares a re-render against a committed artefact is asking a
 question about one machine's rasteriser, and only that machine can answer it.
 
-So the hook is the gate. Put those two guards on a foreign runner and every
+So the hook is the gate. Put those three guards on a foreign runner and every
 pull request carries a red X for something that is not a fault — and a check
 that is red by construction is a check people learn to scroll past, which is
 the precise failure this whole card exists to end. The workflow therefore runs
-`--portable`, which skips those two **and names them in the log on the way
-past**, so "not run here" never reads as "passed".
+`--portable`, which skips those three **and names each of them, with its
+measured reason, in the log on the way past**, so "not run here" never reads as
+"passed". None of the three is excused anywhere: all fourteen run in the full
+run and in `--push`, which is the gate.
 
 ## What each one does not cover, said plainly
 
@@ -73,12 +85,13 @@ admit to.
 
 ## A newcomer is never skipped
 
-`SLOW` and `MACHINE_BOUND` in `tools/check-all.py` are both closed sets of
-names, and a guard neither of them has heard of is in neither. So a guard added
+`SLOW` and `NOT_PORTABLE` in `tools/check-all.py` are both closed sets of names,
+and a guard neither of them has heard of is in neither. So a guard added
 tomorrow runs in **every** mode — the full run, `--fast`, and CI. If it turns
-out to be machine-bound, CI says so on the first pull request and somebody adds
+out not to be portable, CI says so on the first pull request and somebody adds
 one line with the measurement beside it. That is the direction to fail in: the
-failure this is all built against is a guard nobody runs.
+failure this is all built against is a guard nobody runs. `check-hints.py` is
+not a hypothetical here — that is exactly how it got its line.
 
 ## Deleting a branch does not wait for the guards
 

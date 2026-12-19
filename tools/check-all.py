@@ -4,7 +4,7 @@
     tools/check-all.py             # all of them, ~96s, non-zero if any is red
     tools/check-all.py --fast      # the nine cheap ones, ~6s
     tools/check-all.py --push      # what the pre-push hook runs
-    tools/check-all.py --portable  # what CI runs: the twelve a foreign machine
+    tools/check-all.py --portable  # what CI runs: the eleven a foreign machine
                                    # can answer
     tools/check-all.py --list      # what would run, and what each one costs
     tools/check-all.py --only hints --only theme   # substring match, for a loop
@@ -104,18 +104,26 @@ failure this whole file exists to stop is a guard nobody runs.
 
 Which of them a foreign machine can answer
 ------------------------------------------
-Two cannot, and this was run rather than assumed. On `ubuntu-latest`, with
-every library the guards turned out to need installed -- Noto for the banner
-draw, poppler-utils for the PDF covers, gstreamer and libva for QtMultimedia,
-each added because a named guard failed without it -- twelve of the fourteen
-pass and two are red for reasons that are not faults:
+Three cannot, and this was run rather than assumed -- four `ubuntu-latest` runs,
+installing every library the guards turned out to need, each one added because a
+*named* guard failed without it: Noto for the banner draw, poppler-utils for the
+PDF covers, gstreamer and libva for QtMultimedia. Eleven of the fourteen then
+pass there. The three that do not are not faults:
 
   * `check-banners.py` re-renders each banner through Pillow/FreeType and
-    compares the bytes. Both of the two it re-renders differ there.
+    compares the bytes. Both of the two it re-renders differ there, with
+    identical Noto faces installed -- a different FreeType hints the same glyphs
+    differently.
   * `check-site-fresh.py` re-renders docs/ and compares about a hundred preview
     JPEGs pixel for pixel. Every one differs.
+  * `check-hints.py` drives each app's live widget tree, and MOVIEeditor's holds
+    a QMediaPlayer and a QVideoWidget. That run had not returned after 600s,
+    against 12.5s here, and the earlier runs without QtMultimedia installed did
+    not do better -- they failed earlier, with the app exiting on its own
+    dependency message and the guard able to say only "movie: could not be
+    measured".
 
-That is the same wall `test-check-site-fresh.sh` already records about
+The first two are the wall `test-check-site-fresh.sh` already records about
 chooser.png: it renders differently offscreen, so checking it "would fail
 forever on anything but the machine that committed" it. A guard that compares a
 re-render against a committed artefact is asking about this machine's
@@ -124,7 +132,9 @@ rasteriser, and only this machine can answer.
 Hence two gates rather than one, and `tools/hooks/README.md` for why they are
 that way round: the pre-push hook is authoritative because it runs on the
 machine that owns the artefacts, and `--portable` is what CI runs so a red X on
-a pull request means something.
+a pull request means something. Note what the split is *not* -- those three are
+not excused anywhere. They run in the full run and in `--push`, which is the
+gate, and `--portable` names each of them in its output on the way past.
 
 The two guards-on-the-guard
 ---------------------------
@@ -167,15 +177,17 @@ PUSH_ARGS = {
     "check-webmanual-fresh.py": ["--branch"],
 }
 
-#: Guards that can only answer on the machine that committed the artefacts they
-#: check, with what a foreign machine said instead. `--portable` skips these and
-#: names them; it is what the GitHub Actions workflow runs. See
-#: tools/hooks/README.md for the whole measurement.
+#: Guards that cannot answer on a machine other than the one that committed the
+#: artefacts, and what a foreign machine said instead. `--portable` skips these
+#: and names them; it is what the GitHub Actions workflow runs. Every reason
+#: here was measured on ubuntu-latest, not reasoned about -- see
+#: tools/hooks/README.md for the runs.
 #:
 #: A guard this file has never heard of is not in here either, so a newcomer
-#: runs in CI too. If it turns out to be machine-bound, CI says so on the first
+#: runs in CI too. If it turns out not to be portable, CI says so on the first
 #: pull request and somebody adds a line -- which is the direction to fail in.
-MACHINE_BOUND = {
+#: That is exactly how check-hints.py got its line.
+NOT_PORTABLE = {
     "check-banners.py":
         "re-renders each banner through Pillow/FreeType and compares the bytes; "
         "on ubuntu-latest with the same Noto faces installed, both of the two "
@@ -186,6 +198,13 @@ MACHINE_BOUND = {
         "already records the same of chooser.png -- it renders differently "
         "offscreen, so checking it 'would fail forever on anything but the "
         "machine that committed' it",
+    "check-hints.py":
+        "drives each app's live widget tree, and MOVIEeditor's holds a "
+        "QMediaPlayer and a QVideoWidget; on ubuntu-latest that run had not "
+        "returned after 600s against 12.5s here. Give the runner no QtMultimedia "
+        "and it fails differently rather than better -- the import raises, the "
+        "app exits on its own dependency message and the guard can only report "
+        "'movie: could not be measured'",
 }
 
 #: A guard that has not finished in this many seconds has hung, and a hung
@@ -256,7 +275,7 @@ def main() -> int:
                     help="run what the pre-push hook runs: every guard, with "
                          "check-webmanual-fresh.py in its --branch mode")
     ap.add_argument("--portable", action="store_true",
-                    help=f"skip the {len(MACHINE_BOUND)} guards that can only "
+                    help=f"skip the {len(NOT_PORTABLE)} guards that can only "
                          f"answer on the machine that committed the artefacts; "
                          f"what CI runs, and they are named when skipped")
     ap.add_argument("--only", action="append", metavar="SUBSTRING", default=[],
@@ -282,8 +301,8 @@ def main() -> int:
     for path in found:
         if args.only and not any(s in path.name for s in args.only):
             continue
-        if args.portable and path.name in MACHINE_BOUND:
-            skipped.append((path.name, MACHINE_BOUND[path.name]))
+        if args.portable and path.name in NOT_PORTABLE:
+            skipped.append((path.name, NOT_PORTABLE[path.name]))
             continue
         if args.fast and path.name in SLOW:
             skipped.append((path.name, "over 10s, skipped by --fast"))
