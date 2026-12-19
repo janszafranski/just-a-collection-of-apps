@@ -47,10 +47,13 @@ DEST = os.path.join(REPO, 'assets', 'serif-reader', 'serif')
 #: gap: themeassets finds the file a document only names, metafile turns a
 #: .smf into SVG. `movieplus` reads the timeline out of a MoviePlus .mvp so
 #: MOVIEeditor can open Jan's thirty projects (JAN-194); it imports nothing of
-#: the other five, so vendoring it costs one file. `photoplus` reads a pre-X3
-#: PhotoPlus .Spp so PAINTcanvas can open one instead of showing a blank page
+#: the other five, so vendoring it costs one file. `photoplus` reads a
+#: PhotoPlus .spp so PAINTcanvas can open one instead of showing a blank page
 #: (JAN-271); it brings `ole2` and `oleps` with it, which `identify` wants
-#: anyway now that it looks inside the OLE2 tier.
+#: anyway now that it looks inside the OLE2 tier, and -- since JAN-786 taught it
+#: the X3-or-later container -- `jpegxr` too, because every pixel in such a
+#: document is JPEG XR and a shipped PAINTcanvas with no `jpegxr` would decline
+#: all 41 of the X8-era .spp files on this machine.
 ROOTS = ('pageplus', 'webplus', 'serifxml', 'themeassets', 'metafile', 'movieplus',
          'photoplus')
 
@@ -64,9 +67,11 @@ ROOTS = ('pageplus', 'webplus', 'serifxml', 'themeassets', 'metafile', 'movieplu
 #: thumbnail, and that is a development question asked by `bin/photoeditor
 #: --inspect` and by the serif-linux test suite. It is imported inside that one
 #: function and nowhere else, and vendoring it would drag `canvas`,
-#: `htmlexport`, `svgexport` and `jpegxr` in behind it -- 250 KB of HTML and
-#: SVG export into the .exe so that a correlation nothing in the app computes
-#: could be computed. PAINTcanvas calls `read()`, never `check()`.
+#: `htmlexport` and `svgexport` in behind it -- 250 KB of HTML and SVG export
+#: into the .exe so that a correlation nothing in the app computes could be
+#: computed. PAINTcanvas calls `read()`, never `check()`. (`jpegxr` was on that
+#: list of hangers-on until JAN-786, and is now vendored in its own right: the
+#: reader needs it to decode a layer, not only to score one.)
 EXCLUDE = ('previewcheck',)
 
 #: Where serif-linux usually is. Same list the apps search, so "the reader this
