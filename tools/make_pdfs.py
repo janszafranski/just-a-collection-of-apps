@@ -26,7 +26,16 @@ APPS = {
     "pagecreator": ("PAGEdesigner", "#2a7d6b"),
     "movie":      ("MOVIEeditor", "#2a7d6b"),
     "digitalartist": ("DIGITALartist", "#2a7d6b"),
+    # The launcher's guides have no generator -- they are hand-kept HTML (see
+    # tools/guide_shortcuts.py) -- but the printing step is the same one, so its
+    # quickstart.pdf is made here like everybody else's (JAN-766).
+    "collectionofapps": ("CREATORsuite", "#2a7d6b"),
 }
+
+#: Guides to leave alone, by app. The launcher's manual.html has never shipped
+#: as a PDF, and building one would silently change what its Help > User Guide
+#: opens -- the app prefers the PDF whenever there is one.
+SKIP = {"collectionofapps": {"manual"}}
 
 COVER_CSS = """
 .cover{min-height:960px;display:flex;align-items:center;justify-content:center;text-align:center;break-after:page;page-break-after:always}
@@ -103,7 +112,7 @@ def main():
         appdir = os.path.join(ROOT, "apps", key)
         for base, kind in (("quickstart", "Quick Start Guide"), ("manual", "User Guide")):
             src = os.path.join(appdir, base + ".html")
-            if not os.path.isfile(src):
+            if not os.path.isfile(src) or base in SKIP.get(key, ()):
                 continue
             html = inject_cover(open(src, encoding="utf-8").read(), name, kind, accent, appdir)
             out = os.path.join(appdir, base + ".pdf")
