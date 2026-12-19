@@ -195,6 +195,29 @@ PUSH_ARGS = {
 #: runs in CI too. If it turns out not to be portable, CI says so on the first
 #: pull request and somebody adds a line -- which is the direction to fail in.
 #: That is exactly how check-hints.py got its line.
+#:
+#: **Four of sixteen is not drift; it is two causes, and both are known in
+#: advance.** JAN-841 asked whether a quarter of the guards being unanswerable
+#: means the gate is not worth the name, and the answer is in what the four have
+#: in common rather than in how many there are:
+#:
+#:   1. it compares a re-render against a committed artefact -- check-banners.py
+#:      and check-site-fresh.py. That asks about one machine's rasteriser, so by
+#:      construction only that machine can answer it. Unfixable, and known
+#:      before the guard is written.
+#:   2. it `exec_module`s an app's own source and builds that app's MainWindow,
+#:      *for `movie`* -- check-hints.py and check-canvas-desk.py. MOVIEeditor's
+#:      MainWindow builds a QMediaPlayer and a QVideoWidget, and that
+#:      construction has never returned on ubuntu-latest: 600s for one guard,
+#:      180s for the other, against 12.5s and 23.6s here.
+#:
+#: Note what cause 2 is *not*: "touches Qt". Seven of the twelve CI does run
+#: build a real QApplication and real widgets and finish in seconds, and
+#: check-flat.py builds QMainWindows by the dozen. The line is MOVIEeditor's
+#: own window, and a guard that builds it will hang here -- so write the line
+#: when the guard is written rather than after twelve red runs, which is what
+#: check-canvas-desk.py cost. A cap on the length of this dict would not have
+#: caught either of these: it would have fired on the commit that fixed them.
 NOT_PORTABLE = {
     "check-banners.py":
         "re-renders each banner through Pillow/FreeType and compares the bytes; "
