@@ -2736,6 +2736,8 @@ CONTROL_HINTS = {
     'open': 'Open a picture from this computer',
     'open from library': 'Open a picture from the collection the apps share, '
                          'without going through the file browser',
+    'import raw': 'Develop a camera raw file — set the white balance, exposure, '
+                  'highlight recovery and noise reduction before it opens',
     'save': 'Write the picture back to the file it came from, layers and all',
     'save as': 'Write the picture to a new file and carry on in that one',
     'export': 'Write a flat copy for sharing — one layer, in the format and '
@@ -3492,6 +3494,17 @@ try:
 except Exception:
     _cv2 = None
     HAS_CV2 = False
+
+# rawpy (LibRaw) is the camera-raw decoder, and like OpenCV above it is an
+# OPTIONAL extra: without it everything else in the app is unchanged and the raw
+# path says, in one sentence, what to install. Why LibRaw-through-rawpy and not
+# a dcraw subprocess is docs/RAW-DECODER.md, written before the dialog was.
+try:
+    import rawpy as _rawpy
+    HAS_RAWPY = True
+except Exception:
+    _rawpy = None
+    HAS_RAWPY = False
 
 
 def q2pil(img):
@@ -6283,6 +6296,282 @@ GRADMAP_PRESETS = {
     'Violet → Lime': [{'pos': 0.0, 'color': '#2a0845'}, {'pos': 0.5, 'color': '#6441a5'},
                       {'pos': 1.0, 'color': '#c6f432'}],
 }
+
+
+# ----------------------------------------------------------------------------
+# Camera raw (guide ch. 4, p. 38 "Adjusting raw images").
+#
+# A raw file is not a picture. It is one undemosaiced sensor reading per pixel
+# behind a colour filter array, plus the black/white levels and the colour
+# matrix needed to turn it into one. Turning it into a picture is the *develop*,
+# and the guide's whole section is about controlling the develop — which is the
+# reason this is a decoder and not a file-type entry.
+#
+# Qt may well open the file already: where KDE's kimageformats is installed,
+# QImage reads 26 of the 27 extensions below. It does so at LibRaw's defaults
+# with no controls at all, which is none of guide p. 38 — see
+# Main._open_raw_undeveloped for what that means for the open path.
+#
+# The guide's Import Raw dialog is a fixed list of five filters (white balance,
+# lighting, highlight recovery, noise reduction, chromatic aberration) over an
+# Output Format section (bit depth, colour space). That list is the reason the
+# decoder is LibRaw: every one of the seven is a LibRaw postprocessing
+# parameter, so the dialog drives the decode rather than re-doing it afterwards
+# on pixels that have already been through a develop nobody chose. The full
+# argument, and what shelling out to dcraw would have cost instead, is in
+# docs/RAW-DECODER.md.
+#
+# raw_develop() is pure: path + settings dict -> (PIL RGB image, info dict). No
+# Qt in it at all, which is what lets the parity suite drive the real decode
+# headless over a synthesised sensor file.
+# ----------------------------------------------------------------------------
+
+#: The extensions LibRaw reads. Routing is by extension (so the app can say
+#: "that is a raw file and I have no decoder" without loading a decoder), but
+#: the *decode* is by content — LibRaw sniffs the file, so a camera that writes
+#: a DNG under a house extension still opens.
+RAW_SUFFIXES = (
+    '.dng', '.cr2', '.cr3', '.crw', '.nef', '.nrw', '.arw', '.srf', '.sr2',
+    '.raf', '.orf', '.rw2', '.raw', '.pef', '.ptx', '.srw', '.erf', '.mrw',
+    '.dcr', '.kdc', '.mef', '.mos', '.x3f', '.3fr', '.iiq', '.rwl', '.fff',
+)
+
+#: Output Format ▸ Colour Space (guide p. 40). The guide names sRGB, AdobeRGB,
+#: ProPhoto and WideGamut and says larger spaces are for professional work with
+#: colour management on; these are those four, in that order.
+RAW_COLOUR_SPACES = ('sRGB', 'AdobeRGB', 'ProPhoto', 'WideGamut')
+
+#: Output Format ▸ Bit Depth (guide p. 40): 16 is the default, because "optimum
+#: raw colour information is preserved" is the guide's own wording for it.
+RAW_BIT_DEPTHS = (16, 8)
+
+#: Highlight recovery modes, coarsest first. "Clip" is LibRaw's default and
+#: throws recoverable highlight data away; the rest are the recovery.
+RAW_HIGHLIGHT_MODES = ('Clip', 'Ignore', 'Blend', 'Reconstruct')
+
+#: White-balance sources. "As shot" is the camera's own, which is what the
+#: guide's preprocessing uses; "Auto" asks LibRaw to compute one; "Custom"
+#: hands over temperature/tint.
+RAW_WB_SOURCES = ('As shot', 'Auto', 'Daylight', 'Custom')
+
+#: A fresh Import Raw settings dict. Every filter carries its own `on` flag,
+#: because the guide's dialog enables filters one at a time from their title
+#: bars and an "enabled" filter sitting at its identity is a different thing
+#: from a disabled one: the first is a choice, the second is the default.
+#:
+#: The defaults are the guide's described preprocessing and nothing more —
+#: as-shot white balance, auto-levelling on, every optional filter off. Develop
+#: this dict and you get what the dialog shows before anything is touched.
+RAW_DEFAULTS = {
+    'wb':        {'on': True,  'source': 'As shot', 'temp': 0.0, 'tint': 0.0},
+    'lighting':  {'on': True,  'auto_level': True, 'exposure': 0.0, 'brightness': 1.0},
+    'highlight': {'on': False, 'mode': 'Clip', 'preserve': 0.0},
+    'noise':     {'on': False, 'fbdd': 'Off', 'wavelet': 0.0, 'median': 0},
+    'ca':        {'on': False, 'red': 1.0, 'blue': 1.0},
+    'output':    {'bps': 16, 'space': 'sRGB'},
+}
+
+
+def raw_settings_defaults():
+    """A fresh, independent copy of RAW_DEFAULTS (the dict is two deep)."""
+    return {k: dict(v) for k, v in RAW_DEFAULTS.items()}
+
+
+def is_raw_path(path):
+    """True when `path` has a camera-raw extension. Cheap and decoder-free: the
+    open path has to be able to tell a raw file from an unreadable one in order
+    to say the right thing when rawpy is missing."""
+    return bool(path) and os.path.splitext(path)[1].lower() in RAW_SUFFIXES
+
+
+class RawError(Exception):
+    """A raw file this app cannot develop. The message is shown to Jan."""
+
+
+def _raw_params(settings):
+    """Translate an Import Raw settings dict into rawpy postprocessing keywords.
+
+    One place, so the dialog, the headless develop and the parity suite cannot
+    disagree about what a setting means. A filter whose `on` is False
+    contributes nothing — not an identity value, nothing — so LibRaw's own
+    default stands and the difference stays visible in the output.
+
+    Everything here is plain Python: ints, floats and tuples. `output_color` and
+    `fbdd_noise_reduction` are the two keywords rawpy insists on receiving as
+    its own enum objects, and _raw_enums() below upgrades those at the point of
+    the decode — which keeps this table readable, and testable, on a machine
+    with no decoder installed.
+    """
+    s = raw_settings_defaults()
+    for k, v in (settings or {}).items():
+        if k in s and isinstance(v, dict):
+            s[k].update(v)
+
+    kw = {}
+
+    wb = s['wb']
+    if wb['on']:
+        src = wb.get('source', 'As shot')
+        if src == 'As shot':
+            kw['use_camera_wb'] = True
+        elif src == 'Auto':
+            kw['use_auto_wb'] = True
+        elif src == 'Custom':
+            # Temperature and tint as the dialog shows them: -100..+100, warm
+            # positive. They become per-channel multipliers because that is the
+            # only white balance a raw file has before demosaic — there is no
+            # Kelvin in the sensor data, only how much of each filter colour to
+            # believe. +100 warms by halving blue and lifting red by half.
+            t = max(-100.0, min(100.0, float(wb.get('temp', 0.0)))) / 100.0
+            g = max(-100.0, min(100.0, float(wb.get('tint', 0.0)))) / 100.0
+            r_mul = 1.0 + 0.5 * t
+            b_mul = 1.0 - 0.5 * t
+            g_mul = 1.0 - 0.3 * g
+            kw['user_wb'] = [r_mul, g_mul, b_mul, g_mul]
+        # 'Daylight' is LibRaw with no white balance asked for at all, which is
+        # its documented daylight behaviour — so it is the absence of a keyword.
+
+    lt = s['lighting']
+    if lt['on']:
+        if not lt.get('auto_level', True):
+            kw['no_auto_bright'] = True
+        ev = float(lt.get('exposure', 0.0))
+        if ev:
+            # Stops, as a photographer counts them, into LibRaw's linear scale.
+            # Its usable range is 0.25..8.0, i.e. -2..+3 stops.
+            kw['exp_shift'] = max(0.25, min(8.0, 2.0 ** ev))
+        br = float(lt.get('brightness', 1.0))
+        if br != 1.0:
+            kw['bright'] = max(0.1, min(8.0, br))
+
+    hl = s['highlight']
+    if hl['on']:
+        mode = hl.get('mode', 'Clip')
+        kw['highlight_mode'] = {
+            'Clip': 0, 'Ignore': 1, 'Blend': 2, 'Reconstruct': 5,
+        }.get(mode, 0)
+        pres = float(hl.get('preserve', 0.0))
+        if pres:
+            kw['exp_preserve_highlights'] = max(0.0, min(1.0, pres))
+
+    nr = s['noise']
+    if nr['on']:
+        kw['fbdd_noise_reduction'] = {'Off': 0, 'Light': 1, 'Full': 2}.get(
+            nr.get('fbdd', 'Off'), 0)
+        wav = float(nr.get('wavelet', 0.0))
+        if wav > 0:
+            kw['noise_thr'] = wav
+        med = int(nr.get('median', 0))
+        if med > 0:
+            kw['median_filter_passes'] = min(10, med)
+
+    ca = s['ca']
+    if ca['on']:
+        kw['chromatic_aberration'] = (float(ca.get('red', 1.0)),
+                                      float(ca.get('blue', 1.0)))
+
+    out = s['output']
+    kw['output_bps'] = 16 if int(out.get('bps', 16)) == 16 else 8
+    kw['output_color'] = {'sRGB': 1, 'AdobeRGB': 2, 'WideGamut': 3,
+                          'ProPhoto': 4}.get(out.get('space', 'sRGB'), 1)
+    return kw
+
+
+def _raw_enums(kw):
+    """Upgrade the two keywords rawpy will only take as its own enum type.
+
+    rawpy reads `.value` off `output_color` and `fbdd_noise_reduction`, so a
+    plain int raises AttributeError inside the decode rather than anywhere a
+    caller could see it. `highlight_mode` is documented as taking either, and is
+    left as the int.
+    """
+    kw = dict(kw)
+    kw['output_color'] = _rawpy.ColorSpace(kw.get('output_color', 1))
+    if 'fbdd_noise_reduction' in kw:
+        kw['fbdd_noise_reduction'] = _rawpy.FBDDNoiseReductionMode(
+            kw['fbdd_noise_reduction'])
+    return kw
+
+
+def raw_highlight_clipping(arr):
+    """The fraction of pixels at or above the top of the range, 0.0–1.0.
+
+    The guide asks the histogram to let you "spot any highlight clipping
+    (suggesting image overexposure)", so the dialog shows the number rather than
+    leaving it to be read off the shape of a graph. Works on 8- or 16-bit.
+    """
+    if _np is None:
+        return 0.0
+    a = _np.asarray(arr)
+    top = 65535 if a.dtype == _np.uint16 else 255
+    # A pixel counts as clipped when any channel has run out of range.
+    return float((a.max(axis=-1) >= top).mean()) if a.size else 0.0
+
+
+def raw_develop(path, settings=None, half_size=False):
+    """Develop a camera raw file. Returns (PIL RGB image, info dict).
+
+    `settings` is an Import Raw settings dict (see RAW_DEFAULTS); None develops
+    at the guide's described preprocessing. `half_size` skips demosaic and folds
+    each 2×2 sensor block into one pixel — a quarter of the work, which is what
+    the dialog's live preview runs at. Raises RawError with a sentence fit to
+    show when there is no decoder or the file will not read.
+
+    The info dict carries what the dialog puts on screen beside the preview:
+    `size`, `sensor` (the colour filter array's own description, e.g. 'RGBG'),
+    `camera_wb` (the as-shot multipliers read out of the file — which is the
+    only white balance a raw file actually carries), `bps` (what it was decoded
+    at), `space`, `clipped` (see raw_highlight_clipping) and `reduced_to_8bit`.
+
+    The last of those is True whenever a 16-bit develop had to be brought down
+    for the document, because PAINTcanvas's layers are 8-bit here and a document
+    that claims a depth its buffer has not got is worse than one that is
+    honestly 8-bit. The develop still happens at 16 bits when asked — the
+    histogram and the clipping figure are read off that — and the register says
+    so rather than ticking the guide's 16-bits/channel sentence.
+    """
+    if not HAS_RAWPY:
+        raise RawError(
+            f"PAINTcanvas can't develop {os.path.basename(path)} — a camera raw "
+            "file needs a raw decoder, which isn't installed.\n\n"
+            "Install it and reopen PAINTcanvas:\n"
+            "    pip install rawpy")
+    if not HAS_PIL:
+        raise RawError('Developing a raw image needs the Pillow and NumPy libraries.')
+    kw = _raw_params(settings)
+    if half_size:
+        kw['half_size'] = True
+    try:
+        with _rawpy.imread(path) as raw:
+            desc = getattr(raw, 'color_desc', b'') or b''
+            sensor = desc.decode('ascii', 'replace') if isinstance(desc, bytes) else str(desc)
+            camera_wb = [float(x) for x in (getattr(raw, 'camera_whitebalance', None) or [])]
+            sz = raw.sizes
+            full = (int(sz.width), int(sz.height))
+            arr = raw.postprocess(**_raw_enums(kw))
+    except RawError:
+        raise
+    except Exception as exc:
+        raise RawError(
+            f"PAINTcanvas couldn't develop {os.path.basename(path)}: "
+            f"{type(exc).__name__}: {exc}") from exc
+
+    # The clipping figure is read off what LibRaw produced, before any
+    # down-conversion: at 16 bits a pixel one step below full scale is not
+    # clipped, and >> 8 would have made it look as though it were.
+    clipped = raw_highlight_clipping(arr)
+    reduced = False
+    if getattr(arr, 'dtype', None) == _np.uint16:
+        arr = (arr >> 8).astype('uint8')
+        reduced = True
+    h, w = arr.shape[:2]
+    out = raw_settings_defaults()['output']
+    out.update(((settings or {}).get('output') or {}))
+    info = {'size': (w, h), 'full_size': full, 'sensor': sensor,
+            'camera_wb': camera_wb, 'bps': kw.get('output_bps', 16),
+            'space': out.get('space', 'sRGB'), 'clipped': clipped,
+            'reduced_to_8bit': reduced, 'undeveloped': False}
+    return Image.fromarray(arr, 'RGB'), info
 
 
 # ----------------------------------------------------------------------------
@@ -11534,6 +11823,296 @@ class HistogramWidget(QWidget):
         p.end()
 
 
+class RawFilterBox(QGroupBox):
+    """One filter in the Import Raw dialog: a checkable title bar that enables it
+    and a collapse arrow that hides its settings (guide p. 40 — "Click Enable in
+    the filter's title bar", "expand a filter to display its settings").
+
+    Qt's own checkable group box is exactly the first of those: unchecking it
+    greys the whole body out, so a disabled filter cannot be adjusted by
+    accident. The arrow is the second, and is separate on purpose — a collapsed
+    filter is still enabled, which is the point of having both.
+    """
+    def __init__(self, title, on=False):
+        super().__init__(title)
+        self.setCheckable(True)
+        self.setChecked(bool(on))
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(8, 2, 8, 6)
+        outer.setSpacing(2)
+        # The arrow goes at the right-hand end of the row under the title, where
+        # a disclosure control belongs — on the left it reads as a stray button
+        # indented under the Enable box it has nothing to do with.
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        self.arrow = QToolButton()
+        self.arrow.setAutoRaise(True)
+        self.arrow.setCheckable(True)
+        self.arrow.setChecked(True)
+        self.arrow.setArrowType(Qt.DownArrow)
+        self.arrow.setFixedSize(16, 16)
+        self.arrow.setToolTip('Show or hide this filter’s settings')
+        self.arrow.toggled.connect(self._set_expanded)
+        head.addStretch(1)
+        head.addWidget(self.arrow)
+        outer.addLayout(head)
+        self.body = QWidget()
+        self.form = QFormLayout(self.body)
+        self.form.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self.body)
+
+    def _set_expanded(self, on):
+        self.arrow.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
+        self.body.setVisible(bool(on))
+
+    def is_expanded(self):
+        return self.arrow.isChecked()
+
+    def add(self, label, widget):
+        self.form.addRow(label, widget)
+        return widget
+
+
+class ImportRawDialog(QDialog):
+    """Import Raw (guide ch. 4, p. 38) — develop a camera raw file before it opens.
+
+    The layout follows the guide's description of the dialog and nothing else:
+    the picture and its histogram on the left, the five filters down the right,
+    the Output Format section under them. Every control writes into one
+    `settings` dict (see RAW_DEFAULTS) which is handed to raw_develop(), so what
+    is on screen and what the decoder is told are the same thing by
+    construction, and the parity suite can drive the develop with no dialog at
+    all.
+
+    The preview develops at half size and the OK develops at full size. That is
+    not a shortcut — it is the only way a live preview of a 24-megapixel sensor
+    read is answerable at all, and it is why `settings_for_file` exists: the
+    caller takes the settings back out and develops once, properly.
+
+    Read the result back after exec():
+        settings  = the Import Raw settings dict as it was left
+    """
+    def __init__(self, parent, path):
+        super().__init__(parent)
+        self.path = path
+        self.settings = raw_settings_defaults()
+        self._busy = False
+        self._info = {}
+        self.setWindowTitle(f'Import Raw — {os.path.basename(path)}')
+        self.setMinimumWidth(720)
+        # Tall enough that Output Format and Open are on screen without
+        # scrolling: a dialog whose OK button starts below the fold is a dialog
+        # people cancel. The filter column scrolls when the screen is smaller.
+        self.resize(860, 780)
+
+        h = QHBoxLayout(self)
+
+        # ---- left: the picture, its histogram, and what the decoder found ----
+        left = QVBoxLayout()
+        self.preview = QLabel('developing…')
+        self.preview.setMinimumSize(320, 240)
+        self.preview.setAlignment(Qt.AlignCenter)
+        flat_card(self.preview)
+        left.addWidget(self.preview, 1)
+
+        self.histo = HistogramWidget()
+        self.histo.setFixedHeight(90)
+        left.addWidget(self.histo)
+
+        hrow = QHBoxLayout()
+        hrow.addWidget(QLabel('Histogram'))
+        self.histo_channel = QComboBox()
+        self.histo_channel.addItems(['Luminosity', 'RGB', 'Red', 'Green', 'Blue'])
+        self.histo_channel.currentIndexChanged.connect(lambda _: self._redraw_histogram())
+        hrow.addWidget(self.histo_channel)
+        hrow.addStretch(1)
+        left.addLayout(hrow)
+
+        # The guide asks the histogram to let you spot highlight clipping. A
+        # number says it outright rather than leaving it to the shape of a graph.
+        self.readout = QLabel('—')
+        self.readout.setWordWrap(True)
+        left.addWidget(self.readout)
+        lc = QWidget(); lc.setLayout(left); h.addWidget(lc, 1)
+
+        # ---- right: the filters, then Output Format ----
+        right = QVBoxLayout()
+        right.addWidget(QLabel('<b>Filters</b>'))
+
+        wb = self.settings['wb']
+        self.b_wb = RawFilterBox('White balance', wb['on'])
+        self.wb_source = QComboBox(); self.wb_source.addItems(RAW_WB_SOURCES)
+        self.wb_source.setCurrentText(wb['source'])
+        self.b_wb.add('Source', self.wb_source)
+        self.wb_temp = self._slider(-100, 100, int(wb['temp']))
+        self.b_wb.add('Temperature', self._with_value(self.wb_temp))
+        self.wb_tint = self._slider(-100, 100, int(wb['tint']))
+        self.b_wb.add('Tint', self._with_value(self.wb_tint))
+        right.addWidget(self.b_wb)
+
+        lt = self.settings['lighting']
+        self.b_light = RawFilterBox('Lighting', lt['on'])
+        self.lt_auto = QCheckBox('Auto level')
+        self.lt_auto.setChecked(lt['auto_level'])
+        self.lt_auto.setToolTip('The preprocessing the guide describes: let the '
+                                'decoder set the levels before you adjust them')
+        self.b_light.add('', self.lt_auto)
+        self.lt_exposure = self._slider(-20, 30, int(lt['exposure'] * 10))
+        self.b_light.add('Exposure (stops)', self._with_value(self.lt_exposure, 0.1))
+        self.lt_bright = self._slider(25, 400, int(lt['brightness'] * 100))
+        self.b_light.add('Brightness', self._with_value(self.lt_bright, 0.01))
+        right.addWidget(self.b_light)
+
+        hl = self.settings['highlight']
+        self.b_high = RawFilterBox('Highlight recovery', hl['on'])
+        self.hl_mode = QComboBox(); self.hl_mode.addItems(RAW_HIGHLIGHT_MODES)
+        self.hl_mode.setCurrentText(hl['mode'])
+        self.b_high.add('Mode', self.hl_mode)
+        self.hl_preserve = self._slider(0, 100, int(hl['preserve'] * 100))
+        self.b_high.add('Preserve', self._with_value(self.hl_preserve, 0.01))
+        right.addWidget(self.b_high)
+
+        nr = self.settings['noise']
+        self.b_noise = RawFilterBox('Noise reduction', nr['on'])
+        self.nr_fbdd = QComboBox(); self.nr_fbdd.addItems(['Off', 'Light', 'Full'])
+        self.nr_fbdd.setCurrentText(nr['fbdd'])
+        self.nr_fbdd.setToolTip('Runs before demosaic, where sensor noise still is')
+        self.b_noise.add('Before demosaic', self.nr_fbdd)
+        self.nr_wavelet = self._slider(0, 1000, int(nr['wavelet']))
+        self.b_noise.add('Wavelet threshold', self._with_value(self.nr_wavelet))
+        self.nr_median = self._slider(0, 5, int(nr['median']))
+        self.b_noise.add('Median passes', self._with_value(self.nr_median))
+        right.addWidget(self.b_noise)
+
+        ca = self.settings['ca']
+        self.b_ca = RawFilterBox('Chromatic aberration', ca['on'])
+        self.ca_red = self._slider(900, 1100, int(ca['red'] * 1000))
+        self.b_ca.add('Red / cyan', self._with_value(self.ca_red, 0.001))
+        self.ca_blue = self._slider(900, 1100, int(ca['blue'] * 1000))
+        self.b_ca.add('Blue / yellow', self._with_value(self.ca_blue, 0.001))
+        right.addWidget(self.b_ca)
+
+        out = QGroupBox('Output format')
+        of = QFormLayout(out)
+        self.out_bps = QComboBox()
+        self.out_bps.addItems([f'{b} Bits/Channel' for b in RAW_BIT_DEPTHS])
+        of.addRow('Bit depth', self.out_bps)
+        self.out_space = QComboBox(); self.out_space.addItems(RAW_COLOUR_SPACES)
+        of.addRow('Colour space', self.out_space)
+        right.addWidget(out)
+        right.addStretch(1)
+
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText('Open')
+        bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
+        right.addWidget(bb)
+
+        scroll = QScrollArea(); scroll.setWidgetResizable(True)
+        rc = QWidget(); rc.setLayout(right); scroll.setWidget(rc)
+        flat_scroll(scroll)
+        h.addWidget(scroll, 1)
+
+        for box in (self.b_wb, self.b_light, self.b_high, self.b_noise, self.b_ca):
+            box.toggled.connect(self._refresh)
+        for combo in (self.wb_source, self.hl_mode, self.nr_fbdd,
+                      self.out_bps, self.out_space):
+            combo.currentIndexChanged.connect(self._refresh)
+        for sl in (self.wb_temp, self.wb_tint, self.lt_exposure, self.lt_bright,
+                   self.hl_preserve, self.nr_wavelet, self.nr_median,
+                   self.ca_red, self.ca_blue):
+            sl.sliderReleased.connect(self._refresh)
+            sl.valueChanged.connect(self._update_labels)
+        self.lt_auto.toggled.connect(self._refresh)
+
+        self._update_labels()
+        self._refresh()
+
+    # ---- widget helpers -----------------------------------------------------
+    def _slider(self, lo, hi, val):
+        s = QSlider(Qt.Horizontal); s.setRange(lo, hi); s.setValue(val)
+        return s
+
+    def _with_value(self, slider, scale=1.0):
+        """A slider with its own value beside it. `scale` turns the integer the
+        slider carries into the number the filter means (sliders are integer)."""
+        lab = QLabel()
+        lab.setMinimumWidth(48)
+        lab.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        slider._value_label = lab
+        slider._value_scale = scale
+        row = QHBoxLayout(); row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(slider, 1); row.addWidget(lab)
+        holder = QWidget(); holder.setLayout(row)
+        return holder
+
+    def _update_labels(self):
+        for sl in (self.wb_temp, self.wb_tint, self.lt_exposure, self.lt_bright,
+                   self.hl_preserve, self.nr_wavelet, self.nr_median,
+                   self.ca_red, self.ca_blue):
+            scale = getattr(sl, '_value_scale', 1.0)
+            v = sl.value() * scale
+            sl._value_label.setText(f'{v:g}' if scale == 1.0 else f'{v:.3g}')
+
+    # ---- the settings dict, which is the whole interface to the decoder ------
+    def read_settings(self):
+        """The Import Raw settings dict for what is currently on screen."""
+        return {
+            'wb': {'on': self.b_wb.isChecked(),
+                   'source': self.wb_source.currentText(),
+                   'temp': float(self.wb_temp.value()),
+                   'tint': float(self.wb_tint.value())},
+            'lighting': {'on': self.b_light.isChecked(),
+                         'auto_level': self.lt_auto.isChecked(),
+                         'exposure': self.lt_exposure.value() / 10.0,
+                         'brightness': self.lt_bright.value() / 100.0},
+            'highlight': {'on': self.b_high.isChecked(),
+                          'mode': self.hl_mode.currentText(),
+                          'preserve': self.hl_preserve.value() / 100.0},
+            'noise': {'on': self.b_noise.isChecked(),
+                      'fbdd': self.nr_fbdd.currentText(),
+                      'wavelet': float(self.nr_wavelet.value()),
+                      'median': int(self.nr_median.value())},
+            'ca': {'on': self.b_ca.isChecked(),
+                   'red': self.ca_red.value() / 1000.0,
+                   'blue': self.ca_blue.value() / 1000.0},
+            'output': {'bps': RAW_BIT_DEPTHS[self.out_bps.currentIndex()],
+                       'space': self.out_space.currentText()},
+        }
+
+    def _refresh(self):
+        """Re-develop the half-size preview and everything read off it."""
+        if self._busy:
+            return
+        self._busy = True
+        self.settings = self.read_settings()
+        self._update_labels()
+        try:
+            pil, info = raw_develop(self.path, self.settings, half_size=True)
+        except RawError as exc:
+            self.preview.setText(str(exc))
+            self.readout.setText('')
+            self._busy = False
+            return
+        self._info = info
+        self._rgb = _np.asarray(pil)
+        pm = QPixmap.fromImage(pil2q(pil))
+        self.preview.setPixmap(pm.scaled(self.preview.width(), self.preview.height(),
+                                         Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self._redraw_histogram()
+        w, h = info['full_size']
+        clipped = info['clipped'] * 100.0
+        bits = f"{info['bps']} Bits/Channel"
+        note = (' — brought down to 8 for the document' if info['reduced_to_8bit'] else '')
+        self.readout.setText(
+            f"{w} × {h} · {info['sensor']} sensor · developed at {bits}{note}<br>"
+            f"<b>{clipped:.1f}%</b> of pixels are clipped at the top of the range")
+        self._busy = False
+
+    def _redraw_histogram(self):
+        if getattr(self, '_rgb', None) is not None:
+            self.histo.set_data(self._rgb, self.histo_channel.currentText())
+
+
 class StartupAssistant(QDialog):
     """PhotoPlus-style Startup Assistant for PAINTcanvas: a launch dialog with a branded
     header, canvas-size presets for a new image (New image), Open…, recent files from the
@@ -12297,6 +12876,10 @@ class Main(QMainWindow):
         super().__init__()
         self.settings = QSettings(ORG, 'PAINT')
         self.path = None
+        self.open_error = None
+        #: Set by open_raw_path to the develop's info dict (see raw_develop), so
+        #: what a document was developed from survives the status-bar message.
+        self.raw_info = None
         self.startup_dlg = None
         self.canvas = Canvas(self)
         self.load_bundled_fonts()
@@ -13205,6 +13788,7 @@ class Main(QMainWindow):
         f.addAction(self.act('&New…', self.new, QKeySequence.New))
         f.addAction(self.act('&Open…', self.open, QKeySequence.Open))
         f.addAction(self.act('Open from &Library…', self.open_from_library))
+        f.addAction(self.act('&Import Raw…', self.import_raw))
         f.addAction(self.act('Merge Photos to &Panorama…', self.merge_panorama))
         f.addAction(self.act('Merge Photos to &HDR…', self.merge_hdr))
         f.addAction(self.act('&Save', self.save, QKeySequence.Save))
@@ -14063,9 +14647,11 @@ class Main(QMainWindow):
         self.status.showMessage(done, 4000)
 
     def open(self):
+        raw_glob = ' '.join('*' + s for s in RAW_SUFFIXES)
         path, _ = QFileDialog.getOpenFileName(
             self, 'Open image', _just_dir('pics'),
             'Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp);;'
+            f'Camera raw ({raw_glob});;'
             'Serif PhotoPlus image (*.spp *.Spp);;All files (*)')
         if not path: return
         self.open_path(path)
@@ -14078,9 +14664,16 @@ class Main(QMainWindow):
         Both halves matter. Something has to be said — a file that cannot be read used to
         produce an empty canvas and no message at all when it arrived as an argument
         (JAN-271) — and `quiet` is for the caller that is not ready to put a modal dialog
-        on screen yet, i.e. main() before the window is up."""
+        on screen yet, i.e. main() before the window is up.
+
+        A camera raw file is routed BEFORE QImage is asked, because QImage returns
+        null for every raw file there is and the two cases need different answers:
+        'that is not a picture' is wrong about a .dng, and 'install a raw decoder'
+        is wrong about a corrupt .png."""
         self.open_error = None
         if not path: return False
+        if is_raw_path(path):
+            return self.open_raw_path(path, quiet=quiet)
         img = QImage(path)
         if img.isNull():
             layers, self.open_error = self._open_serif(path)
@@ -14092,6 +14685,90 @@ class Main(QMainWindow):
         else:
             self.canvas.load(img)
         self.path = path; self.update_title(); _justapps_recent('paint', path)
+        return True
+
+    def open_raw_path(self, path, quiet=False, settings=None):
+        """Open a camera raw file (guide p. 38). Returns True on success.
+
+        With `settings` given the file is developed with them and no dialog is
+        shown — which is the headless path the parity suite drives. Without, the
+        Import Raw dialog opens first, as the guide describes, and Cancel means
+        no document was opened (and no error: cancelling is not a failure).
+
+        The guide's note that saving a developed raw prompts for a PhotoPlus
+        picture is the app's normal Save behaviour and needs nothing here: the
+        document arrives with `self.path` set to the raw file, so Save goes
+        through Save As rather than writing back over a sensor reading."""
+        self.open_error = None
+        if not HAS_RAWPY:
+            return self._open_raw_undeveloped(path, quiet)
+        if settings is None and not quiet:
+            dlg = ImportRawDialog(self, path)
+            if dlg.exec() != QDialog.Accepted:
+                return False
+            settings = dlg.settings
+        pil = info = None
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            pil, info = raw_develop(path, settings)
+        except RawError as exc:
+            self.open_error = str(exc)
+        finally:
+            # Before the message box, not after: a modal warning raised under a
+            # wait cursor leaves the whole app looking busy while it waits.
+            QApplication.restoreOverrideCursor()
+        if pil is None:
+            if not quiet:
+                QMessageBox.warning(self, APP, self.open_error)
+            return False
+        self.canvas.load(pil2q(pil))
+        # The raw file is where it came from, not where it goes. Keeping the path
+        # means the title names the shot; Save As is what writes it anywhere.
+        self.path = path; self.update_title(); _justapps_recent('paint', path)
+        self.raw_info = info
+        bits = f"{info['bps']} Bits/Channel"
+        extra = ' (brought down to 8 for the document)' if info['reduced_to_8bit'] else ''
+        self.status.showMessage(
+            f"Developed {os.path.basename(path)} at {bits}{extra} · "
+            f"{info['clipped'] * 100:.1f}% clipped", 12000)
+        return True
+
+    def _open_raw_undeveloped(self, path, quiet=False):
+        """The no-decoder path: open the raw file through Qt if Qt can read it.
+
+        Measured on Jan's machine, and the reason this method exists at all: Qt
+        **already reads camera raw here**. KDE's kimageformats ships a LibRaw-backed
+        plugin (`kimg_raw.so`) which registers dng, cr2, cr3, nef, arw, raf, orf
+        and twenty more, so `QImage('shot.dng')` came back with a developed
+        picture on this machine before any of this was written — which is why the
+        register's "no raw support of any kind" was true of paint.py and false of
+        the running app, and why that box now says which half was which.
+
+        What Qt's plugin does not give is any of guide ch. 4 p. 38: no white
+        balance, no exposure, no highlight recovery, no noise reduction, no
+        chromatic aberration, no bit depth and no colour space. It is LibRaw at
+        its defaults and nothing else. So where rawpy is present the develop goes
+        through Import Raw, and where it is not this keeps the picture opening
+        rather than refusing a file the app can plainly read — and says, once, in
+        the status bar, what was lost.
+        """
+        img = QImage(path)
+        if img.isNull():
+            self.open_error = (
+                f"PAINTcanvas can't open {os.path.basename(path)} — a camera raw "
+                "file needs a raw decoder, which isn't installed.\n\n"
+                "Install it and reopen PAINTcanvas:\n"
+                "    pip install rawpy")
+            if not quiet:
+                QMessageBox.warning(self, APP, self.open_error)
+            return False
+        self.canvas.load(img)
+        self.path = path; self.update_title(); _justapps_recent('paint', path)
+        self.raw_info = {'undeveloped': True}
+        self.status.showMessage(
+            f'Opened {os.path.basename(path)} at the raw decoder’s defaults — '
+            'install rawpy for Import Raw’s own white balance, exposure, '
+            'highlight recovery, noise reduction and output format', 15000)
         return True
 
     def _open_serif(self, path):
@@ -14127,6 +14804,26 @@ class Main(QMainWindow):
         and open it as a new document through the normal open path."""
         path = library_picker(self, 'Open from Library')
         if path: self.open_path(path)
+
+    def import_raw(self):
+        """File ▸ Import Raw… — choose a camera raw file and develop it (guide p. 38).
+
+        File ▸ Open… opens a raw file too, by extension, which is what the guide
+        describes. This entry exists because a menu the guide's own Import Raw
+        name appears nowhere in is a feature nobody finds, and because it can
+        filter the chooser down to the formats the decoder actually reads."""
+        if not HAS_RAWPY:
+            QMessageBox.warning(self, APP,
+                                "Import Raw needs a raw decoder, which isn't installed.\n\n"
+                                "Install it and reopen PAINTcanvas:\n"
+                                "    pip install rawpy")
+            return
+        raw_glob = ' '.join('*' + s for s in RAW_SUFFIXES)
+        path, _ = QFileDialog.getOpenFileName(
+            self, 'Import Raw', _just_dir('pics'),
+            f'Camera raw ({raw_glob});;All files (*)')
+        if path:
+            self.open_raw_path(path)
 
     def merge_panorama(self):
         """File ▸ Merge Photos to Panorama… — stitch several overlapping photos into one

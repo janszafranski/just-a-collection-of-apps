@@ -29,6 +29,7 @@ machine that can run the app.
 """
 
 import os
+import struct
 import sys
 import tempfile
 import unittest
@@ -36,7 +37,7 @@ import unittest
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from PySide6.QtCore import QPoint, Qt                                # noqa: E402
+from PySide6.QtCore import QPoint, QRect, Qt                         # noqa: E402
 from PySide6.QtGui import QColor, QImage, QPainter                   # noqa: E402
 from PySide6.QtWidgets import QApplication, QDockWidget, QMenu       # noqa: E402
 
@@ -244,6 +245,174 @@ def run(fn, img=None):
     ``QImage``."""
     out = fn(P.q2pil(img if img is not None else ramp()))
     return P.pil2q(out)
+
+
+# --------------------------------------------------------------------------
+# A camera raw file, synthesised
+#
+# There is no raw file on this machine. ``~/psp-archive`` is 184 ``.psp`` and 45
+# ``.pspimage`` -- PaintShop Pro, not raw -- and a sweep of the whole home
+# directory for the twenty-odd raw extensions returns nothing. A camera raw case
+# therefore either ships a vendor sample (a binary blob in the repo, of unclear
+# licence, that nobody can read) or it builds one, and building one is what this
+# does.
+#
+# A DNG is a TIFF whose image is one undemosaiced sensor reading per pixel, so
+# writing one is writing TIFF tags. The ~25 tags below are the minimum LibRaw
+# needs to recognise the file as a camera raw, and they are the reason this
+# proves anything: LibRaw is not told a format, it sniffs the file, so a fixture
+# it accepts is a fixture that went through the same recognition a Canon .cr2
+# does.
+#
+# The *content* is chosen so each of the guide's filters has something to bite
+# on, because a flat field cannot tell white balance from exposure:
+#
+#   * a dark third, a hard edge into a bright field (chromatic aberration is a
+#     per-channel rescale -- with no edge, nothing moves),
+#   * a corner at full sensor saturation (highlight recovery has nothing to
+#     recover from an image with no clipping),
+#   * a mild colour matrix, near identity, so a white-balance shift is not
+#     swallowed by matrix clipping.
+# --------------------------------------------------------------------------
+
+#: TIFF field types, by their numbers in the TIFF 6.0 spec.
+_T_BYTE, _T_ASCII, _T_SHORT, _T_LONG, _T_RATIONAL = 1, 2, 3, 4, 5
+_T_SRATIONAL = 10
+
+
+def _dng_bytes(w=64, h=48, pattern=(0, 1, 1, 2), dim=False):
+    """A minimal uncompressed Bayer DNG as bytes. ``pattern`` is the colour
+    filter array in TIFF's own encoding (0=red, 1=green, 2=blue), RGGB here.
+
+    ``dim`` writes the underexposed variant: the same scene an eighth as bright
+    and with no blown corner. It exists for one case -- the guide's levels
+    preprocessing. Auto-levelling looks at how much of the picture is already
+    clipped and does nothing when that is over its threshold, so on the standard
+    fixture, whose corner is at full saturation, it correctly declines to lift
+    anything and the case could not tell it apart from not running.
+    """
+    rows = []
+    for y in range(h):
+        row = []
+        for x in range(w):
+            c = pattern[(y % 2) * 2 + (x % 2)]
+            if dim:
+                v = [1700, 2100, 1400][c] + (x * 31 + y * 7) % 200
+            elif x > w - 9 and y < 9:
+                v = 65535                                    # blown corner
+            elif x < w // 3:
+                v = [2600, 3000, 2400][c] + (x * 29 + y * 13) % 300
+            elif x < 2 * w // 3:
+                v = [52000, 58000, 47000][c]                 # the bright field
+            else:
+                v = [14000, 17000, 11000][c] + (x * 37 + y * 11) % 900
+            row.append(min(65535, v))
+        rows.append(row)
+    raw = b''.join(struct.pack('<%dH' % w, *r) for r in rows)
+
+    # A near-identity camera-to-XYZ matrix, as 1/10000ths.
+    cm = [10500, -400, -100, -300, 10600, -300, -100, -500, 10600]
+    tags = [
+        (254, _T_LONG, [0]),                      # NewSubfileType: the main image
+        (256, _T_LONG, [w]),                      # ImageWidth
+        (257, _T_LONG, [h]),                      # ImageLength
+        (258, _T_SHORT, [16]),                    # BitsPerSample
+        (259, _T_SHORT, [1]),                     # Compression: none
+        (262, _T_SHORT, [32803]),                 # PhotometricInterpretation: CFA
+        (271, _T_ASCII, b'just a... PAINTcanvas\x00'),
+        (272, _T_ASCII, b'parity fixture\x00'),
+        (273, _T_LONG, None),                     # StripOffsets (patched below)
+        (277, _T_SHORT, [1]),                     # SamplesPerPixel
+        (278, _T_LONG, [h]),                      # RowsPerStrip: one strip
+        (279, _T_LONG, [len(raw)]),               # StripByteCounts
+        (284, _T_SHORT, [1]),                     # PlanarConfiguration
+        (33421, _T_SHORT, [2, 2]),                # CFARepeatPatternDim
+        (33422, _T_BYTE, bytes(pattern)),         # CFAPattern
+        (50706, _T_BYTE, bytes([1, 4, 0, 0])),    # DNGVersion
+        (50707, _T_BYTE, bytes([1, 1, 0, 0])),    # DNGBackwardVersion
+        (50708, _T_ASCII, b'JACA Synthetic Bayer\x00'),
+        (50710, _T_BYTE, bytes([0, 1, 2])),       # CFAPlaneColor
+        (50711, _T_SHORT, [1]),                   # CFALayout: rectangular
+        (50714, _T_SHORT, [0]),                   # BlackLevel
+        (50717, _T_LONG, [65535]),                # WhiteLevel
+        (50721, _T_SRATIONAL, [(v, 10000) for v in cm]),       # ColorMatrix1
+        (50728, _T_RATIONAL, [(5000, 10000), (10000, 10000),    # AsShotNeutral
+                              (7000, 10000)]),
+        (50778, _T_SHORT, [21]),                  # CalibrationIlluminant1: D65
+    ]
+    tags.sort(key=lambda t: t[0])                 # TIFF wants the IFD tag-ordered
+
+    n = len(tags)
+    pool_off = 8 + 2 + n * 12 + 4                 # header + IFD, then the >4-byte values
+    pool = b''
+    entries = []
+    for tag, typ, val in tags:
+        if val is None:                           # StripOffsets: needs the pool size first
+            entries.append((tag, typ, 1, None))
+            continue
+        if isinstance(val, bytes):
+            data, count = val, len(val)
+        elif typ in (_T_RATIONAL, _T_SRATIONAL):
+            count = len(val)
+            fmt = '<ll' if typ == _T_SRATIONAL else '<LL'
+            data = b''.join(struct.pack(fmt, a, b) for a, b in val)
+        else:
+            count = len(val)
+            data = b''.join(struct.pack({_T_SHORT: '<H', _T_LONG: '<L'}[typ], v)
+                            for v in val)
+        if len(data) <= 4:
+            entries.append((tag, typ, count, data.ljust(4, b'\x00')))
+        else:
+            entries.append((tag, typ, count, pool_off + len(pool)))
+            pool += data + (b'\x00' if len(data) % 2 else b'')
+
+    strip_off = pool_off + len(pool)
+    out = bytearray(b'II' + struct.pack('<HL', 42, 8))        # little-endian TIFF, IFD at 8
+    out += struct.pack('<H', n)
+    for tag, typ, count, payload in entries:
+        if payload is None:
+            payload = struct.pack('<L', strip_off)
+        elif isinstance(payload, int):
+            payload = struct.pack('<L', payload)
+        out += struct.pack('<HHL', tag, typ, count) + payload
+    out += struct.pack('<L', 0)                                # no next IFD
+    return bytes(out) + pool + raw
+
+
+_RAW_DIR = []
+
+
+def raw_fixture(suffix='.dng', dim=False):
+    """The synthesised raw file on disk, written once per run.
+
+    ``suffix`` names the copy: the same bytes under ``.cr2`` or ``.nef`` is how
+    the extension-routing cases check that the open path recognises a Canon or
+    Nikon extension, which is honest because LibRaw identifies a raw file by its
+    content and not by its name.
+    """
+    if not _RAW_DIR:
+        _RAW_DIR.append(tempfile.mkdtemp(prefix='paint-parity-raw-'))
+    name = ('fixture-dim' if dim else 'fixture') + suffix
+    path = os.path.join(_RAW_DIR[0], name)
+    if not os.path.exists(path):
+        with open(path, 'wb') as fh:
+            fh.write(_dng_bytes(dim=dim))
+    return path
+
+
+def develop(_path=None, **filters):
+    """Develop the fixture with named filters merged over the defaults.
+
+    ``develop(lighting={'on': True, 'exposure': 2.0})`` is 'the dialog with
+    Lighting enabled and exposure pushed two stops' and nothing else touched.
+    Returns the pixels as ``HxWx3`` float, which is what every comparison below
+    wants.
+    """
+    settings = P.raw_settings_defaults()
+    for key, over in filters.items():
+        settings[key].update(over)
+    pil, info = P.raw_develop(_path or raw_fixture(), settings)
+    return np.asarray(pil).astype(float), info
 
 
 # --------------------------------------------------------------------------
@@ -693,6 +862,365 @@ class TestAdjustments(unittest.TestCase):
 
     def test_lens_correction_studio_reachable(self):
         self.assertTrue(has_action(window(), 'Lens Correction', 'Effects'))
+
+    # ---- adjustment layers restricted by a mask (guide p. 35) --------------
+
+    def test_an_adjustment_layer_mask_restricts_it_to_the_masked_area(self):
+        """An adjustment layer with a mask adjusts only where the mask reveals.
+
+        The register carried this as an open box reading 'the layer takes a
+        mask, but the adjustment applies to the whole composite below it'. It
+        does not: ``_apply_adjust_layer`` has gated the adjustment on
+        ``opacity * mask/255`` per pixel since adjustment layers were built. The
+        box was written from reading the code rather than running it, which is
+        exactly the failure mode the top of this file exists to prevent, and it
+        is closed by measurement here rather than by a fix.
+        """
+        c = fresh_doc(window(), 40, 20, (120, 120, 120))
+        al = c.add_adjust_layer('threshold')
+        al.adj['params'] = {'t': 250}                 # everything below becomes black
+        self.assertEqual(px(c.composited(), 5, 10)[:3], (0, 0, 0),
+                         'the unmasked adjustment did not reach the composite')
+        c.add_mask(False)
+        mask = c.layers[c.active].mask
+        for y in range(mask.height()):                # hide the left half
+            for x in range(mask.width() // 2):
+                mask.setPixelColor(x, y, QColor(0, 0, 0))
+        out = c.composited()
+        self.assertEqual(px(out, 5, 10)[:3], (120, 120, 120),
+                         'the mask did not hold the adjustment back')
+        self.assertEqual(px(out, 35, 10)[:3], (0, 0, 0),
+                         'the adjustment stopped where the mask reveals')
+        self.assertEqual(px(c.layers[0].img, 5, 10)[:3], (120, 120, 120),
+                         'the masked adjustment burned into the layer below')
+
+    def test_an_adjustment_layer_takes_a_mask_from_the_layers_panel(self):
+        """The route Jan has: the Layers panel's own Add Mask button.
+
+        A masked adjustment layer that can only be built in Python is not a
+        feature, so this drives the real button on the real panel and then reads
+        the composite -- including that the brush is redirected to the mask,
+        which is what makes the mask paintable at all.
+        """
+        win = window()
+        c = fresh_doc(win, 24, 12, (200, 60, 60))
+        al = c.add_adjust_layer('black_white')
+        win.refresh_layers()
+        self.assertTrue(win.add_mask_btn.isEnabled(),
+                        'Add Mask is greyed out for an adjustment layer')
+        win.add_mask_btn.click()
+        al = c.layers[c.active]
+        self.assertIsNotNone(al.mask, 'the button gave the layer no mask')
+        self.assertIs(c.paint_target(), al.mask,
+                      'the brush still paints the layer, not its mask')
+        self.assertTrue(win.edit_mask_cb.isEnabled())
+
+    def test_an_adjustment_layer_mask_from_a_selection_follows_the_selection(self):
+        """From Selection on an adjustment layer: adjusted inside, not outside."""
+        c = fresh_doc(window(), 40, 20, (120, 120, 120))
+        al = c.add_adjust_layer('threshold')
+        al.adj['params'] = {'t': 250}
+        c.sel = {'kind': 'rect', 'rect': QRect(20, 0, 20, 20)}
+        c.add_mask(True)
+        out = c.composited()
+        self.assertEqual(px(out, 5, 10)[:3], (120, 120, 120),
+                         'the adjustment leaked outside the selection')
+        self.assertEqual(px(out, 30, 10)[:3], (0, 0, 0),
+                         'the adjustment did not reach inside the selection')
+
+    def test_a_partial_adjustment_layer_mask_gives_a_partial_adjustment(self):
+        """A mid-grey mask is a half-strength adjustment, not an on/off one --
+        which is what makes a feathered mask worth having."""
+        c = fresh_doc(window(), 16, 16, (120, 120, 120))
+        al = c.add_adjust_layer('threshold')
+        al.adj['params'] = {'t': 250}
+        c.add_mask(False)
+        mask = c.layers[c.active].mask
+        for y in range(mask.height()):
+            for x in range(mask.width()):
+                mask.setPixelColor(x, y, QColor(128, 128, 128))
+        got = px(c.composited(), 8, 8)[0]
+        self.assertTrue(50 <= got <= 70,
+                        f'a 50% mask gave {got}, not about half of 120')
+
+
+# --------------------------------------------------------------------------
+# D (continued). Adjusting raw images  (guide ch. 4, p. 38)
+#
+# Every case here develops the synthesised sensor file at the top of this module
+# through the real LibRaw decode and reads the pixels that came out. None of
+# them asserts that a parameter was accepted.
+# --------------------------------------------------------------------------
+
+class TestRawImages(unittest.TestCase):
+    def setUp(self):
+        if not P.HAS_RAWPY:
+            self.skipTest('no raw decoder installed (pip install rawpy)')
+        if np is None:
+            self.skipTest('NumPy absent')
+
+    def test_a_raw_file_decodes_to_a_picture(self):
+        """The whole of this section rests on one thing: a camera raw file comes
+        out of the decoder as pixels, and they are the scene."""
+        rgb, info = develop()
+        self.assertEqual(rgb.shape, (48, 64, 3))
+        self.assertEqual(info['full_size'], (64, 48))
+        self.assertEqual(info['sensor'], 'RGBG',
+                         'the colour filter array was not read off the file')
+        self.assertGreater(rgb.std(), 10, 'the develop came out flat')
+
+    def test_the_import_raw_settings_and_not_qts_defaults_are_what_open(self):
+        """The chosen develop reaches the document, not the decoder's defaults.
+
+        This is the case that says what the raw path is *for*, and it needs
+        saying, because on this machine Qt already reads camera raw: KDE's
+        kimageformats ships a LibRaw-backed plugin that registers dng, cr2, nef,
+        arw, raf, orf and twenty more, so ``QImage('shot.dng')`` came back with
+        a picture before any of this was written. What it came back with was
+        LibRaw at its defaults -- no white balance, no exposure, no highlight
+        recovery, none of guide ch. 4 p. 38. So the measurement that matters is
+        not 'a raw file opens'; it is that what Import Raw was set to is what
+        ends up in the document.
+        """
+        win = window()
+        settings = P.raw_settings_defaults()
+        settings['lighting'].update({'on': True, 'auto_level': False, 'exposure': -2.0})
+        self.assertTrue(win.open_raw_path(raw_fixture(), quiet=True, settings=settings),
+                        win.open_error)
+        mine = np.asarray(P.q2pil(win.canvas.layers[0].img).convert('RGB')).astype(float)
+        qt_default = QImage(raw_fixture())
+        if not qt_default.isNull():
+            theirs = np.asarray(P.q2pil(qt_default).convert('RGB')).astype(float)
+            self.assertGreater(float(np.abs(mine - theirs).mean()), 10.0,
+                               'the document holds the default develop, not the chosen one')
+        self.assertFalse(win.raw_info['undeveloped'])
+        fresh_doc(win)
+
+    def test_the_open_path_recognises_the_raw_extensions(self):
+        """``.dng``, ``.cr2`` and ``.nef`` route to the raw path, and a ``.png``
+        does not -- which is the difference between 'that is not a picture' and
+        'install a raw decoder', and they are not interchangeable answers."""
+        for suffix in ('.dng', '.cr2', '.nef', '.arw', '.raf', '.orf'):
+            self.assertTrue(P.is_raw_path('shot' + suffix), suffix)
+            self.assertTrue(P.is_raw_path('SHOT' + suffix.upper()), suffix)
+        for suffix in ('.png', '.jpg', '.spp', '.pcanvas', ''):
+            self.assertFalse(P.is_raw_path('file' + suffix), suffix)
+
+    def test_opening_a_raw_file_builds_a_document(self):
+        """``Main.open_path`` on a raw file: a real document, the real size,
+        named after the shot. Driven under the same ``.cr2`` and ``.nef`` names
+        a camera would write, because routing by extension is the half of this
+        that a ``.dng``-only case would not have checked."""
+        win = window()
+        for suffix in ('.dng', '.cr2', '.nef'):
+            path = raw_fixture(suffix)
+            self.assertTrue(win.open_path(path, quiet=True),
+                            f'{suffix} did not open: {win.open_error}')
+            self.assertEqual((win.canvas.doc_w(), win.canvas.doc_h()), (64, 48), suffix)
+            self.assertEqual(win.path, path, suffix)
+            self.assertIsNone(win.open_error, suffix)
+        fresh_doc(win)
+
+    def test_import_raw_is_on_the_file_menu(self):
+        self.assertTrue(has_action(window(), 'Import Raw', 'File'))
+
+    def test_the_import_raw_dialog_builds_over_a_raw_file(self):
+        """The dialog itself: it develops a preview, reads a histogram off it
+        and puts the size, the sensor and the clipping figure on screen."""
+        dlg = P.ImportRawDialog(window(), raw_fixture())
+        try:
+            self.assertIn('64 × 48', dlg.readout.text())
+            self.assertIn('RGBG', dlg.readout.text())
+            self.assertIn('clipped', dlg.readout.text())
+            self.assertIsNotNone(dlg.histo._bins,
+                                 'the histogram got no data from the develop')
+            self.assertFalse(dlg.preview.pixmap().isNull(),
+                             'the preview developed nothing')
+        finally:
+            dlg.deleteLater()
+
+    def test_every_import_raw_filter_is_in_the_dialog_and_reaches_the_decoder(self):
+        """The guide's five filters (p. 40) each have a box, each box enables
+        and collapses on its own, and what the boxes say is what
+        ``read_settings`` hands the decoder."""
+        dlg = P.ImportRawDialog(window(), raw_fixture())
+        try:
+            boxes = {dlg.b_wb.title(): dlg.b_wb, dlg.b_light.title(): dlg.b_light,
+                     dlg.b_high.title(): dlg.b_high, dlg.b_noise.title(): dlg.b_noise,
+                     dlg.b_ca.title(): dlg.b_ca}
+            self.assertEqual(sorted(boxes), ['Chromatic aberration', 'Highlight recovery',
+                                             'Lighting', 'Noise reduction', 'White balance'])
+            for title, box in boxes.items():
+                self.assertTrue(box.isCheckable(), f'{title} cannot be enabled')
+                self.assertTrue(box.is_expanded(), f'{title} started collapsed')
+                was_on = box.isChecked()
+                box.arrow.setChecked(False)
+                self.assertFalse(box.is_expanded(), f'{title} would not collapse')
+                # Enabling and collapsing are separate controls, which is the
+                # point of having both: a collapsed filter is still applied.
+                self.assertEqual(box.isChecked(), was_on,
+                                 f'collapsing {title} also disabled it')
+            dlg.b_noise.setChecked(True)
+            dlg.nr_fbdd.setCurrentText('Full')
+            dlg.b_ca.setChecked(True)
+            dlg.ca_red.setValue(980)
+            got = dlg.read_settings()
+            self.assertEqual(got['noise']['on'], True)
+            self.assertEqual(got['noise']['fbdd'], 'Full')
+            self.assertEqual(got['ca'], {'on': True, 'red': 0.98, 'blue': 1.0})
+        finally:
+            dlg.deleteLater()
+
+    def test_white_balance_moves_the_colour_cast(self):
+        """Guide p. 38, white balance. Warm and cool are opposite directions in
+        the red-to-blue ratio, and the as-shot multipliers come off the file."""
+        warm, _ = develop(wb={'on': True, 'source': 'Custom', 'temp': 80.0})
+        cool, _ = develop(wb={'on': True, 'source': 'Custom', 'temp': -80.0})
+        def rb(a):
+            return a[..., 0].mean() / max(1.0, a[..., 2].mean())
+        self.assertGreater(rb(warm), rb(cool) * 1.5,
+                           'warming and cooling gave the same colour')
+        _, info = develop()
+        self.assertAlmostEqual(info['camera_wb'][0], 2.0, places=3,
+                               msg='the as-shot white balance was not read')
+
+    def test_the_white_balance_sources_are_not_all_the_same_develop(self):
+        """As shot, Auto and Daylight are three different white balances, which
+        is the only reason the drop-down is worth having."""
+        shot, _ = develop(wb={'on': True, 'source': 'As shot'})
+        auto, _ = develop(wb={'on': True, 'source': 'Auto'})
+        day, _ = develop(wb={'on': True, 'source': 'Daylight'})
+        self.assertGreater(np.abs(shot - day).max(), 4,
+                           'as shot and daylight developed identically')
+        self.assertGreater(np.abs(auto - day).max(), 4,
+                           'auto and daylight developed identically')
+
+    def test_raw_exposure_runs_in_stops(self):
+        """Lighting's exposure, in the stops a photographer counts in: two down
+        is darker than flat, which is darker than two up."""
+        base = {'on': True, 'auto_level': False}
+        dark, _ = develop(lighting=dict(base, exposure=-2.0))
+        flat, _ = develop(lighting=dict(base))
+        lift, _ = develop(lighting=dict(base, exposure=2.0))
+        self.assertLess(dark.mean(), flat.mean() - 20)
+        self.assertGreater(lift.mean(), flat.mean() + 20)
+
+    def test_raw_auto_levelling_is_the_guides_preprocessing(self):
+        """Guide p. 39: 'Import Raw performs some preprocessing to attempt to
+        correct the levels'. That is on by default and can be turned off, and on
+        an underexposed shot the two are very different pictures.
+
+        The dim fixture, and not the standard one, for the reason in
+        ``_dng_bytes``: levelling an already-clipped picture correctly does
+        nothing, so the standard fixture cannot tell it apart from not running.
+        """
+        self.assertTrue(P.RAW_DEFAULTS['lighting']['auto_level'])
+        path = raw_fixture(dim=True)
+        on, _ = develop(path, lighting={'on': True, 'auto_level': True})
+        off, _ = develop(path, lighting={'on': True, 'auto_level': False})
+        self.assertGreater(on.mean(), off.mean() + 20,
+                           'auto-levelling did not lift an underexposed shot')
+
+    def test_highlight_recovery_changes_the_blown_corner(self):
+        """Guide p. 38, highlight recovery. The fixture has a corner at full
+        sensor saturation precisely so there is something to recover."""
+        clip, _ = develop(highlight={'on': True, 'mode': 'Clip'})
+        blend, _ = develop(highlight={'on': True, 'mode': 'Blend', 'preserve': 1.0})
+        self.assertGreater(np.abs(clip - blend).max(), 20,
+                           'recovering highlights changed nothing')
+
+    def test_the_histogram_reports_highlight_clipping(self):
+        """Guide p. 38: the histogram is there to 'spot any highlight clipping
+        (suggesting image overexposure)'. The figure is reported outright."""
+        _, info = develop()
+        self.assertGreater(info['clipped'], 0.0,
+                           'a fixture with a blown corner reported no clipping')
+        self.assertLessEqual(info['clipped'], 1.0)
+        white = np.full((4, 4, 3), 255, np.uint8)
+        black = np.zeros((4, 4, 3), np.uint8)
+        self.assertEqual(P.raw_highlight_clipping(white), 1.0)
+        self.assertEqual(P.raw_highlight_clipping(black), 0.0)
+
+    def test_raw_noise_reduction_changes_the_pixels(self):
+        """Guide p. 38, noise reduction -- and it runs before demosaic, where
+        sensor noise actually is, which is the whole reason it belongs to the
+        develop and not to the Filter menu."""
+        off, _ = develop()
+        full, _ = develop(noise={'on': True, 'fbdd': 'Full'})
+        self.assertGreater(np.abs(full - off).max(), 10,
+                           'noise reduction was a no-op')
+
+    def test_raw_chromatic_aberration_rescales_the_outer_channels(self):
+        """Guide p. 38, removal of chromatic aberration: red and blue are
+        rescaled against green, so an edge is where it shows."""
+        off, _ = develop()
+        on, _ = develop(ca={'on': True, 'red': 0.99, 'blue': 1.01})
+        self.assertGreater(np.abs(on - off).max(), 10,
+                           'the chromatic-aberration correction did nothing')
+
+    def test_a_disabled_filter_is_not_an_identity_filter(self):
+        """Enabling a filter and leaving it alone is a choice; not enabling it
+        is a default. The settings dict keeps them apart, which is what the
+        guide's per-filter Enable means."""
+        kw_off = P._raw_params({'noise': {'on': False, 'fbdd': 'Full'}})
+        kw_on = P._raw_params({'noise': {'on': True, 'fbdd': 'Full'}})
+        self.assertNotIn('fbdd_noise_reduction', kw_off)
+        self.assertEqual(kw_on['fbdd_noise_reduction'], 2)
+
+    def test_the_output_bit_depth_is_honoured(self):
+        """Guide p. 40, Output Format > Bit Depth. 16 is the default ('optimum
+        raw colour information is preserved') and 8 is the reduction. The
+        document is 8-bit either way on this branch, and the info dict says so
+        rather than the register claiming a depth the buffer has not got."""
+        self.assertEqual(P.RAW_DEFAULTS['output']['bps'], 16)
+        _, hi = develop(output={'bps': 16})
+        _, lo = develop(output={'bps': 8})
+        self.assertEqual((hi['bps'], lo['bps']), (16, 8))
+        self.assertTrue(hi['reduced_to_8bit'],
+                        'a 16-bit develop did not report its down-conversion')
+        self.assertFalse(lo['reduced_to_8bit'])
+
+    def test_the_output_colour_space_is_honoured(self):
+        """Guide p. 40, Output Format > Colour Space: sRGB, AdobeRGB, ProPhoto
+        and WideGamut are four different develops of the same sensor data."""
+        seen = {}
+        for space in P.RAW_COLOUR_SPACES:
+            rgb, info = develop(output={'bps': 8, 'space': space})
+            self.assertEqual(info['space'], space)
+            seen[space] = rgb.mean(axis=(0, 1))
+        for other in P.RAW_COLOUR_SPACES[1:]:
+            self.assertGreater(float(np.abs(seen['sRGB'] - seen[other]).max()), 1.0,
+                               f'{other} developed the same as sRGB')
+
+    def test_without_a_decoder_the_raw_file_still_opens_undeveloped(self):
+        """No rawpy is not 'no picture'.
+
+        Where Qt can read the file (see the case above), the no-decoder path
+        opens it at the decoder's defaults and marks the document undeveloped,
+        rather than refusing a file the app can plainly read. Where Qt cannot,
+        the message names what to install -- and it names *rawpy*, not 'this
+        isn't a picture in a format this app reads', which is false about a
+        ``.dng`` and is what an extension-free open path would have said.
+        """
+        win = window()
+        real = P.HAS_RAWPY
+        P.HAS_RAWPY = False
+        try:
+            opened = win.open_path(raw_fixture(), quiet=True)
+            if opened:
+                self.assertTrue(win.raw_info['undeveloped'],
+                                'an undeveloped open did not say so')
+            else:
+                self.assertIn('raw decoder', win.open_error)
+                self.assertIn('rawpy', win.open_error)
+            # The decoder-free message itself, which is what a machine with no
+            # Qt raw plugin either gets on screen.
+            with self.assertRaises(P.RawError) as caught:
+                P.raw_develop(raw_fixture())
+            self.assertIn('rawpy', str(caught.exception))
+        finally:
+            P.HAS_RAWPY = real
+        fresh_doc(win)
 
 
 # --------------------------------------------------------------------------

@@ -65,6 +65,16 @@ of which `paint.py` already needs to run at all — and runs headless under
 `QT_QPA_PLATFORM=offscreen`. Two cases need Jan's `.spp` corpus and step aside
 with a reason when it is absent; on this machine both ran.
 
+**One exception, section D's raw cases.** They need `rawpy`, which is the raw
+decoder and is the app's only optional dependency besides OpenCV (see
+`docs/RAW-DECODER.md` for why it is that one and why it is optional). They skip
+with a reason when it is absent, so a machine without it still runs the other
+161 cases — but a skipped case is not evidence, and the raw boxes below are
+ticked on a run where it was installed. They need no raw *file*: there is not
+one on this machine, so the suite synthesises a Bayer DNG and LibRaw decodes it
+through the same recognition a Canon `.cr2` goes through. How, and why that is
+honest, is at `_dng_bytes` in `test_parity.py`.
+
 **What offscreen cannot say.** With no compositor, anything about where a
 *window* lands is untestable, so no box below claims a window position.
 
@@ -200,11 +210,85 @@ with a reason when it is absent; on this machine both ran.
 - [x] Lens correction's vignette darkens the corners —
       `test_lens_correction_vignette_darkens_the_corners`
 - [x] Lens Correction Studio is reachable — `test_lens_correction_studio_reachable`
-- [ ] **Adjusting raw images (p. 38).** No raw support of any kind: no raw
-      decoder, no `.dng`/`.cr2`/`.nef` path, no raw dialog. A whole guide
-      section with nothing behind it, and the largest gap in chapter 4.
-- [ ] Adjustment layers restricted by a mask — the layer takes a mask, but the
-      adjustment applies to the whole composite below it.
+- [x] Adjustment layers restricted by a mask: the adjustment reaches only where
+      the mask reveals, and the layers below are still untouched —
+      `test_an_adjustment_layer_mask_restricts_it_to_the_masked_area`
+- [x] …through the Layers panel's own Add Mask, with the brush redirected to the
+      mask — `test_an_adjustment_layer_takes_a_mask_from_the_layers_panel`
+- [x] …or from the selection —
+      `test_an_adjustment_layer_mask_from_a_selection_follows_the_selection`
+- [x] A partial (feathered) mask gives a partial adjustment, not an on/off one —
+      `test_a_partial_adjustment_layer_mask_gives_a_partial_adjustment`
+
+### Adjusting raw images  (guide ch. 4, p. 38)
+
+- [x] A camera raw file decodes to a picture, and the colour filter array is
+      read off the file — `test_a_raw_file_decodes_to_a_picture`
+- [x] The guide's extensions route to the raw path, and `.png`/`.jpg`/`.spp` do
+      not — `test_the_open_path_recognises_the_raw_extensions`
+- [x] Opening one builds a real document, under `.dng`, `.cr2` and `.nef` alike
+      — `test_opening_a_raw_file_builds_a_document`
+- [x] What Import Raw was set to is what ends up in the document —
+      `test_the_import_raw_settings_and_not_qts_defaults_are_what_open`
+- [x] Import Raw is on the File menu — `test_import_raw_is_on_the_file_menu`
+- [x] The dialog develops a preview, reads a histogram off it, and reports the
+      size, the sensor and the clipping —
+      `test_the_import_raw_dialog_builds_over_a_raw_file`
+- [x] All five of the guide's filters have a box, each enables and collapses on
+      its own, and the boxes are what the decoder is told (p. 40) —
+      `test_every_import_raw_filter_is_in_the_dialog_and_reaches_the_decoder`
+- [x] An enabled filter left alone is not the same as a disabled one, which is
+      what a per-filter Enable means —
+      `test_a_disabled_filter_is_not_an_identity_filter`
+- [x] White balance moves the colour cast, and the as-shot multipliers come off
+      the file — `test_white_balance_moves_the_colour_cast`
+- [x] As shot, Auto and Daylight are three different white balances —
+      `test_the_white_balance_sources_are_not_all_the_same_develop`
+- [x] Lighting's exposure runs in stops — `test_raw_exposure_runs_in_stops`
+- [x] The guide's levels preprocessing (p. 39) is on by default and lifts an
+      underexposed shot — `test_raw_auto_levelling_is_the_guides_preprocessing`
+- [x] Highlight recovery recovers a blown highlight —
+      `test_highlight_recovery_changes_the_blown_corner`
+- [x] The histogram reports highlight clipping as a figure, which is what the
+      guide asks it for — `test_the_histogram_reports_highlight_clipping`
+- [x] Noise reduction, before demosaic where the noise is —
+      `test_raw_noise_reduction_changes_the_pixels`
+- [x] Chromatic aberration removal —
+      `test_raw_chromatic_aberration_rescales_the_outer_channels`
+- [x] Output Format ▸ Bit Depth, 16 by default and 8 on request (p. 40) —
+      `test_the_output_bit_depth_is_honoured`
+- [x] Output Format ▸ Colour Space: sRGB, AdobeRGB, ProPhoto and WideGamut are
+      four different develops — `test_the_output_colour_space_is_honoured`
+- [x] With no decoder installed the file still opens, marked undeveloped, and
+      the message names what to install —
+      `test_without_a_decoder_the_raw_file_still_opens_undeveloped`
+- [ ] **A 16-bits/channel document.** The guide (p. 39) says opening a 16-bit
+      raw automatically adopts a 16-bits/channel colour mode. The develop runs
+      at 16 bits and the histogram and the clipping figure are read off that,
+      but every `Layer.img` here is 8-bit, so the document is brought down and
+      says so. The depth belongs to colour modes, not to the raw path — JAN-788.
+- [ ] **Import Raw's multi-file queue.** The guide (p. 39) loads the next raw
+      file automatically until all are loaded. PAINTcanvas holds one document at
+      a time, so what a second one means here is a decision, not an omission, and
+      it is not taken in this pass.
+- [ ] **Drag and drop a raw file onto the window** (p. 39). The app accepts no
+      drops of any kind, raw or otherwise, so this is not a raw gap. Offscreen
+      cannot answer it either.
+
+**What the old box got wrong, recorded because this register's whole claim is
+that it does not do this.** The box read *"No raw support of any kind: no raw
+decoder, no `.dng`/`.cr2`/`.nef` path, no raw dialog."* The first and third were
+true. The second was not: Qt reads camera raw on this machine, via KDE's
+kimageformats and its LibRaw-backed `kimg_raw.so`, which registers `dng`, `cr2`,
+`nef`, `arw`, `raf`, `orf` and twenty more. `QImage('shot.dng')` came back with
+a picture before any of this was written, and PAINTcanvas at `main` opened one —
+measured, not reasoned. What it could not do was *adjust* it, which is the whole
+of the guide's section. The sibling box, *"the layer takes a mask, but the
+adjustment applies to the whole composite below it"*, was simply wrong:
+`_apply_adjust_layer` has gated the adjustment on `opacity * mask/255` per pixel
+since adjustment layers were built. Both boxes were written by reading the code
+rather than running it. That is the failure this file is written to prevent, and
+it got into the file itself on day one.
 
 ## E. Adding Image Effects  (guide ch. 5, p. 47)
 
