@@ -1099,6 +1099,42 @@ class TestColour(unittest.TestCase):
     def test_greyscale_conversion_is_offered(self):
         self.assertTrue(has_action(window(), 'Greyscale', 'Adjust'))
 
+    def test_a_grey_photo_is_colourised_by_selecting_and_filling(self):
+        """The forum's t1030 and t1224 -- *"I mostly use it for colourising
+        comics, using the Select and Fill functions, and I haven't found those
+        anywhere else"*, and a whole topic where nobody could name an in-app
+        answer and everyone reached for a web service.
+
+        The in-app answer is three parts composed, so this drives all three:
+        wand-select a tone, mask a colour layer to that selection, and blend it
+        as Colour. The point of Colour rather than Normal is that the
+        photograph's own luminance has to survive -- flat blue laid over the
+        subject would be a paint job, not a colourisation -- so the assertion
+        is on the luminance as much as on the hue.
+        """
+        c = fresh_doc(window(), 32, 32, (120, 120, 120))
+        p = QPainter(c.layers[0].img)                 # the 'subject', a lighter tone
+        p.fillRect(8, 8, 16, 16, QColor(200, 200, 200))
+        p.end()
+        c.wand_select(QPoint(16, 16), 20)
+        self.assertIsNotNone(c.sel, 'the wand selected no subject to colourise')
+        c.add_layer()
+        c.add_mask(True)                              # masked to what the wand found
+        blue = QImage(32, 32, QImage.Format_ARGB32)
+        blue.fill(QColor(30, 60, 220))
+        c.layers[c.active].img = blue
+        c.set_layer_prop(blend='color')
+
+        comp = c.composited()
+        inside, outside = px(comp, 16, 16)[:3], px(comp, 2, 2)[:3]
+        self.assertGreater(inside[2], inside[0], 'no colour reached the subject')
+        self.assertGreater(inside[2], inside[1], 'no colour reached the subject')
+        self.assertEqual(outside, (120, 120, 120),
+                         'the colour leaked outside the selection')
+        lum = 0.2126 * inside[0] + 0.7152 * inside[1] + 0.0722 * inside[2]
+        self.assertGreater(lum, 180.0,
+                          "the subject's own tone was painted over rather than tinted")
+
 
 # --------------------------------------------------------------------------
 # I. Printing and Exporting  (guide ch. 9, p. 107)
@@ -1115,6 +1151,56 @@ class TestOutput(unittest.TestCase):
             back = QImage(out)
             self.assertEqual((back.width(), back.height()), (16, 16))
             self.assertEqual(px(back, 8, 8)[:3], (12, 34, 56))
+
+    def test_the_screen_and_the_exported_file_are_the_same_composite(self):
+        """The forum's t272: *"PhotoPlus X8 Layer Mask visible on screen but not
+        exporting"* -- fine on screen, fine to PDF, and only half the image
+        masked in the JPEG.
+
+        It cannot happen here, and the reason is one function: ``paintEvent``
+        and ``Main._write`` both call ``composited()``, so there is no second
+        flattener to disagree with the first. That is an argument, though, and
+        the register does not tick arguments -- so this builds t272's exact
+        shape (a layer masked over half its width), takes what the screen would
+        show, writes the file through the app's own save path, reads it back and
+        compares every pixel.
+
+        ``_justapps_recent`` is stubbed for the write: it appends to the shared
+        CREATORsuite recents log, and a test case has no business putting a
+        temp directory in Jan's Recent list.
+        """
+        win = window()
+        c = fresh_doc(win, 16, 16, (200, 40, 40))
+        c.add_layer()
+        green = QImage(16, 16, QImage.Format_ARGB32)
+        green.fill(QColor(40, 200, 40))
+        c.layers[1].img = green
+        c.set_active(1)
+        c.add_mask(False)
+        p = QPainter(c.layers[1].mask)                # right half hidden, left half shown
+        p.fillRect(8, 0, 8, 16, QColor(0, 0, 0))
+        p.end()
+
+        screen = c.composited()
+        self.assertEqual(px(screen, 4, 8)[:3], (40, 200, 40), 'the mask showed nothing')
+        self.assertEqual(px(screen, 12, 8)[:3], (200, 40, 40), 'the mask hid nothing')
+
+        recent = P._justapps_recent
+        P._justapps_recent = lambda *a, **k: None
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                out = os.path.join(d, 'masked.png')
+                win._write(out)
+                back = QImage(out)
+        finally:
+            P._justapps_recent = recent
+
+        self.assertFalse(back.isNull(), 'the app wrote nothing')
+        self.assertEqual((back.width(), back.height()), (16, 16))
+        differing = [(x, y) for y in range(16) for x in range(16)
+                     if back.pixelColor(x, y) != screen.pixelColor(x, y)]
+        self.assertEqual(differing, [],
+                         'the exported file is not the picture that was on screen')
 
     def test_export_dialog_reachable(self):
         self.assertTrue(has_action(window(), 'Export', 'File'))
