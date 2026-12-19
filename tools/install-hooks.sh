@@ -15,7 +15,7 @@
 # clone that never ran this.
 #
 # **One run covers every worktree.** .git/config is shared by a repository's
-# worktrees, and this fleet keeps a lot of them -- seventeen of this repository
+# worktrees, and this fleet keeps a lot of them -- nineteen of this repository
 # were live on 19 December 2026. So this is run once per clone and not once per
 # branch, and `git worktree add` tomorrow is gated the moment it exists. That
 # is measured here, not assumed: the --check below reads the value back through
@@ -24,7 +24,7 @@
 # **A relative path is deliberate.** core.hooksPath may be relative, and git
 # resolves it against the top of the working tree -- so `tools/hooks` is
 # correct from every worktree of this clone, where an absolute path would send
-# all seventeen of them to one worktree's copy of the hook, including worktrees
+# all nineteen of them to one worktree's copy of the hook, including worktrees
 # on commits where that copy says something else.
 set -uo pipefail
 

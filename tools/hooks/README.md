@@ -10,7 +10,9 @@
 Install the hook with `tools/install-hooks.sh`; `--check` says how it stands and
 `--uninstall` takes it off. One run covers every worktree of the clone, because
 `core.hooksPath` lives in the shared `.git/config` — and this fleet had
-seventeen worktrees of this repository live on 19 December 2026.
+nineteen worktrees of this repository live when it was installed on 19 December
+2026 — `install-hooks.sh` counts them back at you rather than leaving that as a
+claim.
 
 ## Why that way round and not the other
 
