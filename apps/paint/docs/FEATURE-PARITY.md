@@ -496,37 +496,73 @@ it got into the file itself on day one.
       `test_warp_studio_counterpart_is_reachable`
 - [x] Lens flare — `test_lens_flare_adds_light`
 - [x] Defringe / matting keeps the frame — `test_defringe_matting_keeps_the_frame`
-- [ ] **Filter layers (p. 48).** Filters apply destructively to the active
-      layer. The guide's filter *layer* — a filter that sits in the stack and
-      stays re-editable, the way the adjustment layers in **D** already do — has
-      no counterpart. The adjustment-layer machinery is the obvious place to
-      build it. **This is the most-demonstrated single feature in the video
-      set**: ten of the 88 say "filter layer" in so many words — `ycdIFAO5UHQ`,
-      `t1dDZxXi5qY`, `3S7QzLsfJik`, `pmsJbKEOZRk`, `cYlBBivp7d4`, `AFcY1ttgePY`,
-      `Oe89gINXDLY`, `1chQvByhyr4`, `7RmDhfZg92s`, `k9ryjylFA9c` — as does
-      `lT2MEI0iw70` among the nine, and between them they document the whole
-      shape of it: the filter *group* the layer lands in, the badge on it,
-      double-click to re-edit, several filters stacked inside one group each
-      with its own enable box and properties, the "Replace selected" checkbox
-      you clear to stack rather than swap, and the layer's opacity used to dial
-      the effect back. PhotoFix lands as a re-editable layer by the same route
-      and is reopened by double-clicking it (`V1PHl6wOydc`). `QMWAayopxRc` is
-      the counterweight and the reason the box is worded as it is: it says
-      plainly that gallery filters are destructive unless you duplicate first.
+- [x] **Filter layers (p. 48)**, under Layer ▸ Add Filter Layer —
+      `test_filter_layer_menu_offers_the_guide_filters`
+- [x] …and they are non-destructive: the filter is in the stack, so the pixels
+      underneath are untouched and only the composite is filtered —
+      `test_filter_layers_are_non_destructive`
+- [x] …and they stay re-editable: drop the radius on a filter layer already in
+      the stack and the composite follows, with no second application and no
+      undo — `test_filter_layer_is_re_editable_after_the_fact`
+- [x] Every filter-layer type resolves to a working filter, not merely to
+      something callable — `test_every_filter_layer_type_builds_a_working_filter`
+- [x] A filter layer survives a `.pcanvas` round trip, because re-editable only
+      until the file closes is not re-editable —
+      `test_filter_layer_survives_a_project_round_trip`
+- [x] **3D layer effects (p. 58)**, under Effects ▸ 3D Layer Effects —
+      `test_3d_layer_effects_are_reachable`
+- [x] Bump Map takes its height from the layer's own luminance, so a tonal ramp
+      comes back with relief and a flat layer has no height field at all —
+      `test_3d_bump_map_lights_the_layers_own_luminance`
+- [x] Pattern Map is the other height source, and the difference is exactly
+      that it reliefs a layer holding no variation of its own; every pattern in
+      the gallery does — `test_3d_pattern_map_reliefs_a_flat_layer`
+- [x] The 3D lighting model on its own: move the light to the opposite bearing
+      and the render changes, and at depth 0 there is no surface so the same two
+      bearings render identically — `test_3d_lighting_model_answers_to_the_light`
+- [x] **Effects as re-editable layer *properties*** rather than one-shot
+      applications: the effect sits on the layer, the layer's own pixels are
+      never written, and switching it off returns the composite to the plain
+      layer — which is the test the Effects menu's destructive dialogs cannot
+      pass — `test_layer_effects_are_re_editable_properties`
+- [x] …with a stack editor that adds, reorders, switches off and retunes each
+      of the ten kinds, and whose Cancel takes a just-added effect back off —
+      `test_layer_effect_stack_editor_opens_every_kind`
+- [x] …and selecting the other effect in the stack shows its controls and only
+      its controls —
+      `test_layer_effect_editor_shows_only_the_selected_effects_rows`
+- [x] …and the stack round-trips through a project, order, params and off-flag
+      alike, while an effect-free layer grows no `effects` key —
+      `test_layer_effect_stack_round_trips_through_a_project`
+- [x] …and bakes down on a merge, because the effects belong to that layer's
+      own pixels — `test_layer_effects_bake_down_on_merge`
 - [ ] A Layer Effects *library*: a tab of saved effect combinations in user
       categories, with "add the current layer's effects" to put a new one into
       it and a click to apply one (`AgC_GA6Kt1A`). The eight 2D effects are
       ticked above; there is nowhere to save a combination of them by name.
-- [ ] **3D layer effects (p. 58).** None. No bump map, no pattern map, no 3D
-      lighting model. The 2D eight are all there is.
-- [ ] Effects as re-editable layer *properties* rather than one-shot
-      applications — the same gap as filter layers, one level up.
 - [ ] A Spherize / polar-coordinate distort. Effects ▸ Distort holds Motion
       Trail, Twirl, Depth of Field and Liquify Studio; a sphere is the one
       classic warp of the set that is absent. The forum's t655 wants a sphere
       montage, had notes for doing it in PhotoPlus and lost them, and the
       thread's only answer is a Photoshop video. Liquify can be driven there by
       hand, which is why this is small.
+- [ ] **How a filter layer presents itself**, which is the part of the
+      most-demonstrated feature in the video set that the mechanism above does
+      not cover. Ten of the 88 say "filter layer" in so many words
+      (`ycdIFAO5UHQ`, `t1dDZxXi5qY`, `3S7QzLsfJik`, `pmsJbKEOZRk`,
+      `cYlBBivp7d4`, `AFcY1ttgePY`, `Oe89gINXDLY`, `1chQvByhyr4`,
+      `7RmDhfZg92s`, `k9ryjylFA9c`), as does `lT2MEI0iw70` among the nine, and
+      between them they document more shape than JAN-790 built. Ticked by it:
+      the layer in the stack, double-click to re-edit, several filters stacked
+      each with its own enable box and properties, and the layer's opacity
+      dialling the effect back. **Measured as still absent:** the filter
+      *group* the layer lands in and the badge drawn on it — `grep` finds no
+      filter group and no row badge in `paint.py` — and the "Replace selected"
+      checkbox you clear to stack rather than swap, which does not occur at
+      all. PhotoFix is the same route again and also still one-shot
+      (`V1PHl6wOydc`). Kept rather than dropped with the box it came from,
+      because the mechanism landing is not the presentation landing (JAN-784,
+      JAN-790).
 
 ## F. Manipulating Images  (guide ch. 6, p. 61)
 
@@ -746,6 +782,9 @@ export and 16-bit HD Photo (`k9ryjylFA9c`, `A0FBv46J1v0`) — all JAN-784.
       `test_colour_mode_menu_is_the_guides_six`
 - [x] 16 Bits/Channel moves the buffers, not a flag: every layer comes out
       `Format_RGBA64` — `test_sixteen_bit_mode_widens_every_layer`
+- [x] …and a filter or adjustment layer created *while* the document is deep is
+      deep too, which is the half the widening above does not cover —
+      `test_a_live_layer_added_in_a_deep_mode_is_deep`
 - [x] …and the bits are really there: a gamma through the depth-aware tier
       keeps all 1024 steps of a ramp where the 8-bit path collapses to 213 —
       `test_sixteen_bit_levels_keeps_more_than_eight_bits_of_tone`
@@ -902,8 +941,20 @@ the register can be sure it is measuring the target and not its ancestor.
 - [x] New Fill Layer: solid, gradient, pattern — `test_fill_layers`
 - [x] Blend Ranges — `test_blend_ranges`
 - [x] Transfer Colour — `test_transfer_colour`
-- [ ] A new filter engine (a performance claim, not a feature). No benchmark
-      exists to tick or decline it against; needs one before it can be either.
+- [ ] **A new filter engine — declined, with a measured reason (JAN-790).** This
+      is a *comparative* performance claim: X8's filters are faster than X7's.
+      Settling it needs a PhotoPlus binary to run against, and the clean-room
+      rule this app is built under forbids one, so it cannot be made here
+      and will not be made later. Declined rather than left mute, and declined
+      against a number rather than a shrug: `bench_filters.py` now times every
+      `flt_*` the Filter menu, the Filter Gallery and the filter layers all run.
+      Measured on this machine, 2828×2121 (6.0 Mpx), no OpenCV: Sharpen 43,
+      Contour and Emboss 38, Find Edges 37, Gaussian Blur 30, Unsharp Mask 26,
+      Add Noise 20, Soften 18, Surface Blur 9, Median 6 — megapixels per second.
+      The floor that keeps those honest is
+      `test_filter_engine_benchmark_meets_the_interactive_floor`; the numbers
+      themselves are not asserted, because a wall-clock assertion tight enough
+      to pin them is an assertion that fails on a busy machine.
 - [ ] Web-oriented crop with a stored crop *definition* — the same gap as the
       crop presets in **F**.
 - [ ] The HSL dropper is not a true no-op outside its band. Measured: it works
