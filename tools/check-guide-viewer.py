@@ -32,11 +32,16 @@ single file), so a shared module is not available to import from -- a stamped
 block checked for drift is this tree's way of having one implementation anyway
 (JAN-196).
 
-**The static side** asks three things of each app: that its copy of the kit has
-not drifted, that every guide it bundles is opened through `open_guide()`, and
-that no guide entry point builds a window of its own. The third is the one that
-matters in a year: `QDialog` is three lines away at any time, and a seventh copy
-would reach Jan looking like the first six.
+**The static side** asks five things of each app: that its copy of the kit has
+not drifted, that every guide it bundles is opened through `open_guide()`, that
+no guide entry point builds a window of its own, that each guide it is expected
+to ship is *offered* -- a Help entry carrying that guide's name -- and that it
+offers nothing it does not ship. The third matters in a year: `QDialog` is three
+lines away at any time, and a seventh copy would reach Jan looking like the first
+six. The last two are JAN-766's, and are the reason that card existed at all:
+the launcher shipped no Quick Start *and* had no Quick Start entry, and because
+nothing measured either side against the other, the whole defect reached Jan as
+"nor quick guide" with every check in this tree green behind it.
 
 **The live side** opens each guide for real and works the toolbar, because
 "there is a Close button" and "Close closes" are different claims and it was the
@@ -55,9 +60,10 @@ from the merged tree, the check printed `note: digitalartist ships no
 manual/quickstart` and exited **0**. A check that cannot tell a document that was
 deleted from one that was never written is not a guard on the document.
 
-So the expectation is written down. The one app that is genuinely short is the
-launcher, which has never had a Quick Start -- that is JAN-766, and it is named
-here rather than inferred.
+So the expectation is written down, and as of JAN-766 every app is held to all
+of it: the launcher was the one genuine short, and its Quick Start now ships.
+`EXPECTED` keeps the shape that let that be said, because an exemption that has
+to be typed out is one somebody has to argue for.
 """
 from __future__ import annotations
 
@@ -91,15 +97,32 @@ ENTRIES = {
     'open_quickstart': 'quickstart',
 }
 
+#: The name each entry point goes by in the Help menu. A document on disk and a
+#: method in the file are not an offer to the user: the launcher had
+#: `open_manual` wired to `User Guide` and a Quick Start that was neither, and a
+#: method nothing calls would read here exactly like one that is on the menu.
+#:
+#: Matched as a substring of the label with the accelerator and the ellipsis
+#: taken off, so '&Quick Start…' and '&Quick Start Guide' both count. Not an
+#: exact match, because the suite is not of one mind about the longer name --
+#: MOVIEeditor and the launcher say "Quick Start", GRAPHICartist, PAGEdesigner
+#: and WEBcreator say "Quick Start Guide" -- and that disagreement is a wording
+#: question, not the defect this is here to catch (JAN-766).
+LABELS = {
+    'open_manual': 'User Guide',
+    'open_quickstart': 'Quick Start',
+}
+
 #: What each app is expected to ship, written down rather than read off the disk.
 #: See the note in the module docstring: measuring the expectation from the files
 #: present is what let DIGITALartist's absence excuse itself, and would have let
 #: JAN-744's four documents be deleted again without the check noticing.
 #:
-#: The launcher is the one genuine short: it has never had a Quick Start, which is
-#: JAN-766. Delete that line when the card lands -- the check will then require it.
+#: There are no exemptions left. The launcher was the last one and JAN-766 closed
+#: it; an app added here is expected to ship and offer both guides from the day
+#: its name goes in, and anything less is a fault with a reason attached rather
+#: than a `note:` that passes.
 EXPECTED = {app: set(ENTRIES) for app in APPS}
-EXPECTED['collectionofapps'] = {'open_manual'}
 
 #: What to do about a guide whose shortcut section is missing or stale, by app.
 #: WEBcreator's is not the same answer as everyone else's: its four guides are
@@ -507,6 +530,34 @@ def calls_in(node, name):
                if isinstance(n, ast.Call) and getattr(n.func, 'id', None) == name)
 
 
+def plain(label):
+    """A menu label as a person reads it: no accelerator, no ellipsis."""
+    return (label.replace('&&', '\0').replace('&', '').replace('\0', '&')
+                 .replace('...', '').replace('…', '').strip())
+
+
+def offers(tree, name):
+    """The labels the app offers `self.name` under.
+
+    One call that carries both a string and `self.name` is what a menu entry is,
+    in every shape the seven apps write one: `addAction('&Quick Start', self.f)`,
+    `addAction(self.act('&Quick Start', self.f))` -- matched on the inner call --
+    and `_act(menu, 'Quick Start', self.f)`. Asking for the label and the slot of
+    the *same* call is what makes this a check on what the user is offered rather
+    than on what the file happens to contain.
+    """
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        args = list(node.args) + [kw.value for kw in node.keywords]
+        if not any(isinstance(a, ast.Attribute) and a.attr == name for a in args):
+            continue
+        found += [plain(a.value) for a in args
+                  if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+    return found
+
+
 def guides(app):
     """The guide documents the app actually ships, by entry point."""
     found = {}
@@ -552,10 +603,33 @@ def static(app):
     for func in sorted(EXPECTED[app] - have):
         faults.append(f'{app}: ships no {ENTRIES[func]}.pdf or .html, so Help has '
                       f'nothing for {func}() to open (JAN-744)')
+
+    # The two sides against each other (JAN-766). A document nothing offers and
+    # an offer with no document are the same defect read from either end, and
+    # either one reaches Jan as "the quick guide doesn't open".
+    for func, label in sorted(LABELS.items()):
+        shown = offers(tree, func)
+        if func in EXPECTED[app] and not any(label in s for s in shown):
+            why = (f'{func}() is not defined' if entry(tree, func) is None
+                   else f'{func}() is defined and nothing offers it'
+                   if not shown else f'{func}() is offered as {shown} instead')
+            faults.append(f'{app}: nothing in Help is labelled {label!r} -- {why}. '
+                          f'A guide the menu does not name is a guide nobody opens '
+                          f'(JAN-766)')
+        if shown and func not in have:
+            faults.append(f'{app}: Help offers {label!r} but the app ships no '
+                          f'{ENTRIES[func]}.pdf or .html, so pressing it falls through '
+                          f'to the published copy in a browser (JAN-766)')
+
+    # No app is exempt as this is written, so this says nothing today. It is the
+    # exemption mechanism keeping itself visible: anyone who narrows EXPECTED for
+    # an app gets a line saying so on every run, with the card to argue it in,
+    # rather than a quietly shorter expectation nobody reads.
     if set(ENTRIES) - EXPECTED[app]:
         missing = ', '.join(sorted(ENTRIES[f] for f in set(ENTRIES) - EXPECTED[app]))
-        faults.append(f'note: {app} has never shipped a {missing} -- that is JAN-766, '
-                      f'and it is exempted by name in EXPECTED, not by absence')
+        faults.append(f'note: {app} is not expected to ship a {missing} -- it is '
+                      f'exempted by name in EXPECTED, not by absence, so this is a '
+                      f'decision somebody made and not a gap that went unnoticed')
     return faults
 
 
