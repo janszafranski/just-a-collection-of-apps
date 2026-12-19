@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Run every guard in tools/ and say which ones are red.
 
-    tools/check-all.py            # all of them, ~96s, non-zero if any is red
-    tools/check-all.py --fast     # the nine cheap ones, ~6s
-    tools/check-all.py --push     # what the pre-push hook runs (see --help)
-    tools/check-all.py --list     # what would run, and what each one costs
+    tools/check-all.py             # all of them, ~96s, non-zero if any is red
+    tools/check-all.py --fast      # the nine cheap ones, ~6s
+    tools/check-all.py --push      # what the pre-push hook runs
+    tools/check-all.py --portable  # what CI runs: the twelve a foreign machine
+                                   # can answer
+    tools/check-all.py --list      # what would run, and what each one costs
     tools/check-all.py --only hints --only theme   # substring match, for a loop
 
 Why this file exists
@@ -100,6 +102,30 @@ not a list of guards anyone may skip. A guard this file has never heard of is
 never in it -- a new guard runs in every mode, including `--fast`, because the
 failure this whole file exists to stop is a guard nobody runs.
 
+Which of them a foreign machine can answer
+------------------------------------------
+Two cannot, and this was run rather than assumed. On `ubuntu-latest`, with
+every library the guards turned out to need installed -- Noto for the banner
+draw, poppler-utils for the PDF covers, gstreamer and libva for QtMultimedia,
+each added because a named guard failed without it -- twelve of the fourteen
+pass and two are red for reasons that are not faults:
+
+  * `check-banners.py` re-renders each banner through Pillow/FreeType and
+    compares the bytes. Both of the two it re-renders differ there.
+  * `check-site-fresh.py` re-renders docs/ and compares about a hundred preview
+    JPEGs pixel for pixel. Every one differs.
+
+That is the same wall `test-check-site-fresh.sh` already records about
+chooser.png: it renders differently offscreen, so checking it "would fail
+forever on anything but the machine that committed" it. A guard that compares a
+re-render against a committed artefact is asking about this machine's
+rasteriser, and only this machine can answer.
+
+Hence two gates rather than one, and `tools/hooks/README.md` for why they are
+that way round: the pre-push hook is authoritative because it runs on the
+machine that owns the artefacts, and `--portable` is what CI runs so a red X on
+a pull request means something.
+
 The two guards-on-the-guard
 ---------------------------
 `test-check-site-fresh.sh` (~9 min) and `test-check-webmanual-fresh.sh` (~1
@@ -139,6 +165,27 @@ SLOW = {
 #: One entry, reasoned about at length in this file's docstring.
 PUSH_ARGS = {
     "check-webmanual-fresh.py": ["--branch"],
+}
+
+#: Guards that can only answer on the machine that committed the artefacts they
+#: check, with what a foreign machine said instead. `--portable` skips these and
+#: names them; it is what the GitHub Actions workflow runs. See
+#: tools/hooks/README.md for the whole measurement.
+#:
+#: A guard this file has never heard of is not in here either, so a newcomer
+#: runs in CI too. If it turns out to be machine-bound, CI says so on the first
+#: pull request and somebody adds a line -- which is the direction to fail in.
+MACHINE_BOUND = {
+    "check-banners.py":
+        "re-renders each banner through Pillow/FreeType and compares the bytes; "
+        "on ubuntu-latest with the same Noto faces installed, both of the two "
+        "re-rendered banners differ by rasteriser output",
+    "check-site-fresh.py":
+        "re-renders docs/ and compares ~100 preview JPEGs pixel for pixel; on "
+        "ubuntu-latest every one of them differs. test-check-site-fresh.sh "
+        "already records the same of chooser.png -- it renders differently "
+        "offscreen, so checking it 'would fail forever on anything but the "
+        "machine that committed' it",
 }
 
 #: A guard that has not finished in this many seconds has hung, and a hung
@@ -208,6 +255,10 @@ def main() -> int:
     ap.add_argument("--push", action="store_true",
                     help="run what the pre-push hook runs: every guard, with "
                          "check-webmanual-fresh.py in its --branch mode")
+    ap.add_argument("--portable", action="store_true",
+                    help=f"skip the {len(MACHINE_BOUND)} guards that can only "
+                         f"answer on the machine that committed the artefacts; "
+                         f"what CI runs, and they are named when skipped")
     ap.add_argument("--only", action="append", metavar="SUBSTRING", default=[],
                     help="run only guards whose filename contains this; "
                          "repeatable")
@@ -231,8 +282,11 @@ def main() -> int:
     for path in found:
         if args.only and not any(s in path.name for s in args.only):
             continue
+        if args.portable and path.name in MACHINE_BOUND:
+            skipped.append((path.name, MACHINE_BOUND[path.name]))
+            continue
         if args.fast and path.name in SLOW:
-            skipped.append(path.name)
+            skipped.append((path.name, "over 10s, skipped by --fast"))
             continue
         selected.append(path)
 
@@ -248,8 +302,8 @@ def main() -> int:
             extra = " ".join(argv_for(path.name))
             cost = " (over 10s)" if path.name in SLOW else ""
             print(f"  {path.name}{' ' + extra if extra else ''}{cost}")
-        for name in skipped:
-            print(f"  {name}  -- skipped by --fast")
+        for name, why in skipped:
+            print(f"  {name}  -- skipped: {why}")
         return 0
 
     width = max(len(p.name) for p in selected)
@@ -285,10 +339,12 @@ def main() -> int:
         print(output.rstrip() or "(said nothing)")
 
     print()
-    for name in skipped:
-        print(f"skipped by --fast: {name}")
-    tally = (f"{len(results)} guard(s), {len(results) - len(bad)} ok, "
-             f"{len(bad)} not ok, {total:.1f}s")
+    # Named, every time, on the way past: a guard that is skipped silently is a
+    # guard nobody runs, which is the thing this file exists to stop.
+    for name, why in skipped:
+        print(f"not run: {name} -- {why}")
+    tally = (f"{len(results)} of {len(found)} guard(s), "
+             f"{len(results) - len(bad)} ok, {len(bad)} not ok, {total:.1f}s")
     if not bad:
         print(f"check-all: OK -- {tally}")
         return 0
