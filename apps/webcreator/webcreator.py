@@ -3232,7 +3232,9 @@ def library_picker(parent, title='Picture from Library'):
 # v10: the hint row stopped being a dock and became a bottom toolbar (JAN-749), which
 #      is a different object in a saved state -- and the row has to come back full
 #      width for everyone, not only for a first-ever run.
-LAYOUT_VERSION = 10
+# v11: the tool rail wraps into 'tools2', 'tools3', … columns, so a v10 state knows
+#      nothing about them and would restore the rail as one overflowing bar (JAN-782).
+LAYOUT_VERSION = 11
 
 #: The hint row's height, from PAGEdesigner's `--region-hint` (spec/tokens.json: 22px).
 #: The same number in all three apps is the point -- Jan reads them side by side.
@@ -14537,6 +14539,158 @@ class HintBarRow(QToolBar):
             self.layout().setContentsMargins(0, 0, 0, 0)
 
 
+class ToolRail(QToolBar):
+    """The left tool rail, which wraps into more columns instead of hiding its
+    tail behind Qt's overflow chevron (JAN-782).
+
+    Jan: *"Left side icons should show both bars (and not with 'v' expansion)."*
+    The 'v' is `qt_toolbar_ext_button` — Qt's own furniture, which is why it is in
+    `HINT_FURNITURE` and nobody here can label it. Qt shows it when a toolbar is
+    longer than the area it sits in, and then the tail of the bar is reachable
+    *only* through it. Measured offscreen at 1456x900 before this class existed:
+    this rail wanted 2030px of the 763px the left dock area gives it, so **36 of
+    its 56 tools were hidden** — everything from YouTube Video down, which is
+    every rich widget this app has. Two bars is what it takes to show them, and
+    two bars is what Jan asked for.
+
+    `QToolBar` does not wrap, so a second column has to be a second toolbar:
+    `reflow()` walks the rail in build order, fills a column to the height the
+    dock area actually gives it, and hands what is left to the next bar across.
+    `addToolBarBreak` is what puts that bar *beside* this one rather than under
+    it — a toolbar area lays its bars out in lines, and a break starts a line.
+
+    The columns are this bar's own, not bars in their own right: they are not
+    movable, they carry no View-menu toggle (this bar's toggle hides them all,
+    via `setVisible`), and they are created only when a column is actually
+    needed. Dragged across to the other edge they go with it; dragged anywhere
+    that is not an edge — a top or bottom area, or floating free — the rail stops
+    wrapping and puts everything back on itself, which is what those shapes want.
+    """
+
+    def __init__(self, title, parent=None):
+        super().__init__(title, parent)
+        self._cols = []          # the extra bars, left to right after this one
+        self._area = Qt.LeftToolBarArea   # the edge they were last put down at
+        self._order = []         # every rail action, in the order it was built
+        self._busy = False
+
+    def take_order(self):
+        """Freeze the build order. Called once, after everything has been added."""
+        self._order = list(self.actions())
+        QTimer.singleShot(0, self.reflow)
+
+    def setVisible(self, on):
+        super().setVisible(on)
+        for bar in self._cols:
+            bar.setVisible(bool(on and bar.actions()))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if e.oldSize().height() != e.size().height():
+            QTimer.singleShot(0, self.reflow)
+
+    def moveEvent(self, e):
+        """A drag to another edge is a move, not a resize -- both areas down the
+        side are the same height -- so without this the columns stay behind."""
+        super().moveEvent(e)
+        QTimer.singleShot(0, self.reflow)
+
+    def _column(self, n):
+        """The n-th extra bar (1-based), built on first use."""
+        while len(self._cols) < n:
+            win = self.parentWidget()
+            area = self._area
+            # Same title as the rail, not 'Tools 2': a toolbar's toggleViewAction
+            # is labelled from its title and is walked by the hint guardrail, and
+            # a column has no View-menu entry of its own to need a name for. The
+            # objectName is what carries the index, for saveState.
+            bar = QToolBar(self.windowTitle(), win)
+            bar.setObjectName(f'{self.objectName()}{len(self._cols) + 2}')
+            bar.setIconSize(self.iconSize())
+            bar.setOrientation(Qt.Vertical)
+            bar.setMovable(False); bar.setFloatable(False)
+            flat_toolbar(bar)
+            win.addToolBarBreak(area)
+            win.addToolBar(area, bar)
+            # A column is built after the window-wide hint walk has already run,
+            # so it does its own: a toolbar's toggleViewAction is a hintable
+            # control and Qt's default tooltip for one is its label read back.
+            apply_control_hints(bar)
+            bar.setVisible(self.isVisible())
+            self._cols.append(bar)
+        return self._cols[n - 1]
+
+    def _heights(self):
+        """{action: button height}, read off the live buttons rather than
+        recomputed, so a scheme change that repads them moves the wrap with it."""
+        out = {}
+        for bar in [self] + self._cols:
+            for a in bar.actions():
+                w = bar.widgetForAction(a)
+                if w is not None:
+                    out[a] = w.sizeHint().height()
+        return out
+
+    def reflow(self):
+        """Lay the rail out across as many columns as it needs, and no more."""
+        win = self.parentWidget()
+        if self._busy or not self._order or not isinstance(win, QMainWindow):
+            return
+        # Above the first button sit the layout's own top margin *and*, on a
+        # movable bar, the drag handle. Missing that 9px handle leaves the bar's
+        # last button one pixel over the edge and still behind the chevron, so it
+        # is counted twice over: off the first laid-out button, and off the style
+        # for the first reflow, which runs before the bar has been laid out.
+        m = self.layout().contentsMargins()
+        head = m.top() + (self.style().pixelMetric(QStyle.PM_ToolBarHandleExtent, None, self)
+                          if self.isMovable() else 0)
+        first = self.widgetForAction(self.actions()[0]) if self.actions() else None
+        top = max(head, first.y() if first is not None else 0)
+        avail = self.height() - top - m.bottom()
+        if avail <= 1:
+            return      # not laid out yet; the resize that lays it out will call back
+        self._busy = True
+        try:
+            # Only an edge wraps. A toolbar area lays its bars out in lines, so a
+            # break puts a column beside the rail down the left or the right --
+            # across the top or floating free there is nothing for it to be
+            # beside, and a bar that wide holds the lot in one line anyway.
+            area = win.toolBarArea(self)
+            side = area in (Qt.LeftToolBarArea, Qt.RightToolBarArea)
+            if side:
+                if self._cols and area != self._area:
+                    for bar in self._cols:      # the rail has been dragged across
+                        win.addToolBarBreak(area)
+                        win.addToolBar(area, bar)
+                self._area = area
+            if not side:
+                cols = [list(self._order)]
+            else:
+                step = self.layout().spacing()
+                heights = self._heights()
+                cols, used = [[]], 0
+                for a in self._order:
+                    h = heights.get(a, 0) + step
+                    if cols[-1] and used + h > avail:
+                        cols.append([]); used = 0
+                    if not cols[-1] and a.isSeparator():
+                        continue        # no column starts with a rule
+                    cols[-1].append(a); used += h
+            bars = [self] + [self._column(i) for i in range(1, len(cols))]
+            if [list(b.actions()) for b in bars] == cols and len(bars) == len(self._cols) + 1:
+                return
+            for bar in [self] + self._cols:
+                for a in list(bar.actions()):
+                    bar.removeAction(a)
+            for bar, want in zip(bars, cols):
+                for a in want:
+                    bar.addAction(a)
+            for bar in self._cols:
+                bar.setVisible(bool(self.isVisible() and bar.actions()))
+        finally:
+            self._busy = False
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -15010,7 +15164,7 @@ class MainWindow(QMainWindow):
         flat_toolbar(self.ctx)
         self.addToolBar(Qt.TopToolBarArea, self.ctx)
         # Tools toolbar
-        tt = QToolBar('Tools'); tt.setObjectName('tools'); tt.setIconSize(QSize(22, 22)); tt.setOrientation(Qt.Vertical)
+        tt = ToolRail('Tools'); tt.setObjectName('tools'); tt.setIconSize(QSize(22, 22)); tt.setOrientation(Qt.Vertical)
         flat_toolbar(tt)        # icons only: a tall rail, names on the tooltips
         self.tool_group = QActionGroup(self); self.tool_actions = {}
         for t in TOOLS:
@@ -15113,6 +15267,7 @@ class MainWindow(QMainWindow):
         tt.addAction(self.a['link'])
         for t in (tb, ins, self.ctx, photo, tt):
             t.setMovable(True); self.view_menu.addAction(t.toggleViewAction())
+        tt.take_order()   # everything is on the rail now; let it wrap (JAN-782)
 
     def build_hint_bar(self):
         """The hint row under the canvas — PAGEdesigner's `HintBarRow` in Python.
