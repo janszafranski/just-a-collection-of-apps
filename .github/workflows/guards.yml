@@ -106,13 +106,15 @@ jobs:
         # answer is "did this branch commit a guide it should not have", not
         # "are main's guides due a refresh".
         #
-        # --portable: check-banners.py and check-site-fresh.py compare a
-        # re-render against a committed artefact, which asks about the
-        # rasteriser of the machine that committed it. Both are red here for
-        # reasons that are not faults -- measured, see tools/hooks/README.md --
-        # and a pull request that is red by construction is a pull request
-        # nobody reads the check on. They are named in the log on the way past
-        # and they are covered by the pre-push hook, which runs all fourteen.
+        # --portable: four guards cannot answer here. check-banners.py and
+        # check-site-fresh.py compare a re-render against a committed artefact,
+        # which asks about the rasteriser of the machine that committed it;
+        # check-hints.py and check-canvas-desk.py build MOVIEeditor's live
+        # widget tree, which hangs here. All four are red here for reasons that
+        # are not faults -- measured, see tools/hooks/README.md -- and a pull
+        # request that is red by construction is a pull request nobody reads the
+        # check on. They are named in the log on the way past and they are
+        # covered by the pre-push hook, which runs all sixteen.
         #
         # --timeout 180: the slowest guard that runs here took 23s, and a guard
         # that hangs on a runner should cost three minutes rather than the ten
