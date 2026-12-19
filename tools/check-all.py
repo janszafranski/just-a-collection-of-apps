@@ -104,11 +104,11 @@ failure this whole file exists to stop is a guard nobody runs.
 
 Which of them a foreign machine can answer
 ------------------------------------------
-Three cannot, and this was run rather than assumed -- four `ubuntu-latest` runs,
+Four cannot, and this was run rather than assumed -- four `ubuntu-latest` runs,
 installing every library the guards turned out to need, each one added because a
 *named* guard failed without it: Noto for the banner draw, poppler-utils for the
-PDF covers, gstreamer and libva for QtMultimedia. Eleven of the fourteen then
-pass there. The three that do not are not faults:
+PDF covers, gstreamer and libva for QtMultimedia. Twelve of the sixteen then
+pass there. The four that do not are not faults:
 
   * `check-banners.py` re-renders each banner through Pillow/FreeType and
     compares the bytes. Both of the two it re-renders differ there, with
@@ -122,6 +122,14 @@ pass there. The three that do not are not faults:
     not do better -- they failed earlier, with the app exiting on its own
     dependency message and the guard able to say only "movie: could not be
     measured".
+  * `check-canvas-desk.py` builds PAINTcanvas's and MOVIEeditor's real windows
+    and reads the desk back under a light palette and then a dark one, so it
+    holds that same live widget tree, twice. It gave no verdict after 180s --
+    identically in runs 50491882652, 50504483695 and 50518875444, every guards
+    run since it landed -- against 23.6s here. It arrived in 5450c60 (JAN-757)
+    without a line here, and the twelve red runs that followed are what
+    `--portable` is for: 180s against 23.6s is a hang, not a slow box, so the
+    answer is this line and not a looser `--timeout`.
 
 The first two are the wall `test-check-site-fresh.sh` already records about
 chooser.png: it renders differently offscreen, so checking it "would fail
@@ -132,7 +140,7 @@ rasteriser, and only this machine can answer.
 Hence two gates rather than one, and `tools/hooks/README.md` for why they are
 that way round: the pre-push hook is authoritative because it runs on the
 machine that owns the artefacts, and `--portable` is what CI runs so a red X on
-a pull request means something. Note what the split is *not* -- those three are
+a pull request means something. Note what the split is *not* -- those four are
 not excused anywhere. They run in the full run and in `--push`, which is the
 gate, and `--portable` names each of them in its output on the way past.
 
@@ -205,6 +213,16 @@ NOT_PORTABLE = {
         "and it fails differently rather than better -- the import raises, the "
         "app exits on its own dependency message and the guard can only report "
         "'movie: could not be measured'",
+    "check-canvas-desk.py":
+        "builds PAINTcanvas's and MOVIEeditor's real windows offscreen and reads "
+        "the desk back under a light palette and then a dark one, so it holds "
+        "the same live widget tree check-hints.py does -- MOVIEeditor's "
+        "QMediaPlayer and QVideoWidget included -- and holds it twice. On "
+        "ubuntu-latest it gave no verdict after 180s, identically in runs "
+        "50491882652, 50504483695 and 50518875444, against 23.6s here. 180s is "
+        "the workflow's own --timeout and 180 against 23.6 is a hang rather "
+        "than a slow box, so a looser limit would buy a longer red tick and not "
+        "an answer",
 }
 
 #: A guard that has not finished in this many seconds has hung, and a hung
