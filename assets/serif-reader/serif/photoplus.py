@@ -1179,8 +1179,13 @@ def read_serifxml(path: str | Path) -> Document:
 
         doc.width, doc.height = _xml_pixel_pair(header.get("DocSize"))
         doc.resolution = _xml_int(header.get("Resolution"), 0)
-        doc.title = path.stem
-        doc.app = "PhotoPlus"
+        # :attr:`Document.title` and :attr:`Document.app` stay None here, and
+        # that is the reading: unlike the OLE2 tier, which carries an OLE
+        # property set, this container records neither a document title nor a
+        # producer string anywhere. Filling them in from the filename would be
+        # putting a guess in a field whose whole job is to report what the file
+        # says -- ``serif.identify`` is where "which app, which version" is
+        # answered, and it answers it from the extension and says so.
         if container.has(_XML_PREVIEW):
             doc.preview = container.binary(_XML_PREVIEW)
         if container.has(_XML_FLATTENED):
