@@ -11767,7 +11767,7 @@ class Main(QMainWindow):
 
 
     def buy_coffee(self):
-        url = 'https://buymeacoffee.com/janszafranski'
+        url = 'https://buymeacoffee.com/IryQXWM5Id'
         if not open_external(url):
             QMessageBox.warning(self, APP,
                                 "Couldn't open a web browser for the Buy Me a Coffee page.\n\n"
