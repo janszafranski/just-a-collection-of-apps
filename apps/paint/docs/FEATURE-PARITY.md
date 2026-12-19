@@ -12,8 +12,11 @@ held to, and a register that ticks X5 behaviour as X8 parity has missed the
 point. Section **K** is the other axis: what PAINTcanvas has that PhotoPlus
 never had, pinned so a refactor cannot drop it quietly. Section **L** is
 PhotoStack X8, the bundled sibling, which is a whole second application and is
-*not* folded in. Sections **M** and **N** are the two sources this first pass
-did not read, each with the card that will.
+*not* folded in. Section **M** is Serif's PhotoPlus videos, read in full by
+JAN-784 and carrying one verdict per video; section **N** is the forum, read
+and triaged by JAN-785, and the boxes it produced are folded into **A**–**K**
+above it. With both of those read, no source this register names is still
+unread.
 
 ## The precedence rule, which this app needs and WEBcreator did not
 
@@ -62,8 +65,21 @@ place in a register where any two cards conflict by construction.
 
 The suite needs nothing installed beyond PySide6, Pillow and NumPy — all three
 of which `paint.py` already needs to run at all — and runs headless under
-`QT_QPA_PLATFORM=offscreen`. Two cases need Jan's `.spp` corpus and step aside
-with a reason when it is absent; on this machine both ran.
+`QT_QPA_PLATFORM=offscreen`. Five cases need the Serif reader and a `.spp` to
+read, and each steps aside with a reason when one is absent; on this machine all
+five ran. Four of those want a file of Jan's or a Serif-shipped asset; the
+fifth writes its own container through `tools/make_photoplus.py` in
+`serif-linux`, so it needs no corpus and no JPEG XR decoder.
+
+**One exception, section D's raw cases.** They need `rawpy`, which is the raw
+decoder and is the app's only optional dependency besides OpenCV (see
+`docs/RAW-DECODER.md` for why it is that one and why it is optional). They skip
+with a reason when it is absent, so a machine without it still runs the other
+161 cases — but a skipped case is not evidence, and the raw boxes below are
+ticked on a run where it was installed. They need no raw *file*: there is not
+one on this machine, so the suite synthesises a Bayer DNG and LibRaw decodes it
+through the same recognition a Canon `.cr2` goes through. How, and why that is
+honest, is at `_dng_bytes` in `test_parity.py`.
 
 **What offscreen cannot say.** With no compositor, anything about where a
 *window* lands is untestable, so no box below claims a window position.
@@ -88,6 +104,46 @@ with a reason when it is absent; on this machine both ran.
 - [ ] Customisable toolbars and palettes (guide p. 7). The docks can be moved
       and pinned; which *controls* sit on them is fixed.
 - [ ] A Studio-style workspace preset the user can save and restore by name.
+      Four workspace tours show it as a named drop-down with a Window ▸ Studio
+      Tabs ▸ Reset Workspace Tabs beside it (`RE4zKqHtRcQ`, `lbEx81rbWdo`,
+      `4sW5xL0OxEE`, `I7xuRDPqBmA`).
+- [ ] A Macros tab: record a sequence of edits, replay it on another picture,
+      and a shipped library to start from. It is one of the seven studio tabs
+      in X7's own workspace tour (`lbEx81rbWdo`), X3 shipped 200 of them
+      (`LSFf1uYgNbc`), and a working photographer names macros as how he
+      reproduces a film look on demand (`xJfYotsghSE`). Carried by rule 2 of
+      the precedence rule — the extracted guide text does not cover it. Nothing
+      in `paint.py` records or replays anything.
+- [ ] **Customisable keyboard shortcuts.** Every shortcut in `build_menu` is a
+      literal `QKeySequence` — there is no table to edit and nowhere to edit it
+      from. Not in the guide's feature list, which is why the guide pass missed
+      it. Both of the other two sources found it independently, which is the
+      strongest signal in this register: the videos sell it — *"assign your
+      favourite tools and functions to any key on your keyboard"*
+      (`k9ryjylFA9c`, JAN-784) — and the forum's t707 has a user who lost *"my
+      keyboard shortcuts and toolbar modifications"* resetting X8 (JAN-785), so
+      X8 had both and both were worth losing sleep over.
+- [ ] **The chrome does not follow the desktop's font scale.** Several chrome
+      fonts are set with `setPixelSize` — 10, 11, 18 and 34 px — which is a
+      count of device pixels and ignores the desktop's text size entirely, and
+      the only zoom anywhere in the app is the guide viewer's own (Ctrl +/−,
+      with a percentage readout). The forum's t758: *"the UI fonts and toolbars
+      are microscopic to the point where they are unusable"* on a Win 11
+      laptop, with compatibility mode no help. The answer the thread settled on
+      was third-party registry tweaks.
+- [ ] **Reset user settings.** `QSettings` holds the window geometry, the dock
+      state, the right-hand pin width and the startup-screen tick, and there is
+      no way to clear them from inside the app. The forum's standard first
+      answer to *any* broken PhotoPlus is X8's own: hold Ctrl at launch and tick
+      *"Also delete local settings files"* (t707, and t744 where it is tried
+      three times). A saved layout that will not build is a layout you cannot
+      get out of.
+- [ ] **A grid, and rulers and guides with it.** There is no grid on this
+      canvas, no ruler, no guide and no snapping — every `grid` in `paint.py`
+      is a NumPy mesh or a Qt layout. The forum's t1183 is a user laying out a
+      1920×1080 canvas on a grid with subdivisions and wanting the subdivision
+      lines less faint, i.e. two levels past the line this register does not
+      have at all.
 
 ## B. Opening, Saving and Organizing  (guide ch. 2, p. 9)
 
@@ -105,18 +161,42 @@ with a reason when it is absent; on this machine both ran.
       is visible to the file filter — `test_spp_suffixes_are_matched_case_insensitively`
 - [x] A pre-X3 `.Spp` opens, layer by layer, at canvas size —
       `test_spp_reader_reads_a_pre_x3_serif_document`
-- [x] An X3-or-later `.spp` is declined by name, saying which container it is
-      and what to do instead, rather than opening an empty window —
-      `test_spp_reader_declines_the_x8_container_by_name`
-- [ ] **Open an X8-era `.spp` at all.** This is the biggest single gap in the
-      register and it was mis-stated before this pass. Measured over all **45**
-      `.spp`/`.Spp` files on this machine: **3 open** — two synthetic fixtures
-      and Jan's pre-X3 `passports.Spp` — and **42 do not**. Of those, 41 are
-      "PhotoPlus X3-or-later, saved in Serif's newer SerifXML container", which
-      the reader in `serif-linux` does not implement, and one is damaged. X8
-      *is* X3-or-later, so every Serif-shipped layered asset in
-      `~/.local/share/justapps/` fails to open. Needs the SerifXML container
-      reader, which is work in `serif-linux` and not in this app.
+- [x] **An X8-era `.spp` opens, layer by layer** — the target version's own
+      container, which is a ZIP of SerifXML parts with its pixels in JPEG XR and
+      shares nothing with the pre-X3 one but the extension. Measured over all
+      **45** `.spp`/`.Spp` files on this machine: **3 opened** before JAN-786
+      and **43 do now**. The two that do not are a damaged compound file and a
+      SerifXML container with no `document.xml`, both declined by name below.
+      The reader is `serif/photoplus.py` in `serif-linux` —
+      `test_spp_reader_opens_an_x8_serif_asset`
+- [x] The imported stack *is* the document, held against PhotoPlus itself. An
+      X3-or-later `.spp` carries `flattened.png`, Serif's own render of the whole
+      document at its own pixel size, so this is measured rather than inspected:
+      read in and composited by this app's own compositor, **all 40** of Serif's
+      shipped assets score a median **+0.9999** against it, 36 of them at +0.99
+      or better and 21 at +0.9999 or better. The four below +0.99 each carry a
+      drop shadow this import reports and does not apply, and nothing else —
+      `test_spp_stack_matches_serifs_own_flattened_render`
+- [x] Layer offsets, visibility, opacity, blend modes and masks all arrive from
+      the document rather than being defaulted. All fifteen of Serif's blend
+      spellings map to this app's own; Dissolve is the one with no equivalent
+      and arrives Normal saying so —
+      `test_spp_stack_matches_serifs_own_flattened_render`,
+      `test_spp_layer_lands_at_its_stored_offset`
+- [x] A container that still cannot be read is declined by name, saying what is
+      wrong and what to do instead, rather than opening an empty window —
+      `test_spp_reader_declines_a_container_it_cannot_read_by_name`
+- [ ] Adjustment layers and layer effects inside an X3-or-later `.spp`. Both are
+      read and both keep their slot in the stack, so the numbering is the
+      document's, but neither is *applied*: 2 of the 40 Serif-shipped assets
+      carry a `CAdjustmentLayer` and 30 layers across them carry a `DropShadow`.
+      Each says what it is rather than arriving blank. It is also where what is
+      left of the residual against Serif's own render lives: 16 of the 40 assets
+      carry a drop shadow, most of them score +0.99 or better anyway, and all
+      four that do not are among those 16.
+- [ ] Blend Ranges read from an X3-or-later `.spp`. The app has blend-if
+      (`apply_blend_ranges`) and the container carries a `<BlendRanges>` block on
+      every layer; they are not yet joined up.
 - [ ] `.psp` / `.pspimage` import (184 + 45 files in `~/psp-archive`). A
       different product and a different reader — PaintShop Pro, via
       `paintshop-pro-linux` — and a separate line on purpose, because the card
@@ -125,8 +205,35 @@ with a reason when it is absent; on this machine both ran.
 - [ ] Getting images from TWAIN/WIA devices (p. 17). Windows-only interfaces;
       the Linux equivalent is SANE. Declined as written, open as *scanner
       acquisition*.
-- [ ] Using plugins (p. 19) — Photoshop-plugin hosting. No counterpart.
+- [ ] Using plugins (p. 19) — Photoshop-plugin hosting. No counterpart. X8's own
+      new-features page goes further than the chapter does and promises *16
+      Bits/Channel* Photoshop-compatible plugin support; X3's promo sells plugin
+      compatibility as a headline (`LSFf1uYgNbc`).
 - [ ] Organizing photos (p. 20). The guide's answer is PhotoStack; see **L**.
+      Four videos are whole tours of the Organizer — `Rp5EKBxPhYo` and
+      `7k7gtFFyXNI` are one script uploaded twice, `9e1OF3bZ0mE` and
+      `Po8aoLaLEk8` are promos — and three more name it in passing
+      (`A0FBv46J1v0`, `aPFQvDvBZfc`, `W7I4C8GqOZs`). They describe the sibling
+      application, not this one, so they sharpen this box rather than add
+      boxes: smart albums, image stacks, auto-reorientation on import, an
+      editable date-taken for scans, and drag-and-drop ratings and tags.
+- [ ] **Animations.** X8's New Image dialog carries an Animation checkbox, and
+      an animation opens in its own window (guide pp. 11–13); both the X6 and
+      the X5-era workspace tours open the startup wizard on "new animation"
+      (`2jiutzJSKvw`, `5ON9j4MmypQ`). `paint.py` has no frame document and no
+      animated export — the one `QVariantAnimation` in it animates the
+      *interface*, not a picture.
+- [ ] **Batch processing a folder of files**: resize, convert and rename a whole
+      set in one pass. None: the word `batch` occurs once in `paint.py`, in a
+      comment about brush dabs, and every adjustment, filter and resize in
+      **D**–**F** applies to the open document and nothing else. Rule 2 carries
+      it — three promos across X3–X5 name it (`A0FBv46J1v0`, `aPFQvDvBZfc`,
+      `LSFf1uYgNbc`, JAN-784) and the extracted guide text does not — and the
+      forum pins that it shipped and was used in anger: t861 is a user
+      batch-resizing scans off an Epson V850 and hitting *"The parameter is
+      incorrect"*, whose workaround — open, save, close, once per file, before
+      the batch will take them — is only a workaround because the batch itself
+      exists to be rescued (JAN-785).
 
 ## C. Layers, Masks and Blending  (guide ch. 3, p. 21)
 
@@ -151,13 +258,68 @@ with a reason when it is absent; on this machine both ran.
 - [x] X8's two added modes are present *and* arithmetically right: Linear Burn
       darkens through `blend_arrays` rather than merely appearing in the list —
       `test_x8_linear_burn_and_linear_light`
+- [x] Layer groups, composited as a unit — `test_layer_groups`
 - [x] Every case in `test_parity.py` is cited by some box here, and every case
       cited here exists — checked both ways round rather than asserted —
       `test_every_case_is_cited_and_every_citation_exists`
-- [ ] Layer offsets: a layer smaller than the canvas is placed at the top-left
-      rather than at its stored position. `spp_document` already reports this
-      as a note — "PhotoPlus's own layer offset has not been found" — so the
-      app knows it is wrong and says so.
+- [x] Layer offsets: an imported layer smaller than the canvas is placed where
+      the document put it, not at the top-left. Negative offsets included —
+      Serif's own assets run to (-976, -1025) —
+      `test_spp_layer_lands_at_its_stored_offset`
+- [ ] Layer offsets out of a **pre-X3** `.Spp`. The X3-or-later container keeps
+      the offset in each layer's `Transform` and that is read; no field in
+      `CLayer::Serialize` has been identified as one, and Jan's single pre-X3
+      document is one full-canvas layer, so nothing in that tier could catch a
+      wrong answer. Such a layer is still placed at the top-left and
+      `spp_document` still says so as a note.
+- [ ] **Clip to Layer Below.** Right-click an adjustment layer and the
+      adjustment stops affecting the whole composite and affects only the one
+      layer beneath it (`mE8b6UqWcIQ`). It is datable: `sZ1H8nLu-sU` is a video
+      *about working around its absence in X4*, so it arrived in X5 and X8 has
+      had it for three releases. `clip_to` appears nowhere in `paint.py`. This
+      is the mechanism the second open box in **D** is missing.
+- [ ] Reveal All / Hide All as mask commands — Layers ▸ Mask ▸ Add ▸ Hide All,
+      then paint white to let the layer through (`S8U00gKD4Yc`, `lT2MEI0iw70`) —
+      and the rule three videos state outright, that an adjustment layer arrives
+      with a reveal-all mask already on it (`hMbp4JOfTFk`, `l3t2PS2x9D0`,
+      `JGQ38Vv1hlM`). Masks here are added blank or from a selection; there is
+      no all-black or all-white command and no mask by default.
+- [ ] **A layer's pixels cannot be moved at all, and this is the biggest thing
+      the forum found.** There is no Move tool among the rail's 26, and
+      `build_transform` — the whole of Free Transform's matrix — takes a scale,
+      an angle and a skew and **no translation**, so its nine handles can make a
+      layer any size and any angle at any shear and cannot shift it one pixel
+      sideways. The guide pass recorded the symptom one level down — the layer
+      *offset* box, which JAN-786 has since ticked for X3-or-later documents —
+      and missed the cause: being able to *read* a stored offset is not being
+      able to change one. Three forum topics describe a
+      workflow that needs it and stops dead here: t453 (*"Use the Move tool to
+      reposition the new layer as required"* — two A4 photos side by side on
+      A3), t630 (*"Paste this onto the larger image, suitably positioned and
+      sized"*), t811 (*"The new Layer can be moved to wherever you want it"*).
+- [ ] **The clipboard.** The Edit menu holds Undo and Redo and nothing else —
+      no Cut, no Copy, no Paste, no Paste as New Layer — and `paint.py` never
+      touches `QApplication.clipboard()`. The app's own hover text says
+      otherwise: `CONTROL_HINTS['edit']` reads *"Undo, the clipboard, and the
+      current selection"*, so this is a promise on screen with nothing behind
+      it, which is the JAN-727 fault as much as a missing feature. The same
+      three topics as the box above reach for Ctrl+C and Ctrl+L by name, and
+      t811's whole thread is two helpers talking a user through a copy/paste
+      that cannot be performed here.
+- [ ] **A selection from a layer's own transparency.** Ctrl-clicking a layer
+      thumbnail to get a selection of its opaque pixels — the first thing
+      t242's helper reaches for, and the quickest route to the register's
+      already-ticked mask-from-selection. The Magic Wand gets there on a flat
+      shape, which is the other half of the same answer, so t242's workflow does
+      complete; what is missing is the exact one-click route and the only one
+      that is reliable on an anti-aliased edge.
+- [ ] **Disabling a mask without deleting it, and the mask/layer link.** A
+      mask can be added, edited, applied and deleted; it cannot be switched off
+      and left in place, and nothing links it to the layer's position (there
+      being no position — see above). t272's author fixed his export by
+      shift-clicking one of *"three icons: a white box with overlapping circle
+      and square, a chain link, and a plain white box"* and then asked what he
+      had disabled. All three are missing here.
 
 ## D. Making Image Adjustments  (guide ch. 4, p. 31)
 
@@ -200,11 +362,118 @@ with a reason when it is absent; on this machine both ran.
 - [x] Lens correction's vignette darkens the corners —
       `test_lens_correction_vignette_darkens_the_corners`
 - [x] Lens Correction Studio is reachable — `test_lens_correction_studio_reachable`
-- [ ] **Adjusting raw images (p. 38).** No raw support of any kind: no raw
-      decoder, no `.dng`/`.cr2`/`.nef` path, no raw dialog. A whole guide
-      section with nothing behind it, and the largest gap in chapter 4.
-- [ ] Adjustment layers restricted by a mask — the layer takes a mask, but the
-      adjustment applies to the whole composite below it.
+- [x] Adjustment layers restricted by a mask: the adjustment reaches only where
+      the mask reveals, and the layers below are still untouched —
+      `test_an_adjustment_layer_mask_restricts_it_to_the_masked_area`
+- [x] …through the Layers panel's own Add Mask, with the brush redirected to the
+      mask — `test_an_adjustment_layer_takes_a_mask_from_the_layers_panel`
+- [x] …or from the selection —
+      `test_an_adjustment_layer_mask_from_a_selection_follows_the_selection`
+- [x] A partial (feathered) mask gives a partial adjustment, not an on/off one —
+      `test_a_partial_adjustment_layer_mask_gives_a_partial_adjustment`
+- [ ] **Makeover Studio** — a guided retouch studio that sequences whiten
+      teeth, remove blemishes, dark circles, smooth skin and suntan, with a
+      "show me how" for each and a "do this for me" that carries the step out.
+      X8's own promo names it beside Surface Blur and the Clone tool
+      (`2WC0JceVHho`) and five videos demonstrate it (`dnfzNSA44PE`,
+      `bw5J8xusBTo`, `OTq_7HTTXI4`, `cdCRMYZxIM4`, `W7I4C8GqOZs`). The
+      individual retouches are ticked in **G** and **K**; the studio that
+      sequences them is absent. Carried by rule 2 — but note that the witness
+      is the X8 video, which makes this the one rule-2 line with target-version
+      evidence behind it.
+- [ ] PhotoFix's own masking: a mask brush with Select and Protect modes and a
+      green overlay (`V1PHl6wOydc`), and the gradient masks X7 added to fade an
+      adjustment into the photo (`oj_VRbfU7Wg`). The studio is ticked above;
+      limiting what it touches is not in it.
+- [ ] Two X8 mechanisms for aiming an adjustment that are *not* the mask above,
+      and both stay open in **C**: the reveal-all mask every adjustment layer is
+      created with, and Clip to Layer Below. Masking works; arriving already
+      masked, and restricting to exactly one layer rather than the composite
+      below, do not.
+
+### Adjusting raw images  (guide ch. 4, p. 38)
+
+The largest gap in chapter 4 when the guide pass wrote it, and the clearest
+statement of intent in the whole video set with it: four promos sell the Raw
+Studio as the professional case (`A0FBv46J1v0`, `aPFQvDvBZfc`, `k9ryjylFA9c`,
+`6PKZkKTci4A`) and a working photographer names opening Hasselblad 3F-as-DNG
+and Canon raw directly as why he uses it (`xJfYotsghSE`, JAN-784). JAN-789
+closed it.
+
+- [x] A camera raw file decodes to a picture, and the colour filter array is
+      read off the file — `test_a_raw_file_decodes_to_a_picture`
+- [x] The guide's extensions route to the raw path, and `.png`/`.jpg`/`.spp` do
+      not — `test_the_open_path_recognises_the_raw_extensions`
+- [x] Opening one builds a real document, under `.dng`, `.cr2` and `.nef` alike
+      — `test_opening_a_raw_file_builds_a_document`
+- [x] What Import Raw was set to is what ends up in the document —
+      `test_the_import_raw_settings_and_not_qts_defaults_are_what_open`
+- [x] Import Raw is on the File menu — `test_import_raw_is_on_the_file_menu`
+- [x] The dialog develops a preview, reads a histogram off it, and reports the
+      size, the sensor and the clipping —
+      `test_the_import_raw_dialog_builds_over_a_raw_file`
+- [x] All five of the guide's filters have a box, each enables and collapses on
+      its own, and the boxes are what the decoder is told (p. 40) —
+      `test_every_import_raw_filter_is_in_the_dialog_and_reaches_the_decoder`
+- [x] An enabled filter left alone is not the same as a disabled one, which is
+      what a per-filter Enable means —
+      `test_a_disabled_filter_is_not_an_identity_filter`
+- [x] White balance moves the colour cast, and the as-shot multipliers come off
+      the file — `test_white_balance_moves_the_colour_cast`
+- [x] As shot, Auto and Daylight are three different white balances —
+      `test_the_white_balance_sources_are_not_all_the_same_develop`
+- [x] Lighting's exposure runs in stops — `test_raw_exposure_runs_in_stops`
+- [x] The guide's levels preprocessing (p. 39) is on by default and lifts an
+      underexposed shot — `test_raw_auto_levelling_is_the_guides_preprocessing`
+- [x] Highlight recovery recovers a blown highlight —
+      `test_highlight_recovery_changes_the_blown_corner`
+- [x] The histogram reports highlight clipping as a figure, which is what the
+      guide asks it for — `test_the_histogram_reports_highlight_clipping`
+- [x] Noise reduction, before demosaic where the noise is —
+      `test_raw_noise_reduction_changes_the_pixels`
+- [x] Chromatic aberration removal —
+      `test_raw_chromatic_aberration_rescales_the_outer_channels`
+- [x] Output Format ▸ Bit Depth, 16 by default and 8 on request (p. 40) —
+      `test_the_output_bit_depth_is_honoured`
+- [x] Output Format ▸ Colour Space: sRGB, AdobeRGB, ProPhoto and WideGamut are
+      four different develops — `test_the_output_colour_space_is_honoured`
+- [x] With no decoder installed the file still opens, marked undeveloped, and
+      the message names what to install —
+      `test_without_a_decoder_the_raw_file_still_opens_undeveloped`
+- [ ] **A 16-bits/channel document *from a raw file*.** The guide (p. 39) says
+      opening a 16-bit raw automatically adopts a 16-bits/channel colour mode.
+      The develop runs at 16 bits and the histogram and the clipping figure are
+      read off that, and the document is still brought down to 8 and says so.
+      **Re-stated now that JAN-788 has landed:** this box used to read "every
+      `Layer.img` here is 8-bit", and that is no longer true — a 16-bit *file*
+      opens as a 16-bit document, and the compositor blends at depth. What is
+      left is the one funnel between them: `open_raw_path` hands the develop to
+      `canvas.load(pil2q(pil))`, and `pil2q` ends in
+      `convertToFormat(Format_ARGB32)`, which is 8-bit by construction. So this
+      is no longer a missing mode waiting on another card; it is two finished
+      halves not yet joined, and the join is the whole of it.
+- [ ] **Import Raw's multi-file queue.** The guide (p. 39) loads the next raw
+      file automatically until all are loaded. PAINTcanvas holds one document at
+      a time, so what a second one means here is a decision, not an omission, and
+      it is not taken in this pass.
+- [ ] **Drag and drop a raw file onto the window** (p. 39). The app accepts no
+      drops of any kind, raw or otherwise, so this is not a raw gap. Offscreen
+      cannot answer it either.
+
+**What the old box got wrong, recorded because this register's whole claim is
+that it does not do this.** The box read *"No raw support of any kind: no raw
+decoder, no `.dng`/`.cr2`/`.nef` path, no raw dialog."* The first and third were
+true. The second was not: Qt reads camera raw on this machine, via KDE's
+kimageformats and its LibRaw-backed `kimg_raw.so`, which registers `dng`, `cr2`,
+`nef`, `arw`, `raf`, `orf` and twenty more. `QImage('shot.dng')` came back with
+a picture before any of this was written, and PAINTcanvas at `main` opened one —
+measured, not reasoned. What it could not do was *adjust* it, which is the whole
+of the guide's section. The sibling box, *"the layer takes a mask, but the
+adjustment applies to the whole composite below it"*, was simply wrong:
+`_apply_adjust_layer` has gated the adjustment on `opacity * mask/255` per pixel
+since adjustment layers were built. Both boxes were written by reading the code
+rather than running it. That is the failure this file is written to prevent, and
+it got into the file itself on day one.
 
 ## E. Adding Image Effects  (guide ch. 5, p. 47)
 
@@ -227,15 +496,73 @@ with a reason when it is absent; on this machine both ran.
       `test_warp_studio_counterpart_is_reachable`
 - [x] Lens flare — `test_lens_flare_adds_light`
 - [x] Defringe / matting keeps the frame — `test_defringe_matting_keeps_the_frame`
-- [ ] **Filter layers (p. 48).** Filters apply destructively to the active
-      layer. The guide's filter *layer* — a filter that sits in the stack and
-      stays re-editable, the way the adjustment layers in **D** already do — has
-      no counterpart. The adjustment-layer machinery is the obvious place to
-      build it.
-- [ ] **3D layer effects (p. 58).** None. No bump map, no pattern map, no 3D
-      lighting model. The 2D eight are all there is.
-- [ ] Effects as re-editable layer *properties* rather than one-shot
-      applications — the same gap as filter layers, one level up.
+- [x] **Filter layers (p. 48)**, under Layer ▸ Add Filter Layer —
+      `test_filter_layer_menu_offers_the_guide_filters`
+- [x] …and they are non-destructive: the filter is in the stack, so the pixels
+      underneath are untouched and only the composite is filtered —
+      `test_filter_layers_are_non_destructive`
+- [x] …and they stay re-editable: drop the radius on a filter layer already in
+      the stack and the composite follows, with no second application and no
+      undo — `test_filter_layer_is_re_editable_after_the_fact`
+- [x] Every filter-layer type resolves to a working filter, not merely to
+      something callable — `test_every_filter_layer_type_builds_a_working_filter`
+- [x] A filter layer survives a `.pcanvas` round trip, because re-editable only
+      until the file closes is not re-editable —
+      `test_filter_layer_survives_a_project_round_trip`
+- [x] **3D layer effects (p. 58)**, under Effects ▸ 3D Layer Effects —
+      `test_3d_layer_effects_are_reachable`
+- [x] Bump Map takes its height from the layer's own luminance, so a tonal ramp
+      comes back with relief and a flat layer has no height field at all —
+      `test_3d_bump_map_lights_the_layers_own_luminance`
+- [x] Pattern Map is the other height source, and the difference is exactly
+      that it reliefs a layer holding no variation of its own; every pattern in
+      the gallery does — `test_3d_pattern_map_reliefs_a_flat_layer`
+- [x] The 3D lighting model on its own: move the light to the opposite bearing
+      and the render changes, and at depth 0 there is no surface so the same two
+      bearings render identically — `test_3d_lighting_model_answers_to_the_light`
+- [x] **Effects as re-editable layer *properties*** rather than one-shot
+      applications: the effect sits on the layer, the layer's own pixels are
+      never written, and switching it off returns the composite to the plain
+      layer — which is the test the Effects menu's destructive dialogs cannot
+      pass — `test_layer_effects_are_re_editable_properties`
+- [x] …with a stack editor that adds, reorders, switches off and retunes each
+      of the ten kinds, and whose Cancel takes a just-added effect back off —
+      `test_layer_effect_stack_editor_opens_every_kind`
+- [x] …and selecting the other effect in the stack shows its controls and only
+      its controls —
+      `test_layer_effect_editor_shows_only_the_selected_effects_rows`
+- [x] …and the stack round-trips through a project, order, params and off-flag
+      alike, while an effect-free layer grows no `effects` key —
+      `test_layer_effect_stack_round_trips_through_a_project`
+- [x] …and bakes down on a merge, because the effects belong to that layer's
+      own pixels — `test_layer_effects_bake_down_on_merge`
+- [ ] A Layer Effects *library*: a tab of saved effect combinations in user
+      categories, with "add the current layer's effects" to put a new one into
+      it and a click to apply one (`AgC_GA6Kt1A`). The eight 2D effects are
+      ticked above; there is nowhere to save a combination of them by name.
+- [ ] A Spherize / polar-coordinate distort. Effects ▸ Distort holds Motion
+      Trail, Twirl, Depth of Field and Liquify Studio; a sphere is the one
+      classic warp of the set that is absent. The forum's t655 wants a sphere
+      montage, had notes for doing it in PhotoPlus and lost them, and the
+      thread's only answer is a Photoshop video. Liquify can be driven there by
+      hand, which is why this is small.
+- [ ] **How a filter layer presents itself**, which is the part of the
+      most-demonstrated feature in the video set that the mechanism above does
+      not cover. Ten of the 88 say "filter layer" in so many words
+      (`ycdIFAO5UHQ`, `t1dDZxXi5qY`, `3S7QzLsfJik`, `pmsJbKEOZRk`,
+      `cYlBBivp7d4`, `AFcY1ttgePY`, `Oe89gINXDLY`, `1chQvByhyr4`,
+      `7RmDhfZg92s`, `k9ryjylFA9c`), as does `lT2MEI0iw70` among the nine, and
+      between them they document more shape than JAN-790 built. Ticked by it:
+      the layer in the stack, double-click to re-edit, several filters stacked
+      each with its own enable box and properties, and the layer's opacity
+      dialling the effect back. **Measured as still absent:** the filter
+      *group* the layer lands in and the badge drawn on it — `grep` finds no
+      filter group and no row badge in `paint.py` — and the "Replace selected"
+      checkbox you clear to stack rather than swap, which does not occur at
+      all. PhotoFix is the same route again and also still one-shot
+      (`V1PHl6wOydc`). Kept rather than dropped with the box it came from,
+      because the mechanism landing is not the presentation landing (JAN-784,
+      JAN-790).
 
 ## F. Manipulating Images  (guide ch. 6, p. 61)
 
@@ -268,9 +595,24 @@ with a reason when it is absent; on this machine both ran.
       `test_an_adjustment_stays_inside_the_selection`
 - [ ] A named crop *definition* with a stored aspect and output size (guide
       p. 71, and one of X8's new features). The crop tool is free-form with
-      handles; there is no preset list.
+      handles; there is no preset list. X8's promo is specific about what the
+      re-engineered crop does — live feedback as the area moves, and cropping
+      to *specific pixel sizes and aspect ratios* (`2WC0JceVHho`) — and the
+      older tutorials show the preset list it comes from: 7×5 (`2jiutzJSKvw`),
+      8×10 chosen to match a picture frame (`_bD1BIZMqkQ`), a print-size
+      drop-down in Quick Fix Studio (`F-kXQJumhas`) and an aspect-ratio list
+      inside PhotoFix (`Oe89gINXDLY`, `KwoXqa0NAmc`).
+- [ ] **Non-destructive crop**: re-cropping reveals the area the first crop
+      discarded. X6 shipped it as a headline — "click Reveal All and perform
+      your crop again", even after several later edits (`ITtAIRbyyQk`,
+      `6PKZkKTci4A`) — `8Opq6ubxZaQ` shows it *on by default* with a
+      "destructive" checkbox to turn it off, and X8 re-engineered the tool
+      around it (`2WC0JceVHho`). Crop here throws the pixels away.
 - [ ] Straightening against a drawn reference line rather than a typed angle
-      (p. 68). `straighten(angle)` takes the number; the guide draws the line.
+      (p. 68). `straighten(angle)` takes the number; the guide draws the line,
+      and so do `ycdIFAO5UHQ`, `V1PHl6wOydc`, `KwoXqa0NAmc`, `F-kXQJumhas` and
+      — inside Lens Correction — `gz8jkgv_uVk`. Where a typed angle appears at
+      all it is offered *beside* the line, not instead of it.
 
 ## G. Painting, Drawing and Text  (guide ch. 7, p. 79)
 
@@ -289,12 +631,111 @@ with a reason when it is absent; on this machine both ran.
 - [x] The retouch set: dodge, burn, heal, sponge, red-eye —
       `test_retouch_tools_cover_the_guide`
 - [x] Red-eye removal takes the red out — `test_red_eye_takes_the_red_out`
-- [ ] **Editable vector shapes (p. 89).** The shape tools rasterise on release.
-      The guide's QuickShapes keep node handles and stay editable.
-- [ ] Text on a path, and text in a frame that reflows (p. 97).
-- [ ] A brush *library* with per-brush texture, spacing and dynamics (p. 80).
-      There is a size and a tool; there is no brush gallery.
-- [ ] Pressure sensitivity from a graphics tablet (p. 81).
+- [x] **Editable vector shapes (p. 89).** A QuickShape lands on a shape layer
+      that keeps its spec and re-renders, exactly as the text layer does —
+      `test_a_quickshape_lands_on_an_editable_shape_layer`
+- [x] The Node Edit Tool is picked for you once a shape is drawn (p. 91), and
+      dragging the top control handle right morphs the pentagon to a hexagon,
+      heptagon, octagon (p. 92) — `test_dragging_a_node_handle_morphs_the_shape`
+- [x] "The rectangle has just one control, the polygon has two" (p. 91); an
+      ellipse has no intelligent property and gets none —
+      `test_a_rectangle_has_one_control_and_an_ellipse_none`
+- [x] Several shapes on one shape layer, meeting as New / Add / Subtract /
+      Intersect / Exclude (p. 90) — `test_shapes_combine_on_one_shape_layer`
+- [x] The three destinations on the context bar — Shape Layer, Paths, Fill
+      Bitmaps (p. 89) — `test_a_shape_can_be_drawn_as_a_path_or_as_a_bitmap`
+- [x] A shape layer's nodes survive being saved and reopened —
+      `test_a_shape_layer_survives_a_project_roundtrip`
+- [x] Rasterize a shape or text layer to a standard one (p. 96), keeping the
+      pixels and dropping the nodes —
+      `test_rasterizing_keeps_the_pixels_and_drops_the_nodes`
+- [x] **A brush library (p. 80)**, grouped into categories, every preset
+      complete, and the number in each name is the diameter —
+      `test_the_brush_library_is_grouped_and_fully_specified`
+- [x] Picking one out of the gallery loads it into the canvas —
+      `test_picking_a_brush_from_the_library_paints_with_it`
+- [x] "You can also create your own brush from within the tab" (p. 80) —
+      `test_a_brush_of_your_own_joins_the_library`
+- [x] Per-brush **spacing**, and it changes the stroke —
+      `test_brush_spacing_changes_the_stroke`
+- [x] Per-brush **hardness**, from a soft fade to a hard disc —
+      `test_brush_hardness_changes_the_edge`
+- [x] Per-brush **texture** — chalk and spatter leave paper showing where a
+      smooth tip is solid — `test_a_textured_tip_leaves_the_paper_showing`
+- [x] Per-brush **dynamics**: the Controller set to Pressure narrows the stroke
+      as the pressure drops (pp. 81, 83) —
+      `test_pressure_dynamics_narrow_the_stroke`
+- [x] "Each sample clearly shows the brush tip and stroke" (p. 80) — the
+      gallery row is rendered by the engine that paints —
+      `test_a_brush_sample_shows_its_own_tip_and_stroke`
+- [ ] **Scratch Remover.** The guide's own retouch list is Red Eye, Smudge,
+      Blur, Sharpen, Dodge/Burn, Sponge and Scratch Remover (p. 32). Six are
+      ticked above or in **K**; this is the seventh, and it is not the clone
+      tool — `EfokccVJGdk` is explicit that it takes a source the same way but
+      *blends and restores* instead of copying. Four more name it as a headline
+      repair tool (`A0FBv46J1v0`, `aPFQvDvBZfc`, `posidZRoDQg`, `W7I4C8GqOZs`).
+- [ ] **The brush and the eraser show no outline, at any size.** The canvas
+      sets `Qt.CrossCursor` once in `__init__` and never changes it, so the
+      pointer is the same few pixels of crosshair whether the tool in hand
+      paints 1 px wide or 200 — which is the spin box's full range. The forum's
+      t507 asks X8 to let him *recolour* the eraser's circle because on some
+      images he cannot see where it is; here there is no circle to recolour,
+      which makes this a gap one step behind the one he reported.
+- [ ] **A painting tool on a layer that cannot take paint says nothing.**
+      Measured: with a Levels adjustment layer active, a brush stroke writes
+      red into that layer's `img`, consumes an undo slot, and changes the
+      composite by nothing at all — `add_adjust_layer`'s own docstring calls
+      that image a *"placeholder (never drawn)"*, and the compositor skips it.
+      Group markers are skipped the same way. No cursor change, no status line,
+      no refusal. This is the forum's t447 exactly — *"I try to use the eraser
+      tool but the cursor remains as a block"* — including the answer its helper
+      gave, which is the behaviour this app owes and does not have: *"I would
+      expect the cursor to be a 'Not Allowed' symbol if there's any reason why
+      the chosen operation can't currently be performed."* X8's cause was a
+      locked layer, which PAINTcanvas does not have; the silence is ours.
+- [ ] **Tool and text defaults that persist.** Every new text layer starts from
+      `mousePressEvent`'s own literals, and the brush size, wand tolerance and
+      the rest reset with the process. The forum's t407 is a user building
+      twenty-odd movie titles and changing four things — colour, font, size,
+      weight — on every one, told by the thread that no, there is no way to set
+      them up front. This is cross-cutting: it is item **X-3** in WEBcreator's
+      register (*defaults that do not persist*), reported in all five Serif
+      apps, so the mechanism belongs to the suite and only the control list is
+      this app's. Noted here, owned there.
+- [ ] **Pressure sensitivity from a graphics tablet (p. 81).** `Canvas` now has
+      a `tabletEvent` that reads `QTabletEvent.pressure()`, routes it through
+      the brush's Controllers, and treats the pen's rubber end as the eraser —
+      and the box above proves the *mapping* from a pressure to a stroke width
+      through the real stroke engine. **This box stays open deliberately.**
+      Offscreen has no tablet, so no case in `test_parity.py` can say a pen
+      reaches that handler: a synthesised `QTabletEvent` would assert that the
+      method runs, which is the kind of tick this register exists to refuse.
+      **What is outstanding is one hand-check on Jan's machine** — paint with
+      the tablet, with a Pen-tablet preset loaded, and watch the stroke taper.
+      Until that is done it is code, not parity (JAN-791). The videos say what
+      the hand-check should look for: Warp Studio puts it on the context toolbar
+      as a "use pen pressure" checkbox (`b2CpvACIS-M`) and a working
+      photographer names the tablet as part of his workflow (`xJfYotsghSE`,
+      JAN-784).
+- [ ] Pressure Studio: calibrating the tablet and assigning its keys from
+      inside the application (p. 81). Not started.
+- [ ] The Text Selection Tool (p. 97) — type on the image and get a selection
+      marquee in the shape of the glyphs, to fill unusually.
+- [ ] Edit Fill on a text layer: swap the solid colour for a linear, radial,
+      conical or square gradient (p. 96).
+
+**Text on a path and text in a reflowing frame moved to section K, and here is
+why.** The register used to carry them here, cited to p. 97. They are not in
+this guide. `path` occurs eleven times in `guide.txt` and every one of them is
+the *shape* sense — the Shape Layer / Paths / Fill Bitmaps destinations at
+p. 89, the `Image ▸ Rotate` submenu's Path entry, and `paths, 89` in the index.
+Nothing in chapter 7 puts type on a curve or in a box that re-breaks. Page 97
+is "To create a text selection", the Text Selection Tool, which is a different
+feature and now has its own open box above. Both behaviours are built and both
+are ticked — in **section K**, where beyond-X8 work belongs, because ticking
+them here would be reading a PagePlus feature into a PhotoPlus page, which is
+the mistake the precedence rule at the top of this file exists to prevent
+(JAN-791).
 
 ## H. Colour and Greyscale  (guide ch. 8, p. 99)
 
@@ -306,11 +747,101 @@ with a reason when it is absent; on this machine both ran.
 - [x] A histogram, which every Levels and Curves page leans on —
       `test_histogram_widget_constructs`
 - [x] Greyscale conversion offered — `test_greyscale_conversion_is_offered`
-- [ ] **Colour modes (p. 104).** No mode switching at all: no CMYK, no indexed
-      colour, no duotone, no 16-bit-per-channel. Everything is 8-bit RGBA. Half
-      of chapter 8 with nothing behind it.
-- [ ] ICC colour management and soft-proofing (p. 105).
-- [ ] A saveable palette / swatch set.
+- [x] **Colourising a black-and-white photograph** — wand-select a tone, mask a
+      colour layer to the selection, blend it as Colour, and the photograph's
+      own luminance survives while the hue arrives: measured at 198.8 on a
+      subject whose tone was 200, where flat blue would have dragged it to 78.
+      The unselected grey is untouched to the byte. The forum found this twice
+      from opposite ends — t1030 stays on PhotoPlus *"for colourising comics,
+      using the Select and Fill functions, and I haven't found those anywhere
+      else"*, and t1224 is a whole topic where nobody could name an in-app
+      answer and the thread settled on MyHeritage and ChatGPT. Three existing
+      parts composed, so this box is the composition and the case is its proof —
+      `test_a_grey_photo_is_colourised_by_selecting_and_filling`
+
+**Colour modes (pp. 104–105).** This box used to read *"no CMYK, no indexed
+colour, no duotone, no 16-bit-per-channel"*, and three of those four were never
+X8 features. The guide's own `Image ▸ Colour Mode` table has **six** entries:
+three spaces (RGB, Lab, Greyscale) by two depths (8 and 16 bits per channel).
+CMYK in X8 is a *picking* model on the Colour tab (p. 100), not a document mode,
+and it is the only occurrence of the word in the guide; *indexed* and *duotone*
+do not occur at all. Where the depth lives — in `Layer.img`, as the QImage
+format — was decided before any of this was built and is written down in
+[`COLOUR-MODES.md`](COLOUR-MODES.md), along with why the deep modes carry a
+smaller command set, which is X8's behaviour and not a shortcut.
+
+The video set backs the two real gaps the correction left, which is why they
+were built rather than re-argued: two of the nine ambiguous ids are whole
+tutorials about Lab — `731CLAW6jZQ` boosts colour with s-curves on the a and b
+channels and `qxWZPMefR2s` converts to black and white on the Lightness channel
+alone, both opening with Image ▸ Colour Mode ▸ Lab 16 Bits/Channel. X7's promo
+sells Lab as its headline (`oj_VRbfU7Wg`); X5's sells 16-bit editing, 16-bit
+export and 16-bit HD Photo (`k9ryjylFA9c`, `A0FBv46J1v0`) — all JAN-784.
+
+- [x] The six modes of the guide's table, and only those six (p. 105) —
+      `test_colour_mode_menu_is_the_guides_six`
+- [x] 16 Bits/Channel moves the buffers, not a flag: every layer comes out
+      `Format_RGBA64` — `test_sixteen_bit_mode_widens_every_layer`
+- [x] …and a filter or adjustment layer created *while* the document is deep is
+      deep too, which is the half the widening above does not cover —
+      `test_a_live_layer_added_in_a_deep_mode_is_deep`
+- [x] …and the bits are really there: a gamma through the depth-aware tier
+      keeps all 1024 steps of a ramp where the 8-bit path collapses to 213 —
+      `test_sixteen_bit_levels_keeps_more_than_eight_bits_of_tone`
+- [x] Lab mode really stores L\*/a\*/b\* and displays back as the colour it
+      holds — `test_lab_mode_really_encodes_and_decodes`
+- [x] Greyscale mode really desaturates every layer, which `Adjust ▸ Greyscale`
+      on one layer does not — `test_greyscale_mode_desaturates_the_pixels`
+- [x] A 16-bit document saves and reloads at 16 bits, to the exact numbers —
+      `test_sixteen_bit_project_round_trips`
+- [x] A 16-bit *file* opens as a 16-bit document, with no menu visit (p. 104) —
+      `test_a_sixteen_bit_file_opens_as_a_sixteen_bit_document`
+- [x] The compositor blends at the document's depth — the place a depth is
+      easiest to lose — `test_sixteen_bit_compositing_stays_sixteen_bit`
+- [x] The deep modes carry a smaller command set, as X8's do (p. 105) —
+      `test_deep_mode_restricts_the_command_set`
+- [x] …including the Adjustments panel, which is the second route to the same
+      commands — `test_the_adjustments_panel_is_gated_with_the_menu`
+- [x] …and the funnel every 8-bit op reaches a layer through refuses rather
+      than truncating one — `test_the_eight_bit_funnel_refuses_rather_than_truncating`
+- [x] …which is why the guard sits at the funnel and not at the menu: a live
+      preview dialog reaches it directly, and leaves a deep layer alone —
+      `test_a_live_preview_dialog_cannot_truncate_a_deep_layer`
+- [x] The title bar shows the mode after the file name, zoom and image size,
+      in that order (p. 105) —
+      `test_title_bar_carries_the_mode_after_name_zoom_and_size`
+- [x] A new image is created in a chosen Colour Mode and Bit Depth, from both
+      File ▸ New and the Startup Assistant (p. 105's table, first row) —
+      `test_new_image_offers_colour_mode_and_bit_depth`
+- [x] A saveable palette: the swatch set takes a colour and gives it back —
+      `test_the_swatch_set_takes_a_colour_and_gives_it_back`
+- [x] …and writes out to a file and reads back, a bad file leaving the loaded
+      set alone — `test_a_swatch_set_saves_and_loads`
+- [ ] **The Colour tab's working colour model (p. 100).** "The Colour tab makes
+      it possible to set the working colour model before colour selection: RGB;
+      CMYK; HSB sliders; HSL sliders; HSL Colour Wheel; HSL Colour Box;
+      Greyscale; or Lab." Eight ways to *pick* a colour, of which this app has
+      one. A new box: the old register had none for it, and pinned CMYK to the
+      document-mode box where X8 does not have it.
+- [ ] **ICC colour management (p. 40), re-cited.** This box used to say "ICC
+      colour management and soft-proofing (p. 105)" and p. 105 says neither
+      word. The guide's *only* colour-management sentence is on p. 40, about
+      Import Raw's Colour Space drop-down (sRGB / AdobeRGB / ProPhoto /
+      WideGamut): "you'll need to enable colour management and pick the same
+      colour space as your chosen workspace." There is no soft-proofing chapter,
+      no proof-colours command and no profile dialog in the 123 printed pages,
+      so there is nothing to tick against for one. What is genuinely open is the
+      Import Raw dialog this app has no counterpart for at all — which belongs
+      with it, and is counted once, here.
+- [ ] **The foreground and background colour *pair*.** The saveable swatch set
+      above is the saved-set half of the old box; this is the other half, and it
+      is untouched. The Colour tab in the videos is a *pair* — set by left- and
+      right-click, with a swap arrow and a reset button — and erasing on the
+      background layer exposes the background colour (`RE4zKqHtRcQ`,
+      `nVUIpjyL6LU`, `3YITip2LL5E`, JAN-784). Measured here: there is no second
+      colour in `paint.py` at all. Split out rather than closed with the set,
+      because ticking the pair on the strength of a swatch file would be exactly
+      the kind of tick this register refuses.
 
 ## I. Printing and Exporting  (guide ch. 9, p. 107)
 
@@ -320,11 +851,74 @@ with a reason when it is absent; on this machine both ran.
 - [x] An export optimiser (Reduce File Size) — `test_optimiser_reachable`
 - [x] And it optimises: quality 20 comes out smaller than quality 95 —
       `test_optimiser_actually_shrinks`
-- [ ] **Printing the image (p. 108).** There is no print path for the document
-      at all. `QPrinter` appears exactly once in `paint.py`, inside the help
-      viewer, which prints the *manual*. The one chapter-level feature in the
-      guide with no counterpart whatsoever.
-- [ ] Print layout: tiling, multiple-up, crop marks (p. 110).
+- [x] **What is on screen is what is written.** The display and the save path
+      call the same `composited()`, so there is no second flattener to disagree
+      with the first — but the register does not tick arguments, so the case
+      builds the forum's own shape (a layer masked over half its width), takes
+      the screen's composite, writes the file through the app's save path, reads
+      it back and compares all 256 pixels. The forum's t272 is a masked layer
+      that looked right on screen, published right to PDF, and came out of the
+      JPEG with half the image unmasked —
+      `test_the_screen_and_the_exported_file_are_the_same_composite`
+- [x] **Printing the image (p. 108).** File ▸ Print Studio… (Ctrl+P) and
+      File ▸ Print Image… (Shift+Ctrl+P). Until JAN-787 there was no print path
+      for the document at all — `QPrinter` appeared exactly once in `paint.py`,
+      inside the help viewer, printing the *manual*. The case drives a real
+      `QPrinter` writing a PDF and reads the file back off disk —
+      `test_print_puts_a_page_through_a_real_printer`
+- [x] Print Studio's three print modes: single image, print layout, contact
+      sheet (pp. 108–109) — `test_print_studio_offers_the_three_modes`
+- [x] Multiple-up: several pictures to one sheet, in cells that do not overlap
+      (p. 110) — `test_multiple_up_fills_one_sheet_with_cells`
+- [x] The contact sheet is the same engine at a finer grid (p. 109) —
+      `test_contact_sheet_is_a_grid_of_thumbnails`
+- [x] Standard print sizes — ask for 6×4 in, measure 6×4 in (p. 109) —
+      `test_a_standard_print_size_is_honoured`
+- [x] Tiling: one picture across several sheets, every sheet at one scale and
+      the picture wholly covered (p. 109) —
+      `test_tiling_spreads_one_picture_over_several_sheets`
+- [x] …with an overlap between neighbouring tiles, to trim to when they are
+      pasted up — `test_tiling_leaves_an_overlap_to_trim_to`
+- [x] …and a tiled print drops the border and the caption, which would land in
+      the middle of the pasted-up picture —
+      `test_a_tiled_print_drops_the_border_and_the_caption`
+- [x] Fit image to cell / fill cell with image (p. 110) —
+      `test_fit_to_cell_and_fill_cell_differ_as_the_guide_says`
+- [x] Rotate for best fit, and only when it buys area (p. 111) —
+      `test_rotate_for_best_fit_turns_a_portrait_into_a_landscape_cell`
+- [x] …and the picture really lands on its side on the paper, read off the
+      pixels — `test_rotated_picture_really_lands_on_its_side`
+- [x] A border of a configurable width and colour (p. 111) —
+      `test_a_border_is_drawn_in_the_chosen_colour`
+- [x] A label under each picture: date, filename, sequence number, or a custom
+      combination of tokens (p. 111) —
+      `test_labels_say_date_filename_sequence_or_custom`
+- [x] …and the caption reaches the paper —
+      `test_a_label_is_actually_printed_under_the_picture`
+- [x] Close saves the settings without printing (p. 111, step 9) —
+      `test_print_studio_keeps_its_settings_when_closed`
+- [x] The preview is the print: one plan feeds both, so it cannot show one
+      thing and print another — `test_the_preview_is_the_print`
+
+**Two things section I deliberately does not claim.**
+
+*Several documents on one sheet.* The guide's Print Studio prints the
+**currently open documents** and can **Add Images** from disk (p. 109), so a
+Print Layout sheet in X8 can hold several *different* pictures. PAINTcanvas has
+one document open at a time, so every cell on a multiple-up sheet is the same
+picture. That is a real gap, but it is the tabbed-document gap wearing a print
+hat — it is section B's open box, not a second one here. The forum's t453 is
+exactly this user: two A4 photos onto one A3 sheet, which needs the print boxes
+above (now ticked), plus the clipboard box and the move box in **C** (still
+open), and so is the single topic that lands on the most open boxes at once
+(JAN-785).
+
+*Crop marks.* The original wording of this section's second open box read
+"tiling, multiple-up, **crop marks**". Tiling and multiple-up are the guide's
+(p. 109, p. 110); crop marks are not — `grep -i 'crop mark'` over the whole
+extracted guide returns nothing. They are built and they are tested, but as
+section K, because ticking them here would be ticking X8 parity against a
+feature X8 has no record of (JAN-787).
 
 ## J. X8's own *New features* list  (guide ch. 1, pp. 3–5)
 
@@ -347,8 +941,20 @@ the register can be sure it is measuring the target and not its ancestor.
 - [x] New Fill Layer: solid, gradient, pattern — `test_fill_layers`
 - [x] Blend Ranges — `test_blend_ranges`
 - [x] Transfer Colour — `test_transfer_colour`
-- [ ] A new filter engine (a performance claim, not a feature). No benchmark
-      exists to tick or decline it against; needs one before it can be either.
+- [ ] **A new filter engine — declined, with a measured reason (JAN-790).** This
+      is a *comparative* performance claim: X8's filters are faster than X7's.
+      Settling it needs a PhotoPlus binary to run against, and the clean-room
+      rule this app is built under forbids one, so it cannot be made here
+      and will not be made later. Declined rather than left mute, and declined
+      against a number rather than a shrug: `bench_filters.py` now times every
+      `flt_*` the Filter menu, the Filter Gallery and the filter layers all run.
+      Measured on this machine, 2828×2121 (6.0 Mpx), no OpenCV: Sharpen 43,
+      Contour and Emboss 38, Find Edges 37, Gaussian Blur 30, Unsharp Mask 26,
+      Add Noise 20, Soften 18, Surface Blur 9, Median 6 — megapixels per second.
+      The floor that keeps those honest is
+      `test_filter_engine_benchmark_meets_the_interactive_floor`; the numbers
+      themselves are not asserted, because a wall-clock assertion tight enough
+      to pin them is an assertion that fails on a busy machine.
 - [ ] Web-oriented crop with a stored crop *definition* — the same gap as the
       crop presets in **F**.
 - [ ] The HSL dropper is not a true no-op outside its band. Measured: it works
@@ -375,11 +981,17 @@ happened to WEBcreator's watermarker before JAN-677 found it.
 - [x] Smooth Skin portrait retouch — `test_smooth_skin_retouch`
 - [x] Smart enlarge, which X8's Image Size dialog has no answer to —
       `test_smart_enlarge`
-- [x] Layer groups, composited as a unit — X8 has none at all —
-      `test_layer_groups`
 - [x] A seasonal sticker library — resources X8 never shipped —
       `test_sticker_library_renders`
+- [x] Text in a frame that reflows when the frame is narrowed — **not an X8
+      feature**, see the note at the end of section G —
+      `test_a_text_frame_reflows_when_it_is_narrowed`
+- [x] Text on a path, glyph by glyph along the tangent — also not in the X8
+      guide — `test_text_runs_along_a_path`
 - [x] Auto-hiding dock edges — `test_autohiding_panels`
+- [x] Crop marks on a printed sheet — X8's Print Studio has none, and the
+      sheet it tiles or cuts up is the sheet that wants them —
+      `test_crop_marks_land_outside_the_picture`
 - [x] Every menu entry explains itself in a sentence (JAN-727) —
       `test_menu_entries_explain_themselves`
 
@@ -406,31 +1018,297 @@ other way: *"Edit in Serif PhotoPlus"*.
       it is taken, all 46 PhotoStack sections are out of scope here and none of
       them is counted as a gap in **A**–**J**.
 
-## M. Serif's PhotoPlus videos — the source this pass did not read
+Two of the forum's 23 PhotoPlus topics are PhotoStack topics and are declined
+here on this section's reasoning rather than on their merits: t269 (it will not
+shut down, holds 25% of a CPU, and the taskbar icon then does nothing) and t699
+(is the tag hierarchy a file you can carry to a new PC?). Both are squarely
+chapter 3 of a guide this app has no counterpart to. t94 is the lineage note
+that goes with them — *"PhotoPlus X5 still serves me well along with PhotoPlus
+Organizer"* — which is PhotoStack under the name it had before X8 renamed it,
+and is the only evidence in the corpus of how the pair were actually used
+together.
+
+## M. Serif's PhotoPlus videos — read, with a verdict each
 
 WEBcreator's register needed two passes because its first was written off
-video *titles*. JAN-226 was written to avoid repeating that, and the counting
-half is done — but the reading half is not, and it is the single largest
-remaining source.
+video *titles*. JAN-226 was written to avoid repeating that: the counting half
+landed with the register, and JAN-784 did the reading half before any build
+phase, so the register is written once rather than twice.
 
 Measured on this machine, off caption content rather than titles: **372** unique
 video ids have captions on disk (702 files — every video lands twice, as
-`<id>.en.json3` and `<id>.en-orig.json3`); **97** mention PhotoPlus; **88** have
-PhotoPlus as their subject; **61** of those carry ≥2,500 caption characters,
-i.e. are real tutorials rather than promos. **300,741 characters** of caption
-text in the subject set. The card budgeted for 8 videos; it is 88.
+`<id>.en.json3` and `<id>.en-orig.json3`, same content, so the set is
+de-duplicated by id); **97** mention PhotoPlus; **88** have PhotoPlus as their
+subject; **61** of those carry ≥2,500 caption characters, i.e. are real
+tutorials rather than promos. **300,741 characters** of caption text in the
+subject set. The card budgeted for 8 videos; it was 88.
 
-- [ ] Each of the 88 watched — read, not skimmed off its title — and either
-      matched to a line above or declined with a reason. 61 substantive
-      tutorials is a reading pass in its own right, which is why it is its own
-      card and not a box someone ticks in passing.
+**This section has no box.** The reading is done, and what it found lives in
+**A**–**K**, where a box can be ticked by code. What is left here is the
+ledger: every one of the 88 gets exactly one verdict, under *Matched* or under
+*Declined*, and is named there. Because the ledger is the deliverable it is
+checkable rather than asserted — every id is in backticks, so pulling
+`` `[A-Za-z0-9_-]{11}` `` out of this section and comparing it against the 88
+both ways round is the check: nothing missing, and nothing cited that is not
+one of the 88 or one of the nine. A few ids are then referred to again outside
+their verdict group, where one video explains another.
 
-## N. The forum's PhotoPlus topics — the other source this pass did not read
+**Nine more ids were adjudicated**, listed at the end. They are *not* part of
+the 88: the subject rule needs PhotoPlus named in the first 250 characters or
+named three times, and these name it once or twice, in the middle. Eight turned
+out to be PhotoPlus tutorials the counter missed; one is a different product.
+
+### What the reading changed
+
+Four things, none of which a title pass would have found:
+
+1. **K claimed "X8 has none at all" about layer groups. It is wrong**, and
+   X8's own promo is the witness: *"easily create new layers or layer groups"*
+   (`2WC0JceVHho`). The tick was real — PAINTcanvas does composite a group as a
+   unit — but it was filed under *beyond X8* when it is plain parity, so it has
+   moved to **C** and kept its case.
+2. **H named the wrong gaps.** It listed CMYK, indexed colour and duotone, and
+   X8 has none of those either. Rewritten against the guide and the two Lab
+   tutorials among the nine; see the box.
+3. **New open boxes** that nothing in the first pass had: a Macros tab and
+   user-definable shortcuts in **A**; animations and batch processing in **B**;
+   Clip to Layer Below and the Reveal All / Hide All mask commands in **C**;
+   Makeover Studio and PhotoFix's own masking in **D**; a Layer Effects library
+   in **E**; non-destructive crop in **F**; and Scratch Remover in **G**. How
+   many that is, and what it does to the totals, is `parity-counts.py`'s to say
+   and not this page's. Two are carried by the X8 video itself — the crop and
+   Makeover Studio — one by the guide's own retouch list (Scratch Remover), and
+   the rest by rule 2, which is why every one of them names its witness.
+4. **Filter layers turned out to be the most-demonstrated feature in the set**,
+   by a distance. The box in **E** was already open; it is now the best-evidenced
+   box in the register, and worth building before anything else in **E**.
+
+The precedence rule at the head of this file was re-checked and stands: the
+spoken version spread reproduces exactly — X3×10, X4×2, X5×11, X6×9, X7×7 and
+**X8×1** — off the same raw, un-de-duplicated caption flattening its 300,741
+characters came off. (De-duplicating first undercounts X5 by two and X6 by one,
+because the repeated ASR line is where the version gets named. Worth knowing
+before anyone re-measures and thinks the preamble drifted.)
+
+### Matched — the video demonstrates something a box above covers
+
+- **A, the window and its chrome.** Five workspace tours, which between them
+  are the best description of X8's furniture outside the guide: `RE4zKqHtRcQ`,
+  `lbEx81rbWdo` (the seven studio tabs by name), `4sW5xL0OxEE` (X8-era: tabs
+  float and re-dock with snapping, hidden tabs switched on), `I7xuRDPqBmA`,
+  `5ON9j4MmypQ`. All four of the workspace-preset details in A's second open
+  box come from these.
+- **B, opening and saving.** `_bD1BIZMqkQ` matters more than its subject
+  suggests: the Edge Library resources it opens are *layered `.spp` files, one
+  element per layer* — which is to say they are the 40 Serif-shipped assets in
+  `~/.local/share/justapps/` that B's biggest open box says cannot be opened.
+  The video is a demonstration of the gap. `gvALqq8xjt0` is the export
+  optimiser, matched to **I**.
+- **C, layers, masks and blending.** `3S7QzLsfJik` and `pmsJbKEOZRk` (one
+  script, two uploads) are the canonical layers tour and the source of the
+  layer-groups correction above; `XdWU76k3Oic` among the nine is a third cut of
+  it. `e527S-is-jg` is blend modes, including arrow-key browsing with live
+  preview. `mE8b6UqWcIQ` is where Clip to Layer Below comes from, and
+  `sZ1H8nLu-sU` is what dates it — a video *about working around its absence in
+  X4*, which puts its arrival in X5. `wdxXgUlsv-U` and `S8U00gKD4Yc` are
+  mask-painting recipes. `G1vNIcNOTcE` (X8-era) puts a blend mode on an
+  adjustment layer.
+- **D, image adjustments.** PhotoFix, four cuts of one script and the fullest
+  single source on it: `V1PHl6wOydc`, `Oe89gINXDLY`, `KwoXqa0NAmc`,
+  `SCidmEc51TU` — saveable filter profiles, split-screen, per-filter
+  enable/disable, and PhotoFix's own retouch set. Curves: `tdbMv7SlFyQ`
+  (per-channel, histogram behind the curve), `Ubk5mVP3ddo` and `hMbp4JOfTFk`
+  (the adjustments tab's preset lists and Add Preset). Black and white, six
+  cuts: `bvEK1S6VP98`, `Vy6lnKw2z_E`, `ogVLUJSaczk`, `7RmDhfZg92s`,
+  `7oNg_QFvFaA`, `l3t2PS2x9D0`; plus `aHtgN7YTDsI` for Black and White Film's
+  seven per-colour sliders and the gradient map. `gz8jkgv_uVk` is Lens
+  Correction Studio, and it matches more of the shipped dialog than D's two
+  ticks say: distortion, chromatic aberration, vignette *with a midpoint*, and
+  vertical and horizontal perspective are all in `lens_correction` already.
+  `oR_LBgu_iDY` is per-channel curves plus a burn-tool vignette by hand.
+- **E, image effects.** Filter gallery: `cYlBBivp7d4`, `AFcY1ttgePY`,
+  `1chQvByhyr4`. `QMWAayopxRc` (X8-era) is Depth of Field with a draggable
+  focal path — matched to the Distort group tick, and `paint.py` does have the
+  effect with a tilt-shift band. `b2CpvACIS-M` is Warp Studio, matched to
+  Liquify Studio. `AgC_GA6Kt1A` is the Layer Effects tab. `eFGtDZdfbmU`
+  (X8-era) is text with a drop shadow off Layers ▸ Effects. `Qkv3Udnj2DA` is a
+  textures-and-overlays content pack, and names Image ▸ Adjust ▸ Negative Image
+  and Refine Border → Extract on the way past.
+- **F, manipulating images.** Selections: `t1dDZxXi5qY` (the fullest — Modify
+  Selection with feather/smooth/contract/expand and a preview mode, QuickShape
+  selections, Colour Range, the selection brush), `3YITip2LL5E`, `rBidld7PxC4`.
+  Cutout Studio, four cuts: `WyGcoHF5FX4`, `tGVnENQRhVs`, `UGoDoXiV2mQ`,
+  `0UG_vghBJAU` (X8-era: resizable, three preview modes, marching-ants toggle).
+  Quickstarts that cover the whole arc: `ycdIFAO5UHQ`, `8Opq6ubxZaQ` (X8-era),
+  `2jiutzJSKvw`. `ITtAIRbyyQk` and `6PKZkKTci4A` are where non-destructive crop
+  comes from.
+- **G, painting, drawing and text.** Clone and repair: `EfokccVJGdk` (and the
+  Scratch Remover box), `F-wrpG4HsB4` (clone opacity, use-all-layers, pick-up
+  preview), `OzKAaXF3W50`, `r3iVpG9-SLc` and `RlCD9FiIOvs` (one script, two
+  cuts; the Aligned checkbox). Text: `nVUIpjyL6LU`. Retouch by hand:
+  `OTq_7HTTXI4`. Makeover Studio: `dnfzNSA44PE`, `bw5J8xusBTo`.
+- **B's merge tick.** HDR merge, one script and a re-recording: `fo_DHiBpdz4`,
+  `2ktWhvkfMl8` — EV editing for scans, align-images, infer-film-response, and
+  a 16-bit output checkbox, which is more detail than the tick carries.
+- **J, X8's own new features.** `2WC0JceVHho`, the one video about the target
+  version. It corroborates nine of J's bullets nearly word for word and adds
+  two the guide's pp. 3–5 list does not name as such: **high-DPI support** and
+  the **Information tab** (which **A** already ticks as the Info dock). Its
+  closing promise — print different image sizes, multiple images over multiple
+  pages, and whole albums — is the strongest single statement of **I**'s print
+  gap, and it is X8 saying it.
+
+### Declined, with the reason
+
+- **Wrong product.** `JRQ_dQBFHyw` is a WebPlus X7 workspace tour;
+  `0x-bNk76CjQ` and `Qf8HjNE2LlQ` are the PagePlus X7 tour, one script uploaded
+  twice. PhotoPlus appears in each only as the host application's *"Edit in
+  PhotoPlus"* picture hand-off. They are in the subject set because ASR spells
+  the sibling products apart and inconsistently ("web plus", "one-plus",
+  "WordPress"), so the per-product counter under-counts the real subject and
+  PhotoPlus wins on a tie. A counting artefact, not a source.
+- **Superseded before X8 — the control was moved or replaced.** `CuWhLu44-Vg`
+  is X3's Extract dialog with its edge marker, edge eraser and edge cleaner;
+  X8's answer is Cutout Studio, which **F** ticks. `F-kXQJumhas` is X3's Quick
+  Fix Studio; X8's answer is PhotoFix, which **D** ticks. `5asov7YYpSU` is X3's
+  Instant Artist, which does not survive into X8 at all — neither the guide nor
+  the X8 video knows the name. Declining these is the precedence rule doing its
+  job: they are real PhotoPlus behaviour and they are not X8 behaviour, so
+  building them would be building the ancestor.
+- **Out of scope here — Organizer and Photo Projects, see L.** `Rp5EKBxPhYo`
+  and `7k7gtFFyXNI` (one script, two uploads) are a full Organizer tour;
+  `9e1OF3bZ0mE` and `Po8aoLaLEk8` are Organizer promos. All four are the
+  application **L** declines as a whole second app, and they sharpen B's
+  "Organizing photos" open box rather than add to it. Photo Projects — photo
+  books, cards, collages, scrapbooks, calendars — go the same way, and go
+  further: X8 does not ship them either.
+- **Promo, read for intent; contributed a named box or nothing.**
+  `A0FBv46J1v0` (X5), `aPFQvDvBZfc` (X4), `LSFf1uYgNbc` (X3), `k9ryjylFA9c`
+  (X5), `0tQivE3Drko` (X5), `cdCRMYZxIM4` (X5), `1McyzVEUzB0` (X5),
+  `rnnHDCRP5gw` (X6), `prAbg9uehm0` (X6), `CrxoIOqHOsI` (X6), `posidZRoDQg`
+  (X6), `3w9Lk3SYfR8` (X7), `oj_VRbfU7Wg` (X7), `W7I4C8GqOZs` (the cut-down
+  *Essentials* edition).
+  These are where the macros, batch-processing and Lab-mode boxes come from and
+  most of the raw intent; the X5 promo alone is the only witness for assignable
+  keyboard shortcuts. `0tQivE3Drko` describes Vibrance in exactly the terms
+  `test_vibrance_spares_the_already_saturated` asserts, which is a useful
+  confirmation that the tick is measuring the right thing. Where they only
+  recite features already ticked — and most of them mostly do — they are
+  declined as marketing rather than counted as evidence.
+- **Testimonial, no behaviour.** `xJfYotsghSE`, a working photographer. It
+  demonstrates nothing, and it is the clearest statement of intent in the set:
+  Hasselblad 3F converted to DNG and Canon raw opened *directly*, a graphics
+  tablet, and adjustment layers recorded as a macro to reproduce a film look on
+  demand. All three are open boxes above (**D** raw, **G** pressure, **A**
+  macros); none is a new one.
+
+### The nine ambiguous ids, adjudicated
+
+- `731CLAW6jZQ` — **PhotoPlus.** Boosting colour in **Lab mode**: Image ▸
+  Colour Mode ▸ Lab 16 Bits/Channel, then curves with a Lightness / a / b
+  channel drop-down. The load-bearing one of the nine; it rewrote **H**.
+- `qxWZPMefR2s` — **PhotoPlus.** Black and white in Lab mode, desaturating with
+  HSL to keep the tone a greyscale conversion would lose, then curves on the
+  Lightness channel alone. Second independent witness for Lab and 16-bit.
+- `JGQ38Vv1hlM` — **PhotoPlus.** The fullest layer-mask tutorial on the
+  machine: mask from a feathered freehand selection, the same mask applied
+  automatically to an adjustment layer added while the selection is live, then
+  painting black and white on it. Matched to **C**.
+- `XdWU76k3Oic` — **PhotoPlus.** Layers basics; a third cut of the
+  `3S7QzLsfJik` script. Matched to **C**, nothing beyond it.
+- `lT2MEI0iw70` — **PhotoPlus.** Tilt-shift by hand: merge, duplicate, convert
+  to filter layer, Gaussian blur, Layers ▸ Mask ▸ Add ▸ Hide All, paint to
+  reveal. Confirms the filter-layer and hide-all boxes from a second angle.
+- `iBr-du1n2qQ` — **PhotoPlus.** Text layers, Alt+0169 for the copyright
+  symbol, and the warning that layer opacity hits the photo if the wrong layer
+  is selected. Matched to **G**.
+- `v6gLz7mWunQ` — **PhotoPlus.** Red eye, and it adds something **G**'s tick
+  does not carry: the tool has two modes, click once for automatic detection or
+  drag an ellipse round the red area.
+- `duVvoBA8Hyg` — **PhotoPlus.** Colour popping. Technique over an adjustment
+  layer and its mask; no feature not already above.
+- `Q4RiUElH8nw` — **declined: wrong product.** A WebPlus workspace tour.
+  PhotoPlus appears once, as WebPlus's *"edit in PhotoPlus"* picture hand-off
+  beside PhotoLab and Cutout Studio. Same cause as `JRQ_dQBFHyw`.
+
+So the subject rule is slightly tight and slightly leaky in opposite
+directions: it let three sibling-product tours in because ASR mangles the
+sibling's name, and it kept eight real PhotoPlus tutorials out because they
+name the product once, in the middle. The 88 is the right order of magnitude
+and the wrong 88 by about four either way. Worth knowing before the forum pass
+in **N** reuses the same rule.
+
+## N. The forum's PhotoPlus topics, all 23, triaged
 
 `~/.local/share/paperclip-tools/serif-forum/forum-corpus.json` holds 390
 topics. **23** are PhotoPlus: **130 posts, 45,386 characters**. Small beside
-WebPlus's 123 topics, so this is hours rather than days — but it is the only
-source that says what users actually asked for, and JAN-677 found it produced
-real register lines for WEB rather than confirmations.
+WebPlus's 123 topics, so this was hours rather than days — but it is the only
+source that says what users actually *asked for*, and JAN-677 found it produced
+real register lines for WEB rather than confirmations. JAN-785 read all 130
+posts and this is the result.
 
-- [ ] One verdict per topic, folded into **A**–**K** or declined with a reason.
+**One verdict per topic, and the verdict names its evidence.** Every row was
+read against the post it came from; every "already satisfied" was checked
+against `paint.py` and not against memory, because a register that confirms
+what somebody remembered is the fault this file exists to prevent. Where the
+check found the claim true of this app too, the row says so in those words.
+
+| topic | the forum's claim | verdict | evidence |
+| --- | --- | --- | --- |
+| **t94** | *"PhotoPlus X5 still serves me well along with PhotoPlus Organizer"*, and three more users naming the Serif app they still open | **declined — lineage, not a request** | No claim to test. Kept for one fact: Organizer is PhotoStack under the name it had before X8, which is **L**'s subject |
+| **t242** | a transparent PNG used as a shape mask — how do you get a *second* photo into the shape's hole? | **satisfied, by one of the thread's two routes** | Magic-Wand the shape, then Add Layer Mask from the selection: both ticked (`test_magic_wand_selects_by_colour`, `test_mask_from_selection`), so the workflow completes. The other route — Ctrl-click the thumbnail for a selection of the layer's opaque pixels — is missing, and is a new open box in **C** |
+| **t269** | PhotoStack will not shut down, holds 25% of a CPU, and its icon then does nothing | **declined — PhotoStack** | **L**. A photo organizer, not an editor |
+| **t272** | **a layer mask right on screen and half-ignored in the exported JPEG** | **already satisfied, by construction — and now pinned** | The display and every write call the same `composited()`, so there is no second flattener to disagree with the first. New tick in **I**, driving the forum's own shape rather than arguing it: `test_the_screen_and_the_exported_file_are_the_same_composite`. The thread's other half — what the three mask icons do, and shift-click to disable one — is a new open box in **C** |
+| **t407** | font, size, weight and colour reset on every new text layer; twenty-odd titles, four changes each, and the thread confirms there is no way to set them up front | **real gap — cross-cutting, so noted not owned** | True here: every text layer starts from literals in `mousePressEvent`. This is WEBcreator's item **X-3**, reported in all five Serif apps, so the mechanism is the suite's. New open box in **G**, which says exactly that |
+| **t447** | *"I try to use the eraser tool but the cursor remains as a block"* — a tool that does nothing and says nothing | **real gap, and worse here than in X8** | X8's cause was a locked layer, which this app does not have. Measured here instead: a brush stroke on an adjustment layer writes red into an image the compositor never draws, spends an undo slot, and changes the picture by nothing — no cursor change, no status line, no refusal. The thread's helper names the behaviour we owe: *"I would expect the cursor to be a 'Not Allowed' symbol."* New open box in **G** |
+| **t453** | two A4 photos side by side on one A3 sheet | **real gap ×2 — the topic that lands on the most open boxes at once** | Triaged when printing was open; JAN-787 ticked it in **I** in the meantime, so what is left is the clipboard (**C**, new) and a way to move a layer (**C**, new), plus the one-document-at-a-time gap in **B** that **I**'s own note names. Canvas Size, the thread's own first step, is ticked |
+| **t507** | the Standard Eraser's circle is hard to see on some images — can its colour or its thickness be changed? | **real gap, one step behind the one reported** | `Qt.CrossCursor`, set once in `__init__`, for every tool at every size the spin box offers from 1 to 200 px. There is no circle here to recolour. New open box in **G** |
+| **t596** | a silent command-line install carrying a serial, across 150 machines | **declined — not the app** | Deployment of a licensed Windows product; the thread's own answer was the licence terms. PAINTcanvas has no product key to pass |
+| **t630** | extend a group photo sideways to put back someone cropped off at the edge | **satisfied as the thread resolved it; the literal wish declined** | Its answer is Cutout Studio twice and then the Clone tool, all three ticked — though the paste and the reposition in the middle of it are the two new **C** boxes. The literal question, *"will this extend beyond the limits of the larger picture"*, was answered **no** in X8 as well, so content-aware extend is a **K** candidate and not an X8 parity line |
+| **t655** | a sphere montage; the notes are long lost and the thread's only answer is a Photoshop video | **real gap — small** | Effects ▸ Distort holds Motion Trail, Twirl, Depth of Field and Liquify; a sphere is the one classic warp absent, and Liquify can be driven there by hand. New open box in **E** |
+| **t699** | is the PhotoStack tag hierarchy a file you can carry to a new PC? | **declined — PhotoStack** | **L** |
+| **t707** | brush tips fail to save, one error dialog per tool, and the Brush tools crash; the fix costs *"my keyboard shortcuts and toolbar modifications"* | **two findings, neither of them the one reported** | The `.tbr` fault is X8's own per-tool AppData state, which this app does not keep and cannot reproduce. What the topic *proves* is that X8 had customisable shortcuts and toolbars worth a user's distress at losing: shortcuts and *reset user settings* are both new open boxes in **A**, and customisable toolbars was already one |
+| **t744** | PhotoPlus X5 stops launching on Win 11; Visual C++, a factory reset and the System File Checker all fail; a clean Windows install fixes it. 32 posts, the longest topic in the set | **declined as platform — one line salvaged, one more confirmed** | Windows rot, with a sub-thread about an external DVD drive. Post 17's *"Graphic filter not found"* on Save cannot arise here: the save is Qt's own image writer, not a separately-installed filter. The factory reset three people reach for is the **A** box above |
+| **t758** | a reinstall with the wrong product key; and *"the UI fonts and toolbars are microscopic to the point where they are unusable"* on a Win 11 laptop, compatibility mode no help | **one declined, one real gap** | Keys and compatibility mode are not ours. The HiDPI half is: chrome fonts set with `setPixelSize`, and the only zoom in the app is the guide viewer's. The thread's answer was third-party registry tweaks. New open box in **A** |
+| **t811** | alt-click then click used to stamp a clone and now will not | **satisfied — and the thread's fallback is a gap** | Clone with a Ctrl-click source is ticked (`test_clone_tool_present`); the user wanted a stamp and the right answer is brush strokes, which is what this app does. Resolved in-thread by a reinstall. Nine posts of it, though, are two helpers talking him through copy, paste-as-new-layer and move — the two new **C** boxes — so the thread cannot be followed here at all |
+| **t861** | batch-resizing scanned negatives fails with *"The parameter is incorrect"*, whatever adjustment is chosen | **real gap — and not the bug reported** | There is no batch processing at all: `batch` occurs once in `paint.py`, in a comment about brush dabs. New open box in **B** |
+| **t868** | is v18.0.0.15 the last X8 patch? | **declined — no claim** | It is |
+| **t1030** | PhotoPlus unobtainable, Starter Editions dead; and *"I mostly use it for colourising comics, using the Select and Fill functions, and I haven't found those anywhere else"* | **already satisfied — and now ticked** | Availability is not ours. Select-and-fill colourising is, and it works: new tick in **H**, measured |
+| **t1183** | a 1920×1080 grid re-divided from one subdivision to two, whose subdivision lines are then too faint to see | **real gap, two levels behind the one reported** | There is no grid on this canvas, no ruler, no guide and no snapping; every `grid` in `paint.py` is a NumPy mesh or a Qt layout. New open box in **A** |
+| **t1186** | *"particularly I like photo adjust and photo fix for ease of use"* — a long-term X5 user shopping for a modern one-touch equivalent and being sent to Affinity and Photoshop Elements | **already satisfied, and the most useful confirmation in the set** | PhotoFix Studio and PhotoFix Auto are both ticked (`test_photofix_studio_runs_a_pass`, `test_photofix_auto_proposes_settings`). The one topic that says plainly which X8 feature a user of thirteen years would not give up, and the register already had it |
+| **t1206** | where is the X5 product key? | **declined — not the app** | Help ▸ Registration Wizard, on the old machine |
+| **t1224** | how do you colourise a black-and-white photograph? Nobody in nine posts can name an in-app answer; the thread settles on MyHeritage, Canva and ChatGPT | **real question, answered — by the same new tick as t1030** | **H**, and it is worth noting that the thread's own fallbacks all failed on their test image while the in-app route keeps the photograph's tones to within 1.2 of 200 |
+
+**Count.** Twenty-three topics, twenty-three verdicts: **9 real gaps**, **7
+already satisfied** (two of them now carrying a tick that did not exist before,
+and two more satisfied only along the route the thread did *not* take), and **7
+declined** — four because they are about installing, licensing or patching a
+Windows product rather than about an editor, two because they are PhotoStack,
+and one because it contains no claim.
+
+**What it was worth.** JAN-677 predicted the forum would produce new register
+lines for WEB rather than confirmations, and it does the same here: the boxes
+this triage added sit in **A**, **B**, **C**, **E** and **G**, and the ticks in
+**H** and **I**. `python3 tools/parity-counts.py --app paint` has the
+arithmetic, as always.
+
+Two of them are the kind of finding no amount of re-reading the guide would
+have produced, because the guide has no chapter for a thing being *absent*:
+
+1. **A layer's pixels cannot be moved** — no Move tool, and no translation term
+   in Free Transform's matrix. Three separate topics (t453, t630, t811)
+   describe a workflow that stops dead on it, and the guide pass had recorded
+   only the symptom one level down, as a `.spp` reader note about layer offsets.
+2. **There is no clipboard** — and `CONTROL_HINTS['edit']` says *"Undo, the
+   clipboard, and the current selection"* on hover, so the app promises it. The
+   same three topics reach for Ctrl+C and Ctrl+L by name.
+
+Together they are why three of the twenty-three topics describe something
+PAINTcanvas cannot do at all, in threads whose helpers considered the matter
+too obvious to dwell on.
+
+And one is a correctness finding rather than a missing feature: **t447's silent
+tool**, measured above, where a brush on an adjustment layer spends an undo slot
+to change nothing and tells the user nothing. A locked layer — X8's cause — does
+not exist here, so no reading of the guide could have found it; it took a user
+describing the symptom.
