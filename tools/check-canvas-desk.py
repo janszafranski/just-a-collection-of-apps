@@ -32,14 +32,17 @@ three ways each time: the colour the self-painting surfaces use, the sheet on th
 stage whose viewport Qt draws, and the pixels that actually came out of that
 viewport. A constant nothing paints with would pass the static pass on its own.
 
-MOVIEeditor is the other app Jan asked this of. It is listed here with its
-constant as `None`, which this check reads as "not yet", names in its output and
-does not fail on — JAN-747 is that work, and the day it lands the entry gets its
-constant and this check starts holding it up too.
+MOVIEeditor is the other app Jan asked this of, and JAN-747 landed it: both
+entries in `DESKS` now carry a grey and both are held up. A third app that wants
+this is added with its constant, a `STAGES` entry saying where its desk shows,
+and nothing else — or with `None`, which this check reads as "not yet", names in
+its output and does not fail on, so the list can name the whole of what Jan asked
+for rather than only the part that is done.
 """
 from __future__ import annotations
 
 import os
+import re
 import sys
 import tempfile
 
@@ -62,13 +65,37 @@ APPS_DIR = os.path.join(REPO, 'apps')
 #: than only the part that is done.
 DESKS = {
     'paint': '#303030',
-    'movie': None,            # JAN-747
+    'movie': '#303030',       # JAN-747
 }
 
 #: The app's own code is everything outside the stamped kit blocks. `flat_desk`
 #: is defined inside the flat chrome kit and calls `flat_desk_colour` there, so a
 #: search for leftover calls has to skip it or it finds the kit every time.
 KIT_MARKS = ('# --- flat chrome kit', '# --- end flat chrome kit')
+
+#: Desks that still follow the desktop on purpose, per app, with the reason.
+#:
+#: The static pass's rule is "no scheme-following desk left in the app's own
+#: code", and on PAINTcanvas that is the whole truth: every desk it has holds a
+#: picture. MOVIEeditor is not that app. Its *canvas* is the film surround, and
+#: that is what Jan asked to hold still -- but it also paints a desk behind the
+#: empty timeline, and that one is chrome in the ordinary way: it is judged
+#: against the track rows beside it rather than against a frame of footage, its
+#: floor is the ordinary dL* 2.0 and not the page edge's 8.0, and JAN-217
+#: measured what happens if it is given the page-edge treatment instead -- it
+#: comes out *above* the rows and the empty timeline becomes the most prominent
+#: thing in the panel.
+#:
+#: So the exception is named, with the line it is allowed on, rather than the
+#: rule being softened to "mostly". Matched as a substring of the stripped
+#: source line, so moving the call is fine and changing what it does is not.
+KEEPS = {
+    'movie': (
+        ('desk = flat_desk_colour(self)',
+         'the empty timeline below the last track: chrome read against the track '
+         'rows, not a film (JAN-217, argued at the call site)'),
+    ),
+}
 
 
 def source(app):
@@ -89,6 +116,26 @@ def own_code(text):
     return out
 
 
+#: A symbol named in prose rather than called, in this repo's one convention for
+#: it: `flat_desk` in backticks. A real call can never be preceded by a backtick,
+#: so cutting these spans out of a line before scanning it is exact rather than a
+#: heuristic -- and it matters, because the note explaining *why* a desk stopped
+#: using `flat_desk` has to be able to write the name down.
+BACKTICKED = re.compile(r'`[^`]*`')
+
+
+def code_on(line):
+    """`line` with its `#` comment and its backticked prose cut out."""
+    if line.lstrip().startswith('#'):
+        return ''
+    return BACKTICKED.sub('', line.split('#', 1)[0])
+
+
+def calls(text, fn):
+    """Every (lineno, line) in the app's own code that really calls `fn`."""
+    return [(n, line) for n, line in own_code(text) if fn in code_on(line)]
+
+
 def static(app, grey):
     """What the source has to say. Returns a list of faults."""
     with open(source(app), encoding='utf-8') as fh:
@@ -100,14 +147,63 @@ def static(app, grey):
         if fn not in text:
             bad.append(f'{app}: no `{fn.split("(")[0][4:]}` — '
                        'the scroll area and the self-painting surfaces need one each')
-    for n, line in own_code(text):
-        for fn in ('flat_desk(', 'flat_desk_colour('):
-            # A call, not a mention: the notes round here name both functions on
-            # purpose and should go on being able to.
-            if fn in line and not line.lstrip().startswith('#'):
-                bad.append(f'{app}:{n}: a desk went back to `{fn[:-1]}`, which follows the '
-                           f'scheme — {line.strip()[:70]}')
+    keeps = KEEPS.get(app, ())
+    for fn in ('flat_desk(', 'flat_desk_colour('):
+        for n, line in calls(text, fn):
+            if any(k in line.strip() for k, _why in keeps):
+                continue              # named in KEEPS, with the reason
+            bad.append(f'{app}:{n}: a desk went back to `{fn[:-1]}`, which follows the '
+                       f'scheme — {line.strip()[:70]}')
+    # An exception nothing uses is an exception nobody noticed going stale.
+    for k, why in keeps:
+        if not any(k in code_on(line) for _n, line in own_code(text)):
+            bad.append(f'{app}: KEEPS names `{k}` ({why}) and the app no longer calls it — '
+                       'drop the exception rather than leaving it standing')
     return bad
+
+
+def _everywhere(x, y, w, h):
+    return True
+
+
+def _paint_stage(mod, win, qapp):
+    """PAINTcanvas: one picture scrolled on one scroll area."""
+    # Zoom the picture down so there is desk left to look at: at 100% the canvas
+    # can cover the whole viewport and the grey would be a deduction rather than
+    # a measurement.
+    win.canvas.set_zoom(0.08)
+    qapp.processEvents()
+    img = win.scroll.viewport().grab().toImage()
+    return win.scroll, img, _everywhere, 3, 'viewport'
+
+
+def _movie_stage(mod, win, qapp):
+    """MOVIEeditor: a letterbox -- the film fills the middle, the desk is the ring.
+
+    No zoom to reach for and nothing to clear off it: the film is a child widget
+    laid out inside `LETTERBOX_M` of margin, so the desk is that ring and is that
+    ring whatever is playing. Counting the whole grab would be counting the
+    footage, which is the document and is meant to be black.
+    """
+    m = mod.LETTERBOX_M
+    img = win.preview_desk.grab().toImage()
+    return (win.preview_desk, img,
+            lambda x, y, w, h: x < m or y < m or x >= w - m or y >= h - m,
+            1, 'margin ring')
+
+
+#: How to read the desk off each app's built window.
+#:
+#: Not one widget twice: the *stage* is what carries the tone in its sheet, and
+#: the pixels have to be read somewhere the document is not sitting. The two apps
+#: hold a picture in genuinely different furniture -- a scroll area and a
+#: letterbox -- so each says where its own desk is rather than the check
+#: assuming PAINTcanvas's shape and MOVIEeditor having to grow a scroll area it
+#: has no use for.
+STAGES = {
+    'paint': _paint_stage,
+    'movie': _movie_stage,
+}
 
 
 def runtime(app, grey):
@@ -165,34 +261,30 @@ def runtime(app, grey):
     bad, seen = [], {}
     for name, window, text in schemes:
         wear(window, text)
-        # Zoom the picture down so there is desk left to look at: at 100% the
-        # canvas can cover the whole viewport and the grey would be a deduction
-        # rather than a measurement.
-        win.canvas.set_zoom(0.08)
-        qapp.processEvents()
+        stage, img, keep, step, where = STAGES[app](mod, win, qapp)
 
         colour = mod.canvas_desk_colour().name()
-        sheet = win.scroll.styleSheet()
-        img = win.scroll.viewport().grab().toImage()
-        # The commonest colour in the viewport rather than one sampled pixel: a
-        # scrollbar, the chequerboard or the picture itself can sit under any
-        # point picked in advance.
+        sheet = stage.styleSheet()
+        # The commonest colour where the desk shows rather than one sampled
+        # pixel: a scrollbar, the chequerboard or the picture itself can sit
+        # under any point picked in advance.
         tally = {}
-        for y in range(0, img.height(), 3):
-            for x in range(0, img.width(), 3):
-                c = QColor(img.pixel(x, y)).name()
-                tally[c] = tally.get(c, 0) + 1
+        for y in range(0, img.height(), step):
+            for x in range(0, img.width(), step):
+                if keep(x, y, img.width(), img.height()):
+                    c = QColor(img.pixel(x, y)).name()
+                    tally[c] = tally.get(c, 0) + 1
         top = max(tally, key=tally.get) if tally else None
         seen[name] = (colour, top)
 
         print(f'  {app} {name:5} window={window}  canvas_desk_colour()={colour}  '
-              f'viewport mostly {top} ({tally.get(top, 0)}/{sum(tally.values())})')
+              f'{where} mostly {top} ({tally.get(top, 0)}/{sum(tally.values())})')
         if colour != grey:
             bad.append(f'{app} ({name}): canvas_desk_colour() is {colour}, not {grey}')
         if f'background:{grey}' not in sheet:
             bad.append(f'{app} ({name}): the stage sheet does not paint {grey} — {sheet.strip()[:70]}')
         if top != grey:
-            bad.append(f'{app} ({name}): the viewport came out mostly {top}, not {grey}')
+            bad.append(f'{app} ({name}): the {where} came out mostly {top}, not {grey}')
 
     if seen['light'] != seen['dark']:
         bad.append(f'{app}: the desk moved when the scheme did — {seen["light"]} then '
