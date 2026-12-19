@@ -76,6 +76,14 @@ ALLOWED = (
     ('QFrame{background:#fff', 'paper: the page in the preview'),
     ("background:#ffffff;border:1px solid palette(dark)", 'paper: a page thumbnail'),
     ('background:black', 'letterbox: the video frame'),
+    # PAINTcanvas's desk, and the one chrome colour in the suite that is
+    # deliberately held still across a scheme change (JAN-757). Jan asked for
+    # "dark grey in both light/dark modes": a picture's colours are judged
+    # against the desk they sit on, so a desk the desktop moves from #000000 to
+    # #e5e5e5 shows him the same photograph two different ways. The tone is
+    # argued at `CANVAS_DESK` in apps/paint/paint.py, which is the only place it
+    # is written.
+    ('#303030', 'canvas: the desk a picture is judged against, one tone in both schemes'),
     # `background:#111` was here too, for two surfaces that had each invented a
     # near-black of their own. JAN-219 measured them: the Trim dialog's was dL*
     # 1.43 off its own dialog on Jan's scheme, under the look's 2.0 floor, and

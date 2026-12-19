@@ -133,6 +133,14 @@ JUSTA_SCHEME_FILE=tools/fixtures/scheme-light.json apps/draw/draw.py
 `tools/check-theme.py` is what keeps this true: no colour literals in chrome,
 and the resolver has to come out dark on a dark scheme and light on a light one.
 
+There is one deliberate exception, and it is a document rather than chrome.
+PAINTcanvas's canvas desk is a fixed dark grey in both schemes, because the desk
+is the surround a picture's colours are judged against and a surround the
+desktop moves shows you the same photograph two different ways — Jan asked for
+it on 18 December 2026 (JAN-757). The tone is argued once, at `CANVAS_DESK` in
+`apps/paint/paint.py`; `tools/check-canvas-desk.py` is the guard that it stays
+put, and `check-theme.py` excuses that one literal by name with the reason.
+
 ## Layout
 
 ```
@@ -158,6 +166,10 @@ just-a-collection-of-apps/
 │   │                            dock, quits, and reopens in a fresh process
 │   │                            (--closed also closes a panel and collapses a
 │   │                            side, the half the restore used to undo)
+│   ├── check-canvas-desk.py     the one surface that does NOT follow the
+│   │                            desktop: a picture is judged against the desk
+│   │                            it sits on, so PAINTcanvas holds that grey
+│   │                            still in both schemes (JAN-757)
 │   ├── fixtures/             one dark scheme and one light, for that guard
 │   └── test-install-destinations.sh   their tests
 └── docs/                    the site at janszafranski.github.io
