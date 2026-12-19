@@ -1,0 +1,377 @@
+#!/usr/bin/env python3
+"""Run every guard in tools/ and say which ones are red.
+
+    tools/check-all.py             # all of them, ~96s, non-zero if any is red
+    tools/check-all.py --fast      # the nine cheap ones, ~6s
+    tools/check-all.py --push      # what the pre-push hook runs
+    tools/check-all.py --portable  # what CI runs: the eleven a foreign machine
+                                   # can answer
+    tools/check-all.py --list      # what would run, and what each one costs
+    tools/check-all.py --only hints --only theme   # substring match, for a loop
+
+Why this file exists
+--------------------
+Jan asked for two things on JAN-723, and said the second one twice: *"Please
+add them to all apps as a matter of urgency, and remember to add them whenever
+something new is added to any of the apps."* The first half landed. The second
+half is what a guard is *for*, and on 19 December 2026 (JAN-765) the measured
+state of this repository was:
+
+  * fourteen `tools/check-*.py` guards, each encoding something Jan asked for
+    once and each able to prove its own point -- `check-hints.py` was broken on
+    purpose three ways that day and caught all three;
+  * `.github/workflows/` holding one file, `windows-build.yml`, which calls no
+    guard;
+  * `.git/hooks/` holding only the stock `.sample` files, `core.hooksPath`
+    unset;
+  * no Makefile, no run-checks.sh, and `grep -rn check-hints` finding nothing
+    outside the tool itself but comments.
+
+So all fourteen fired only when somebody remembered to type the command, which
+is the same failure mode as remembering to add a hint. Contrast GRAPHICartist,
+where the same hint work landed as `everyControlInTheWindowHasAHintThatSaysSomething`
+inside ctest, and ctest is what the build guardrail runs: that one gates.
+
+**The guards are discovered, not listed.** `tools/check-*.py` is globbed on
+every run. That is the whole point of the card and it is not a convenience: a
+hand-maintained list is a second place to remember, and this repository has
+already shown it will not be remembered. `check-layout-memory.py` landed with
+JAN-741 four days after JAN-765 counted thirteen guards, and it arrived in
+exactly the same position as the other thirteen, with nothing running it. Under
+a glob it was gated the moment it was committed.
+
+What each guard is run as
+-------------------------
+Its **default mode** -- no arguments. Every one of these files documents the
+bare invocation as "non-zero if <the thing Jan asked for> has slipped", and the
+extra modes (`--live`, `--gesture`, `--census`, `--write`) are either slower
+re-statements of the same question or they mutate the tree. `--write` in
+particular would turn a gate into an auto-fixer, which is the opposite of a
+gate. So: defaults, and one documented exception below.
+
+Guards run **one at a time**. Not for simplicity -- `subprocess` would fan out
+in four lines -- but because this is Jan's own 8-core desktop and the capacity
+rule for it is one compile or test run on the machine at a time. Four Qt
+processes loading PySide6 against 16 GB shared with Jan's browser is how a
+timing becomes an artefact of swap. Sequential also makes the per-guard seconds
+below mean something.
+
+Guards run **offscreen**. `QT_QPA_PLATFORM` is set to `offscreen` unless the
+caller already set it, so a run neither needs a display nor throws seven app
+windows across Jan's screen while he is working. Confirmed on this box: all
+fourteen pass headless.
+
+The one exception: check-webmanual-fresh.py
+-------------------------------------------
+Its default mode asks *"are the committed WEBcreator guides what the generator
+produces right now?"*, and since JAN-715 the committed guides are refreshed on
+`main` by `--publish` and never on a branch. So on a branch that touched
+WEBcreator's content the default mode is red by construction, for something
+that is not that branch's fault and that the branch must not fix. A gate that
+is red by construction is a gate people pass `--no-verify` to.
+
+The question that *is* answerable at push time is the one the guard's own
+`--branch` mode asks: "did this branch commit a guide it should not have?"
+So `--push` substitutes it, and nothing is dropped -- the default mode still
+runs on `main`, where it is the thing that says the refresh is due.
+
+What the fourteen cost, measured 19 December 2026
+-------------------------------------------------
+One run each, this box, offscreen, sequential, nothing else building:
+
+    check-flat.py              29.7s     check-guide-viewer.py       1.6s
+    check-theme.py             21.7s     check-paint-effects.py      0.6s
+    check-webmanual-fresh.py   15.8s     check-launcher-columns.py   0.5s
+    check-hints.py             12.5s     check-readout.py            0.3s
+    check-site-fresh.py        10.5s     check-coffee-link.py        0.1s
+    check-banners.py            2.5s     check-layout-memory.py      0.1s
+                                         check-right-drag-pan.py     0.1s
+                                         check-native-blocks.py      0.1s
+
+    total 96.1s; the five above 10s are 90.2s of it, the other nine are 5.9s.
+
+96 seconds is inside what a push can pay, so `--push` runs all of them and
+`--fast` exists for an edit loop rather than for the gate. That is a judgement
+about a push, not about a keystroke: the five expensive ones are expensive
+because they load Qt and re-render real artefacts, which is exactly the half
+that a static read cannot replace. Dropping them from the gate would leave the
+gate watching the nine things that were never the problem.
+
+`SLOW` below is therefore a statement of which guards cost over ten seconds,
+not a list of guards anyone may skip. A guard this file has never heard of is
+never in it -- a new guard runs in every mode, including `--fast`, because the
+failure this whole file exists to stop is a guard nobody runs.
+
+Which of them a foreign machine can answer
+------------------------------------------
+Three cannot, and this was run rather than assumed -- four `ubuntu-latest` runs,
+installing every library the guards turned out to need, each one added because a
+*named* guard failed without it: Noto for the banner draw, poppler-utils for the
+PDF covers, gstreamer and libva for QtMultimedia. Eleven of the fourteen then
+pass there. The three that do not are not faults:
+
+  * `check-banners.py` re-renders each banner through Pillow/FreeType and
+    compares the bytes. Both of the two it re-renders differ there, with
+    identical Noto faces installed -- a different FreeType hints the same glyphs
+    differently.
+  * `check-site-fresh.py` re-renders docs/ and compares about a hundred preview
+    JPEGs pixel for pixel. Every one differs.
+  * `check-hints.py` drives each app's live widget tree, and MOVIEeditor's holds
+    a QMediaPlayer and a QVideoWidget. That run had not returned after 600s,
+    against 12.5s here, and the earlier runs without QtMultimedia installed did
+    not do better -- they failed earlier, with the app exiting on its own
+    dependency message and the guard able to say only "movie: could not be
+    measured".
+
+The first two are the wall `test-check-site-fresh.sh` already records about
+chooser.png: it renders differently offscreen, so checking it "would fail
+forever on anything but the machine that committed" it. A guard that compares a
+re-render against a committed artefact is asking about this machine's
+rasteriser, and only this machine can answer.
+
+Hence two gates rather than one, and `tools/hooks/README.md` for why they are
+that way round: the pre-push hook is authoritative because it runs on the
+machine that owns the artefacts, and `--portable` is what CI runs so a red X on
+a pull request means something. Note what the split is *not* -- those three are
+not excused anywhere. They run in the full run and in `--push`, which is the
+gate, and `--portable` names each of them in its output on the way past.
+
+The two guards-on-the-guard
+---------------------------
+`test-check-site-fresh.sh` (~9 min) and `test-check-webmanual-fresh.sh` (~1
+min) break those two guards on purpose and check they notice. They are tests of
+a guard rather than guards, they mutate the working tree and require it clean,
+and they take six times what everything here takes together -- so they are not
+globbed (`check-*.py` does not match `test-check-*.sh`) and not run from a
+push. Run them when you change the guard they test.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TOOLS = ROOT / "tools"
+
+#: Guards measured at over ten seconds on this box, 19 December 2026. `--fast`
+#: skips these and says so by name; see this file's docstring for why that is a
+#: cost note and not a licence. A guard absent from this set is run by every
+#: mode, which is deliberate -- an unmeasured newcomer must never be skipped.
+SLOW = {
+    "check-flat.py",
+    "check-theme.py",
+    "check-webmanual-fresh.py",
+    "check-hints.py",
+    "check-site-fresh.py",
+}
+
+#: Guards whose default mode asks a question a *branch* cannot answer, and the
+#: arguments that ask the answerable one instead. Applied by `--push` only.
+#: One entry, reasoned about at length in this file's docstring.
+PUSH_ARGS = {
+    "check-webmanual-fresh.py": ["--branch"],
+}
+
+#: Guards that cannot answer on a machine other than the one that committed the
+#: artefacts, and what a foreign machine said instead. `--portable` skips these
+#: and names them; it is what the GitHub Actions workflow runs. Every reason
+#: here was measured on ubuntu-latest, not reasoned about -- see
+#: tools/hooks/README.md for the runs.
+#:
+#: A guard this file has never heard of is not in here either, so a newcomer
+#: runs in CI too. If it turns out not to be portable, CI says so on the first
+#: pull request and somebody adds a line -- which is the direction to fail in.
+#: That is exactly how check-hints.py got its line.
+NOT_PORTABLE = {
+    "check-banners.py":
+        "re-renders each banner through Pillow/FreeType and compares the bytes; "
+        "on ubuntu-latest with the same Noto faces installed, both of the two "
+        "re-rendered banners differ by rasteriser output",
+    "check-site-fresh.py":
+        "re-renders docs/ and compares ~100 preview JPEGs pixel for pixel; on "
+        "ubuntu-latest every one of them differs. test-check-site-fresh.sh "
+        "already records the same of chooser.png -- it renders differently "
+        "offscreen, so checking it 'would fail forever on anything but the "
+        "machine that committed' it",
+    "check-hints.py":
+        "drives each app's live widget tree, and MOVIEeditor's holds a "
+        "QMediaPlayer and a QVideoWidget; on ubuntu-latest that run had not "
+        "returned after 600s against 12.5s here. Give the runner no QtMultimedia "
+        "and it fails differently rather than better -- the import raises, the "
+        "app exits on its own dependency message and the guard can only report "
+        "'movie: could not be measured'",
+}
+
+#: A guard that has not finished in this many seconds has hung, and a hung
+#: guard must not hold a push open indefinitely. Four times the slowest measured
+#: run would be 120s; this is deliberately looser than that, because the
+#: expensive five slow down under anything else running on the machine and a
+#: timeout that fires on a busy box is a timeout that teaches people to skip
+#: the gate. Raise it with --timeout rather than editing it.
+TIMEOUT = 600
+
+
+def guards() -> list[Path]:
+    """Every guard in tools/ except this file, which the glob also matches."""
+    return sorted(p for p in TOOLS.glob("check-*.py")
+                  if p.name != Path(__file__).name)
+
+
+def verdict_line(output: str) -> str:
+    """A guard's own last word, for the table's right-hand column."""
+    lines = [ln.rstrip() for ln in output.splitlines() if ln.strip()]
+    return lines[-1] if lines else ""
+
+
+def run_one(path: Path, args: list[str], timeout: int) -> tuple[str, float, str]:
+    """Run one guard. Returns (result, seconds, captured output).
+
+    `result` is one of ok / RED / CRASH / TIMEOUT. The three failure words are
+    separated because they want different reactions: RED is the guard doing its
+    job, CRASH is the guard itself being broken -- which has happened here
+    before, and a guard that cannot run is not a guard that passed -- and
+    TIMEOUT is usually the machine, not the code.
+    """
+    env = dict(os.environ)
+    # Not setdefault on os.environ itself: the child gets its own copy, so a
+    # guard that wants a real display can still be given one by exporting
+    # QT_QPA_PLATFORM before calling this.
+    env.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+    started = time.monotonic()
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(path), *args],
+            cwd=ROOT, env=env, timeout=timeout,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+    except subprocess.TimeoutExpired as exc:
+        spent = time.monotonic() - started
+        out = (exc.output or "") if isinstance(exc.output, str) else ""
+        return "TIMEOUT", spent, out + f"\n(no verdict after {timeout}s)"
+    spent = time.monotonic() - started
+
+    if proc.returncode == 0:
+        return "ok", spent, proc.stdout
+    # 1 is every guard here saying "a fault". Anything else -- a traceback's 2,
+    # a segfault's -11, argparse's 2 -- is the guard not having run.
+    return ("RED" if proc.returncode == 1 else "CRASH"), spent, proc.stdout
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0],
+        epilog="Guards are discovered, not listed: anything matching "
+               "tools/check-*.py is run.")
+    ap.add_argument("--fast", action="store_true",
+                    help=f"skip the {len(SLOW)} guards measured over 10s "
+                         f"(~6s instead of ~96s); they are named when skipped")
+    ap.add_argument("--push", action="store_true",
+                    help="run what the pre-push hook runs: every guard, with "
+                         "check-webmanual-fresh.py in its --branch mode")
+    ap.add_argument("--portable", action="store_true",
+                    help=f"skip the {len(NOT_PORTABLE)} guards that can only "
+                         f"answer on the machine that committed the artefacts; "
+                         f"what CI runs, and they are named when skipped")
+    ap.add_argument("--only", action="append", metavar="SUBSTRING", default=[],
+                    help="run only guards whose filename contains this; "
+                         "repeatable")
+    ap.add_argument("--list", action="store_true",
+                    help="print what would run and stop")
+    ap.add_argument("--timeout", type=int, default=TIMEOUT, metavar="SECONDS",
+                    help=f"per-guard limit before a guard is called hung "
+                         f"(default {TIMEOUT})")
+    ap.add_argument("--verbose", action="store_true",
+                    help="print every guard's full output, not just the red ones'")
+    args = ap.parse_args()
+
+    found = guards()
+    if not found:
+        print(f"check-all: no tools/check-*.py under {TOOLS} -- that is either "
+              f"the wrong directory or a repository that has lost its guards",
+              file=sys.stderr)
+        return 2
+
+    selected, skipped = [], []
+    for path in found:
+        if args.only and not any(s in path.name for s in args.only):
+            continue
+        if args.portable and path.name in NOT_PORTABLE:
+            skipped.append((path.name, NOT_PORTABLE[path.name]))
+            continue
+        if args.fast and path.name in SLOW:
+            skipped.append((path.name, "over 10s, skipped by --fast"))
+            continue
+        selected.append(path)
+
+    if args.only and not selected:
+        print(f"check-all: nothing matched {args.only}; "
+              f"have: {', '.join(p.name for p in found)}", file=sys.stderr)
+        return 2
+
+    argv_for = (lambda n: PUSH_ARGS.get(n, [])) if args.push else (lambda n: [])
+
+    if args.list:
+        for path in selected:
+            extra = " ".join(argv_for(path.name))
+            cost = " (over 10s)" if path.name in SLOW else ""
+            print(f"  {path.name}{' ' + extra if extra else ''}{cost}")
+        for name, why in skipped:
+            print(f"  {name}  -- skipped: {why}")
+        return 0
+
+    width = max(len(p.name) for p in selected)
+    tty = sys.stdout.isatty()
+    results = []
+    total = 0.0
+
+    print(f"{len(selected)} guard(s), one at a time, "
+          f"{os.environ.get('QT_QPA_PLATFORM', 'offscreen')}:")
+    for path in selected:
+        extra = argv_for(path.name)
+        shown = path.name + ("" if not extra else " " + " ".join(extra))
+        # Say which guard is running before running it, and overwrite the line
+        # with its result: the slow five take half a minute each, and a push
+        # that shows nothing for 96 seconds looks hung. Only on a terminal --
+        # a log file or a CI pane keeps the carriage return literally and would
+        # end up with the half-written line still in it.
+        if tty:
+            print(f"  {'...':>7}  {shown}", end="\r", flush=True)
+        result, spent, output = run_one(path, extra, args.timeout)
+        total += spent
+        results.append((path.name, shown, result, spent, output))
+        note = verdict_line(output)[:90] if result == "ok" else result
+        print(f"  {spent:6.1f}s  {shown:<{width}}  {note}", flush=True)
+
+    bad = [r for r in results if r[2] != "ok"]
+
+    for name, shown, result, spent, output in results:
+        if result == "ok" and not args.verbose:
+            continue
+        print(f"\n---- {shown}: {result} after {spent:.1f}s "
+              f"{'-' * max(0, 46 - len(shown) - len(result))}")
+        print(output.rstrip() or "(said nothing)")
+
+    print()
+    # Named, every time, on the way past: a guard that is skipped silently is a
+    # guard nobody runs, which is the thing this file exists to stop.
+    for name, why in skipped:
+        print(f"not run: {name} -- {why}")
+    tally = (f"{len(results)} of {len(found)} guard(s), "
+             f"{len(results) - len(bad)} ok, {len(bad)} not ok, {total:.1f}s")
+    if not bad:
+        print(f"check-all: OK -- {tally}")
+        return 0
+    print(f"check-all: {tally}", file=sys.stderr)
+    for name, shown, result, spent, _ in bad:
+        print(f"  {result:<8} {shown}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
