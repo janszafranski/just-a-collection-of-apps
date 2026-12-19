@@ -322,6 +322,17 @@ class SerifContainer:
     def binary(self, name: str) -> bytes:
         return self._zip.read(name)
 
+    def size(self, name: str) -> int:
+        """A part's uncompressed size, without reading it.
+
+        For saying "and this is what I did not read, in bytes" about a
+        container whose unread parts run to 16 MB apiece.
+        """
+        try:
+            return self._zip.getinfo(name).file_size
+        except KeyError:
+            return 0
+
     def part(self, name: str) -> ElementTree.Element:
         """One XML part, parsed and cached. Raises ``SerifXMLError``."""
         cached = self._parsed.get(name)
