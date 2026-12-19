@@ -184,6 +184,48 @@ def describe(name: str, committed: bytes, built: bytes, counts: dict):
 GUIDES = COMPARED + REQUIRED
 
 
+def describe_base(base: str) -> str:
+    """`base` as the commit it actually resolves to here, for the output.
+
+    `--branch` defaults to `origin/main`, which is a *remote-tracking* ref: it
+    is only as fresh as the last `git fetch` in this particular clone, and
+    nothing about reading it says so. On JAN-765 a probe clone inherited a
+    `main` 37 commits behind the real one (e5f7adf against 205f534) and this
+    check duly reported four committed guides the branch had never touched -- a
+    false red that read exactly like a true one, because the output named the
+    branch's files but not the base they were compared against.
+
+    Fetching here instead was the other option and is the wrong one: this mode
+    exists to be the 40 ms check before a pull request, it is what the pre-push
+    hook and CI run, and a guard that reaches the network can fail for reasons
+    that have nothing to do with the repository. Naming the commit costs one
+    more `git log -1` and lets the reader see the staleness themselves.
+    """
+    import subprocess
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(ROOT), "log", "-1", "--format=%h, committed %cs",
+             base, "--"],
+            capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return base
+    if done.returncode != 0 or not done.stdout.strip():
+        return base
+    return f"{base} ({done.stdout.strip()})"
+
+
+def base_is_remote_tracking(base: str) -> bool:
+    """Whether `base` names a refs/remotes/ ref, whose freshness is a fetch."""
+    import subprocess
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "--symbolic-full-name", base],
+            capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.stdout.strip().startswith("refs/remotes/")
+
+
 def branch_problems(base: str) -> list:
     """Guides this branch changes relative to `base`, as problems.
 
@@ -265,21 +307,30 @@ def main() -> int:
                     help="let build-webmanual.py print its own progress")
     ap.add_argument("--branch", nargs="?", const="origin/main", metavar="BASE",
                     help="instead of rebuilding, check that this branch changes "
-                         "none of the committed guides (default base origin/main). "
-                         "Fast; run it before opening a pull request")
+                         "none of the committed guides (default base origin/main, "
+                         "which is as fresh as this clone's last fetch and no "
+                         "fresher; the commit compared against is named in the "
+                         "output). Fast; run it before opening a pull request")
     args = ap.parse_args()
 
     if args.branch:
+        where = describe_base(args.branch)
         problems = branch_problems(args.branch)
         if problems:
-            print("webmanual-fresh: this branch carries committed guides "
-                  "(JAN-715)", file=sys.stderr)
+            print("webmanual-fresh: this branch carries committed guides, "
+                  "compared against %s (JAN-715)" % where, file=sys.stderr)
             for p in problems:
                 print(f"  {p}", file=sys.stderr)
+            if base_is_remote_tracking(args.branch):
+                print("  if that is not the commit %s is really on, this clone "
+                      "has not fetched lately and the report above is about "
+                      "main's commits rather than this branch's: `git fetch` "
+                      "and run this again (JAN-814)" % args.branch,
+                      file=sys.stderr)
             return 1
-        print("webmanual-fresh: OK -- this branch changes none of %s, so it "
-              "cannot conflict with another branch over them"
-              % ", ".join(GUIDES))
+        print("webmanual-fresh: OK -- compared against %s, this branch changes "
+              "none of %s, so it cannot conflict with another branch over them"
+              % (where, ", ".join(GUIDES)))
         return 0
 
     problems, counts = check(args.verbose)
