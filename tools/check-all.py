@@ -176,6 +176,7 @@ SLOW = {
     "check-webmanual-fresh.py",
     "check-hints.py",
     "check-site-fresh.py",
+    "check-about-links.py",
 }
 
 #: Guards whose default mode asks a question a *branch* cannot answer, and the
@@ -246,6 +247,15 @@ NOT_PORTABLE = {
         "the workflow's own --timeout and 180 against 23.6 is a hang rather "
         "than a slow box, so a looser limit would buy a longer red tick and not "
         "an answer",
+    "check-about-links.py":
+        "opens each app's real Help ▸ About and triggers its real Help menu item, "
+        "so it builds the same live widget tree check-hints.py does -- "
+        "MOVIEeditor's QMediaPlayer and QVideoWidget included -- and builds it "
+        "twice per app, once with open_external() answering True and once False. "
+        "Written straight into this dict on the day the guard landed rather than "
+        "after the red runs check-canvas-desk.py cost: cause 2 above is known in "
+        "advance, and this guard is squarely in it (JAN-750), measured at 37.7s "
+        "here",
 }
 
 #: A guard that has not finished in this many seconds has hung, and a hung
