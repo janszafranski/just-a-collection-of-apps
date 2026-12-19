@@ -1,10 +1,19 @@
-"""Read a pre-X3 PhotoPlus image: ``.Spp``.
+"""Read a PhotoPlus image: ``.spp``, either container.
 
-``serif/ole2.py`` gets us a named tree of byte streams. This module turns the
-streams of one PhotoPlus document into a layer list with pixels in it.
+PhotoPlus changed container at X3 and kept the extension, so a ``.spp`` is one
+of two completely unrelated files and :func:`read` decides which by the bytes.
+Both come out as the same :class:`Document`: a layer list with pixels in it.
 
-How the file is built, outermost first
---------------------------------------
+* **X3 and later** -- a SerifXML ZIP, pixels in JPEG XR. 41 of the 45 ``.spp``
+  files on this machine, including every Serif-shipped layered asset and
+  everything X8 ever saved. Read by :func:`read_serifxml`, whose own section
+  below describes the parts.
+* **Before X3** -- an MS-CFB compound file, pixels raw inside an MFC object
+  graph. Jan's ``passports.Spp`` and the synthetic fixtures. Read by
+  :func:`read_ole2`, and the rest of this docstring is about that one.
+
+How the pre-X3 file is built, outermost first
+---------------------------------------------
 1. **MS-CFB** (``serif/ole2.py``). Three streams in Jan's ``passports.Spp``::
 
        \\x05SummaryInformation    22401 bytes   OLE property set
@@ -29,10 +38,13 @@ How the file is built, outermost first
 
 4. **Pixels.** Raw, uncompressed, 32 bits each, top row first.
 
-What is verified and what is not
---------------------------------
-Jan's archive holds exactly one PhotoPlus document, so this reader is written
-to say which of its findings that one file actually proves:
+What is verified and what is not, in the pre-X3 tier
+----------------------------------------------------
+Jan's archive holds exactly one pre-X3 PhotoPlus document, so this half of the
+reader is written to say which of its findings that one file actually proves.
+(The X3-or-later half is in a far better position: those files carry Serif's
+own full-resolution flattened render of themselves, so :func:`check` can hold
+the reader against the application pixel for pixel. It does.)
 
 * **Verified by arithmetic.** The canvas is 1113x1520 because the bitmap
   record declares 6,767,040 payload bytes and 1113 x 1520 x 4 is 6,767,040
@@ -51,6 +63,13 @@ to say which of its findings that one file actually proves:
   mode field. One candidate is named in ``docs/photoeditor.md``; until a
   multi-layer ``.Spp`` exists to test it against, every layer is written as
   Normal and the reader reports that it is a default rather than a reading.
+  The X3-or-later container spells the mode out by name, so this gap is the
+  pre-X3 tier's alone -- see :data:`BLEND_MODES`.
+* **Not verified: layer offset.** No field in ``CLayer::Serialize`` has been
+  identified as one, and Jan's one document is a single full-canvas layer, so
+  nothing in this tier could catch a wrong answer. Every layer therefore sits
+  at (0, 0) and says so. The X3-or-later container keeps the offset in the
+  layer's ``Transform`` and that *is* read -- see :data:`_TRANSFORM_TX`.
 
 Nothing here writes to the file it reads, and nothing here needs the network.
 """
@@ -68,9 +87,12 @@ from .ole2 import NotOLE2, OLE2Error, OLE2File
 
 __all__ = [
     "PhotoPlusError",
+    "BLEND_MODES",
     "Layer",
     "Document",
     "read",
+    "read_ole2",
+    "read_serifxml",
     "inflate_stream",
     "CompressionChunk",
     "MFCArchive",
@@ -223,16 +245,25 @@ class MFCArchive:
     def __init__(self, data: bytes) -> None:
         self.data = data
         self.pos = 0
-        #: Classes in the order the stream named them; a back-reference tag
-        #: indexes into this.
+        #: Classes in the order the stream named them. This is the *reading*
+        #: of the stream, not what a back-reference indexes into -- see
+        #: :attr:`load_array`.
         self.classes: list[MFCClass] = []
-        #: Whether a back-reference tag was resolved. Jan's one document names
-        #: every class exactly once and so never uses one -- which means the
-        #: indexing below is implemented from MFC's source and *not* confirmed
-        #: against a real Serif file. MFC's load array holds objects and
-        #: classes in one numbering, so if a real multi-layer ``.Spp`` ever
-        #: turns up and its second layer reads wrong, this is the first thing
-        #: to suspect. The reader reports it rather than hiding it.
+        #: MFC's load array, which is what a back-reference tag actually
+        #: indexes: classes **and** objects in one 1-based numbering. A class
+        #: named for the first time takes a slot and the object that follows
+        #: it takes the next one, so the n'th class is almost never at index n.
+        #:
+        #: # verified against ``child labour poster.Dpp``, which uses its own
+        #: back-references and so proves the numbering from the inside: the
+        #: file writes a second ``CGuides`` through ``0x8005`` (``CGuides`` is
+        #: the fifth slot: ``CSpread`` class, ``CSpread`` object, ``CPage``
+        #: class, ``CPage`` object, ``CGuides`` class), a second ``CLeTable``
+        #: through ``0x8010`` and a second ``CRefColour`` through ``0x8015``.
+        #: A classes-only list puts those three at 5, 8 and 10. The numbering
+        #: holds as far as ``0x80ae``, which is the file's ``CPolyCurveDo``.
+        self.load_array: list[MFCClass | None] = []
+        #: Whether a back-reference tag was resolved.
         self.used_back_reference = False
 
     # --- primitives ---------------------------------------------------------
@@ -286,8 +317,12 @@ class MFCArchive:
         """Read one object tag.
 
         Returns the class the next object belongs to, or ``None`` for MFC's
-        null tag. A back-reference tag resolves through :attr:`classes`, so a
-        second ``CLayer`` is recognised even though its name appears once.
+        null tag. A back-reference tag resolves through :attr:`load_array`, so
+        a second ``CLayer`` is recognised even though its name appears once.
+
+        Both forms put the object that follows into the load array, because
+        MFC numbers it whether or not its class had to be named: that is the
+        whole reason a back-reference does not index the classes alone.
         """
         start = self.pos
         tag = self.u16()
@@ -299,16 +334,20 @@ class MFCArchive:
             name = self.raw(length).decode("latin-1")
             found = MFCClass(offset=start, schema=schema, name=name, body=self.pos)
             self.classes.append(found)
+            self.load_array.append(found)
+            self.load_array.append(None)
             return found
         if tag & MFC_CLASS_TAG:
             index = (tag & ~MFC_CLASS_TAG) - 1
-            if not 0 <= index < len(self.classes):
+            known = self.load_array[index] if 0 <= index < len(self.load_array) else None
+            if not isinstance(known, MFCClass):
                 raise PhotoPlusError(
                     f"class back-reference {tag:#06x} at offset {start} points at "
-                    f"class {index + 1} of {len(self.classes)} named so far"
+                    f"slot {index + 1} of the {len(self.load_array)} written so "
+                    "far, which is not a class"
                 )
             self.used_back_reference = True
-            known = self.classes[index]
+            self.load_array.append(None)
             return MFCClass(
                 offset=start, schema=known.schema, name=known.name, body=self.pos
             )
@@ -321,6 +360,7 @@ class MFCArchive:
         """The class of the next object, without consuming it."""
         saved = self.pos
         saved_classes = len(self.classes)
+        saved_loaded = len(self.load_array)
         saved_flag = self.used_back_reference
         try:
             found = self.read_class()
@@ -329,6 +369,7 @@ class MFCArchive:
         finally:
             self.pos = saved
             del self.classes[saved_classes:]
+            del self.load_array[saved_loaded:]
             self.used_back_reference = saved_flag
         return found.name if found else None
 
@@ -361,8 +402,39 @@ PIXEL_MODES = {
 }
 
 #: What we write into OpenRaster when the blend mode is not known. See the
-#: module docstring: this is a default, not a reading.
+#: module docstring: for the OLE2 tier this is a default, not a reading.
 DEFAULT_BLEND = "svg:src-over"
+
+#: Serif's own ``BlendMode`` spellings mapped to OpenRaster operators.
+#:
+#: # verified: these are the 15 distinct values of the attribute across the
+#: 401 layers of the 40 SerifXML ``.spp`` assets on this machine. A layer that
+#: carries no ``BlendMode`` at all -- 282 of the 401 -- is Normal: Serif omits
+#: the attribute at its default, the same way it omits a zero ``rgb``.
+#:
+#: ``Dissolve`` is the one with no operator to map to. OpenRaster has no
+#: dissolve and neither does SVG compositing, because it is not a per-pixel
+#: function of the two colours at all -- it is a dither of the source alpha.
+#: It is left out of this table deliberately so that :attr:`Layer.blend_mode`
+#: falls back to Normal and ``_check_blends`` can say so by name, rather than
+#: being mapped to something that merely looks similar.
+BLEND_MODES = {
+    "Normal": "svg:src-over",
+    "Multiply": "svg:multiply",
+    "Screen": "svg:screen",
+    "Overlay": "svg:overlay",
+    "Darken": "svg:darken",
+    "Lighten": "svg:lighten",
+    "Dodge": "svg:color-dodge",
+    "Burn": "svg:color-burn",
+    "Hardlight": "svg:hard-light",
+    "Softlight": "svg:soft-light",
+    "Difference": "svg:difference",
+    "Hue": "svg:hue",
+    "Saturation": "svg:saturation",
+    "Colour": "svg:color",
+    "Luminance": "svg:luminosity",
+}
 
 #: Windows clipboard format for a device-independent bitmap. The thumbnail in
 #: SummaryInformation is one. Kept as a name here because it was exported from
@@ -387,6 +459,34 @@ class Layer:
     bitmap_class: str | None = None
     #: Why this layer has no pixels, when it has none. Never silently empty.
     gap: str | None = None
+    #: Where the layer's top-left corner sits on the canvas, in pixels, and it
+    #: may be negative. 0,0 for the whole OLE2 tier, where no offset field has
+    #: been found; read from the layer's own ``Transform`` in the SerifXML one.
+    x: int = 0
+    y: int = 0
+    #: Whether PhotoPlus had this layer showing. See :data:`_STATE_VISIBLE`.
+    visible: bool = True
+    #: The blend mode as the file spells it, e.g. ``"Softlight"``, or ``None``
+    #: for a layer that names none -- which Serif writes to mean Normal.
+    #: :attr:`blend_mode` is the same thing as an OpenRaster operator.
+    serif_blend: str | None = None
+    #: An 8-bit layer mask, white opaque, in *canvas* space -- it has its own
+    #: size and origin and in Jan's assets they differ from the layer's.
+    mask: bytes = b""
+    mask_width: int = 0
+    mask_height: int = 0
+    mask_x: int = 0
+    mask_y: int = 0
+    #: Grey level outside :attr:`mask`'s own rectangle. See ``_read_xml_mask``.
+    mask_default: int = 0
+    #: The layer's own ``FXOrigin``, which is a second statement of :attr:`x`
+    #: and :attr:`y` -- see ``_TRANSFORM_TX``. ``None`` where the file has no
+    #: such field, which is the whole OLE2 tier.
+    fx_origin: tuple[int, int] | None = None
+    #: ``"raster"``, or the Serif class of a layer that is not one --
+    #: ``"CAdjustmentLayer"`` and friends, which are carried so the stack keeps
+    #: its shape and are reported as a gap rather than drawn.
+    kind: str = "raster"
 
     @property
     def opacity(self) -> float:
@@ -394,11 +494,23 @@ class Layer:
 
     @property
     def blend_mode(self) -> str:
-        return DEFAULT_BLEND
+        """This layer's blend mode as an OpenRaster compositing operator.
+
+        For the OLE2 tier this is always :data:`DEFAULT_BLEND`, because no
+        blend-mode field has been found in it. For the SerifXML tier it is a
+        reading: see :data:`BLEND_MODES`.
+        """
+        if self.serif_blend is None:
+            return DEFAULT_BLEND
+        return BLEND_MODES.get(self.serif_blend, DEFAULT_BLEND)
 
     @property
     def has_pixels(self) -> bool:
         return bool(self.pixels)
+
+    @property
+    def has_mask(self) -> bool:
+        return bool(self.mask)
 
     @property
     def expected_bytes(self) -> int:
@@ -421,6 +533,17 @@ class Layer:
         return Image.frombytes(mode, (self.width, self.height), payload[:expected],
                                "raw", rawmode)
 
+    def mask_image(self):
+        """This layer's mask as an 8-bit Pillow image, or ``None``."""
+        from PIL import Image
+
+        if not self.mask or not (self.mask_width and self.mask_height):
+            return None
+        expected = self.mask_width * self.mask_height
+        payload = self.mask.ljust(expected, bytes([self.mask_default]))
+        return Image.frombytes("L", (self.mask_width, self.mask_height),
+                               payload[:expected])
+
 
 @dataclass
 class Document:
@@ -430,12 +553,23 @@ class Document:
     width: int = 0
     height: int = 0
     layers: list[Layer] = field(default_factory=list)
-    #: Serif's own thumbnail from ``SCFFPreview``, as stored (a TIFF).
+    #: Serif's own thumbnail from ``SCFFPreview``, as stored (a TIFF) in the
+    #: OLE2 tier, or ``preview.jpg`` in the SerifXML one.
     preview: bytes = b""
     #: The same thumbnail again, as the CF_DIB in SummaryInformation.
     thumbnail: bytes = b""
+    #: Serif's *full-size* flattened render of the whole document, as stored --
+    #: ``flattened.png``, SerifXML tier only. Unlike the thumbnail this is
+    #: ground truth at the document's own resolution, which is what lets
+    #: :func:`check` measure the reader against Serif pixel for pixel.
+    flattened: bytes = b""
     title: str | None = None
     app: str | None = None
+    #: Which container this came out of: ``"ole2"`` or ``"serifxml"``.
+    container: str = "ole2"
+    #: Pixels per inch, as the SerifXML document header states it. 0 when the
+    #: file does not say, which is the whole OLE2 tier.
+    resolution: int = 0
     #: Streams in the container this reader does not interpret, with sizes --
     #: so "what did you not read?" has a number rather than a shrug.
     unread_streams: dict[str, int] = field(default_factory=dict)
@@ -462,12 +596,29 @@ class Document:
         return sum(len(layer.pixels) for layer in self.layers)
 
     def preview_image(self):
-        """Serif's ``SCFFPreview`` thumbnail as a Pillow image, or ``None``."""
+        """Serif's own thumbnail as a Pillow image, or ``None``.
+
+        ``SCFFPreview``'s TIFF in the OLE2 tier, ``preview.jpg`` in the
+        SerifXML one. Pillow identifies both from their own bytes.
+        """
         from PIL import Image
 
         if not self.preview:
             return None
         return Image.open(io.BytesIO(self.preview))
+
+    def flattened_image(self):
+        """Serif's own full-size flattened render, or ``None``.
+
+        SerifXML tier only, and the best ground truth this reader has anywhere:
+        it is the whole document, at the document's own pixel size, rendered by
+        PhotoPlus itself. See :func:`check`.
+        """
+        from PIL import Image
+
+        if not self.flattened:
+            return None
+        return Image.open(io.BytesIO(self.flattened))
 
     def thumbnail_image(self):
         """The SummaryInformation thumbnail as a Pillow image, or ``None``.
@@ -490,12 +641,20 @@ class Document:
     def composite(self):
         """The layers flattened, bottom-first, as a Pillow image.
 
-        PhotoPlus stores no flattened copy of the image -- the preview is
-        73x100 and is not one. So the composite is computed, and because it is
-        computed it is only as good as the blend modes we do not have: with
-        every layer Normal it is correct for Jan's document and approximate for
-        any multi-layer one. ``.ora`` carries the layers themselves, so this
-        exists for the preview check and for ``--png``, not as the output.
+        **Normal only, deliberately.** Every layer is composited source-over
+        whatever its :attr:`Layer.blend_mode` says, so for a document with a
+        non-Normal layer in it this is an approximation and
+        :meth:`blend_modes_not_composited` is how many. Two reasons it is not
+        worth doing properly here: ``.ora`` carries the layers and their modes
+        themselves, so the real compositor is the one in whatever opens the
+        ``.ora``; and PAINTcanvas already has all fifteen of these modes in
+        NumPy, so a second implementation in Pillow would be a second set of
+        rounding to argue about. This exists for the ground-truth check and for
+        ``--png``, not as the output.
+
+        What it *does* honour, because each of them changes the picture rather
+        than refining it: layer offsets, layer visibility, layer opacity and
+        layer masks.
         """
         from PIL import Image
 
@@ -503,22 +662,53 @@ class Document:
             return None
         canvas = Image.new("RGBA", (self.width, self.height), (255, 255, 255, 0))
         for layer in self.layers:
+            if not layer.visible:
+                continue
             image = layer.image()
             if image is None:
                 continue
             if image.mode != "RGBA":
                 image = image.convert("RGBA")
+            alpha = image.getchannel("A")
             if layer.opacity < 1.0:
-                alpha = image.getchannel("A").point(
-                    lambda value: int(value * layer.opacity)
-                )
-                image.putalpha(alpha)
-            if image.size != canvas.size:
-                placed = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-                placed.paste(image, (0, 0))
-                image = placed
-            canvas = Image.alpha_composite(canvas, image)
+                alpha = alpha.point(lambda value: int(value * layer.opacity))
+            image.putalpha(alpha)
+            placed = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+            placed.paste(image, (layer.x, layer.y))
+            mask = self._mask_over_canvas(layer)
+            if mask is not None:
+                from PIL import ImageChops
+
+                placed.putalpha(ImageChops.multiply(placed.getchannel("A"), mask))
+            canvas = Image.alpha_composite(canvas, placed)
         return canvas
+
+    def _mask_over_canvas(self, layer: Layer):
+        """One layer's mask placed on the canvas, or ``None`` if it has none.
+
+        The mask has its own rectangle, which in Jan's assets is not the
+        layer's, so it is placed on a canvas-sized image of
+        :attr:`Layer.mask_default` rather than pasted onto the layer.
+        """
+        from PIL import Image
+
+        source = layer.mask_image()
+        if source is None:
+            return None
+        out = Image.new("L", (self.width, self.height), layer.mask_default)
+        out.paste(source, (layer.mask_x, layer.mask_y))
+        return out
+
+    def blend_modes_not_composited(self) -> list[str]:
+        """Blend modes :meth:`composite` drew as Normal, worst case first.
+
+        Empty for a document whose every layer is Normal, which is the whole
+        OLE2 tier and 14 of the 40 SerifXML assets on this machine.
+        """
+        found = [layer.serif_blend for layer in self.layers
+                 if layer.visible and layer.serif_blend
+                 and layer.serif_blend != "Normal"]
+        return sorted(set(found))
 
 
 # --- reading ----------------------------------------------------------------
@@ -679,12 +869,31 @@ def _read_preview(payload: bytes, doc: Document) -> None:
 
 
 def read(path: str | Path) -> Document:
-    """Read a pre-X3 PhotoPlus image.
+    """Read a PhotoPlus image, from either container.
 
-    Raises :class:`PhotoPlusError` only when the container itself is not one.
+    A ``.spp`` is a ZIP from X3 onwards and an MS-CFB before it, and the two
+    share nothing but the extension. Which one this is is decided by the file's
+    own first bytes rather than by its name, because Jan's archive has the
+    pre-X3 one under ``.Spp`` and the X3-or-later one under ``.spp`` and that
+    is a filesystem accident, not a rule.
+
+    Raises :class:`PhotoPlusError` only when the container itself is neither.
     Anything wrong *inside* a readable container is recorded on the document --
     an unreadable layer is a gap with a number on it, not an exception.
     """
+    path = Path(path)
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(2)
+    except OSError as exc:
+        raise PhotoPlusError(f"{path.name}: {exc.strerror or exc}") from exc
+    if head == b"PK":
+        return read_serifxml(path)
+    return read_ole2(path)
+
+
+def read_ole2(path: str | Path) -> Document:
+    """Read a pre-X3 PhotoPlus image: the MS-CFB container. See :func:`read`."""
     path = Path(path)
     doc = Document(path=path)
 
@@ -843,10 +1052,472 @@ def _check_canvas(doc: Document) -> None:
         doc.height = max(doc.height, tallest)
 
 
+# --- the X3-or-later SerifXML container --------------------------------------
+
+#: Parts a SerifXML ``.spp`` keeps its pixels, its stack and its renders in.
+_XML_DOCUMENT = "document.xml"
+_XML_LAYER_PREFIX = "Layer/"
+_XML_PREVIEW = "preview.jpg"
+_XML_FLATTENED = "flattened.png"
+
+#: Bit 0 of a layer's ``State`` is whether PhotoPlus had it showing.
+#:
+#: # verified against Serif's own ``flattened.png``, which is the only reading
+#: of this field that can be checked from the outside: ``backboards04.spp``
+#: has eleven layers, ten at ``State="9"`` and one ("CD Right", a 2681x3776
+#: bitmap mostly off the right edge) at ``State="8"``. Composite all eleven and
+#: the result correlates +0.911 with Serif's own flattened render; drop the one
+#: whose bit 0 is clear and it correlates **+1.000 at mean absolute difference
+#: 0.000** -- an exact match, 3300x2550, pixel for pixel. Drawing it instead is
+#: the whole of the difference between those two numbers.
+#:
+#: Five of the 40 assets here carry a ``State="8"`` layer. Scored both ways,
+#: all layers drawn versus bit 0 honoured::
+#:
+#:     backboards04   +0.9103 -> +1.0000     'CD Right'
+#:     backboards06   +0.8501 -> +0.9995     'rock (front)'
+#:     backboards02   +0.9750 -> +0.9999     'Layer 12'
+#:     metals04       +0.6296 -> +0.7125     'Layer 5', 'Layer 3'
+#:     metals01       +0.3646 -> +0.3531     'Layer 14 copy 5'
+#:
+#: The top three are the decisive ones: every layer in them is Normal, so
+#: nothing else is in the way and hiding the right layer is the whole of the
+#: gain. The bottom two are dominated by blend modes this composite does not
+#: apply -- ``metals01`` sits at +0.36 either way, which is why its slight move
+#: the other direction is not evidence of anything. No file where the question
+#: can be asked cleanly answers it any way but this one.
+#:
+#: What the remaining bits mean is not known; 9, 8, 11 and 35 are the four
+#: values that occur, and 11 and 35 both have bit 0 set.
+_STATE_VISIBLE = 0x01
+
+#: A layer's position lives in elements 6 and 7 of its 3x3 ``Transform``.
+#:
+#: # verified twice over. Against ``flattened.png`` as above -- the exact match
+#: is only reached with every layer at its own offset, and ``backboards04``'s
+#: eleven run from (-976,-1025) to (2422,349), so top-left for all of them is
+#: not a near miss. And from *inside* the file, by :data:`_FX_ORIGIN_BASE`.
+_TRANSFORM_TX = 6
+_TRANSFORM_TY = 7
+
+#: What a layer's ``FXOrigin`` is measured back from: the second, independent
+#: statement of the offset above, and the one check that needs nothing outside
+#: the document.
+#:
+#: # verified: across the 403 layers of the 40 SerifXML ``.spp`` assets on this
+#: machine, ``FXOrigin`` is exactly ``(1024 - tx, 1024 - ty)`` on **401**. Two
+#: separately written fields agreeing on 401 layers is not a coincidence, so
+#: ``_check_fx_origin`` asserts it per document and a layer that breaks it gets
+#: a warning rather than being quietly trusted.
+#:
+#: **The two exceptions are both in ``transparency_01.spp``**, and there the
+#: ``Transform`` is the one to believe: composited at the offsets this reader
+#: takes from it, that file matches its own ``flattened.png`` -- so Serif wrote
+#: an ``FXOrigin`` that no longer describes where the layer is. Which is the
+#: whole reason this disagreement is a warning and not a correction.
+_FX_ORIGIN_BASE = 1024
+
+#: Serif's ``ColourOrder`` for the pixels inside a ``LockedBitmap``, and what
+#: that means once ``JxrDecApp`` has already normalised the channels.
+#:
+#: # verified: compositing ``backboards04.spp`` from the decoder's output as it
+#: comes gives the +1.000/0.000 exact match above; swapping red and blue first
+#: gives +0.974. So ``ColourOrder="Bgr"`` describes the order *in the JPEG XR
+#: stream*, which the decoder has already dealt with by the time we see a PNG,
+#: and a reader that "corrects" it is the reader that breaks it.
+_XML_COLOUR_ORDERS = ("Bgr", "Mono")
+
+
+def read_serifxml(path: str | Path) -> Document:
+    """Read an X3-or-later PhotoPlus image: the SerifXML container.
+
+    The shape of one, from ``woods01.spp`` and the 39 other Serif-authored
+    assets it was read against:
+
+    * ``document.xml`` -- ``NumLayers``, ``DocSize`` (in **pixels**, not the
+      thousandths of a point the rest of SerifXML uses), ``Resolution``,
+      ``BitsPerChannel``;
+    * ``Layer/1.xml`` -- the stack, **bottom layer first**, one ``<_item>``
+      each, carrying name, size, offset, opacity, visibility, blend mode, an
+      optional mask and an optional list of layer effects;
+    * ``images/NNNNNNNN.wdp`` -- the pixels, one JPEG XR per bitmap, named by a
+      ``_bin_`` reference from the layer that owns them;
+    * ``preview.jpg`` and ``flattened.png`` -- Serif's own thumbnail and its own
+      full-resolution flattened render. The second is why this reader can be
+      checked rather than merely inspected; see :func:`check`.
+
+    Bottom-first is measured, not assumed. Composited in the order written,
+    ``backboards04.spp`` matches Serif's ``flattened.png`` exactly; composited
+    in reverse it comes out a single flat colour, because the layer Serif puts
+    at the bottom is opaque and covers the canvas, so the correlation is not
+    merely poor but undefined. ``transparency_01.spp``, whose bottom layer does
+    not cover everything, gives the number instead: +1.000 as written, +0.002
+    reversed.
+
+    What is *not* read, and is reported rather than skipped: adjustment layers
+    (``CAdjustmentLayer`` and its ``AdjustmentParams``), layer effects
+    (``DropShadow`` on 30 layers here) and Blend Ranges. Each is carried as a
+    note so the gap arrives with the pixels.
+    """
+    from .serifxml import SerifContainer, SerifXMLError
+
+    path = Path(path)
+    doc = Document(path=path, container="serifxml")
+
+    try:
+        container = SerifContainer.open(path)
+    except SerifXMLError as exc:
+        raise PhotoPlusError(
+            f"{path.name} is not a readable PhotoPlus image: {exc}"
+        ) from exc
+
+    with container:
+        try:
+            header = container.part(_XML_DOCUMENT)
+        except SerifXMLError as exc:
+            raise PhotoPlusError(f"{path.name}: {exc}") from exc
+
+        doc.width, doc.height = _xml_pixel_pair(header.get("DocSize"))
+        doc.resolution = _xml_int(header.get("Resolution"), 0)
+        doc.title = path.stem
+        doc.app = "PhotoPlus"
+        if container.has(_XML_PREVIEW):
+            doc.preview = container.binary(_XML_PREVIEW)
+        if container.has(_XML_FLATTENED):
+            doc.flattened = container.binary(_XML_FLATTENED)
+
+        parts = container.numbered_parts(_XML_LAYER_PREFIX)
+        if not parts:
+            doc.warnings.append(
+                f"the container holds no {_XML_LAYER_PREFIX}N.xml part, so it "
+                "names no layers: " + ", ".join(sorted(container.names)[:8])
+            )
+        for name in parts:
+            try:
+                root = container.part(name)
+            except SerifXMLError as exc:
+                doc.warnings.append(f"part {name} could not be read: {exc}")
+                continue
+            for holder in root.iter("Layer"):
+                for item in holder:
+                    doc.layers.append(_read_xml_layer(container, item, doc))
+
+        doc.container_warnings = list(container.repairs)
+        handled = {_XML_DOCUMENT, _XML_PREVIEW, _XML_FLATTENED}
+        doc.unread_streams = {
+            name: container.size(name)
+            for name in container.names
+            if name not in handled and not name.startswith(_XML_LAYER_PREFIX)
+            and not name.startswith("images/")
+        }
+        declared = _xml_int(header.get("NumLayers"), -1)
+
+    doc.classes = sorted({layer.kind for layer in doc.layers})
+    if declared >= 0 and declared != len(doc.layers):
+        doc.warnings.append(
+            f"the document header says {declared} layers but the stack holds "
+            f"{len(doc.layers)}"
+        )
+    _check_fx_origin(doc)
+    _check_blends(doc)
+    return doc
+
+
+def _xml_int(value: str | None, default: int = 0) -> int:
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+
+
+def _xml_pixel_pair(text: str | None) -> tuple[int, int]:
+    """``"3300,2550"`` -> ``(3300, 2550)``.
+
+    Not ``serifxml.parse_pair``, which divides by 1000: PhotoPlus is the one
+    Serif application whose geometry is in *pixels*, because a raster document
+    has no other natural unit. A document read through ``parse_pair`` would
+    come out 3.3 points wide.
+    """
+    if not text:
+        return 0, 0
+    parts = text.split(",")
+    if len(parts) != 2:
+        return 0, 0
+    return max(0, _xml_int(parts[0])), max(0, _xml_int(parts[1]))
+
+
+def _xml_offset(text: str | None) -> tuple[int, int]:
+    """A layer's ``Transform`` as an integer pixel offset. See the data above."""
+    from .serifxml import parse_array
+
+    typecode, items = parse_array(text)
+    if typecode != "d" or len(items) != 9:
+        return 0, 0
+    try:
+        return (round(float(items[_TRANSFORM_TX])),
+                round(float(items[_TRANSFORM_TY])))
+    except ValueError:
+        return 0, 0
+
+
+def _xml_fx_origin(text: str | None) -> tuple[int, int] | None:
+    """``"1024,570"`` -> ``(1024, 570)``, or ``None`` where there is no field.
+
+    Signed, unlike :func:`_xml_pixel_pair`: a layer far enough down the canvas
+    puts its ``FXOrigin`` negative, as ``"1023,-888"`` does in ``woods01``.
+    """
+    if not text:
+        return None
+    parts = text.split(",")
+    if len(parts) != 2:
+        return None
+    return _xml_int(parts[0]), _xml_int(parts[1])
+
+
+def _read_xml_layer(container, item, doc: Document) -> Layer:
+    """One ``<_item>`` of a ``Layer/N.xml`` part."""
+    kind = (item.get("_class") or "").split("::")[-1] or "raster"
+    width, height = _xml_pixel_pair(item.get("Size"))
+    x, y = _xml_offset(item.get("Transform"))
+    opacity = _xml_int(item.get("Opacity"), 100)
+    state = _xml_int(item.get("State"), _STATE_VISIBLE)
+
+    layer = Layer(
+        name=item.get("Name") or "(unnamed)",
+        width=width,
+        height=height,
+        opacity_percent=opacity if 0 <= opacity <= 100 else 100,
+        flags=state,
+        x=x,
+        y=y,
+        visible=bool(state & _STATE_VISIBLE),
+        serif_blend=item.get("BlendMode"),
+        fx_origin=_xml_fx_origin(item.get("FXOrigin")),
+        kind=kind,
+    )
+    if not 0 <= opacity <= 100:
+        doc.warnings.append(
+            f"layer {layer.name!r}: opacity field reads {opacity}, not 0-100; "
+            "treating the layer as fully opaque"
+        )
+
+    bitmap = item.find("Bitmap")
+    locked = bitmap.find("LockedBitmap") if bitmap is not None else None
+    if locked is None:
+        layer.gap = (
+            f"a {kind} carries no bitmap"
+            if kind != "CLayer" else "the layer record holds no bitmap"
+        )
+        if kind != "CLayer":
+            doc.warnings.append(
+                f"layer {layer.name!r} is a {kind}, which this reader carries "
+                "in the stack but does not apply"
+            )
+        return layer
+    layer.bitmap_class = (bitmap.get("_class") or "").split("::")[-1] or None
+    _read_xml_bitmap(container, locked, layer, doc)
+
+    mask = item.find("Mask")
+    if mask is not None:
+        _read_xml_mask(container, mask, layer, doc)
+    effects = [child.tag for child in item.findall("Effects/*")]
+    if effects:
+        doc.warnings.append(
+            f"layer {layer.name!r} carries {len(effects)} layer effect(s) this "
+            "reader does not apply: " + ", ".join(sorted(set(effects)))
+        )
+    return layer
+
+
+def _read_xml_bitmap(container, locked, layer: Layer, doc: Document) -> None:
+    """The pixels one ``<LockedBitmap>`` points at, decoded out of JPEG XR.
+
+    The declared ``Width``/``Height`` are checked against the decoder's own
+    reading of the stream rather than trusted, which is the same invariant the
+    OLE2 path gets from ``width x height x depth/8 == declared``: if the two
+    disagree we have the wrong member and saying so beats 33 MB of plausible
+    pixels at the wrong stride.
+    """
+    member = _xml_member(locked.get("Image"))
+    depth = _xml_int(locked.get("bitDepth"), 0)
+    declared = (_xml_int(locked.get("Width")), _xml_int(locked.get("Height")))
+    order = locked.get("ColourOrder")
+    layer.bits_per_pixel = depth
+
+    if declared != (0, 0) and declared != (layer.width, layer.height):
+        doc.warnings.append(
+            f"layer {layer.name!r}: the layer says {layer.width}x{layer.height} "
+            f"but its bitmap says {declared[0]}x{declared[1]}; using the bitmap's"
+        )
+        layer.width, layer.height = declared
+    if order not in _XML_COLOUR_ORDERS:
+        doc.warnings.append(
+            f"layer {layer.name!r}: ColourOrder is {order!r}, which is neither "
+            + " nor ".join(_XML_COLOUR_ORDERS)
+            + "; the channels are taken as the decoder hands them over"
+        )
+    if depth not in PIXEL_MODES:
+        layer.gap = (
+            f"{depth} bits per pixel; this reader handles "
+            + ", ".join(str(bits) for bits in sorted(PIXEL_MODES))
+        )
+        doc.warnings.append(f"layer {layer.name!r}: {layer.gap}")
+        return
+
+    image = _decode_member(container, member, layer, doc)
+    if image is None:
+        return
+    if image.size != (layer.width, layer.height):
+        layer.gap = (
+            f"the layer declares {layer.width}x{layer.height} but "
+            f"{member} decodes to {image.size[0]}x{image.size[1]}"
+        )
+        doc.warnings.append(f"layer {layer.name!r}: {layer.gap}")
+        return
+
+    # Back to the raw bytes the rest of this module already speaks, so that
+    # Layer.image(), composite() and every consumer of them stay one code path
+    # across both containers. 32bpp goes out as BGRA because that is what
+    # PIXEL_MODES says a 32bpp PhotoPlus layer is.
+    if depth == 32:
+        layer.pixels = image.convert("RGBA").tobytes("raw", "BGRA")
+    elif depth == 24:
+        layer.pixels = image.convert("RGB").tobytes("raw", "BGR")
+    else:
+        layer.pixels = image.convert("L").tobytes()
+    del image
+
+
+def _read_xml_mask(container, mask, layer: Layer, doc: Document) -> None:
+    """One layer's ``<Mask>``: an 8-bit region, in canvas space.
+
+    ``DefaultColour`` is the grey level *outside* the mask's own ``Rect``, and
+    it matters: the mask rectangle is the canvas in most of Jan's assets but
+    the layer it masks is often bigger, so what happens beyond the rectangle
+    decides whether the overhang shows.
+    """
+    locked = mask.find("Bitmap/LockedBitmap")
+    if locked is None:
+        doc.warnings.append(
+            f"layer {layer.name!r} is masked but its mask carries no bitmap"
+        )
+        return
+    rect = (mask.get("Rect") or "0,0,0,0").split(",")
+    left, top = (_xml_int(rect[0]), _xml_int(rect[1])) if len(rect) == 4 else (0, 0)
+    offset_x, offset_y = _xml_offset(mask.get("Transform"))
+    layer.mask_x, layer.mask_y = left + offset_x, top + offset_y
+    layer.mask_default = _xml_int(mask.get("DefaultColour"), 0) & 0xFF
+    layer.mask_width = _xml_int(locked.get("Width"))
+    layer.mask_height = _xml_int(locked.get("Height"))
+
+    image = _decode_member(container, _xml_member(locked.get("Image")), layer, doc)
+    if image is None:
+        layer.mask_width = layer.mask_height = 0
+        return
+    if image.size != (layer.mask_width, layer.mask_height):
+        doc.warnings.append(
+            f"layer {layer.name!r}: its mask declares "
+            f"{layer.mask_width}x{layer.mask_height} but decodes to "
+            f"{image.size[0]}x{image.size[1]}; the mask was not applied"
+        )
+        layer.mask_width = layer.mask_height = 0
+        return
+    layer.mask = image.convert("L").tobytes()
+
+
+def _xml_member(reference: str | None) -> str:
+    r"""``"_bin_images\00000003.wdp"`` -> ``"images/00000003.wdp"``.
+
+    The ``_bin_`` prefix is SerifXML's marker for "this attribute names a
+    binary part rather than holding a value", and the separator is a Windows
+    backslash in every one of the 442 references on this machine.
+    """
+    if not reference:
+        return ""
+    name = reference.replace("\\", "/")
+    prefix = "_bin_"
+    if name.startswith(prefix):
+        name = name[len(prefix):]
+    return name
+
+
+def _decode_member(container, member: str, layer: Layer, doc: Document):
+    """One ``images/`` member as a Pillow image, or ``None`` with a reason."""
+    import io
+
+    from PIL import Image, UnidentifiedImageError
+
+    from . import jpegxr
+
+    if not member:
+        layer.gap = "its bitmap names no picture to read"
+        doc.warnings.append(f"layer {layer.name!r}: {layer.gap}")
+        return None
+    if not container.has(member):
+        layer.gap = f"its bitmap names {member}, which is not in the container"
+        doc.warnings.append(f"layer {layer.name!r}: {layer.gap}")
+        return None
+
+    payload = container.binary(member)
+    if not jpegxr.is_jpegxr(member):
+        try:
+            return Image.open(io.BytesIO(payload))
+        except (UnidentifiedImageError, OSError) as exc:
+            layer.gap = f"{member} is not a picture this reader can open: {exc}"
+            doc.warnings.append(f"layer {layer.name!r}: {layer.gap}")
+            return None
+
+    reason = jpegxr.unavailable_reason()
+    if reason:
+        layer.gap = f"{member} is JPEG XR and {reason}"
+        doc.warnings.append(f"layer {layer.name!r}: {layer.gap}")
+        return None
+    png = jpegxr.decode_png(member, payload)
+    if png is None:
+        layer.gap = f"{member} is JPEG XR and the decoder would not read it"
+        doc.warnings.append(f"layer {layer.name!r}: {layer.gap}")
+        return None
+    return Image.open(io.BytesIO(png))
+
+
+def _check_fx_origin(doc: Document) -> None:
+    """Hold the offset reading up against the file's second opinion on it.
+
+    See :data:`_TRANSFORM_TX`. This is the one check in the SerifXML path that
+    needs nothing outside the document, so unlike the ``flattened.png``
+    comparison it runs on every read.
+    """
+    for layer in doc.layers:
+        origin = layer.fx_origin
+        if origin is None:
+            continue
+        expected = (_FX_ORIGIN_BASE - layer.x, _FX_ORIGIN_BASE - layer.y)
+        if origin != expected:
+            doc.warnings.append(
+                f"layer {layer.name!r}: it is placed at ({layer.x}, {layer.y}) "
+                f"from its Transform, but its own FXOrigin {origin} implies "
+                f"{(_FX_ORIGIN_BASE - origin[0], _FX_ORIGIN_BASE - origin[1])}; "
+                "the two disagree, so check this layer's position by eye"
+            )
+
+
+def _check_blends(doc: Document) -> None:
+    """Say which blend modes were read but have no operator to map to."""
+    unmapped = sorted({
+        layer.serif_blend for layer in doc.layers
+        if layer.serif_blend and layer.serif_blend not in BLEND_MODES
+    })
+    if unmapped:
+        doc.warnings.append(
+            "blend mode(s) with no OpenRaster equivalent, written as Normal: "
+            + ", ".join(unmapped)
+        )
+
+
 # --- the ground-truth check -------------------------------------------------
 
-def check(doc: Document):
-    """Score the reader's own composite against Serif's thumbnail of it.
+def check(doc: Document, grid: int | None = None):
+    """Score the reader's own composite against Serif's own render of it.
 
     This is the PagePlus arrangement from ``serif/previewcheck.py`` applied to
     the raster tier, and it is here for the same reason: counting layers can
@@ -854,14 +1525,35 @@ def check(doc: Document):
     four bytes out would still report one layer at 1113x1520 and still produce
     a 2.9 MB ``.ora`` -- of noise. The correlation is what notices.
 
-    Returns a :class:`serif.previewcheck.Comparison`, or raises
-    :class:`serif.previewcheck.PreviewMissing` when the file carries no
-    thumbnail to check against.
-    """
-    from .previewcheck import PreviewMissing, compare
+    **The two tiers give very different ground truth, and this prefers the
+    better one.** A pre-X3 ``.Spp`` carries a 73x100 thumbnail, so the check is
+    coarse by necessity. A SerifXML ``.spp`` carries ``flattened.png`` --
+    Serif's own render of the whole document at the document's own resolution.
+    Against that the comparison is not an approximation at all: on
+    ``backboards04.spp`` this reader's composite matches it at correlation
+    +1.000 and mean absolute difference 0.000. So when a flattened render is
+    present it is used, and at a finer grid, because there is no thumbnail
+    blur to hide behind.
 
-    preview = doc.preview_image() or doc.thumbnail_image()
-    if preview is None:
+    A document with a non-Normal blend mode in it will not match, and that is
+    :meth:`Document.composite` being honest rather than this being wrong: ask
+    :meth:`Document.blend_modes_not_composited` before reading the number.
+
+    Returns a :class:`serif.previewcheck.Comparison`, or raises
+    :class:`serif.previewcheck.PreviewMissing` when the file carries nothing to
+    check against.
+    """
+    from .previewcheck import GRID, PreviewMissing, compare
+
+    truth = doc.flattened_image()
+    if truth is None:
+        truth = doc.preview_image() or doc.thumbnail_image()
+        grid = GRID if grid is None else grid
+    elif grid is None:
+        #: Both images are the full document here, so the grid can be fine
+        #: enough to localise a misplaced layer rather than only a missing one.
+        grid = 128
+    if truth is None:
         raise PreviewMissing(f"{doc.path.name} carries no preview image")
     composite = doc.composite()
     if composite is None:
@@ -872,7 +1564,7 @@ def check(doc: Document):
         image.convert("RGB").save(buffer, format="PNG")
         return buffer.getvalue()
 
-    return compare(png(composite), png(preview))
+    return compare(png(composite), png(truth), grid=grid)
 
 
 # --- reporting ---------------------------------------------------------------
@@ -881,24 +1573,32 @@ def describe(doc: Document) -> str:
     """One document, in enough detail to tell whether it read correctly."""
     lines = [
         f"{doc.path.name}",
+        f"  container    {doc.container}",
         f"  title        {doc.title or '(untitled)'}",
         f"  app          {doc.app or '(the file does not say)'}",
-        f"  canvas       {doc.width} x {doc.height} px",
+        f"  canvas       {doc.width} x {doc.height} px"
+        + (f" at {doc.resolution} dpi" if doc.resolution else ""),
         f"  layers       {len(doc.layers)}, "
         f"{len(doc.layers_with_pixels)} with pixels, "
         f"{doc.pixel_bytes:,} bytes of pixel data",
     ]
     for index, layer in enumerate(doc.layers, 1):
         detail = (
-            f"{layer.width}x{layer.height}, {layer.bits_per_pixel}bpp, "
-            f"opacity {layer.opacity_percent}%, {layer.blend_mode}"
+            f"{layer.width}x{layer.height} at ({layer.x}, {layer.y}), "
+            f"{layer.bits_per_pixel}bpp, opacity {layer.opacity_percent}%, "
+            f"{layer.blend_mode}"
+            + ("" if layer.visible else ", hidden")
+            + (f", masked {layer.mask_width}x{layer.mask_height}"
+               if layer.has_mask else "")
         )
         lines.append(f"  layer {index:<6} {layer.name!r}: {detail}")
         if layer.gap:
             lines.append(f"    NOT READ   {layer.gap}")
     lines += [
-        f"  preview      {len(doc.preview):,} bytes of TIFF"
+        f"  preview      {len(doc.preview):,} bytes"
         if doc.preview else "  preview      none",
+        f"  flattened    {len(doc.flattened):,} bytes of Serif's own render"
+        if doc.flattened else "  flattened    none",
         f"  thumbnail    {len(doc.thumbnail):,} bytes of DIB"
         if doc.thumbnail else "  thumbnail    none",
         f"  compression  {len(doc.chunks)} chunk(s), "
