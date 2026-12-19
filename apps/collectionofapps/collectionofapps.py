@@ -2548,6 +2548,8 @@ CONTROL_HINTS = {
     '▾ recent': 'Show or hide the list of files these apps opened most recently',
     'filelist': 'Everything the apps have saved into your "just a…" folders, '
                 'newest first — double-click one to open it in its app',
+    'quick start': 'The short guide: installing an app from a row, opening one, '
+                   'and what each row is telling you',
     'user guide': "Open the launcher's own guide, in the window the apps share",
     'about': 'Which build of the launcher this is, and where it came from',
     'buy me a coffee ☕': 'Say thank you to the person who writes these — opens '
@@ -2576,6 +2578,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SHARE = os.path.dirname(HERE)            # ~/.local/share
 BANNER_IMG = os.path.join(HERE, 'banner.png')
 MANUAL = os.path.join(HERE, 'manual.html')
+#: The Quick Start prefers the PDF when one was installed and falls back to the
+#: HTML, the same two-step the other six apps use -- and names the .pdf either
+#: way when neither is there, so open_guide() has a name to say and the
+#: published copy to fall back to (JAN-766).
+QUICKSTART = next((p for p in (os.path.join(HERE, 'quickstart.pdf'),
+                               os.path.join(HERE, 'quickstart.html'))
+                   if os.path.isfile(p)), os.path.join(HERE, 'quickstart.pdf'))
 ICON = os.path.join(HERE, 'icon.png')
 BMC_QR = os.path.join(HERE, 'bmc-qr.png')       # Buy-Me-a-Coffee QR (links to BMC_URL)
 BMC_URL = 'https://buymeacoffee.com/IryQXWM5Id'
@@ -3648,7 +3657,12 @@ class Launcher(QMainWindow):
         self.help_btn = QToolButton(central); self.help_btn.setObjectName('winbtn')
         self.help_btn.setText('?'); self.help_btn.setCursor(Qt.PointingHandCursor); self.help_btn.setToolTip('Help')
         self.help_btn.setPopupMode(QToolButton.InstantPopup)
-        hm = hint_menu(QMenu(self.help_btn)); hm.addAction('User Guide', self.open_manual); hm.addAction('About', self.about)
+        hm = hint_menu(QMenu(self.help_btn))
+        # Quick Start first and User Guide second, the order the other six apps
+        # put them in: the short one is what a first-time reader wants, and the
+        # launcher had neither entry nor document until JAN-766.
+        hm.addAction('Quick Start', self.open_quickstart)
+        hm.addAction('User Guide', self.open_manual); hm.addAction('About', self.about)
         # The launcher has no menu bar, so the Appearance override lives here with
         # the other window-level things. Light/dark itself is automatic (JAN-206).
         hm.addSeparator(); hm.addMenu(theme_menu(hm))
@@ -3840,6 +3854,10 @@ class Launcher(QMainWindow):
     def open_manual(self):
         """Open the User Guide in the suite's shared guide window."""
         open_guide(self, MANUAL, f'{APP} — User Guide')
+
+    def open_quickstart(self):
+        """Open the Quick Start in the suite's shared guide window."""
+        open_guide(self, QUICKSTART, f'{APP} — Quick Start')
 
 
     def buy_coffee(self):
