@@ -36,7 +36,7 @@ import unittest
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from PySide6.QtCore import QPoint, Qt                                # noqa: E402
+from PySide6.QtCore import QEvent, QPoint, Qt                        # noqa: E402
 from PySide6.QtGui import QColor, QImage, QPainter                   # noqa: E402
 from PySide6.QtWidgets import QApplication, QDockWidget, QMenu       # noqa: E402
 
@@ -165,6 +165,39 @@ def px(img, x=0, y=0):
     """One pixel as an ``(r, g, b, a)`` tuple."""
     c = img.pixelColor(x, y)
     return (c.red(), c.green(), c.blue(), c.alpha())
+
+
+def _ink(img):
+    """How many pixels of ``img`` are not fully transparent. A coarse but honest
+    answer to 'did this render anything, and did it change'."""
+    return sum(1 for x in range(img.width()) for y in range(img.height())
+               if img.pixelColor(x, y).alpha() > 0)
+
+
+def drag(c, a, b):
+    """Press, move and release the left button on the canvas, through the real
+    handlers -- which is the only way to assert that a tool does what the guide
+    says the *gesture* does, rather than that its helper exists."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QMouseEvent
+    pa, pb = QPointF(float(a[0]), float(a[1])), QPointF(float(b[0]), float(b[1]))
+    c.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, pa, Qt.LeftButton,
+                                  Qt.LeftButton, Qt.NoModifier))
+    c.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, pb, Qt.NoButton,
+                                 Qt.LeftButton, Qt.NoModifier))
+    c.mouseReleaseEvent(QMouseEvent(QEvent.MouseButtonRelease, pb, Qt.LeftButton,
+                                    Qt.NoButton, Qt.NoModifier))
+
+
+def _row_gaps(c, brush, size, y=20, x0=10, x1=110):
+    """Paint one horizontal stroke with ``brush`` and count the pixels along it
+    the paint never reached. The measurement behind the spacing case."""
+    c.layers[0].img.fill(QColor(255, 255, 255))
+    c.brush = dict(brush); c.size = size
+    c.tool = 'brush'; c.color = QColor(0, 0, 0)
+    c._dab_carry = None; c._pressure = 1.0
+    c._stroke(QPoint(x0, y), QPoint(x1, y))
+    return sum(1 for x in range(x0 + 4, x1 - 4) if px(c.layers[0].img, x, y)[0] > 240)
 
 
 def fresh_doc(win, w=32, h=32, rgb=(128, 128, 128)):
@@ -1052,6 +1085,244 @@ class TestPaintDrawText(unittest.TestCase):
         for t in ('dodge', 'burn', 'heal', 'sponge', 'redeye'):
             self.assertIn(t, ids)
 
+    # ---- vector shape layers (guide pp. 89-93) ---------------------------
+    def test_a_quickshape_lands_on_an_editable_shape_layer(self):
+        """Guide p. 89: "both QuickShapes and lines are vector objects that
+        occupy shape layers". Drive the tool the way a hand does -- press,
+        drag, release -- and what is left behind must still know it is a
+        pentagon, not a patch of pixels shaped like one.
+
+        Guide p. 91 also says "The Node Edit Tool is automatically selected
+        once you draw a QuickShape", which is asserted here too: that is the
+        difference between a shape you can still change and one you are
+        merely looking at.
+        """
+        c = fresh_doc(window(), 200, 200, (255, 255, 255))
+        window().set_tool('shape')
+        c.shape_kind = 'polygon'; c.shape_target = 'shape'; c.shape_combine = 'new'
+        before = len(c.layers)
+        drag(c, (20, 20), (180, 180))
+        self.assertEqual(len(c.layers), before + 1, 'no shape layer was added')
+        layer = c.layers[c.active]
+        self.assertTrue(layer.is_shape(), 'the QuickShape rasterised instead')
+        self.assertEqual(layer.shape['shapes'][0]['kind'], 'polygon')
+        self.assertEqual(c.tool, 'node',
+                         'the Node Edit Tool was not picked after the shape was drawn')
+        self.assertTrue(any(px(layer.img, x, 100)[3] > 0 for x in range(20, 180)),
+                        'the shape layer rendered nothing')
+
+    def test_dragging_a_node_handle_morphs_the_shape(self):
+        """Guide p. 92, the pentagon worked example: "Dragging the top control
+        handle to the right will morph the shape to a hexagon, heptagon,
+        octagon, and so on." Drag the real handle with the real Node Edit Tool
+        and count the sides afterwards -- and check the layer re-rendered, so
+        the nodes are driving the pixels and not just a number in a dict.
+        """
+        c = fresh_doc(window(), 200, 200, (255, 255, 255))
+        window().set_tool('shape')
+        c.shape_kind = 'polygon'; c.shape_target = 'shape'; c.shape_combine = 'new'
+        drag(c, (20, 20), (180, 180))
+        layer = c.layers[c.active]
+        shape = layer.shape['shapes'][0]
+        self.assertEqual(P.shape_props(shape)['sides'], 5, 'a Quick Polygon starts at five')
+        handles = {h['prop']: h['pos'] for h in P.shape_handles(shape)}
+        self.assertIn('sides', handles)
+        self.assertIn('turn', handles, 'the guide gives the polygon two controls')
+        was = layer.img.copy()
+        drag(c, handles['sides'], (175, handles['sides'][1]))     # the top handle, rightwards
+        after = P.shape_props(c.layers[c.active].shape['shapes'][0])['sides']
+        self.assertGreater(after, 5, 'dragging the top handle right added no sides')
+        self.assertNotEqual(_ink(layer.img), _ink(was),
+                            'the layer did not re-render from its new nodes')
+
+    def test_a_rectangle_has_one_control_and_an_ellipse_none(self):
+        """Guide p. 91: "the rectangle has just one control, the polygon has
+        two". An ellipse has no intelligent property to vary, so it has none."""
+        box = {'kind': 'rect', 'rect': (0, 0, 40, 30)}
+        self.assertEqual([h['prop'] for h in P.shape_handles(box)], ['round'])
+        self.assertEqual(P.shape_handles({'kind': 'ellipse', 'rect': (0, 0, 40, 30)}), [])
+        self.assertEqual(len(P.shape_handles({'kind': 'polygon', 'rect': (0, 0, 40, 30)})), 2)
+
+    def test_shapes_combine_on_one_shape_layer(self):
+        """Guide p. 90, "Creating additional shapes": a second shape meets the
+        first as Add, Subtract, Intersect or Exclude. Subtract a disc out of a
+        box and the middle must go while a corner stays."""
+        c = fresh_doc(window(), 120, 120, (255, 255, 255))
+        layer = c.add_shape_layer({'kind': 'rect', 'rect': (10, 10, 100, 100)},
+                                  fill=(0, 0, 0, 255))
+        idx = c.layers.index(layer)
+        self.assertEqual(px(layer.img, 60, 60)[3], 255)
+        c.add_shape_to_layer(idx, {'kind': 'ellipse', 'rect': (40, 40, 40, 40)}, 'subtract')
+        self.assertEqual(px(c.layers[idx].img, 60, 60)[3], 0, 'subtract left the overlap behind')
+        self.assertEqual(px(c.layers[idx].img, 15, 15)[3], 255, 'subtract ate the whole shape')
+        self.assertEqual(len(c.layers[idx].shape['shapes']), 2)
+
+    def test_a_shape_can_be_drawn_as_a_path_or_as_a_bitmap(self):
+        """Guide p. 89: Shape Layer, Paths and Fill Bitmaps are the three
+        destinations the context toolbar offers. A path must not land on the
+        stack; a filled bitmap must land on the layer already selected."""
+        c = fresh_doc(window(), 120, 120, (255, 255, 255))
+        window().set_tool('shape'); c.shape_kind = 'ellipse'
+        c.paths = []
+        c.shape_target = 'path'
+        n = len(c.layers)
+        drag(c, (10, 10), (100, 100))
+        self.assertEqual(len(c.layers), n, 'a path should not add a layer')
+        self.assertEqual(len(c.paths), 1, 'the path was not kept')
+        c.shape_target = 'bitmap'
+        c.color = QColor(0, 0, 255)
+        window().set_tool('shape')
+        drag(c, (20, 20), (90, 90))
+        self.assertEqual(len(c.layers), n, 'a filled bitmap should not add a layer')
+        self.assertEqual(px(c.layers[0].img, 55, 55)[:3], (0, 0, 255),
+                         'the filled bitmap did not reach the selected layer')
+
+    def test_a_shape_layer_survives_a_project_roundtrip(self):
+        """A vector layer that forgets its nodes when it is saved is a raster
+        layer with extra steps, so the spec goes through to_dict/from_dict."""
+        c = fresh_doc(window(), 80, 80, (255, 255, 255))
+        layer = c.add_shape_layer({'kind': 'star', 'rect': (5, 5, 70, 70),
+                                   'props': {'sides': 7, 'inner': 0.3}})
+        back = P.Layer.from_dict(layer.to_dict())
+        self.assertTrue(back.is_shape())
+        self.assertEqual(P.shape_props(back.shape['shapes'][0])['sides'], 7)
+        self.assertEqual(back.shape['shapes'][0]['kind'], 'star')
+
+    def test_rasterizing_keeps_the_pixels_and_drops_the_nodes(self):
+        """Guide p. 96, "To convert any text layer to a standard layer", which
+        X8 offers on shape layers too. The picture must not change."""
+        c = fresh_doc(window(), 80, 80, (255, 255, 255))
+        layer = c.add_shape_layer({'kind': 'rect', 'rect': (10, 10, 60, 60)},
+                                  fill=(0, 0, 0, 255))
+        idx = c.layers.index(layer)
+        before = _ink(layer.img)
+        self.assertTrue(c.rasterize_layer(idx))
+        self.assertFalse(c.layers[idx].is_shape(), 'the nodes outlived the rasterise')
+        self.assertEqual(c.layers[idx].kind, 'raster')
+        self.assertEqual(_ink(c.layers[idx].img), before, 'rasterising changed the pixels')
+
+    # ---- the brush library (guide p. 80) ----------------------------------
+    def test_the_brush_library_is_grouped_and_fully_specified(self):
+        """Guide p. 80: "a comprehensive collection of brush presets grouped
+        into various categories ... the number indicates the brush diameter".
+        Every preset must come out of the library complete -- a brush missing
+        its spacing or its dynamics is a brush the engine cannot paint with."""
+        lib = P.brush_library()
+        self.assertGreaterEqual(len(lib), 4, 'a library needs more than one category')
+        total = 0
+        for cat, brushes in lib:
+            self.assertTrue(brushes, f'category {cat!r} is empty')
+            for b in brushes:
+                total += 1
+                for k in ('name', 'size', 'hardness', 'opacity', 'flow', 'spacing',
+                          'roundness', 'angle', 'texture', 'dynamics'):
+                    self.assertIn(k, b, f'{b.get("name")} has no {k}')
+                self.assertIn(b['texture'], P.BRUSH_TEXTURES)
+                self.assertIn(str(b['size']), b['name'],
+                              f'{b["name"]!r} does not say its diameter')
+        self.assertGreaterEqual(total, 12)
+
+    def test_picking_a_brush_from_the_library_paints_with_it(self):
+        """The gallery is wired to the canvas: load a brush and the next real
+        stroke is that brush, not the one before it."""
+        win = window()
+        c = fresh_doc(win, 64, 64, (255, 255, 255))
+        win.apply_brush(P.brush_by_name('Airbrush 40'))
+        self.assertEqual(c.brush['name'], 'Airbrush 40')
+        self.assertEqual(c.size, 40, 'the brush did not set the live diameter')
+        self.assertEqual(c.brush['texture'], 'smooth')
+        win.apply_brush(P.brush_by_name('Chalk 20'))
+        self.assertEqual(c.brush['texture'], 'chalk', 'the gallery did not change the tip')
+        self.assertEqual(c.size, 20)
+
+    def test_a_brush_of_your_own_joins_the_library(self):
+        """Guide p. 80: "You can also create your own brush from within the
+        tab." A saved brush must come back out of the library by name."""
+        c = fresh_doc(window(), 32, 32)
+        c.user_brushes = [dict(P.brush_defaults(), name='Jan 12', size=12, texture='grain')]
+        mine = P.brush_by_name('Jan 12', c.user_brushes)
+        self.assertIsNotNone(mine, 'a saved brush is not in the library')
+        self.assertEqual(mine['texture'], 'grain')
+        self.assertIn('Mine', [cat for cat, _b in P.brush_library(c.user_brushes)])
+
+    def test_brush_spacing_changes_the_stroke(self):
+        """Spacing is a tip attribute (guide p. 80) and it has to do something:
+        the same brush at wide spacing leaves gaps a tight one does not."""
+        c = fresh_doc(window(), 120, 40, (255, 255, 255))
+        c.tool = 'brush'; c.color = QColor(0, 0, 0); c.size = 6
+        tight = _row_gaps(c, dict(P.brush_defaults(), spacing=10), 6)
+        loose = _row_gaps(c, dict(P.brush_defaults(), spacing=400), 6)
+        self.assertEqual(tight, 0, 'a tight-spaced brush left gaps in the line')
+        self.assertGreater(loose, 10, 'a wide-spaced brush painted a solid line')
+
+    def test_brush_hardness_changes_the_edge(self):
+        """Hardness is the soft-to-hard-disc control the Tool Options already
+        showed and nothing read before JAN-791. A hard tip has no partly
+        covered pixels; a soft one is almost all edge."""
+        hard = P.brush_tip_mask(31, 100)
+        soft = P.brush_tip_mask(31, 10)
+        self.assertEqual(int(((hard > 0.02) & (hard < 0.98)).sum()), 0,
+                         'a hard tip should have no soft edge at all')
+        self.assertGreater(int(((soft > 0.02) & (soft < 0.98)).sum()), 100,
+                           'a soft tip came out hard-edged')
+
+    def test_a_textured_tip_leaves_the_paper_showing(self):
+        """Per-brush texture, the third thing the register's box asks for. A
+        chalk or spatter tip must have holes in it where a smooth one is
+        solid -- measured inside the disc, not at the edge."""
+        if np is None:
+            self.skipTest('NumPy absent')
+        n = 31
+        yy, xx = np.mgrid[0:n, 0:n]
+        inside = (yy - 15) ** 2 + (xx - 15) ** 2 <= 100
+        smooth = P.brush_tip_mask(n, 100, texture='smooth')[inside]
+        self.assertEqual(float(smooth.min()), 1.0, 'a smooth tip is not solid')
+        for tex in ('chalk', 'spatter'):
+            holed = P.brush_tip_mask(n, 100, texture=tex)[inside]
+            self.assertGreater(float((holed < 0.02).mean()), 0.05,
+                               f'the {tex} tip left no paper showing')
+        for tex in ('grain', 'bristle'):
+            mottled = P.brush_tip_mask(n, 100, texture=tex)[inside]
+            self.assertLess(float(mottled.mean()), 0.95,
+                            f'the {tex} tip came out as flat as a smooth one')
+
+    def test_pressure_dynamics_narrow_the_stroke(self):
+        """The Controller mapping the guide names at pp. 81 and 83 ("ensure the
+        Controller drop-down list is set to 'Pressure' on selected attributes").
+
+        This is the dynamics half of the brush-library box and it is honest
+        about what it proves: the mapping from a pressure to a stroke width,
+        driven through the real stroke engine. It does **not** prove a tablet
+        reaches it -- offscreen has no tablet, and section G keeps that box
+        open for a hand-check.
+        """
+        c = fresh_doc(window(), 80, 160, (255, 255, 255))
+        brush = dict(P.brush_defaults(), size=40, hardness=100,
+                     dynamics={'size': 'pressure'})
+        self.assertAlmostEqual(P.brush_dynamics(brush, 1.0)[0], 40.0, places=3)
+        self.assertLess(P.brush_dynamics(brush, 0.25)[0], 15.0)
+        widths = []
+        for pressure in (1.0, 0.5, 0.15):
+            c.layers[0].img.fill(QColor(255, 255, 255))
+            c.brush = dict(brush); c.size = 40
+            c.tool = 'brush'; c.color = QColor(0, 0, 0)
+            c._dab_carry = None; c._pressure = pressure
+            c._stroke(QPoint(40, 80), QPoint(40, 80))
+            widths.append(sum(1 for x in range(80) if px(c.layers[0].img, x, 80)[0] < 250))
+        self.assertGreater(widths[0], widths[1], 'half pressure painted as wide as full')
+        self.assertGreater(widths[1], widths[2], 'a light touch painted as wide as a firm one')
+        c._pressure = 1.0
+
+    def test_a_brush_sample_shows_its_own_tip_and_stroke(self):
+        """Guide p. 80: "each sample clearly shows the brush tip and stroke".
+        The gallery row has to be a rendering of that brush, so a spatter
+        sample must be broken where a round one is solid."""
+        solid_shot = P.brush_stroke_preview(P.brush_by_name('Round 24'))
+        broken = P.brush_stroke_preview(P.brush_by_name('Spatter 36'))
+        self.assertGreater(_ink(solid_shot), 0, 'the sample rendered empty')
+        self.assertGreater(_ink(solid_shot), _ink(broken),
+                           'the spatter sample is as solid as the round one')
+
     def test_red_eye_takes_the_red_out(self):
         c = fresh_doc(window(), 32, 32, (255, 255, 255))
         p = QPainter(c.layers[0].img)
@@ -1248,6 +1519,61 @@ class TestBeyondX8(unittest.TestCase):
         ids = [t[0] for t in P.Main.TOOLS]
         self.assertIn('oil', ids)
         self.assertIn('smudge', ids)
+
+    def test_a_text_frame_reflows_when_it_is_narrowed(self):
+        """Text in a frame that re-breaks. **Not an X8 feature**: `path` occurs
+        eleven times in the X8 guide and every one of them is the *shape* sense
+        (p. 89's Shape Layer / Paths / Fill Bitmaps), and nothing in chapter 7
+        puts type in a reflowing box -- p. 97, which the register used to cite
+        for it, is the Text Selection Tool. Registered here rather than ticked
+        against a page that does not describe it (JAN-791).
+
+        The layer stays a text layer across the reflow, which is the point: the
+        words are still words afterwards.
+        """
+        c = fresh_doc(window(), 240, 160, (255, 255, 255))
+        words = 'the quick brown fox jumps over the lazy dog'
+        spec = {'string': words, 'family': 'Sans', 'px': 14, 'colour': (0, 0, 0, 255),
+                'x': 8, 'y': 8, 'frame': [8, 8, 200, 140]}
+        layer = c.add_text_layer(spec)
+        idx = c.layers.index(layer)
+        wide = len(P.text_frame_lines(spec))
+        narrow = len(P.text_frame_lines(dict(spec, frame=[8, 8, 80, 140])))
+        self.assertGreater(narrow, wide, 'narrowing the frame did not re-break the lines')
+        c.update_text_layer(idx, dict(spec, frame=[8, 8, 80, 140]))
+        self.assertTrue(c.layers[idx].is_text(), 'the reflow rasterised the layer')
+        self.assertGreater(_ink(c.layers[idx].img), 0, 'the framed text rendered empty')
+        # and the frame holds the words: nothing is drawn to the right of it
+        self.assertFalse(any(px(c.layers[idx].img, x, y)[3] > 0
+                             for x in range(100, 240) for y in range(0, 160)),
+                         'the words ran out of the frame')
+
+    def test_text_runs_along_a_path(self):
+        """Type on a curve -- also not in the X8 guide, and registered here for
+        the same reason as the frame above. The arch has to actually arch: the
+        middle of the string must sit higher than its ends.
+        """
+        c = fresh_doc(window(), 240, 160, (255, 255, 255))
+        spec = {'string': 'ARCHED', 'family': 'Sans', 'px': 26, 'colour': (0, 0, 0, 255),
+                'align': 'centre', 'path': [[20, 130], [120, 40], [220, 130]]}
+        layer = c.add_text_layer(spec)
+        idx = c.layers.index(layer)
+        self.assertTrue(layer.is_text(), 'text on a path stopped being a text layer')
+        img = c.layers[idx].img
+        self.assertGreater(_ink(img), 0, 'the path text rendered empty')
+
+        def top_of(x0, x1):
+            ys = [y for x in range(x0, x1) for y in range(160)
+                  if img.pixelColor(x, y).alpha() > 0]
+            return min(ys) if ys else 999
+
+        middle, left, right = top_of(100, 140), top_of(20, 70), top_of(170, 220)
+        self.assertLess(middle, min(left, right),
+                        'the text on the arch came out flat')
+        # the same string straight down from a point is the X8 layout, unchanged
+        plain = P.render_text_layer({'string': 'ARCHED', 'family': 'Sans', 'px': 26,
+                                     'colour': (0, 0, 0, 255), 'x': 20, 'y': 60}, 240, 160)
+        self.assertGreater(_ink(plain), 0)
 
     def test_film_look_and_art_style(self):
         self.assertTrue(has_action(window(), 'Film Look', 'Photo FX'))

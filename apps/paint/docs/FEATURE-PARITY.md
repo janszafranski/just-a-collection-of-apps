@@ -289,12 +289,73 @@ with a reason when it is absent; on this machine both ran.
 - [x] The retouch set: dodge, burn, heal, sponge, red-eye —
       `test_retouch_tools_cover_the_guide`
 - [x] Red-eye removal takes the red out — `test_red_eye_takes_the_red_out`
-- [ ] **Editable vector shapes (p. 89).** The shape tools rasterise on release.
-      The guide's QuickShapes keep node handles and stay editable.
-- [ ] Text on a path, and text in a frame that reflows (p. 97).
-- [ ] A brush *library* with per-brush texture, spacing and dynamics (p. 80).
-      There is a size and a tool; there is no brush gallery.
-- [ ] Pressure sensitivity from a graphics tablet (p. 81).
+- [x] **Editable vector shapes (p. 89).** A QuickShape lands on a shape layer
+      that keeps its spec and re-renders, exactly as the text layer does —
+      `test_a_quickshape_lands_on_an_editable_shape_layer`
+- [x] The Node Edit Tool is picked for you once a shape is drawn (p. 91), and
+      dragging the top control handle right morphs the pentagon to a hexagon,
+      heptagon, octagon (p. 92) — `test_dragging_a_node_handle_morphs_the_shape`
+- [x] "The rectangle has just one control, the polygon has two" (p. 91); an
+      ellipse has no intelligent property and gets none —
+      `test_a_rectangle_has_one_control_and_an_ellipse_none`
+- [x] Several shapes on one shape layer, meeting as New / Add / Subtract /
+      Intersect / Exclude (p. 90) — `test_shapes_combine_on_one_shape_layer`
+- [x] The three destinations on the context bar — Shape Layer, Paths, Fill
+      Bitmaps (p. 89) — `test_a_shape_can_be_drawn_as_a_path_or_as_a_bitmap`
+- [x] A shape layer's nodes survive being saved and reopened —
+      `test_a_shape_layer_survives_a_project_roundtrip`
+- [x] Rasterize a shape or text layer to a standard one (p. 96), keeping the
+      pixels and dropping the nodes —
+      `test_rasterizing_keeps_the_pixels_and_drops_the_nodes`
+- [x] **A brush library (p. 80)**, grouped into categories, every preset
+      complete, and the number in each name is the diameter —
+      `test_the_brush_library_is_grouped_and_fully_specified`
+- [x] Picking one out of the gallery loads it into the canvas —
+      `test_picking_a_brush_from_the_library_paints_with_it`
+- [x] "You can also create your own brush from within the tab" (p. 80) —
+      `test_a_brush_of_your_own_joins_the_library`
+- [x] Per-brush **spacing**, and it changes the stroke —
+      `test_brush_spacing_changes_the_stroke`
+- [x] Per-brush **hardness**, from a soft fade to a hard disc —
+      `test_brush_hardness_changes_the_edge`
+- [x] Per-brush **texture** — chalk and spatter leave paper showing where a
+      smooth tip is solid — `test_a_textured_tip_leaves_the_paper_showing`
+- [x] Per-brush **dynamics**: the Controller set to Pressure narrows the stroke
+      as the pressure drops (pp. 81, 83) —
+      `test_pressure_dynamics_narrow_the_stroke`
+- [x] "Each sample clearly shows the brush tip and stroke" (p. 80) — the
+      gallery row is rendered by the engine that paints —
+      `test_a_brush_sample_shows_its_own_tip_and_stroke`
+- [ ] **Pressure sensitivity from a graphics tablet (p. 81).** `Canvas` now has
+      a `tabletEvent` that reads `QTabletEvent.pressure()`, routes it through
+      the brush's Controllers, and treats the pen's rubber end as the eraser —
+      and the box above proves the *mapping* from a pressure to a stroke width
+      through the real stroke engine. **This box stays open deliberately.**
+      Offscreen has no tablet, so no case in `test_parity.py` can say a pen
+      reaches that handler: a synthesised `QTabletEvent` would assert that the
+      method runs, which is the kind of tick this register exists to refuse.
+      **What is outstanding is one hand-check on Jan's machine** — paint with
+      the tablet, with a Pen-tablet preset loaded, and watch the stroke taper.
+      Until that is done it is code, not parity (JAN-791).
+- [ ] Pressure Studio: calibrating the tablet and assigning its keys from
+      inside the application (p. 81). Not started.
+- [ ] The Text Selection Tool (p. 97) — type on the image and get a selection
+      marquee in the shape of the glyphs, to fill unusually.
+- [ ] Edit Fill on a text layer: swap the solid colour for a linear, radial,
+      conical or square gradient (p. 96).
+
+**Text on a path and text in a reflowing frame moved to section K, and here is
+why.** The register used to carry them here, cited to p. 97. They are not in
+this guide. `path` occurs eleven times in `guide.txt` and every one of them is
+the *shape* sense — the Shape Layer / Paths / Fill Bitmaps destinations at
+p. 89, the `Image ▸ Rotate` submenu's Path entry, and `paths, 89` in the index.
+Nothing in chapter 7 puts type on a curve or in a box that re-breaks. Page 97
+is "To create a text selection", the Text Selection Tool, which is a different
+feature and now has its own open box above. Both behaviours are built and both
+are ticked — in **section K**, where beyond-X8 work belongs, because ticking
+them here would be reading a PagePlus feature into a PhotoPlus page, which is
+the mistake the precedence rule at the top of this file exists to prevent
+(JAN-791).
 
 ## H. Colour and Greyscale  (guide ch. 8, p. 99)
 
@@ -379,6 +440,11 @@ happened to WEBcreator's watermarker before JAN-677 found it.
       `test_layer_groups`
 - [x] A seasonal sticker library — resources X8 never shipped —
       `test_sticker_library_renders`
+- [x] Text in a frame that reflows when the frame is narrowed — **not an X8
+      feature**, see the note at the end of section G —
+      `test_a_text_frame_reflows_when_it_is_narrowed`
+- [x] Text on a path, glyph by glyph along the tangent — also not in the X8
+      guide — `test_text_runs_along_a_path`
 - [x] Auto-hiding dock edges — `test_autohiding_panels`
 - [x] Every menu entry explains itself in a sentence (JAN-727) —
       `test_menu_entries_explain_themselves`
