@@ -326,6 +326,15 @@ class Object:
     #: coordinates, when the fill is one. ``fill`` still holds the first stop
     #: so a consumer that ignores gradients gets a sensible flat colour.
     gradient: tuple[float, float, float, float, list[str]] | None = None
+    #: A tiled picture fill as ``(image part, origin, x edge, y edge)`` in
+    #: object coordinates: the tile's own corner and the two vectors that span
+    #: it, which is how DrawPlus's ``WinDEFillBitmap`` stores one. Vectors
+    #: rather than a width and a height, because a fill can be rotated with
+    #: the shape it fills. ``fill`` still holds a flat colour, so a consumer
+    #: that ignores patterns gets something sensible.
+    pattern: tuple[
+        str, tuple[float, float], tuple[float, float], tuple[float, float]
+    ] | None = None
     fill_opacity: float = 1.0
     stroke_opacity: float = 1.0
 

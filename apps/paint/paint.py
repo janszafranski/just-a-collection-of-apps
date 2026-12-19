@@ -8857,19 +8857,37 @@ class Canvas(QWidget):
         self._fit(); self.win.refresh_layers()
 
 
-# ======================================================= Serif PhotoPlus (.Spp) import
-# A pre-X3 PhotoPlus image is not an image file. It is a Microsoft compound file (OLE2)
-# holding a sequence of deflated chunks holding an MFC object graph, and QImage returns
-# null for one. That is how handing PAINTcanvas a .spp used to produce an empty window
-# with no message and no start screen at all (JAN-271).
+# ======================================================= Serif PhotoPlus (.spp) import
+# A PhotoPlus image is not an image file, and it is not even one kind of not-an-image
+# file. PhotoPlus changed container at X3 and kept the extension, so a .spp is either an
+# MS-CFB compound file of deflated chunks around an MFC object graph (before X3) or a ZIP
+# of SerifXML parts with the pixels in JPEG XR (X3 onwards). QImage returns null for
+# both. That is how handing PAINTcanvas a .spp used to produce an empty window with no
+# message and no start screen at all (JAN-271).
 #
-# The pixels are read by `serif.photoplus` out of the Serif-for-Linux reader — the same
-# module `just a... PHOTOeditor` uses to convert a .Spp to OpenRaster for Krita. It hands
-# back a layer list with real pixels in it, so a PhotoPlus document opens here as a layer
-# stack rather than as a flattened snapshot of one.
+# Both are read by `serif.photoplus` out of the Serif-for-Linux reader — the same module
+# `just a... PHOTOeditor` uses to convert a .Spp to OpenRaster for Krita. It decides
+# which container it has by the file's own first bytes and hands back one layer list
+# either way, so a PhotoPlus document opens here as a layer stack rather than as a
+# flattened snapshot of one.
 #
 # What that reader proves and what it assumes, in its own words (serif/photoplus.py), so
-# that the limits arrive with the pixels instead of being discovered later:
+# that the limits arrive with the pixels instead of being discovered later.
+#
+# X3 and later — 41 of the 45 .spp files on this machine, and everything X8 saved. These
+# are in the far better position, because each one carries Serif's own full-resolution
+# flattened render of itself and so can be checked against PhotoPlus pixel for pixel:
+#
+#   * layer order, offsets, visibility and opacity are *measured*, not assumed — read
+#     back out of the stack they produce Serif's own flattened.png exactly (correlation
+#     +1.000, mean absolute difference 0.000) on documents whose every layer is Normal;
+#   * blend modes are read by name, all fifteen of Serif's, and mapped to this app's own
+#     (JAN-786); Dissolve is the one with no equivalent and arrives Normal, saying so;
+#   * layer masks are read and arrive as this app's own per-layer masks;
+#   * adjustment layers and layer effects are *not* applied. They keep their slot in the
+#     stack so the numbering is the document's, and each says what it is.
+#
+# Before X3 — Jan's own passports.Spp and the synthetic fixtures:
 #
 #   * canvas and layer sizes are checked by arithmetic — the bitmap record declares its
 #     own payload length and width x height x depth/8 has to equal it, so a wrong layout
@@ -8878,9 +8896,17 @@ class Canvas(QWidget):
 #     the document (+0.96 on Jan's passports.Spp, +0.25 upside down);
 #   * the channel order is taken to be BGRA, because a Windows 32-bpp DIB is and no file
 #     in Jan's archive can tell BGRA from RGBA apart (his one .Spp is greyscale);
-#   * the blend-mode field has not been found, so every layer arrives Normal.
+#   * neither the blend-mode field nor a layer offset has been found, so every layer
+#     arrives Normal at the top-left corner, and spp_document says so out loud.
 #
 # The reader's own warnings are carried through to the status bar rather than dropped.
+#
+# **The refusal is still here and still matters.** Two things can stop an X3-or-later
+# document opening — a reader older than the SerifXML path, and a machine with no JPEG XR
+# decoder — and both are checked *before* reading, because every pixel in such a document
+# is JPEG XR and a missing decoder would otherwise produce a stack of empty layers. Each
+# is declined by name with a command Jan can paste. Opening an empty window instead is
+# the regression this whole code path exists to prevent.
 
 #: Where the reader is looked for, best first. Same list and same order as PAGEdesigner's
 #: WPP_READER_DIRS, so "the reader this app uses" and "the reader Jan is working on" are
@@ -8934,11 +8960,14 @@ SPP_PIXEL_FORMATS = {32: ('Format_ARGB32', 4), 24: ('Format_BGR888', 3),
 def spp_layer_image(layer, canvas_w, canvas_h):
     """One reader layer as a canvas-sized ARGB32 QImage, or None if it has no pixels.
 
-    The layer is drawn at the canvas origin and the rest left transparent. No per-layer
-    offset has been found in the format, so (0, 0) is an assumption rather than a reading
-    — the same one the reader's own composite() makes. Every layer in Jan's archive is
-    full-canvas, so nothing there can catch it being wrong; `spp_document` says so out
-    loud when a layer turns out to be smaller than the canvas."""
+    The layer is drawn at (layer.x, layer.y) and the rest left transparent. For an
+    X3-or-later document that offset is a reading — it comes out of the layer's own
+    Transform and the reader cross-checks it against the layer's FXOrigin. For a pre-X3
+    one it is still (0, 0), because no offset field has been found in that container;
+    `spp_document` says so out loud when such a layer is smaller than the canvas.
+
+    Negative offsets are ordinary: Jan's own assets place layers from (-976, -1025), and
+    QPainter clips the overhang the same way PhotoPlus does."""
     fmt = SPP_PIXEL_FORMATS.get(layer.bits_per_pixel)
     if not layer.pixels or fmt is None or not (layer.width and layer.height):
         return None
@@ -8949,11 +8978,55 @@ def spp_layer_image(layer, canvas_w, canvas_h):
     raw = bytes(layer.pixels[:need]).ljust(need, b'\x00')
     src = QImage(raw, layer.width, layer.height, layer.width * stride,
                  getattr(QImage, name)).convertToFormat(QImage.Format_ARGB32)
-    if (layer.width, layer.height) == (canvas_w, canvas_h):
+    if (layer.width, layer.height) == (canvas_w, canvas_h) and (layer.x, layer.y) == (0, 0):
         return src.copy()
     out = QImage(canvas_w, canvas_h, QImage.Format_ARGB32); out.fill(Qt.transparent)
-    p = QPainter(out); p.drawImage(0, 0, src); p.end()
+    p = QPainter(out); p.drawImage(layer.x, layer.y, src); p.end()
     return out
+
+
+def spp_layer_mask(layer, canvas_w, canvas_h):
+    """One reader layer's mask as a canvas-sized Grayscale8 QImage, or None.
+
+    X3-or-later only — the pre-X3 container has no mask field. The mask carries its own
+    rectangle, which in Jan's assets is the canvas rather than the layer it masks, so it
+    is placed on a canvas-sized image filled with the mask's own `mask_default` (the grey
+    level PhotoPlus uses outside the rectangle) rather than pasted onto the layer.
+
+    Layer.mask wants white = opaque at the same pixel size as Layer.img, which is what
+    this returns, so the existing mask compositing path takes it unchanged."""
+    if not getattr(layer, 'mask', b'') or not (layer.mask_width and layer.mask_height):
+        return None
+    need = layer.mask_width * layer.mask_height
+    raw = bytes(layer.mask[:need]).ljust(need, bytes([layer.mask_default]))
+    src = QImage(raw, layer.mask_width, layer.mask_height, layer.mask_width,
+                 QImage.Format_Grayscale8)
+    if (layer.mask_width, layer.mask_height) == (canvas_w, canvas_h) \
+            and (layer.mask_x, layer.mask_y) == (0, 0):
+        return src.copy()
+    out = QImage(canvas_w, canvas_h, QImage.Format_Grayscale8)
+    out.fill(QColor(layer.mask_default, layer.mask_default, layer.mask_default))
+    p = QPainter(out); p.drawImage(layer.mask_x, layer.mask_y, src); p.end()
+    return out
+
+
+#: The reader hands blend modes over as OpenRaster operators, because OpenRaster is what
+#: `just a... PHOTOeditor` writes out. Dropping the `svg:` lands every one of them on a
+#: BLEND_NAMES entry, which is not luck — both vocabularies are the W3C compositing
+#: names. `svg:src-over` is the only one spelled differently, and it is 'normal'.
+#:
+#: Serif's own fifteenth mode, Dissolve, is deliberately absent from both ends: it is a
+#: dither of the source alpha rather than a function of the two colours, so OpenRaster
+#: has no operator for it and neither does this app. A layer carrying it arrives Normal
+#: with the reader's own warning saying so, which is better than picking a lookalike.
+SPP_BLEND_FROM_ORA = {
+    'svg:src-over': 'normal', 'svg:multiply': 'multiply', 'svg:screen': 'screen',
+    'svg:overlay': 'overlay', 'svg:darken': 'darken', 'svg:lighten': 'lighten',
+    'svg:color-dodge': 'color-dodge', 'svg:color-burn': 'color-burn',
+    'svg:hard-light': 'hard-light', 'svg:soft-light': 'soft-light',
+    'svg:difference': 'difference', 'svg:hue': 'hue', 'svg:saturation': 'saturation',
+    'svg:color': 'color', 'svg:luminosity': 'luminosity',
+}
 
 
 class SppError(Exception):
@@ -8991,34 +9064,60 @@ def spp_document(path):
     if ident.era == 'serifxml':
         version = (f" — {ident.version_description}"
                    if ident.app and ident.product_version else "")
-        raise SppError(
-            f"{name} is a PhotoPlus X3-or-later image{version}, which Serif saved in its "
-            "newer SerifXML container.\n\n"
-            "Nothing here reads that container for PhotoPlus yet — only the pre-X3 .Spp. "
-            "Export it from PhotoPlus as a PNG, TIFF or PSD and PAINTcanvas will open "
-            "that.")
-    if ident.era != 'ole2':
+        # The refusal that used to live here, kept for the one case that still earns it:
+        # a reader too old to have the SerifXML path. The bundled snapshot in
+        # serif-reader/ can be behind the checkout, and an X8 document opening as an
+        # empty window is the regression this whole code path exists to prevent.
+        if not hasattr(photoplus, 'read_serifxml'):
+            raise SppError(
+                f"{name} is a PhotoPlus X3-or-later image{version}, which Serif saved in "
+                "its newer SerifXML container.\n\n"
+                f"The reader in {root} is older than that container and reads only the "
+                "pre-X3 .Spp. Update it, re-run the installer, or export the file from "
+                "PhotoPlus as a PNG, TIFF or PSD and PAINTcanvas will open that.")
+        reason = _spp_jpegxr_reason()
+        if reason:
+            raise SppError(
+                f"{name} is a PhotoPlus X3-or-later image{version}, and PhotoPlus kept "
+                "its pixels as JPEG XR — a Microsoft format nothing on this machine "
+                f"decodes yet.\n\n{reason}\n\nOr export the file from PhotoPlus as a "
+                "PNG, TIFF or PSD and PAINTcanvas will open that.")
+    elif ident.era != 'ole2':
         raise SppError(f"PAINTcanvas could not make sense of {name}: "
                        + (' '.join(ident.notes)
                           or 'its container is not one this app recognises.'))
-    if ident.ole2_reader != 'serif.photoplus':
+    elif ident.ole2_reader != 'serif.photoplus':
         # Two different noes, and running them together produced a sentence that
         # contradicted itself ("holds no Contents stream" about a file nothing could look
         # inside). An empty `parts` is what tells them apart.
+        # Both of these say what to do next as well as what is wrong. A refusal with no
+        # way forward is still a dead end in front of Jan, and JAN-786's parity case
+        # asserts the way forward is in the sentence.
         if not ident.parts:
             raise SppError(
                 f"{name} starts like a pre-X3 Serif document, but its container will not "
                 "open, so there is nothing to read a picture out of — the file looks "
-                f"damaged or truncated. {' '.join(ident.notes)}".strip())
+                f"damaged or truncated. {' '.join(ident.notes)}\n\n"
+                "Try the copy on a backup drive, or export the picture from PhotoPlus as "
+                "a PNG, TIFF or PSD and PAINTcanvas will open that.".strip())
         raise SppError(
             f"{name} is a pre-X3 Serif compound file, but it holds no Contents stream, "
             "which is where PhotoPlus keeps the image. It holds: "
-            + ", ".join(sorted(ident.parts)[:8]))
+            + ", ".join(sorted(ident.parts)[:8])
+            + "\n\nExport the picture from PhotoPlus as a PNG, TIFF or PSD and "
+            "PAINTcanvas will open that.")
 
     try:
         doc = photoplus.read(path)
     except photoplus.PhotoPlusError as exc:
-        raise SppError(f"PAINTcanvas could not read {name}: {exc}") from exc
+        # Still declined by name, and still with somewhere to go: a container that
+        # identifies as PhotoPlus but will not read is a damaged or truncated file, and
+        # Jan's own copy of the picture is the way out of that.
+        raise SppError(
+            f"PAINTcanvas could not read {name}: {exc}\n\n"
+            "That container says it is a PhotoPlus image but does not hold one, so it "
+            "looks damaged or truncated. Export the file from PhotoPlus as a PNG, TIFF "
+            "or PSD and PAINTcanvas will open that.") from exc
 
     notes = list(doc.warnings) + list(doc.container_warnings)
     if not doc.layers_with_pixels:
@@ -9035,12 +9134,40 @@ def spp_document(path):
             img.fill(Qt.transparent)
             notes.append(f"layer {found.name!r} arrived empty: "
                          f"{found.gap or 'no pixel data'}")
-        elif (found.width, found.height) != (doc.width, doc.height):
+        elif (found.width, found.height) != (doc.width, doc.height) \
+                and (found.x, found.y) == (0, 0) and doc.container == 'ole2':
+            # Only the pre-X3 container still has this gap. The SerifXML one keeps the
+            # offset in the layer's Transform and `spp_layer_image` honours it.
             notes.append(f"layer {found.name!r} is {found.width}x{found.height} on a "
                          f"{doc.width}x{doc.height} canvas and was placed at the top-left "
                          "corner; PhotoPlus's own layer offset has not been found")
-        layers.append(Layer(img, found.name, opacity=found.opacity, blend='normal'))
+        blend = SPP_BLEND_FROM_ORA.get(found.blend_mode)
+        if blend is None:
+            notes.append(f"layer {found.name!r} is {found.blend_mode}, which this app has "
+                         "no blend mode for; it arrived Normal")
+            blend = 'normal'
+        layers.append(Layer(img, found.name, visible=found.visible,
+                            opacity=found.opacity, blend=blend,
+                            mask=spp_layer_mask(found, doc.width, doc.height)))
     return layers, notes
+
+
+def _spp_jpegxr_reason():
+    """Why a JPEG XR cannot be decoded here, or '' when one can.
+
+    Asked before reading rather than after, because every pixel in an X3-or-later
+    PhotoPlus document is JPEG XR: without the decoder the file opens as a stack of
+    empty layers, which is the blank window this code path exists to prevent. The
+    sentence comes from the reader so that Jan reads one answer wherever he meets it,
+    and it is a command he can paste.
+
+    An older reader with no jpegxr module is not a problem to report: `photoplus` will
+    then have no SerifXML path either, and that case is answered above."""
+    try:
+        from serif import jpegxr
+    except ImportError:
+        return ''
+    return jpegxr.unavailable_reason()
 
 
 class AdjustDialog(QDialog):
