@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# pre-push — run every guard before anything leaves this machine.
+#
+# Installed by tools/install-hooks.sh, which points core.hooksPath here.
+# Bypass with `git push --no-verify` when you mean to; that is recorded in
+# nothing, so say why in the pull request.
+#
+# Why a hook and not only a workflow: tools/hooks/README.md. The short of it is
+# that five of the fourteen guards compare artefacts this machine rendered
+# against artefacts this machine committed, and a different machine's fonts
+# make that comparison say "stale" when nothing is stale.
+#
+# Deleting a branch (`git push origin :topic`, `git push --delete`) pushes no
+# commits and is let through without running anything: there is no tree to
+# check, and making a delete wait 96 seconds for fourteen guards to pass on an
+# unrelated working copy is how a hook gets uninstalled.
+set -uo pipefail
+
+ROOT="$(git rev-parse --show-toplevel)" || exit 1
+RUNNER="$ROOT/tools/check-all.py"
+
+if [ ! -f "$RUNNER" ]; then
+    # An old commit checked out, or a worktree of a different repository under
+    # the same core.hooksPath. Not this hook's business to refuse that.
+    printf 'pre-push: no tools/check-all.py in %s -- nothing to run\n' "$ROOT"
+    exit 0
+fi
+
+# Git feeds pre-push one line per ref: <local ref> <local sha> <remote ref>
+# <remote sha>, and a deletion has the all-zeroes local sha.
+PUSHING=0
+while read -r _localref localsha _remoteref _remotesha; do
+    case "$localsha" in
+        "" | *[!0]* ) PUSHING=1 ;;
+    esac
+done
+if [ "$PUSHING" -eq 0 ]; then
+    printf 'pre-push: nothing but deletions in this push -- no guards to run\n'
+    exit 0
+fi
+
+printf 'pre-push: running every guard (about 96s on this box; '
+printf '`git push --no-verify` skips it)\n'
+
+if python3 "$RUNNER" --push; then
+    exit 0
+fi
+
+cat >&2 <<'EOF'
+
+pre-push: a guard is red, so this push was stopped.
+
+  Each of those files encodes something Jan asked for once (JAN-723, JAN-724
+  and the cards each guard names in its own docstring). A red one means that
+  thing has slipped, or that something was added without the part Jan asked
+  for -- a control without a hint, a colour written in by hand, a generator
+  changed without regenerating what it generates.
+
+  Fix it, or push with --no-verify and say in the pull request which guard you
+  overrode and why. Run one on its own with:
+
+      tools/check-all.py --only <part-of-its-name> --verbose
+EOF
+exit 1
