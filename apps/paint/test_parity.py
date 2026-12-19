@@ -29,10 +29,13 @@ machine that can run the app.
 """
 
 import contextlib
+import io
 import os
+import re
 import sys
 import tempfile
 import unittest
+import zipfile
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -196,8 +199,12 @@ _SPP_ROOTS = (
     '/home/jan/Documents/Development/serif-archive/documents/photoeditor/passports',
     os.path.join(os.path.expanduser('~'), 'Documents/Development/serif-linux/corpus/synthetic'),
 )
-#: Serif's own shipped layered assets -- all X3-or-later, so all unreadable.
-_SPP_X3_ROOT = '/home/jan/.local/share/justapps/textures/Edge Library Backgrounds'
+#: Serif's own shipped layered assets. All X3-or-later, so all of them in the
+#: SerifXML container -- which is what JAN-786 taught this import path to read.
+_SPP_X3_ROOTS = (
+    '/home/jan/.local/share/justapps/frames/Extreme Edges',
+    '/home/jan/.local/share/justapps/textures/Edge Library Backgrounds',
+)
 
 
 def _spp_candidates(root):
@@ -224,18 +231,63 @@ def _spp_sample():
     return None
 
 
-def _spp_x3_sample():
-    """The first X3-or-later ``.spp`` -- the container the reader declines."""
+def _spp_x3_sample(*, clean=False):
+    """The smallest Serif-authored X3-or-later ``.spp`` that opens.
+
+    Smallest by the bytes of picture inside it, because every pixel of one is
+    JPEG XR and decoding is what the case spends its time on -- the smallest
+    asset here is 1.5 MB of it and the largest 707 MB, so picking by size is
+    the difference between a case that runs in the suite and one that does not.
+
+    ``clean=True`` additionally demands that the reader had nothing to say
+    about the document: the cases that compare against Serif's own flattened
+    render need one where every layer is a plain raster layer, since an
+    unapplied drop shadow or adjustment layer is a real difference between this
+    app's composite and PhotoPlus's and would be read as a failure.
+    """
     if not P.spp_reader_root():
         return None
-    for path in _spp_candidates(_SPP_X3_ROOT):
+    found = []
+    for root in _SPP_X3_ROOTS:
+        for path in _spp_candidates(root):
+            try:
+                with zipfile.ZipFile(path) as archive:
+                    if 'flattened.png' not in archive.namelist():
+                        continue
+                    pixels = sum(i.file_size for i in archive.infolist()
+                                 if i.filename.startswith('images/'))
+            except (zipfile.BadZipFile, OSError):
+                continue
+            found.append((pixels, path))
+    for _size, path in sorted(found):
         try:
-            P.spp_document(path)
-        except P.SppError as exc:
-            if 'X3-or-later' in str(exc):
-                return path
+            _layers, notes = P.spp_document(path)
         except Exception:
             continue
+        if clean and notes:
+            continue
+        return path
+    return None
+
+
+def _spp_unreadable_sample():
+    """A ``.spp`` that still cannot be opened -- the refusal's own evidence.
+
+    Two of the 45 on this machine are left after JAN-786: a damaged compound
+    file and a SerifXML container with no ``document.xml`` in it. Both must be
+    declined by name with somewhere to go, which is what the comment at
+    ``paint.py``'s PhotoPlus section says that code path exists for.
+    """
+    if not P.spp_reader_root():
+        return None
+    for root in _SPP_ROOTS:
+        for path in _spp_candidates(root):
+            try:
+                P.spp_document(path)
+            except P.SppError as exc:
+                return path, str(exc)
+            except Exception:
+                continue
     return None
 
 
@@ -370,30 +422,158 @@ class TestOpenSave(unittest.TestCase):
         self.assertIsInstance(notes, list)
         self.assertGreater(layers[0].img.width(), 0)
 
-    def test_spp_reader_declines_the_x8_container_by_name(self):
-        """And here is the honest half of that line, measured rather than
-        assumed.
+    def test_spp_reader_opens_an_x8_serif_asset(self):
+        """An X8-era ``.spp`` opens, which until JAN-786 none did.
 
-        PhotoPlus X3 and later -- which is to say **the target version** --
-        saves into Serif's newer SerifXML container, and the reader behind this
-        import path handles only the pre-X3 OLE2 one. Of the 45 ``.spp``/
-        ``.Spp`` files on this machine (JAN-226, measured), **3** open: two
-        synthetic fixtures and Jan's own pre-X3 ``passports.Spp``. The other 42
-        are Serif-shipped X3-or-later assets and a damaged file.
+        This case replaces the one that used to sit here and assert the
+        opposite. PhotoPlus changed container at X3 and kept the extension, so
+        the target version saves a ZIP of SerifXML parts with its pixels in
+        JPEG XR, and for a year this import path read only the pre-X3 compound
+        file. Of the 45 ``.spp``/``.Spp`` files on this machine, **3** opened;
+        **43** do now, and the two that do not are a damaged file and a
+        SerifXML container with no ``document.xml`` in it -- both still
+        declined by name, which the case below pins.
 
-        So this case does not pretend the import works. It pins the thing that
-        actually has to hold: when the reader cannot open an X8-era document it
-        says *which container* and *what to do instead*, rather than handing
-        back an empty window -- which is the regression the comment at
-        ``paint.py:8494`` says this code path exists to prevent.
+        What is asserted here is that the document arrives as a *stack*: more
+        than one layer, each one a canvas-sized image, at the canvas size the
+        document header states. A reader that returned one flattened layer
+        would pass "it opened" and fail this.
         """
         sample = _spp_x3_sample()
         if sample is None:
             self.skipTest('no X3-or-later .spp on this machine')
-        with self.assertRaises(P.SppError) as caught:
-            P.spp_document(sample)
-        message = str(caught.exception)
-        self.assertIn('X3-or-later', message)
+        with zipfile.ZipFile(sample) as archive:
+            header = archive.read('document.xml').lstrip(b'\xef\xbb\xbf')
+        declared = re.search(rb'DocSize="(\d+),(\d+)"', header)
+        layers, notes = P.spp_document(sample)
+        self.assertIsInstance(notes, list)
+        self.assertGreater(len(layers), 1, f'{sample} opened as a single layer')
+        self.assertEqual(
+            (layers[0].img.width(), layers[0].img.height()),
+            (int(declared.group(1)), int(declared.group(2))),
+            'the stack did not arrive at the size the document header states')
+        for layer in layers:
+            self.assertEqual((layer.img.width(), layer.img.height()),
+                             (layers[0].img.width(), layers[0].img.height()),
+                             f'layer {layer.name!r} is not canvas-sized')
+
+    def test_spp_stack_matches_serifs_own_flattened_render(self):
+        """The whole import, held against PhotoPlus itself.
+
+        An X3-or-later ``.spp`` carries ``flattened.png`` -- Serif's own render
+        of the whole document, at the document's own pixel size, made by
+        PhotoPlus. So this is not a plausibility check against a thumbnail, the
+        way the pre-X3 case has to be: the layers are read, loaded into a real
+        ``Canvas``, composited by the app's own compositor and compared with
+        what PhotoPlus produced from the same file.
+
+        That makes it the one case in this file that can catch the whole import
+        being subtly wrong at once -- a stack in the wrong order, a layer at the
+        wrong offset, a hidden layer drawn, a blend mode read as the wrong one,
+        a mask dropped. Measured on this machine (JAN-786): ``filmstrip_02``
+        matches at correlation +1.000 and mean absolute difference 0.000, and
+        ``metals02`` -- six blend modes, Burn through Multiply -- at +0.9999.
+        The reader's own Normal-only composite scores ``metals02`` at +0.21, so
+        the margin here is this app's compositor, not luck.
+        """
+        sample = _spp_x3_sample(clean=True)
+        if sample is None:
+            self.skipTest('no X3-or-later .spp on this machine that reads clean')
+        root = P.spp_reader_root()
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        try:
+            from serif.previewcheck import compare
+        except ImportError:                                     # pragma: no cover
+            self.skipTest('the reader on this machine has no previewcheck')
+
+        layers, _notes = P.spp_document(sample)
+        c = window().canvas
+        c.layers = list(layers)
+        c.active = len(layers) - 1
+        c.sel = None
+        c.edit_mask = False
+        ours = P.q2pil(c.composited())
+        with zipfile.ZipFile(sample) as archive:
+            theirs = archive.read('flattened.png')
+
+        buffer = io.BytesIO()
+        ours.convert('RGB').save(buffer, format='PNG')
+        # grid=128 rather than previewcheck's default 32: both images are the
+        # same full-size render of the same document, so there is no thumbnail
+        # blur to hide a misplaced layer behind and no reason to be coarse.
+        found = compare(buffer.getvalue(), theirs, grid=128)
+        self.assertGreaterEqual(
+            found.correlation, 0.99,
+            f'{os.path.basename(sample)} composited to {found.describe()}')
+        self.assertLessEqual(found.mean_abs_difference, 0.01, found.describe())
+
+    def test_spp_layer_lands_at_its_stored_offset(self):
+        """A layer smaller than the canvas goes where the document put it.
+
+        The gap this closes was real and was reported rather than hidden: every
+        such layer used to be drawn at the top-left corner, because no offset
+        field had been found. The X3-or-later container keeps one in the
+        layer's own ``Transform``, and this reads the pixels back out of the
+        composited stack to prove it is honoured -- a patch of known colour at a
+        known offset, found at that offset and nowhere near the origin.
+
+        On a synthetic container rather than one of Serif's, so the geometry is
+        exact and the case needs no asset pack and no JPEG XR decoder.
+        """
+        root = P.spp_reader_root()
+        if root is None:
+            self.skipTest('no Serif reader on this machine')
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        try:
+            from tools.make_photoplus import serifxml_fixture
+        except ImportError:
+            self.skipTest('the reader on this machine ships no fixture builder')
+
+        patch, at = (0x00, 0xFF, 0x00, 0xFF), (10, 7)
+        with tempfile.TemporaryDirectory() as work:
+            sample = serifxml_fixture(
+                os.path.join(work, 'offset.spp'),
+                size=(24, 16),
+                layers=[{'name': 'Background', 'colour': (0xFF, 0x00, 0x00, 0xFF)},
+                        {'name': 'Patch', 'colour': patch, 'size': (8, 6), 'at': at}],
+            )
+            layers, _notes = P.spp_document(str(sample))
+
+        self.assertEqual(len(layers), 2)
+        c = window().canvas
+        c.layers = list(layers)
+        c.active = 1
+        c.sel = None
+        c.edit_mask = False
+        out = c.composited()
+        green = QColor(*patch[:3]).rgb()
+        red = QColor(0xFF, 0x00, 0x00).rgb()
+        self.assertEqual(out.pixel(at[0], at[1]) & 0xFFFFFF, green & 0xFFFFFF,
+                         'the patch is not at its stored offset')
+        self.assertEqual(out.pixel(at[0] + 7, at[1] + 5) & 0xFFFFFF, green & 0xFFFFFF,
+                         'the patch does not reach its far corner')
+        self.assertEqual(out.pixel(0, 0) & 0xFFFFFF, red & 0xFFFFFF,
+                         'the patch was drawn at the top-left corner after all')
+
+    def test_spp_reader_declines_a_container_it_cannot_read_by_name(self):
+        """And here is the half that is still honest about a limit.
+
+        Two of the 45 ``.spp``/``.Spp`` files here are still unreadable -- a
+        damaged compound file, and a SerifXML container with no
+        ``document.xml``. Neither may open as an empty window: each has to be
+        declined with the file's own name and somewhere for Jan to go, which is
+        the regression the comment at ``paint.py``'s PhotoPlus section says
+        this code path exists to prevent. That requirement outlived the gap it
+        was written for, so the case does too.
+        """
+        found = _spp_unreadable_sample()
+        if found is None:
+            self.skipTest('every .spp on this machine opens')
+        sample, message = found
+        self.assertIn(os.path.basename(sample), message,
+                      'the refusal does not name the file')
         self.assertIn('PNG', message, 'the refusal does not say what to do instead')
 
 

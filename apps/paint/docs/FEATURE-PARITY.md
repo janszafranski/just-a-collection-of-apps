@@ -65,8 +65,11 @@ place in a register where any two cards conflict by construction.
 
 The suite needs nothing installed beyond PySide6, Pillow and NumPy — all three
 of which `paint.py` already needs to run at all — and runs headless under
-`QT_QPA_PLATFORM=offscreen`. Two cases need Jan's `.spp` corpus and step aside
-with a reason when it is absent; on this machine both ran.
+`QT_QPA_PLATFORM=offscreen`. Five cases need the Serif reader and a `.spp` to
+read, and each steps aside with a reason when one is absent; on this machine all
+five ran. Four of those want a file of Jan's or a Serif-shipped asset; the
+fifth writes its own container through `tools/make_photoplus.py` in
+`serif-linux`, so it needs no corpus and no JPEG XR decoder.
 
 **What offscreen cannot say.** With no compositor, anything about where a
 *window* lands is untestable, so no box below claims a window position.
@@ -148,18 +151,42 @@ with a reason when it is absent; on this machine both ran.
       is visible to the file filter — `test_spp_suffixes_are_matched_case_insensitively`
 - [x] A pre-X3 `.Spp` opens, layer by layer, at canvas size —
       `test_spp_reader_reads_a_pre_x3_serif_document`
-- [x] An X3-or-later `.spp` is declined by name, saying which container it is
-      and what to do instead, rather than opening an empty window —
-      `test_spp_reader_declines_the_x8_container_by_name`
-- [ ] **Open an X8-era `.spp` at all.** This is the biggest single gap in the
-      register and it was mis-stated before this pass. Measured over all **45**
-      `.spp`/`.Spp` files on this machine: **3 open** — two synthetic fixtures
-      and Jan's pre-X3 `passports.Spp` — and **42 do not**. Of those, 41 are
-      "PhotoPlus X3-or-later, saved in Serif's newer SerifXML container", which
-      the reader in `serif-linux` does not implement, and one is damaged. X8
-      *is* X3-or-later, so every Serif-shipped layered asset in
-      `~/.local/share/justapps/` fails to open. Needs the SerifXML container
-      reader, which is work in `serif-linux` and not in this app.
+- [x] **An X8-era `.spp` opens, layer by layer** — the target version's own
+      container, which is a ZIP of SerifXML parts with its pixels in JPEG XR and
+      shares nothing with the pre-X3 one but the extension. Measured over all
+      **45** `.spp`/`.Spp` files on this machine: **3 opened** before JAN-786
+      and **43 do now**. The two that do not are a damaged compound file and a
+      SerifXML container with no `document.xml`, both declined by name below.
+      The reader is `serif/photoplus.py` in `serif-linux` —
+      `test_spp_reader_opens_an_x8_serif_asset`
+- [x] The imported stack *is* the document, held against PhotoPlus itself. An
+      X3-or-later `.spp` carries `flattened.png`, Serif's own render of the whole
+      document at its own pixel size, so this is measured rather than inspected:
+      read in and composited by this app's own compositor, **all 40** of Serif's
+      shipped assets score a median **+0.9999** against it, 36 of them at +0.99
+      or better and 21 at +0.9999 or better. The four below +0.99 each carry a
+      drop shadow this import reports and does not apply, and nothing else —
+      `test_spp_stack_matches_serifs_own_flattened_render`
+- [x] Layer offsets, visibility, opacity, blend modes and masks all arrive from
+      the document rather than being defaulted. All fifteen of Serif's blend
+      spellings map to this app's own; Dissolve is the one with no equivalent
+      and arrives Normal saying so —
+      `test_spp_stack_matches_serifs_own_flattened_render`,
+      `test_spp_layer_lands_at_its_stored_offset`
+- [x] A container that still cannot be read is declined by name, saying what is
+      wrong and what to do instead, rather than opening an empty window —
+      `test_spp_reader_declines_a_container_it_cannot_read_by_name`
+- [ ] Adjustment layers and layer effects inside an X3-or-later `.spp`. Both are
+      read and both keep their slot in the stack, so the numbering is the
+      document's, but neither is *applied*: 2 of the 40 Serif-shipped assets
+      carry a `CAdjustmentLayer` and 30 layers across them carry a `DropShadow`.
+      Each says what it is rather than arriving blank. It is also where what is
+      left of the residual against Serif's own render lives: 16 of the 40 assets
+      carry a drop shadow, most of them score +0.99 or better anyway, and all
+      four that do not are among those 16.
+- [ ] Blend Ranges read from an X3-or-later `.spp`. The app has blend-if
+      (`apply_blend_ranges`) and the container carries a `<BlendRanges>` block on
+      every layer; they are not yet joined up.
 - [ ] `.psp` / `.pspimage` import (184 + 45 files in `~/psp-archive`). A
       different product and a different reader — PaintShop Pro, via
       `paintshop-pro-linux` — and a separate line on purpose, because the card
@@ -225,6 +252,16 @@ with a reason when it is absent; on this machine both ran.
 - [x] Every case in `test_parity.py` is cited by some box here, and every case
       cited here exists — checked both ways round rather than asserted —
       `test_every_case_is_cited_and_every_citation_exists`
+- [x] Layer offsets: an imported layer smaller than the canvas is placed where
+      the document put it, not at the top-left. Negative offsets included —
+      Serif's own assets run to (-976, -1025) —
+      `test_spp_layer_lands_at_its_stored_offset`
+- [ ] Layer offsets out of a **pre-X3** `.Spp`. The X3-or-later container keeps
+      the offset in each layer's `Transform` and that is read; no field in
+      `CLayer::Serialize` has been identified as one, and Jan's single pre-X3
+      document is one full-canvas layer, so nothing in that tier could catch a
+      wrong answer. Such a layer is still placed at the top-left and
+      `spp_document` still says so as a note.
 - [ ] **Clip to Layer Below.** Right-click an adjustment layer and the
       adjustment stops affecting the whole composite and affects only the one
       layer beneath it (`mE8b6UqWcIQ`). It is datable: `sZ1H8nLu-sU` is a video
@@ -237,17 +274,15 @@ with a reason when it is absent; on this machine both ran.
       with a reveal-all mask already on it (`hMbp4JOfTFk`, `l3t2PS2x9D0`,
       `JGQ38Vv1hlM`). Masks here are added blank or from a selection; there is
       no all-black or all-white command and no mask by default.
-- [ ] Layer offsets: a layer smaller than the canvas is placed at the top-left
-      rather than at its stored position. `spp_document` already reports this
-      as a note — "PhotoPlus's own layer offset has not been found" — so the
-      app knows it is wrong and says so.
 - [ ] **A layer's pixels cannot be moved at all, and this is the biggest thing
       the forum found.** There is no Move tool among the rail's 26, and
       `build_transform` — the whole of Free Transform's matrix — takes a scale,
       an angle and a skew and **no translation**, so its nine handles can make a
       layer any size and any angle at any shear and cannot shift it one pixel
-      sideways. The guide pass recorded the symptom one level down (the layer
-      *offset* box above) and missed the cause. Three forum topics describe a
+      sideways. The guide pass recorded the symptom one level down — the layer
+      *offset* box, which JAN-786 has since ticked for X3-or-later documents —
+      and missed the cause: being able to *read* a stored offset is not being
+      able to change one. Three forum topics describe a
       workflow that needs it and stops dead here: t453 (*"Use the Move tool to
       reposition the new layer as required"* — two A4 photos side by side on
       A3), t630 (*"Paste this onto the larger image, suitably positioned and
