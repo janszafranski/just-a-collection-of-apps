@@ -30,7 +30,7 @@ template:
 | `libgstreamer1.0-0`, `libgstreamer-plugins-base1.0-0`, `libva2`, `libva-drm2` | `check-hints.py`. `from PySide6.QtMultimedia import ...` raised `libva-drm.so.2: cannot open shared object file`, MOVIEeditor exited on its own dependency message, and the guard could only say `movie: could not be measured`. |
 | `libegl1`, `libxkbcommon0`, `libnss3` and the rest | the offscreen platform plugin, and QtWebEngine for the two generators. |
 
-**Eleven of the fourteen then pass on a foreign machine. Three cannot:**
+**Twelve of the sixteen then pass on a foreign machine. Four cannot:**
 
 * `check-banners.py` re-renders each banner through Pillow/FreeType and
   compares the bytes. With identical Noto faces installed, **both** of the two
@@ -48,6 +48,17 @@ template:
   predicted — a guard CI finds it cannot answer gets one line with the
   measurement beside it — and it is also why CI now passes `--timeout 180`, so
   the next such guard costs three minutes rather than ten.
+* `check-canvas-desk.py` is the next such guard, and it cost exactly that. It
+  builds PAINTcanvas's and MOVIEeditor's real windows and reads the desk back
+  under a light palette and then a dark one, so it holds the same live widget
+  tree `check-hints.py` does, twice over. It **gave no verdict after 180s**
+  there — against 23.6s here — identically in runs `50491882652`, `50504483695`
+  and `50518875444`. It landed in `5450c60` (JAN-757) with no line here, and
+  **every guards run from that commit to JAN-841 was red on it and nothing
+  else**: twelve consecutive failures, each one `12 ok, 1 not ok`. That is the
+  design working late rather than not working — CI did say so on the first pull
+  request — and it is the measured cost of nobody writing the line down for a
+  day.
 
 The first two are not news to the repository. `tools/test-check-site-fresh.sh`
 already excludes the two `chooser.png` photographs for exactly this, in as many
@@ -60,13 +71,13 @@ words:
 A guard that compares a re-render against a committed artefact is asking a
 question about one machine's rasteriser, and only that machine can answer it.
 
-So the hook is the gate. Put those three guards on a foreign runner and every
+So the hook is the gate. Put those four guards on a foreign runner and every
 pull request carries a red X for something that is not a fault — and a check
 that is red by construction is a check people learn to scroll past, which is
 the precise failure this whole card exists to end. The workflow therefore runs
-`--portable`, which skips those three **and names each of them, with its
+`--portable`, which skips those four **and names each of them, with its
 measured reason, in the log on the way past**, so "not run here" never reads as
-"passed". None of the three is excused anywhere: all fourteen run in the full
+"passed". None of the four is excused anywhere: all sixteen run in the full
 run and in `--push`, which is the gate.
 
 ## What each one does not cover, said plainly
@@ -78,10 +89,10 @@ That is what the workflow is for — it covers the clone nobody installed, and i
 is why the hook's own message asks you to say in the pull request which guard
 you overrode.
 
-**The workflow** cannot answer for the two guards above, and it runs after the
+**The workflow** cannot answer for the four guards above, and it runs after the
 push rather than before it.
 
-Between them: nothing reaches `main` without all fourteen having been asked on
+Between them: nothing reaches `main` without all sixteen having been asked on
 the machine that can answer them, or without a `--no-verify` somebody has to
 admit to.
 
