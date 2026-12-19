@@ -28,6 +28,7 @@ skips when the reader or the sample is absent. Everything else runs on any
 machine that can run the app.
 """
 
+import contextlib
 import os
 import sys
 import tempfile
@@ -36,7 +37,7 @@ import unittest
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from PySide6.QtCore import QPoint, Qt                                # noqa: E402
+from PySide6.QtCore import QPoint, QRectF, QSettings, Qt             # noqa: E402
 from PySide6.QtGui import QColor, QImage, QPainter                   # noqa: E402
 from PySide6.QtWidgets import QApplication, QDockWidget, QMenu       # noqa: E402
 
@@ -1131,6 +1132,327 @@ class TestOutput(unittest.TestCase):
         small = P.optimize_bytes(src, 'JPEG', quality=20)
         self.assertLess(len(small[0] if isinstance(small, tuple) else small),
                         len(big[0] if isinstance(big, tuple) else big))
+
+
+class TestPrinting(unittest.TestCase):
+    """Print Studio (guide pp. 108-111), the chapter-level feature that had no
+    counterpart at all before JAN-787.
+
+    Two kinds of case here, and the split is deliberate. The layout ones read
+    the rects out of ``print_sheet_plan``, which is arithmetic and needs no
+    printer. The rest paint -- either onto a QImage and read the pixels back,
+    or onto a **real QPrinter** set to write a PDF, which is a printer as far
+    as Qt is concerned and gives a page count and a file off disk. So "it
+    prints" is not asserted from a menu entry; there is a document to look at.
+    """
+
+    #: A sheet in page units. Not a real A4 at a real resolution, because none
+    #: of the layout arithmetic has a unit in it -- the one case that needs a
+    #: real page asks a real QPrinter for one.
+    PAGE = QRectF(0, 0, 600, 900)
+
+    def _sheet(self, w=600, h=900):
+        """A white page to paint onto, and a painter over it."""
+        img = QImage(int(w), int(h), QImage.Format_ARGB32)
+        img.fill(QColor('white'))
+        return img
+
+    @staticmethod
+    @contextlib.contextmanager
+    def scratch_settings():
+        """Print Studio remembers itself between runs on purpose (guide p. 111
+        step 9: Close saves the settings), which would otherwise make every
+        case below read and overwrite Jan's own preferences -- and read them
+        *in*, so the suite's answer would depend on what he last printed.
+        Each case gets an empty key of its own, removed on the way out."""
+        real, P.PrintStudio.SETTINGS_KEY = P.PrintStudio.SETTINGS_KEY, 'printstudio-test'
+        QSettings(P.ORG, P.APP).remove('printstudio-test')
+        try:
+            yield
+        finally:
+            QSettings(P.ORG, P.APP).remove('printstudio-test')
+            P.PrintStudio.SETTINGS_KEY = real
+
+    def test_print_puts_a_page_through_a_real_printer(self):
+        """Guide p. 108 'Printing'. A QPrinter writing a PDF *is* a printer:
+        drive the window's own print path with one and read the file that
+        comes out. Before this card there was no print path for the document
+        at all -- QPrinter appeared once in the app, printing the manual."""
+        from PySide6.QtPrintSupport import QPrinter
+        win = window()
+        c = fresh_doc(win, 64, 48, (20, 90, 160))
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, 'sheet.pdf')
+            pr = QPrinter(QPrinter.HighResolution)
+            pr.setOutputFormat(QPrinter.PdfFormat)
+            pr.setOutputFileName(out)
+            sheets = win.print_to(pr, c.composited(), {}, {})
+            self.assertEqual(sheets, 1)
+            self.assertTrue(os.path.exists(out))
+            # A PDF, not an empty file Qt opened and never wrote to.
+            with open(out, 'rb') as fh:
+                head = fh.read(5)
+            self.assertEqual(head, b'%PDF-')
+            self.assertGreater(os.path.getsize(out), 400)
+
+    def test_print_studio_offers_the_three_modes(self):
+        """Guide p. 109: Single Image, Print Layout, Contact Sheet. Each one is
+        asserted by the grid it lays out, not by its name in a combo box."""
+        win = window()
+        fresh_doc(win, 40, 30)
+        self.assertTrue(has_action(win, 'Print Studio', 'File'))
+        with self.scratch_settings():
+            studio = P.PrintStudio(win)
+            try:
+                seen = {}
+                for nth, (key, _label, _c, _r) in enumerate(P.PRINT_MODES):
+                    studio.mode_cb.setCurrentIndex(nth)
+                    seen[key] = len(studio.plans()[0])
+                self.assertEqual(seen['single'], 1)
+                self.assertGreater(seen['layout'], 1)
+                self.assertGreater(seen['contact'], seen['layout'])
+            finally:
+                studio.deleteLater()
+
+    def test_multiple_up_fills_one_sheet_with_cells(self):
+        """Guide p. 110, the Print Layout mode: several pictures on one sheet.
+        The cells must tile the page without overlapping each other, which is
+        the thing that makes it worth the expensive paper."""
+        plan = P.print_sheet_plan(self.PAGE, 40, 30, mode='layout',
+                                  cols=3, rows=4, gap=6, margin=10)
+        self.assertEqual(len(plan), 1)
+        cells = [cell for cell, _t, _turn, _src in plan[0]]
+        self.assertEqual(len(cells), 12)
+        for cell in cells:
+            self.assertTrue(QRectF(self.PAGE).contains(cell))
+        for i, a in enumerate(cells):
+            for b in cells[i + 1:]:
+                self.assertTrue(a.intersected(b).isEmpty())
+
+    def test_contact_sheet_is_a_grid_of_thumbnails(self):
+        """Guide p. 109's third mode. Same engine, a finer grid -- so each cell
+        is genuinely thumbnail-sized next to the layout mode's."""
+        fine = P.print_sheet_plan(self.PAGE, 40, 30, mode='contact', cols=4, rows=5)
+        coarse = P.print_sheet_plan(self.PAGE, 40, 30, mode='layout', cols=2, rows=2)
+        self.assertEqual(len(fine[0]), 20)
+        self.assertLess(fine[0][0][0].width(), coarse[0][0][0].width())
+
+    def test_a_standard_print_size_is_honoured(self):
+        """Guide p. 109 'custom or standard print sizes'. Ask for 6x4 inches at
+        a known resolution and measure the cell that comes back in inches."""
+        dpi = 300.0
+        label, mm_w, mm_h = next(s for s in P.PRINT_SIZES if s[0].startswith('6 x 4'))
+        plan = P.print_sheet_plan(QRectF(0, 0, 8.5 * dpi, 11 * dpi), 40, 30,
+                                  cell_mm=(mm_w, mm_h), dpi=dpi)
+        cell = plan[0][0][0]
+        self.assertAlmostEqual(cell.width() / dpi, 6.0, places=1)
+        self.assertAlmostEqual(cell.height() / dpi, 4.0, places=1)
+
+    def test_fit_to_cell_and_fill_cell_differ_as_the_guide_says(self):
+        """Guide p. 110: 'Fit image to cell' keeps the whole picture inside the
+        cell; 'Fill cell with image' scales it until the cell is covered. A
+        square cell and a wide picture is the case that tells them apart."""
+        cell = QRectF(0, 0, 100, 100)
+        fit, _ = P.print_place(cell, 200, 50, 'fit')
+        fill, _ = P.print_place(cell, 200, 50, 'fill')
+        self.assertTrue(cell.contains(fit))                    # all of it, inside
+        self.assertAlmostEqual(fit.width() / fit.height(), 4.0)   # aspect kept
+        self.assertTrue(fill.contains(cell))                   # cell covered
+        self.assertAlmostEqual(fill.width() / fill.height(), 4.0)
+        stretch, _ = P.print_place(cell, 200, 50, 'stretch')
+        self.assertEqual((stretch.width(), stretch.height()), (100.0, 100.0))
+
+    def test_rotate_for_best_fit_turns_a_portrait_into_a_landscape_cell(self):
+        """Guide p. 111: 'Rotate for best fit ... to make maximum use of cell
+        space'. So it must turn the picture *and* the turn must be worth it --
+        the area on the paper has to go up."""
+        cell = QRectF(0, 0, 200, 100)                     # landscape cell
+        upright, turned_off = P.print_place(cell, 50, 200, 'fit', rotate=False)
+        rotated, turned_on = P.print_place(cell, 50, 200, 'fit', rotate=True)
+        self.assertFalse(turned_off)
+        self.assertTrue(turned_on)
+        self.assertGreater(rotated.width() * rotated.height(),
+                           upright.width() * upright.height())
+        # And it leaves a matching cell alone: a landscape picture in a
+        # landscape cell is already the best fit.
+        _r, turned = P.print_place(cell, 200, 50, 'fit', rotate=True)
+        self.assertFalse(turned)
+
+    def test_rotated_picture_really_lands_on_its_side(self):
+        """The rect arithmetic above says 'turned'; this reads the paper. A
+        picture with one red corner comes out with that corner moved a quarter
+        turn round, which no amount of scaling could do."""
+        src = QImage(80, 40, QImage.Format_ARGB32)
+        src.fill(QColor(230, 230, 230))
+        p = QPainter(src); p.fillRect(0, 0, 20, 10, QColor(255, 0, 0)); p.end()
+        sheet = self._sheet(100, 200)
+        plan = P.print_sheet_plan(QRectF(0, 0, 100, 200), 80, 40,
+                                  how='fill', rotate=True)
+        p = QPainter(sheet); P.draw_print_sheet(p, plan[0], src); p.end()
+        self.assertEqual(px(sheet, 95, 5)[:3], (255, 0, 0))     # top-RIGHT now
+        self.assertNotEqual(px(sheet, 5, 5)[:3], (255, 0, 0))   # not top-left
+
+    def test_tiling_spreads_one_picture_over_several_sheets(self):
+        """Guide p. 109 'tiling'. Printed at 300%, a picture needs more than one
+        sheet; every sheet must be at the *same* scale or the pasted-up result
+        does not line up, and between them they must cover the whole picture."""
+        plan = P.print_sheet_plan(self.PAGE, 400, 300, mode='single',
+                                  tile=True, scale=3.0, margin=10)
+        self.assertGreater(len(plan), 1)
+        scales = set()
+        covered_x, covered_y = set(), set()
+        for sheet in plan:
+            self.assertEqual(len(sheet), 1)
+            _cell, target, _turned, source = sheet[0]
+            scales.add(round(target.width() / source.width(), 6))
+            covered_x.update(range(source.x(), source.x() + source.width()))
+            covered_y.update(range(source.y(), source.y() + source.height()))
+        self.assertEqual(len(scales), 1, f'tiles printed at {scales}')
+        self.assertEqual(len(covered_x), 400)
+        self.assertEqual(len(covered_y), 300)
+
+    def test_tiling_leaves_an_overlap_to_trim_to(self):
+        """Sheets are pasted up by hand, so neighbouring tiles repeat a strip of
+        the picture: ask for 20 pixels of it and measure 20."""
+        plain = P.print_tiles(1000, 100, 300, 100, 0)
+        lapped = P.print_tiles(1000, 100, 300, 100, 20)
+        self.assertEqual(plain[1].x() - plain[0].x(), 300)
+        self.assertEqual(lapped[1].x() - lapped[0].x(), 280)
+        # and a picture that already fits is one tile, not a special case
+        self.assertEqual(len(P.print_tiles(100, 50, 300, 300, 0)), 1)
+
+    def test_a_tiled_print_drops_the_border_and_the_caption(self):
+        """A tiled print is one picture pasted up out of several sheets, so a
+        frame round sheet 4 of 6 and a filename under it both end up in the
+        middle of the finished thing. Crop marks are the opposite -- they are
+        what the sheets are trimmed to -- so they survive."""
+        win = window()
+        fresh_doc(win, 400, 300)
+        with self.scratch_settings():
+            studio = P.PrintStudio(win)
+            try:
+                studio.border_sp.setValue(3.0)
+                studio.label_cb.setCurrentIndex(P.PRINT_LABELS.index('Filename'))
+                studio.crop_cb.setChecked(True)
+                self.assertGreater(studio.ink_options()['border'], 0)
+                self.assertEqual(studio.ink_options()['label'], 'Filename')
+                studio.tile_cb.setChecked(True)
+                self.assertEqual(studio.ink_options()['border'], 0.0)
+                self.assertEqual(studio.ink_options()['label'], 'None')
+                self.assertTrue(studio.ink_options()['crop_marks'])
+                self.assertFalse(studio.label_cb.isEnabled())
+            finally:
+                studio.deleteLater()
+
+    def test_a_border_is_drawn_in_the_chosen_colour(self):
+        """Guide p. 111 step 7: 'a border of a configurable width and Colour'.
+        Read the border pixel off the sheet."""
+        src = QImage(40, 40, QImage.Format_ARGB32); src.fill(QColor(0, 200, 0))
+        sheet = self._sheet(200, 200)
+        plan = P.print_sheet_plan(QRectF(0, 0, 200, 200), 40, 40, margin=20)
+        p = QPainter(sheet)
+        P.draw_print_sheet(p, plan[0], src, border=6.0, border_colour=QColor(255, 0, 0))
+        p.end()
+        frame = plan[0][0][1]
+        edge_y = int(frame.center().y())
+        self.assertEqual(px(sheet, int(frame.left()) + 2, edge_y)[:3], (255, 0, 0))
+        self.assertEqual(px(sheet, int(frame.center().x()), edge_y)[:3], (0, 200, 0))
+
+    def test_labels_say_date_filename_sequence_or_custom(self):
+        """Guide p. 111 step 8: Date, Filename or Sequence number under each
+        picture, or a Custom combination assembled from tokens."""
+        import datetime
+        when = datetime.date(2026, 12, 19)
+        self.assertEqual(P.print_label_text('Sequence number', index=4), '5')
+        self.assertEqual(P.print_label_text('Filename', '/pics/beach.png'), 'beach.png')
+        self.assertIn('2026', P.print_label_text('Date', when=when))
+        self.assertEqual(
+            P.print_label_text('Custom', '/pics/beach.png', 0, '{name} — {n}'),
+            'beach.png — 1')
+        self.assertEqual(P.print_label_text('None', '/pics/beach.png'), '')
+
+    def test_a_label_is_actually_printed_under_the_picture(self):
+        """And it reaches the paper: with a caption on, there is ink below the
+        picture that is not there with it off."""
+        src = QImage(40, 20, QImage.Format_ARGB32); src.fill(QColor(0, 200, 0))
+        plan = P.print_sheet_plan(QRectF(0, 0, 200, 200), 40, 20, margin=10)
+
+        def ink(label):
+            sheet = self._sheet(200, 200)
+            p = QPainter(sheet)
+            P.draw_print_sheet(p, plan[0], src, label=label, path='/pics/beach.png',
+                               label_px=14)
+            p.end()
+            frame = plan[0][0][1]
+            band = range(int(frame.bottom()) + 1, min(199, int(frame.bottom()) + 24))
+            return sum(1 for y in band for x in range(10, 190)
+                       if px(sheet, x, y)[:3] != (255, 255, 255))
+
+        self.assertEqual(ink('None'), 0)
+        self.assertGreater(ink('Filename'), 0)
+
+    def test_print_studio_keeps_its_settings_when_closed(self):
+        """Guide p. 111 step 9: 'click Close to save settings (without
+        printing)'. So Close is not Cancel -- open it again and the settings
+        are the ones left behind."""
+        win = window()
+        fresh_doc(win, 40, 30)
+        with self.scratch_settings():
+            first = P.PrintStudio(win)
+            try:
+                first.mode_cb.setCurrentIndex(1)
+                first.margin_sp.setValue(11.5)
+                first.label_cb.setCurrentIndex(P.PRINT_LABELS.index('Filename'))
+                first.reject()                   # Close, not Cancel
+            finally:
+                first.deleteLater()
+            second = P.PrintStudio(win)
+            try:
+                self.assertEqual(second.mode_cb.currentIndex(), 1)
+                self.assertAlmostEqual(second.margin_sp.value(), 11.5, places=2)
+                self.assertEqual(second.label_cb.currentText(), 'Filename')
+            finally:
+                second.deleteLater()
+
+    def test_the_preview_is_the_print(self):
+        """The preview does not get its own renderer. It asks the studio for the
+        same plan the printer is handed, which is the only reason it cannot
+        show one thing and print another."""
+        win = window()
+        fresh_doc(win, 40, 30)
+        with self.scratch_settings():
+            studio = P.PrintStudio(win)
+            try:
+                studio.mode_cb.setCurrentIndex(1)
+                plan = studio.plans()
+                sheet = QImage(240, 320, QImage.Format_ARGB32)
+                sheet.fill(QColor('white'))
+                p = QPainter(sheet)
+                drawn = P.draw_print_sheet(p, plan[0], studio.img, **studio.ink_options())
+                p.end()
+                self.assertEqual(drawn, len(plan[0]))
+                self.assertGreater(drawn, 1)
+                self.assertIs(studio.preview.studio, studio)
+            finally:
+                studio.deleteLater()
+
+    def test_crop_marks_land_outside_the_picture(self):
+        """Section K, not section I: `grep -i 'crop mark'` over the whole X8
+        guide finds nothing, so this is PAINTcanvas's own. The thing that makes
+        it useful is that the marks never touch the picture they bound."""
+        src = QImage(60, 60, QImage.Format_ARGB32); src.fill(QColor(0, 160, 0))
+        sheet = self._sheet(200, 200)
+        rect = QRectF(60, 60, 80, 80)
+        p = QPainter(sheet)
+        p.drawImage(rect, src)
+        P.draw_crop_marks(p, rect, length=12)
+        p.end()
+        inside = [px(sheet, x, y)[:3]
+                  for x in range(65, 136) for y in range(65, 136)]
+        self.assertTrue(all(c == (0, 160, 0) for c in inside), 'a mark ran onto the picture')
+        corner = [px(sheet, x, int(rect.top()))[:3]
+                  for x in range(int(rect.left()) - 16, int(rect.left()) - 3)]
+        self.assertTrue(any(c != (255, 255, 255) for c in corner), 'no mark beside the corner')
 
 
 # --------------------------------------------------------------------------
