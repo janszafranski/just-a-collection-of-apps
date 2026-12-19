@@ -158,6 +158,9 @@ just-a-collection-of-apps/
 │   │                            dock, quits, and reopens in a fresh process
 │   │                            (--closed also closes a panel and collapses a
 │   │                            side, the half the restore used to undo)
+│   ├── check-tool-rail.py       every tool on the left rail is on the screen:
+│   │                            walks PAGE's and WEB's rails at four window
+│   │                            heights and fails on Qt's overflow chevron
 │   ├── fixtures/             one dark scheme and one light, for that guard
 │   └── test-install-destinations.sh   their tests
 └── docs/                    the site at janszafranski.github.io
