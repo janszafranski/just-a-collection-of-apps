@@ -1341,13 +1341,17 @@ RATCHET = {
 #: viewer kit is its own stamped block and this count takes only the *flat* kit
 #: out, so the bar is counted once per app -- which is the honest reading. There
 #: is one guide window, it has one bar, and the bar is flattened in all seven.
+#:
+#: `paint`'s `swatch` went 5 -> 6 on 19 December 2026: the Colour tab gained the
+#: *background* half of X8's colour pair (JAN-816), and a plate showing the
+#: colour it is is exactly what `flat_swatch` is for.
 APPLIED = {
     "collectionofapps": {"list": 2, "tabs": 0, "toolbar": 1, "header": 2, "hint": 0, "card": 0, "swatch": 0, "desk": 0, "scroll": 1, "menubar": 0},
     "digitalartist": {"list": 2, "tabs": 0, "toolbar": 1, "header": 2, "hint": 0, "card": 0, "swatch": 3, "desk": 1, "scroll": 1, "menubar": 1},
     "draw": {"list": 2, "tabs": 1, "toolbar": 4, "header": 2, "hint": 2, "card": 1, "swatch": 4, "desk": 3, "scroll": 1, "menubar": 1},
     "movie": {"list": 1, "tabs": 1, "toolbar": 2, "header": 1, "hint": 1, "card": 2, "swatch": 0, "desk": 6, "scroll": 1, "menubar": 1},
     "pagecreator": {"list": 2, "tabs": 1, "toolbar": 11, "header": 1, "hint": 1, "card": 2, "swatch": 2, "desk": 5, "scroll": 1, "menubar": 1},
-    "paint": {"list": 3, "tabs": 1, "toolbar": 4, "header": 3, "hint": 1, "card": 8, "swatch": 5, "desk": 4, "scroll": 2, "menubar": 1},
+    "paint": {"list": 3, "tabs": 1, "toolbar": 4, "header": 3, "hint": 1, "card": 8, "swatch": 6, "desk": 4, "scroll": 2, "menubar": 1},
     "webcreator": {"list": 4, "tabs": 1, "toolbar": 11, "header": 1, "hint": 1, "card": 2, "swatch": 2, "desk": 4, "scroll": 1, "menubar": 1},
 }
 
