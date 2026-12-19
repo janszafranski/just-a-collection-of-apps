@@ -3387,7 +3387,9 @@ def library_picker(parent, title='Picture from Library'):
 # Bump when the default docks/toolbars change so a stale saved layout is discarded
 # (restoreState ignores a state saved under a different version) and users see the new panels.
 # v8: discard layouts that had collapsed the Site studio group (file-list + its toolbar) to zero.
-LAYOUT_VERSION = 8
+# v9: the tool rail wraps into 'tools2', 'tools3', … columns, so a v8 state knows
+#     nothing about them and would restore the rail as one overflowing bar (JAN-782).
+LAYOUT_VERSION = 9
 
 
 def open_external(target, is_file=False):
@@ -9951,6 +9953,42 @@ def add_button_icon():
     p.setPen(QPen(col, 2.4)); p.drawLine(16, 13, 16, 19); p.drawLine(13, 16, 19, 16)
     p.end(); return QIcon(pm)
 
+def page_action_icon(kind):
+    """The page-level Insert entries that sit at the foot of the icon rail: Page,
+    Index Page, News from a Link and Hyperlink. Their theme names (document-new,
+    view-list-tree, application-rss+xml, insert-link) are missing from most icon
+    themes, so `ticon` handed back an empty icon and the rail fell back to each
+    action's *text* — four words standing among the icons (JAN-782). Drawn, like
+    list_icon() and add_button_icon() beside them, so they are there whatever the
+    theme has. `kind` is 'page', 'index', 'news' or 'link'."""
+    pm = QPixmap(32, 32); pm.fill(Qt.transparent)
+    p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+    col = QApplication.palette().color(QPalette.WindowText)
+    p.setBrush(Qt.NoBrush)
+    if kind == 'link':
+        # Two half-capsules with a bar between them: a chain link, on the diagonal.
+        pen = QPen(col, 3); pen.setCapStyle(Qt.RoundCap); p.setPen(pen)
+        p.translate(16, 16); p.rotate(-45)
+        p.drawArc(QRectF(-11, -4.5, 9, 9), 90 * 16, 180 * 16)
+        p.drawArc(QRectF(2, -4.5, 9, 9), -90 * 16, 180 * 16)
+        for y in (-4.5, 4.5):
+            p.drawLine(QPointF(-6.5, y), QPointF(-2.5, y)); p.drawLine(QPointF(6.5, y), QPointF(2.5, y))
+        p.drawLine(QPointF(-3.5, 0), QPointF(3.5, 0))
+        p.end(); return QIcon(pm)
+    p.setPen(QPen(col, 2)); p.drawRoundedRect(QRectF(7, 4, 18, 24), 2, 2)   # the sheet
+    if kind == 'page':          # a new page: the sheet and a '+'
+        p.setPen(QPen(col, 2.4)); p.drawLine(16, 11, 16, 21); p.drawLine(11, 16, 21, 16)
+    elif kind == 'index':       # an index page: a contents list on the sheet
+        for y in (11, 16, 21):
+            p.setPen(Qt.NoPen); p.setBrush(col); p.drawEllipse(QRectF(10.3, y - 1.4, 2.8, 2.8))
+            p.setPen(QPen(col, 1.6)); p.setBrush(Qt.NoBrush); p.drawLine(QPointF(15, y), QPointF(21.5, y))
+    else:                       # news from a link: the feed mark on the sheet
+        p.setPen(Qt.NoPen); p.setBrush(col); p.drawEllipse(QRectF(10.3, 21.3, 3.4, 3.4))
+        p.setPen(QPen(col, 1.8)); p.setBrush(Qt.NoBrush)
+        for r in (6.5, 11.5):
+            p.drawArc(QRectF(12 - r, 23 - r, r * 2, r * 2), 0, 90 * 16)
+    p.end(); return QIcon(pm)
+
 def swatch_icon(col, size=16):
     pm = QPixmap(size, size); pm.fill(Qt.transparent); p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
     pal = QApplication.palette()
@@ -12556,6 +12594,158 @@ class _RevealStrip(QFrame):
         super().mouseReleaseEvent(e)
 
 
+class ToolRail(QToolBar):
+    """The left tool rail, which wraps into more columns instead of hiding its
+    tail behind Qt's overflow chevron (JAN-782).
+
+    Jan: *"Left icon bar flyouts should open when icon is clicked … not with
+    small 'v' button."* The 'v' is `qt_toolbar_ext_button` — Qt's own furniture,
+    which is why it is in `HINT_FURNITURE` and nobody here can label it. Qt shows
+    it when a toolbar is longer than the area it sits in, and then the tail of
+    the bar is reachable *only* through it. Measured offscreen at 1456x900
+    before this class existed: this rail wanted 839px of the 808px the left dock
+    area gives it, so two of its 22 tools — the contact flyout and Hyperlink —
+    were behind the chevron. (WEBcreator's copy of this class was worse: 2030px
+    wanted of 763px, 36 of 56 tools hidden.)
+
+    `QToolBar` does not wrap, so a second column has to be a second toolbar:
+    `reflow()` walks the rail in build order, fills a column to the height the
+    dock area actually gives it, and hands what is left to the next bar across.
+    `addToolBarBreak` is what puts that bar *beside* this one rather than under
+    it — a toolbar area lays its bars out in lines, and a break starts a line.
+
+    The columns are this bar's own, not bars in their own right: they are not
+    movable, they carry no View-menu toggle (this bar's toggle hides them all,
+    via `setVisible`), and they are created only when a column is actually
+    needed. Dragged across to the other edge they go with it; dragged anywhere
+    that is not an edge — a top or bottom area, or floating free — the rail stops
+    wrapping and puts everything back on itself, which is what those shapes want.
+    """
+
+    def __init__(self, title, parent=None):
+        super().__init__(title, parent)
+        self._cols = []          # the extra bars, left to right after this one
+        self._area = Qt.LeftToolBarArea   # the edge they were last put down at
+        self._order = []         # every rail action, in the order it was built
+        self._busy = False
+
+    def take_order(self):
+        """Freeze the build order. Called once, after everything has been added."""
+        self._order = list(self.actions())
+        QTimer.singleShot(0, self.reflow)
+
+    def setVisible(self, on):
+        super().setVisible(on)
+        for bar in self._cols:
+            bar.setVisible(bool(on and bar.actions()))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if e.oldSize().height() != e.size().height():
+            QTimer.singleShot(0, self.reflow)
+
+    def moveEvent(self, e):
+        """A drag to another edge is a move, not a resize -- both areas down the
+        side are the same height -- so without this the columns stay behind."""
+        super().moveEvent(e)
+        QTimer.singleShot(0, self.reflow)
+
+    def _column(self, n):
+        """The n-th extra bar (1-based), built on first use."""
+        while len(self._cols) < n:
+            win = self.parentWidget()
+            area = self._area
+            # Same title as the rail, not 'Tools 2': a toolbar's toggleViewAction
+            # is labelled from its title and is walked by the hint guardrail, and
+            # a column has no View-menu entry of its own to need a name for. The
+            # objectName is what carries the index, for saveState.
+            bar = QToolBar(self.windowTitle(), win)
+            bar.setObjectName(f'{self.objectName()}{len(self._cols) + 2}')
+            bar.setIconSize(self.iconSize())
+            bar.setOrientation(Qt.Vertical)
+            bar.setMovable(False); bar.setFloatable(False)
+            flat_toolbar(bar)
+            win.addToolBarBreak(area)
+            win.addToolBar(area, bar)
+            # A column is built after the window-wide hint walk has already run,
+            # so it does its own: a toolbar's toggleViewAction is a hintable
+            # control and Qt's default tooltip for one is its label read back.
+            apply_control_hints(bar)
+            bar.setVisible(self.isVisible())
+            self._cols.append(bar)
+        return self._cols[n - 1]
+
+    def _heights(self):
+        """{action: button height}, read off the live buttons rather than
+        recomputed, so a scheme change that repads them moves the wrap with it."""
+        out = {}
+        for bar in [self] + self._cols:
+            for a in bar.actions():
+                w = bar.widgetForAction(a)
+                if w is not None:
+                    out[a] = w.sizeHint().height()
+        return out
+
+    def reflow(self):
+        """Lay the rail out across as many columns as it needs, and no more."""
+        win = self.parentWidget()
+        if self._busy or not self._order or not isinstance(win, QMainWindow):
+            return
+        # Above the first button sit the layout's own top margin *and*, on a
+        # movable bar, the drag handle. Missing that 9px handle is what left the
+        # contact flyout one pixel over the edge and still behind the chevron, so
+        # it is counted twice over: off the first laid-out button, and off the
+        # style for the first reflow, which runs before the bar has been laid out.
+        m = self.layout().contentsMargins()
+        head = m.top() + (self.style().pixelMetric(QStyle.PM_ToolBarHandleExtent, None, self)
+                          if self.isMovable() else 0)
+        first = self.widgetForAction(self.actions()[0]) if self.actions() else None
+        top = max(head, first.y() if first is not None else 0)
+        avail = self.height() - top - m.bottom()
+        if avail <= 1:
+            return      # not laid out yet; the resize that lays it out will call back
+        self._busy = True
+        try:
+            # Only an edge wraps. A toolbar area lays its bars out in lines, so a
+            # break puts a column beside the rail down the left or the right --
+            # across the top or floating free there is nothing for it to be
+            # beside, and a bar that wide holds the lot in one line anyway.
+            area = win.toolBarArea(self)
+            side = area in (Qt.LeftToolBarArea, Qt.RightToolBarArea)
+            if side:
+                if self._cols and area != self._area:
+                    for bar in self._cols:      # the rail has been dragged across
+                        win.addToolBarBreak(area)
+                        win.addToolBar(area, bar)
+                self._area = area
+            if not side:
+                cols = [list(self._order)]
+            else:
+                step = self.layout().spacing()
+                heights = self._heights()
+                cols, used = [[]], 0
+                for a in self._order:
+                    h = heights.get(a, 0) + step
+                    if cols[-1] and used + h > avail:
+                        cols.append([]); used = 0
+                    if not cols[-1] and a.isSeparator():
+                        continue        # no column starts with a rule
+                    cols[-1].append(a); used += h
+            bars = [self] + [self._column(i) for i in range(1, len(cols))]
+            if [list(b.actions()) for b in bars] == cols and len(bars) == len(self._cols) + 1:
+                return
+            for bar in [self] + self._cols:
+                for a in list(bar.actions()):
+                    bar.removeAction(a)
+            for bar, want in zip(bars, cols):
+                for a in want:
+                    bar.addAction(a)
+            for bar in self._cols:
+                bar.setVisible(bool(self.isVisible() and bar.actions()))
+        finally:
+            self._busy = False
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -12739,9 +12929,14 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(1)
         if 'htmlview' in self.a: self.a['htmlview'].setChecked(True)
 
-    def act(self, text, slot, shortcut=None, icon=None, checkable=False, tip=None):
+    def act(self, text, slot, shortcut=None, icon=None, checkable=False, tip=None, drawn=None):
         a = QAction(text, self)
         if icon: a.setIcon(ticon(icon if isinstance(icon, list) else [icon], ''))
+        # `drawn` names a painted stand-in for an action whose theme icon is absent
+        # on most desktops. Theme first, so the icon still follows yours where you
+        # have one; drawn second, so the icon rail never shows the text instead of
+        # an icon the way Page and Hyperlink used to (JAN-782).
+        if drawn and a.icon().isNull(): a.setIcon(page_action_icon(drawn))
         if shortcut: a.setShortcut(QKeySequence(shortcut))
         if checkable: a.setCheckable(True)
         if tip: a.setStatusTip(tip)
@@ -12787,12 +12982,12 @@ class MainWindow(QMainWindow):
             zout=A('Zoom &Out', lambda: self.view.set_zoom(self.view.zoom / 1.25), QKeySequence.ZoomOut, 'zoom-out'),
             z100=A('&Actual Size', lambda: self.view.set_zoom(1.0), 'Ctrl+1', 'zoom-original'),
             zfit=A('&Fit Page Width', self.view.fit_width, 'Ctrl+0', 'zoom-fit-width'),
-            newpage=A('&Page…', self.insert_page_dialog, 'Ctrl+Shift+N', 'document-new'),
+            newpage=A('&Page…', self.insert_page_dialog, 'Ctrl+Shift+N', 'document-new', drawn='page'),
             pagenum=A('Page &Number Field', self.insert_page_number, None, ['insert-page-number', 'text-field', 'insert-text']),
             placepdf=A('Place P&DF…', self.place_pdf, None, ['application-pdf', 'insert-image']),
-            index_page=A('&Index Page', self.insert_index_page, None, ['view-list-tree', 'view-list-text', 'format-list-unordered']),
-            newsfromlink=A('News from a &Link…', self.news_from_link_dialog, None, ['application-rss+xml', 'download', 'insert-link']),
-            link=A('&Hyperlink…', self.link_action, 'Ctrl+K', ['insert-link', 'link']),
+            index_page=A('&Index Page', self.insert_index_page, None, ['view-list-tree', 'view-list-text', 'format-list-unordered'], drawn='index'),
+            newsfromlink=A('News from a &Link…', self.news_from_link_dialog, None, ['application-rss+xml', 'download', 'insert-link'], drawn='news'),
+            link=A('&Hyperlink…', self.link_action, 'Ctrl+K', ['insert-link', 'link'], drawn='link'),
             pageprops=A('Page P&roperties…', lambda: self.page_props(self.page()), None, 'document-properties'),
             bold=A('&Bold', lambda: self.text_style('bold'), QKeySequence.Bold, 'format-text-bold', True),
             italic=A('&Italic', lambda: self.text_style('italic'), QKeySequence.Italic, 'format-text-italic', True),
@@ -13000,7 +13195,7 @@ class MainWindow(QMainWindow):
         flat_toolbar(self.ctx)
         self.addToolBar(Qt.TopToolBarArea, self.ctx)
         # Tools toolbar
-        tt = QToolBar('Tools'); tt.setObjectName('tools'); tt.setIconSize(QSize(22, 22)); tt.setOrientation(Qt.Vertical)
+        tt = ToolRail('Tools'); tt.setObjectName('tools'); tt.setIconSize(QSize(22, 22)); tt.setOrientation(Qt.Vertical)
         flat_toolbar(tt)        # icons only: a tall rail, names on the tooltips
         self.tool_group = QActionGroup(self); self.tool_actions = {}
         for t in TOOLS:
@@ -13076,6 +13271,7 @@ class MainWindow(QMainWindow):
         tt.addAction(self.a['link'])
         for t in (tb, ins, self.ctx, photo, tt):
             t.setMovable(True); self.view_menu.addAction(t.toggleViewAction())
+        tt.take_order()   # everything is on the rail now; let it wrap (JAN-782)
 
     def build_status(self):
         sb = self.statusBar()

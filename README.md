@@ -180,6 +180,9 @@ just-a-collection-of-apps/
 │   │                            it sits on, so PAINTcanvas and MOVIEeditor
 │   │                            hold that grey still in both schemes
 │   │                            (JAN-757, JAN-747)
+│   ├── check-tool-rail.py       every tool on the left rail is on the screen:
+│   │                            walks PAGE's and WEB's rails at four window
+│   │                            heights and fails on Qt's overflow chevron
 │   ├── fixtures/             one dark scheme and one light, for that guard
 │   └── test-install-destinations.sh   their tests
 └── docs/                    the site at janszafranski.github.io
