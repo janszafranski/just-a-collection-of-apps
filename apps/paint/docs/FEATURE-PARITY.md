@@ -826,31 +826,112 @@ export and 16-bit HD Photo (`k9ryjylFA9c`, `A0FBv46J1v0`) — all JAN-784.
       `test_the_swatch_set_takes_a_colour_and_gives_it_back`
 - [x] …and writes out to a file and reads back, a bad file leaving the loaded
       set alone — `test_a_swatch_set_saves_and_loads`
-- [ ] **The Colour tab's working colour model (p. 100).** "The Colour tab makes
-      it possible to set the working colour model before colour selection: RGB;
-      CMYK; HSB sliders; HSL sliders; HSL Colour Wheel; HSL Colour Box;
-      Greyscale; or Lab." Eight ways to *pick* a colour, of which this app has
-      one. A new box: the old register had none for it, and pinned CMYK to the
-      document-mode box where X8 does not have it.
-- [ ] **ICC colour management (p. 40), re-cited.** This box used to say "ICC
-      colour management and soft-proofing (p. 105)" and p. 105 says neither
-      word. The guide's *only* colour-management sentence is on p. 40, about
-      Import Raw's Colour Space drop-down (sRGB / AdobeRGB / ProPhoto /
-      WideGamut): "you'll need to enable colour management and pick the same
-      colour space as your chosen workspace." There is no soft-proofing chapter,
-      no proof-colours command and no profile dialog in the 123 printed pages,
-      so there is nothing to tick against for one. What is genuinely open is the
-      Import Raw dialog this app has no counterpart for at all — which belongs
-      with it, and is counted once, here.
-- [ ] **The foreground and background colour *pair*.** The saveable swatch set
-      above is the saved-set half of the old box; this is the other half, and it
-      is untouched. The Colour tab in the videos is a *pair* — set by left- and
-      right-click, with a swap arrow and a reset button — and erasing on the
-      background layer exposes the background colour (`RE4zKqHtRcQ`,
-      `nVUIpjyL6LU`, `3YITip2LL5E`, JAN-784). Measured here: there is no second
-      colour in `paint.py` at all. Split out rather than closed with the set,
-      because ticking the pair on the strength of a swatch file would be exactly
-      the kind of tick this register refuses.
+
+**The Colour tab, which is a panel and not a conversion (p. 100).** Everything
+from here to the end of this section is the Colour *tab* — the eight models you
+pick **in**, the spectrum you pick **from**, and the pair you pick **into**.
+None of it converts anything about the document; the document's own six modes
+are the block above and [`COLOUR-MODES.md`](COLOUR-MODES.md). That separation is
+the whole of the correction JAN-788 made, and it is why CMYK is down here.
+
+- [x] **The guide's eight working colour models (p. 100).** "The Colour tab
+      makes it possible to set the working colour model before colour selection:
+      RGB; CMYK; HSB sliders; HSL sliders; HSL Colour Wheel; HSL Colour Box;
+      Greyscale; or Lab." The drop-down carries those eight, in that order, and
+      selecting one rebuilds the panel into *that model's* channels at X8's own
+      ranges — CMYK in whole percent, Lab's L 0–100 with a and b signed, hue in
+      degrees — `test_the_colour_tab_offers_the_guides_eight_working_models`
+- [x] …and each is a coordinate system you can put a colour back into, not a
+      readout: all eight decompose a colour and recompose it, exactly in their
+      own channels for seven and within one step for Lab, where sRGB's gamut
+      edge clips. How far each moves a colour *in RGB* is that model's
+      quantisation and is pinned to a measured worst case over 4 000 random
+      colours rather than a guess —
+      `test_every_working_colour_model_round_trips_a_colour`
+- [x] …and a channel moves the colour the way *that* channel means, which is
+      what stops eight models being RGB sliders with other words on them: cyan
+      takes red out, HSB's brightness darkens at a fixed hue where HSL's
+      lightness runs to white, and Lab's L lightens without moving a or b —
+      `test_a_working_model_edits_in_its_own_channels`
+- [x] …and switching model leaves the colour **alone**. This is the box the old
+      register got wrong by pinning CMYK to `Image ▸ Colour Mode`: picking in
+      CMYK converts nothing, and a colour carried through all eight models comes
+      out the colour it went in as —
+      `test_switching_the_working_model_leaves_the_colour_alone`
+- [x] …and "set the working colour model *before* colour selection" is a
+      setting about the next pick, so it outlives the session —
+      `test_the_working_model_is_remembered`
+- [x] …and switching model really *takes the old model's rows away*. Found by
+      looking at the panel rather than by the suite: taking an item out of a
+      Qt layout does not unparent the widget, and a widget that still has a
+      parent is still drawn — so CMYK's four rows survived a switch to
+      Greyscale's one and were painted over it. The case is written now, and it
+      fails against the code that had the defect —
+      `test_switching_model_leaves_no_rows_of_the_old_one_behind`
+- [x] The **HSL Colour Wheel** and **HSL Colour Box** are surfaces over their
+      channels and not decoration over the sliders: hue by angle and saturation
+      by radius on the wheel, saturation across and lightness down on the box,
+      with the third channel on the slider beside it as X8 has it —
+      `test_the_hsl_wheel_and_box_are_surfaces_over_their_channels`
+- [x] The **Colour Spectrum** (p. 100): a band you drag a dropper around, left
+      setting the foreground colour and right the background, driven through the
+      real mouse handlers —
+      `test_the_colour_spectrum_picks_with_both_buttons`
+- [x] …and the dropper picks the colour that is actually *under* it. Offscreen
+      has no compositor to screenshot, so a painted widget can only be held up
+      by reading what it painted: the surface renders from the same `colour_at`
+      the dropper reads, and the case compares the two pixel by pixel —
+      `test_the_colour_surface_is_drawn_from_the_same_mapping_it_picks_from`
+- [x] **The foreground and background colour *pair*.** The saveable swatch set
+      above was the saved-set half of the old box; this is the other half. The
+      Colour tab in the videos is a *pair* — set by left- and right-click, with
+      a swap arrow and a reset button (`RE4zKqHtRcQ`, `nVUIpjyL6LU`,
+      `3YITip2LL5E`, JAN-784). Measured before this pass: there was no second
+      colour in `paint.py` at all. There is now, `Canvas.bg_color`, and the
+      arrow exchanges the two while reset returns black over white —
+      `test_the_colour_pair_swaps_and_resets`
+- [x] …and the pair is set on the **image** as well as on the panel: the colour
+      picker tool's right-click sets the background colour. The right button on
+      this canvas was already the pan candidate (JAN-417), so the pick rides
+      `RightDragPan`'s `click` — a right *drag* still pans and a right *click*
+      now picks, which is the half a helper-level assertion would have missed —
+      `test_the_picker_tool_right_click_sets_the_background_colour`
+- [x] The scalar Lab pair the panel converts one colour through agrees with the
+      NumPy pair the *image* converts through. Two implementations of one
+      transform drift, and this register has no way to notice that from the
+      outside, so the twins are pinned to each other —
+      `test_the_scalar_and_array_lab_paths_agree`
+
+- [ ] **Erasing on the Background layer exposes the background colour**
+      (`RE4zKqHtRcQ`, `nVUIpjyL6LU`, `3YITip2LL5E`, JAN-784). Split off the pair
+      box above rather than closed with it, and the reason is a conflict worth
+      writing down: PhotoPlus's Background layer is opaque *by definition*, so
+      erasing on it paints the background colour. This app's bottom layer holds
+      transparency — `File ▸ New ▸ Transparent` makes one — and its eraser is
+      ticked in **G** against clearing to transparent, which
+      `test_an_eraser_stroke_takes_paint_off` asserts on `layers[0]` directly.
+      So this is not a missing line in a colour panel; it is a decision about
+      whether this app has an opaque Background layer at all, and taking it
+      would move a box that is already ticked. The pair exists and is set, swapped
+      and reset; what the eraser does with it is the next card's, with a doc.
+- [ ] **ICC colour management (p. 40) — re-cited, and then declined, because
+      there is nothing left to tick.** The old box said "ICC colour management
+      and soft-proofing (p. 105)" and p. 105 says neither word. Measured over
+      the whole 123-page guide there is **one** colour-management sentence, on
+      p. 40, and it is about Import Raw's Colour Space drop-down: "you'll need to
+      enable colour management and pick the same colour space as your chosen
+      workspace." That drop-down is **built and ticked** — `sRGB / AdobeRGB /
+      ProPhoto / WideGamut` as `test_the_output_colour_space_is_honoured`, and
+      the Bit Depth list beside it as `test_the_output_bit_depth_is_honoured`,
+      both in **D** where the Import Raw dialog lives. JAN-789 landed that dialog
+      and wrote [`RAW-DECODER.md`](RAW-DECODER.md) for the scope decision behind
+      it, so the "is a raw importer in scope?" question this box carried has been
+      answered elsewhere, in the affirmative. What is left is only the two words
+      the old citation invented: there is no soft-proofing chapter, no
+      proof-colours command and no profile dialog in the 123 printed pages, so
+      there is nothing for a box to be held up by. Left unticked because nothing
+      here earned a tick, and kept rather than deleted because the wrong citation
+      is the kind of thing this register exists to carry the correction for.
 
 ## I. Printing and Exporting  (guide ch. 9, p. 107)
 
