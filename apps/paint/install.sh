@@ -87,6 +87,19 @@ if [[ -z "$JACA_REFERENCE" ]] && ! "$PYRUN" -c 'import cv2' 2>/dev/null; then
     && log "OpenCV ready." \
     || log "OpenCV not installed (offline?) — Smart Mask will use its built-in NumPy fallback."
 fi
+# rawpy is LibRaw, and it is what Import Raw develops a camera raw file with
+# (File > Import Raw…, guide ch. 4 p. 38). OPTIONAL on the same terms as OpenCV
+# above: without it a .dng/.cr2/.nef still opens wherever Qt's own raw plugin is
+# present, just at the decoder's defaults with none of the dialog's white
+# balance, exposure, highlight recovery, noise reduction or output format — and
+# the app says so in the status bar. Which decoder and why is in
+# docs/RAW-DECODER.md. The wheel is ~3 MB and needs no compiler.
+if [[ -z "$JACA_REFERENCE" ]] && ! "$PYRUN" -c 'import rawpy' 2>/dev/null; then
+  log "Adding rawpy for camera raw (Import Raw) (optional — safe to skip)…"
+  "$PYRUN" -m pip install rawpy >/dev/null 2>&1 \
+    && log "Raw decoder ready." \
+    || log "rawpy not installed (offline?) — Import Raw will ask for it when you use it."
+fi
 log "Installing the app"
 install -Dm755 "$SELF/paint.py" "$DATA/paint/paint.py"
 # Bundled fonts (shared across the just a... suite): a copy beside the app so it loads
