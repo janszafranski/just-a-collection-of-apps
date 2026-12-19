@@ -306,11 +306,70 @@ with a reason when it is absent; on this machine both ran.
 - [x] A histogram, which every Levels and Curves page leans on —
       `test_histogram_widget_constructs`
 - [x] Greyscale conversion offered — `test_greyscale_conversion_is_offered`
-- [ ] **Colour modes (p. 104).** No mode switching at all: no CMYK, no indexed
-      colour, no duotone, no 16-bit-per-channel. Everything is 8-bit RGBA. Half
-      of chapter 8 with nothing behind it.
-- [ ] ICC colour management and soft-proofing (p. 105).
-- [ ] A saveable palette / swatch set.
+
+**Colour modes (pp. 104–105).** This box used to read *"no CMYK, no indexed
+colour, no duotone, no 16-bit-per-channel"*, and three of those four were never
+X8 features. The guide's own `Image ▸ Colour Mode` table has **six** entries:
+three spaces (RGB, Lab, Greyscale) by two depths (8 and 16 bits per channel).
+CMYK in X8 is a *picking* model on the Colour tab (p. 100), not a document mode,
+and it is the only occurrence of the word in the guide; *indexed* and *duotone*
+do not occur at all. Where the depth lives — in `Layer.img`, as the QImage
+format — was decided before any of this was built and is written down in
+[`COLOUR-MODES.md`](COLOUR-MODES.md), along with why the deep modes carry a
+smaller command set, which is X8's behaviour and not a shortcut.
+
+- [x] The six modes of the guide's table, and only those six (p. 105) —
+      `test_colour_mode_menu_is_the_guides_six`
+- [x] 16 Bits/Channel moves the buffers, not a flag: every layer comes out
+      `Format_RGBA64` — `test_sixteen_bit_mode_widens_every_layer`
+- [x] …and the bits are really there: a gamma through the depth-aware tier
+      keeps all 1024 steps of a ramp where the 8-bit path collapses to 213 —
+      `test_sixteen_bit_levels_keeps_more_than_eight_bits_of_tone`
+- [x] Lab mode really stores L\*/a\*/b\* and displays back as the colour it
+      holds — `test_lab_mode_really_encodes_and_decodes`
+- [x] Greyscale mode really desaturates every layer, which `Adjust ▸ Greyscale`
+      on one layer does not — `test_greyscale_mode_desaturates_the_pixels`
+- [x] A 16-bit document saves and reloads at 16 bits, to the exact numbers —
+      `test_sixteen_bit_project_round_trips`
+- [x] A 16-bit *file* opens as a 16-bit document, with no menu visit (p. 104) —
+      `test_a_sixteen_bit_file_opens_as_a_sixteen_bit_document`
+- [x] The compositor blends at the document's depth — the place a depth is
+      easiest to lose — `test_sixteen_bit_compositing_stays_sixteen_bit`
+- [x] The deep modes carry a smaller command set, as X8's do (p. 105) —
+      `test_deep_mode_restricts_the_command_set`
+- [x] …including the Adjustments panel, which is the second route to the same
+      commands — `test_the_adjustments_panel_is_gated_with_the_menu`
+- [x] …and the funnel every 8-bit op reaches a layer through refuses rather
+      than truncating one — `test_the_eight_bit_funnel_refuses_rather_than_truncating`
+- [x] …which is why the guard sits at the funnel and not at the menu: a live
+      preview dialog reaches it directly, and leaves a deep layer alone —
+      `test_a_live_preview_dialog_cannot_truncate_a_deep_layer`
+- [x] The title bar shows the mode after the file name, zoom and image size,
+      in that order (p. 105) —
+      `test_title_bar_carries_the_mode_after_name_zoom_and_size`
+- [x] A new image is created in a chosen Colour Mode and Bit Depth, from both
+      File ▸ New and the Startup Assistant (p. 105's table, first row) —
+      `test_new_image_offers_colour_mode_and_bit_depth`
+- [x] A saveable palette: the swatch set takes a colour and gives it back —
+      `test_the_swatch_set_takes_a_colour_and_gives_it_back`
+- [x] …and writes out to a file and reads back, a bad file leaving the loaded
+      set alone — `test_a_swatch_set_saves_and_loads`
+- [ ] **The Colour tab's working colour model (p. 100).** "The Colour tab makes
+      it possible to set the working colour model before colour selection: RGB;
+      CMYK; HSB sliders; HSL sliders; HSL Colour Wheel; HSL Colour Box;
+      Greyscale; or Lab." Eight ways to *pick* a colour, of which this app has
+      one. A new box: the old register had none for it, and pinned CMYK to the
+      document-mode box where X8 does not have it.
+- [ ] **ICC colour management (p. 40), re-cited.** This box used to say "ICC
+      colour management and soft-proofing (p. 105)" and p. 105 says neither
+      word. The guide's *only* colour-management sentence is on p. 40, about
+      Import Raw's Colour Space drop-down (sRGB / AdobeRGB / ProPhoto /
+      WideGamut): "you'll need to enable colour management and pick the same
+      colour space as your chosen workspace." There is no soft-proofing chapter,
+      no proof-colours command and no profile dialog in the 123 printed pages,
+      so there is nothing to tick against for one. What is genuinely open is the
+      Import Raw dialog this app has no counterpart for at all — which belongs
+      with it, and is counted once, here.
 
 ## I. Printing and Exporting  (guide ch. 9, p. 107)
 
