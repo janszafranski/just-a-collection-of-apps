@@ -41,14 +41,31 @@ jobs:
       - name: Install the system libraries Qt needs headless
         run: |
           sudo apt-get update
-          # PySide6's wheels ship Qt but not its C dependencies. libegl1 and
-          # libxkbcommon0 are what the offscreen platform plugin itself needs;
-          # the rest are QtWebEngine's, which build-site.py and
-          # build-webmanual.py both load to print the guides.
+          # PySide6's wheels ship Qt but not its C dependencies, and each group
+          # below was added because a named guard failed without it on run
+          # 50443867131 -- not copied from a template.
+          #
+          #   libegl1, libxkbcommon0, libdbus-1-3  the offscreen platform plugin
+          #   libnss3 .. libxtst6                  QtWebEngine, which
+          #                                        build-site.py and
+          #                                        build-webmanual.py load
+          #   libgstreamer*                        QtMultimedia. Without it
+          #                                        `from PySide6.QtMultimedia
+          #                                        import ...` raises, MOVIEeditor
+          #                                        exits 1 on its own dependency
+          #                                        message, and check-hints.py
+          #                                        reports "movie: could not be
+          #                                        measured".
+          #   fonts-noto-core                      make-banner.py draws with
+          #                                        NotoSans-{Bold,Regular,Italic}
+          #                                        out of /usr/share/fonts/truetype/noto
+          #                                        and check-banners.py re-renders
+          #                                        each banner to compare it.
           sudo apt-get install -y --no-install-recommends \
             libegl1 libxkbcommon0 libdbus-1-3 libnss3 libxcomposite1 \
             libxdamage1 libxrandr2 libxkbfile1 libasound2t64 libxtst6 \
-            fonts-dejavu-core fontconfig
+            libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libpulse0 \
+            fonts-dejavu-core fonts-noto-core fontconfig
 
       - name: Install the union of the apps' dependencies
         run: |
