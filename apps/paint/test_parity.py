@@ -1509,6 +1509,220 @@ class TestEffects(unittest.TestCase):
             out = P._layer_effect_2d(arr, kind, {})
             self.assertEqual(out.shape, arr.shape, kind)
 
+    # ---- filter layers (guide p. 48) ----
+
+    def test_filter_layer_menu_offers_the_guide_filters(self):
+        """Guide p. 48 'Using filter layers'. The submenu exists under Layer and
+        carries the filters a filter layer can be made of."""
+        names = action_names(menu(window(), 'Layer'))
+        self.assertTrue(any('filter layer' in n.lower() for n in names),
+                        f'no Add Filter Layer submenu; Layer holds {names}')
+        for item in ('Gaussian Blur', 'Unsharp Mask', 'Median', 'Add Noise'):
+            self.assertTrue(any(n.startswith(item) for n in names), item)
+
+    def test_filter_layers_are_non_destructive(self):
+        """The whole point of a filter *layer*: the filter is in the stack, so the
+        pixels underneath are not touched and only the composite is filtered. The
+        destructive Filter menu is the other half of this contrast."""
+        c = fresh_doc(window())
+        c.layers = [P.Layer(edge(16, 16), 'Background')]
+        c.active = 0
+        before = px(c.layers[0].img, 7, 8)
+        self.assertEqual(before[:3], (0, 0, 0), 'the fixture is not a hard edge')
+        self.assertIsNotNone(c.add_adjust_layer('f_gaussian_blur'))
+        self.assertEqual(px(c.layers[0].img, 7, 8), before,
+                         'the filter layer burned into the pixels')
+        self.assertNotIn(px(c.composited(), 7, 8)[0], (0, 255),
+                         'the filter layer did not filter the composite')
+
+    def test_filter_layer_is_re_editable_after_the_fact(self):
+        """And it stays editable: drop the radius on a filter layer that is already
+        in the stack and the composite follows, with no second application and no
+        undo. This is what `AdjustLayerDialog` drives for the user."""
+        c = fresh_doc(window())
+        c.layers = [P.Layer(edge(16, 16), 'Background')]
+        c.active = 0
+        l = c.add_adjust_layer('f_gaussian_blur')
+        soft = px(c.composited(), 7, 8)[0]
+        l.adj['params']['r'] = 0.1                       # what the dialog's slider writes
+        self.assertNotEqual(px(c.composited(), 7, 8)[0], soft,
+                            're-editing the filter layer changed nothing')
+
+    def test_every_filter_layer_type_builds_a_working_filter(self):
+        """Every type in Layer > Add Filter Layer resolves to a pil->pil callable that
+        returns an image of the same size -- not merely to something callable."""
+        self.assertGreaterEqual(len(P.FILTER_LAYER_TYPES), 8)
+        src = P.q2pil(ramp(16, 16)).convert('RGBA')
+        for t in P.FILTER_LAYER_TYPES:
+            fn = P.adj_layer_fn(t, {})
+            self.assertTrue(callable(fn), t)
+            out = fn(src)
+            self.assertEqual(out.size, src.size, t)
+
+    def test_filter_layer_survives_a_project_round_trip(self):
+        """A filter layer that did not survive a save would be re-editable only until
+        the file was closed, which is not re-editable."""
+        import json
+        c = fresh_doc(window())
+        c.add_adjust_layer('f_surface_blur')
+        c.layers[-1].adj['params']['th'] = 42
+        data = json.loads(json.dumps(c.serialize_project()))
+        self.assertTrue(c.load_project_data(data))
+        back = c.layers[-1]
+        self.assertEqual(back.adj['type'], 'f_surface_blur')
+        self.assertEqual(back.adj['params']['th'], 42)
+
+    # ---- 3D layer effects (guide p. 58) ----
+
+    def test_3d_layer_effects_are_reachable(self):
+        """Guide p. 58 'Applying 3D layer effects'."""
+        names = [a.lower() for a in action_names(menu(window(), 'Effects'))]
+        for item in ('3d layer effects', 'bump map', 'pattern map'):
+            self.assertTrue(any(item in n for n in names), item)
+
+    def test_3d_bump_map_lights_the_layers_own_luminance(self):
+        """Bump Map takes its height from the layer's own luminance, so a tonal ramp
+        comes back with relief on it -- and a layer with no tonal variation has no
+        height field and comes back unshaded by the relief (only lit flat)."""
+        if np is None:
+            self.skipTest('NumPy absent')
+        lit = P._layer_effect_3d(rgba(ramp(64, 32)), 'bump_map', {})
+        self.assertGreater(int(np.abs(lit.astype(int) - rgba(ramp(64, 32)).astype(int)).max()), 4,
+                           'the bump map left the ramp alone')
+        flat = P._layer_effect_3d(rgba(solid(32, 32, (128,) * 3)), 'bump_map', {})
+        self.assertEqual(float(flat[..., 0].std()), 0.0,
+                         'a flat layer has no height field, so no relief')
+
+    def test_3d_pattern_map_reliefs_a_flat_layer(self):
+        """Pattern Map is the other height source, and the difference is exactly
+        this: it reliefs a layer that holds no variation of its own. Every pattern
+        in the gallery produces one."""
+        if np is None:
+            self.skipTest('NumPy absent')
+        src = rgba(solid(32, 32, (128,) * 3))
+        for pat in P.PATTERN_MAPS_3D:
+            out = P._layer_effect_3d(src, 'pattern_map', {'pattern': pat})
+            self.assertEqual(out.shape, src.shape, pat)
+            self.assertGreater(float(out[..., 0].std()), 1.0,
+                               f'the {pat} pattern left the layer flat')
+
+    def test_3d_lighting_model_answers_to_the_light(self):
+        """The third thing p. 58 asks for, on its own: a lighting model. Move the
+        light round to the opposite bearing and the render changes -- and at depth 0
+        there is no surface to light, so the same two bearings render identically.
+        Both halves, because only the pair says it is lighting a height field and
+        not just tinting."""
+        if np is None:
+            self.skipTest('NumPy absent')
+        src = rgba(ramp(64, 32))
+        near = P._layer_effect_3d(src, 'bump_map', {'angle': 0})
+        far = P._layer_effect_3d(src, 'bump_map', {'angle': 180})
+        self.assertGreater(int(np.abs(near.astype(int) - far.astype(int)).max()), 8,
+                           'moving the light changed nothing')
+        flat_near = P._layer_effect_3d(src, 'bump_map', {'angle': 0, 'depth': 0})
+        flat_far = P._layer_effect_3d(src, 'bump_map', {'angle': 180, 'depth': 0})
+        self.assertTrue(np.array_equal(flat_near, flat_far),
+                        'with no depth there is no surface, so the bearing must not matter')
+
+    # ---- effects as re-editable layer properties ----
+
+    def test_layer_effects_are_re_editable_properties(self):
+        """The third open box of chapter 5: an effect that is a layer *property*, not
+        a one-shot application. It sits on the layer, the layer's own pixels are never
+        written, and switching it off returns the composite to the plain layer --
+        which is the test the Effects menu's destructive dialogs cannot pass."""
+        c = fresh_doc(window())
+        c.layers = [P.Layer(ramp(32, 32), 'Background')]
+        c.active = 0
+        plain = px(c.composited(), 20, 16)
+        before = px(c.layers[0].img, 20, 16)
+        c.layers[0].effects.append(
+            {'kind': 'bump_map', 'params': P.layer_effect_defaults('bump_map'), 'on': True})
+        self.assertEqual(px(c.layers[0].img, 20, 16), before,
+                         'the effect burned into the layer pixels')
+        self.assertNotEqual(px(c.composited(), 20, 16), plain,
+                            'the effect did nothing to the composite')
+        c.layers[0].effects[0]['on'] = False
+        self.assertEqual(px(c.composited(), 20, 16), plain,
+                         'switching the effect off did not restore the layer')
+
+    def test_layer_effect_stack_editor_opens_every_kind(self):
+        """The real `LayerEffectsDialog`, opened on each of the ten kinds in turn:
+        it pushes the effect, builds its settings rows from the live params dict, and
+        Cancel takes the effect back off -- so the editor's own undo point is the
+        pre-add state and not the post-add one."""
+        win = window()
+        for kind in P.LAYER_EFFECT_LABELS:
+            c = fresh_doc(win)
+            dlg = P.LayerEffectsDialog(win, 0, kind)
+            self.assertIsNotNone(dlg.added, kind)
+            self.assertEqual(dlg.added['kind'], kind)
+            self.assertEqual(sorted(dlg.added['params']),
+                             sorted(P.layer_effect_defaults(kind)), kind)
+            self.assertEqual(sorted(dlg.widgets),
+                             sorted(r[1] for r in P.LAYER_EFFECT_ROWS[kind]),
+                             f'{kind} built the wrong settings rows')
+            dlg.reject()
+            self.assertEqual(c.layers[0].effects, [],
+                             f'cancelling the {kind} editor left the effect behind')
+
+    def test_layer_effect_editor_shows_only_the_selected_effects_rows(self):
+        """Select the other effect in the stack and the first one's controls have to
+        go. They did not: a nested `QFormLayout` comes back from `takeAt()` with
+        `widget()` of None, so clearing the box item by item left the previous
+        effect's sliders on screen underneath the new one's. Counted, not eyeballed,
+        because the two sets overlap and the overlap is what hid it."""
+        from PySide6.QtWidgets import QSlider
+        win = window()
+        c = fresh_doc(win)
+        dlg = P.LayerEffectsDialog(win, 0, 'colour_fill')      # no sliders at all
+        dlg._add('pattern_map')                                # eight of them
+        wide = len(dlg.rows_host.findChildren(QSlider))
+        self.assertEqual(wide, sum(1 for r in P.LAYER_EFFECT_ROWS['pattern_map']
+                                   if r[0] == 's'))
+        dlg.lst.setCurrentRow(0)                               # back to Colour Fill
+        self.assertEqual(len(dlg.rows_host.findChildren(QSlider)), 0,
+                         'the previous effect left its sliders behind')
+        dlg.reject()
+
+    def test_layer_effect_stack_round_trips_through_a_project(self):
+        """Two effects, one switched off, through the `.pcanvas` serialiser and back
+        -- order, params and the off flag all intact. And a layer with no effects
+        must not grow an `effects` key, so an old file and a new one are the same
+        file."""
+        import json
+        c = fresh_doc(window())
+        c.layers[0].effects = [
+            {'kind': 'drop_shadow', 'params': P.layer_effect_defaults('drop_shadow'),
+             'on': True},
+            {'kind': 'pattern_map', 'params': dict(P.layer_effect_defaults('pattern_map'),
+                                                   pattern='waves'), 'on': False},
+        ]
+        data = json.loads(json.dumps(c.serialize_project()))
+        self.assertTrue(c.load_project_data(data))
+        fx = c.layers[0].effects
+        self.assertEqual([e['kind'] for e in fx], ['drop_shadow', 'pattern_map'])
+        self.assertEqual([e['on'] for e in fx], [True, False])
+        self.assertEqual(fx[1]['params']['pattern'], 'waves')
+        self.assertNotIn('effects', P.Layer(solid(), 'Plain').to_dict())
+
+    def test_layer_effects_bake_down_on_merge(self):
+        """Merging a layer down has to take its effect stack with it: the effects
+        belong to that layer's own pixels, so leaving them live would re-render them
+        over the merged result -- the layer that landed on top included."""
+        c = fresh_doc(window())
+        c.layers = [P.Layer(ramp(32, 32), 'Background')]
+        c.active = 0
+        c.layers[0].effects = [{'kind': 'bump_map',
+                                'params': P.layer_effect_defaults('bump_map'), 'on': True}]
+        want = px(c.layers[0].masked_img(), 20, 16)
+        c.add_layer()                                    # a transparent layer over it
+        c.active = 1
+        c.merge_down()
+        self.assertEqual(c.layers[0].effects, [], 'the effects stayed live after a merge')
+        self.assertEqual(px(c.layers[0].img, 20, 16), want,
+                         'the merge did not bake the effect it removed')
+
     def test_effects_menu_has_bevels_distort_and_textures(self):
         """The three Effects submenus the guide's effects chapter lists."""
         names = [a.lower() for a in action_names(menu(window(), 'Effects'))]
@@ -2174,6 +2388,29 @@ class TestColourModes(unittest.TestCase):
         self.assertTrue(all(l.img.format() == QImage.Format_RGBA64 for l in c.layers),
                         'a layer stayed 8-bit in a 16-bit document')
         self.assertTrue(window().mode_actions[('rgb', 16)].isChecked())
+
+    def test_a_live_layer_added_in_a_deep_mode_is_deep(self):
+        """A filter or adjustment layer created *while* the document is deep comes
+        out at the document's depth.
+
+        The case above widens the layers that already exist; this is the other
+        half, and it is the one the two December branches disagreed about.
+        JAN-788 routed every new-layer buffer through ``Canvas.blank()`` so a
+        16-bit document cannot acquire an 8-bit layer by accident; JAN-790 added
+        filter layers off a base that predated it, and still wrote
+        ``QImage(w, h, Format_ARGB32)`` directly. Both sides touched the same two
+        lines, so whichever one a merge took whole, the other was lost --
+        silently, because the placeholder is transparent and nothing downstream
+        complains about its depth. Nothing guarded it; this does (JAN-835).
+        """
+        c = rgb8_doc()
+        window().set_colour_mode('rgb', 16)
+        for kind in (next(iter(P.FILTER_LAYER_TYPES)), next(iter(P.ADJ_LAYER_TYPES))):
+            with self.subTest(kind=kind):
+                layer = c.add_adjust_layer(kind)
+                self.assertIsNotNone(layer, kind)
+                self.assertEqual(layer.img.format(), QImage.Format_RGBA64,
+                                 f'{kind} came out 8-bit in a 16-bit document')
 
     def test_sixteen_bit_levels_keeps_more_than_eight_bits_of_tone(self):
         """The one case that says 16-bit is real rather than wide. Push a
@@ -2916,6 +3153,31 @@ class TestX8NewFeatures(unittest.TestCase):
         self.assertTrue(has_action(window(), 'Transfer Colour', 'Adjust'))
         out = run(P.adj_transfer_colour((20, 40, 200), 1.0), solid(16, 16, (200, 100, 50)))
         self.assertNotEqual(px(out, 8, 8)[:3], (200, 100, 50))
+
+    def test_filter_engine_benchmark_meets_the_interactive_floor(self):
+        """X8's 'a new filter engine' is a *performance* claim, and until JAN-790
+        there was no number to tick or decline it against. ``bench_filters.py`` is
+        that number: it times every ``flt_*`` the Filter menu, the Filter Gallery
+        and the filter layers all run, and reports megapixels per second.
+
+        What this case asserts is the half that is ours -- that the engine clears a
+        floor low enough not to be a flaky wall-clock assertion and high enough to
+        catch an engine that has stopped being usable (a lost NumPy fast path, an
+        accidental per-pixel Python loop). The *comparative* half of Serif's claim,
+        'faster than X7', needs a PhotoPlus binary to settle and the clean room
+        forbids one, which is why its box in the register is declined and not
+        ticked. Run on a 1 Mpx image so the suite stays under a second.
+        """
+        if np is None:
+            self.skipTest('NumPy absent')
+        import bench_filters as B
+        r = B.run_bench(mpx=1.0)
+        self.assertEqual(sorted(r['filters']), sorted(B.BENCH_FILTERS),
+                         'the benchmark skipped a filter')
+        for name, m in r['filters'].items():
+            self.assertGreater(m['mpx_s'], B.INTERACTIVE_FLOOR_MPX_S,
+                               f'{name} fell under the interactive floor at '
+                               f'{m["mpx_s"]:.2f} Mpx/s')
 
 
 # --------------------------------------------------------------------------
