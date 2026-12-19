@@ -12,8 +12,9 @@ held to, and a register that ticks X5 behaviour as X8 parity has missed the
 point. Section **K** is the other axis: what PAINTcanvas has that PhotoPlus
 never had, pinned so a refactor cannot drop it quietly. Section **L** is
 PhotoStack X8, the bundled sibling, which is a whole second application and is
-*not* folded in. Sections **M** and **N** are the two sources this first pass
-did not read, each with the card that will.
+*not* folded in. Section **M** is Serif's PhotoPlus videos, read in full by
+JAN-784 and carrying one verdict per video; section **N** is the forum, the one
+source still unread, with the card that will.
 
 ## The precedence rule, which this app needs and WEBcreator did not
 
@@ -88,6 +89,19 @@ with a reason when it is absent; on this machine both ran.
 - [ ] Customisable toolbars and palettes (guide p. 7). The docks can be moved
       and pinned; which *controls* sit on them is fixed.
 - [ ] A Studio-style workspace preset the user can save and restore by name.
+      Four workspace tours show it as a named drop-down with a Window ▸ Studio
+      Tabs ▸ Reset Workspace Tabs beside it (`RE4zKqHtRcQ`, `lbEx81rbWdo`,
+      `4sW5xL0OxEE`, `I7xuRDPqBmA`).
+- [ ] A Macros tab: record a sequence of edits, replay it on another picture,
+      and a shipped library to start from. It is one of the seven studio tabs
+      in X7's own workspace tour (`lbEx81rbWdo`), X3 shipped 200 of them
+      (`LSFf1uYgNbc`), and a working photographer names macros as how he
+      reproduces a film look on demand (`xJfYotsghSE`). Carried by rule 2 of
+      the precedence rule — the extracted guide text does not cover it. Nothing
+      in `paint.py` records or replays anything.
+- [ ] User-definable keyboard shortcuts — "assign your favourite tools and
+      functions to any key on your keyboard" (`k9ryjylFA9c`). Every shortcut
+      here is fixed in source.
 
 ## B. Opening, Saving and Organizing  (guide ch. 2, p. 9)
 
@@ -125,8 +139,27 @@ with a reason when it is absent; on this machine both ran.
 - [ ] Getting images from TWAIN/WIA devices (p. 17). Windows-only interfaces;
       the Linux equivalent is SANE. Declined as written, open as *scanner
       acquisition*.
-- [ ] Using plugins (p. 19) — Photoshop-plugin hosting. No counterpart.
+- [ ] Using plugins (p. 19) — Photoshop-plugin hosting. No counterpart. X8's own
+      new-features page goes further than the chapter does and promises *16
+      Bits/Channel* Photoshop-compatible plugin support; X3's promo sells plugin
+      compatibility as a headline (`LSFf1uYgNbc`).
 - [ ] Organizing photos (p. 20). The guide's answer is PhotoStack; see **L**.
+      Four videos are whole tours of the Organizer — `Rp5EKBxPhYo` and
+      `7k7gtFFyXNI` are one script uploaded twice, `9e1OF3bZ0mE` and
+      `Po8aoLaLEk8` are promos — and three more name it in passing
+      (`A0FBv46J1v0`, `aPFQvDvBZfc`, `W7I4C8GqOZs`). They describe the sibling
+      application, not this one, so they sharpen this box rather than add
+      boxes: smart albums, image stacks, auto-reorientation on import, an
+      editable date-taken for scans, and drag-and-drop ratings and tags.
+- [ ] **Animations.** X8's New Image dialog carries an Animation checkbox, and
+      an animation opens in its own window (guide pp. 11–13); both the X6 and
+      the X5-era workspace tours open the startup wizard on "new animation"
+      (`2jiutzJSKvw`, `5ON9j4MmypQ`). `paint.py` has no frame document and no
+      animated export — the one `QVariantAnimation` in it animates the
+      *interface*, not a picture.
+- [ ] Batch processing a folder: resize, convert and rename a whole set in one
+      pass (`A0FBv46J1v0`, `aPFQvDvBZfc`, `LSFf1uYgNbc`). Rule 2 again — three
+      promos across X3–X5 name it and the extracted guide text does not.
 
 ## C. Layers, Masks and Blending  (guide ch. 3, p. 21)
 
@@ -151,9 +184,22 @@ with a reason when it is absent; on this machine both ran.
 - [x] X8's two added modes are present *and* arithmetically right: Linear Burn
       darkens through `blend_arrays` rather than merely appearing in the list —
       `test_x8_linear_burn_and_linear_light`
+- [x] Layer groups, composited as a unit — `test_layer_groups`
 - [x] Every case in `test_parity.py` is cited by some box here, and every case
       cited here exists — checked both ways round rather than asserted —
       `test_every_case_is_cited_and_every_citation_exists`
+- [ ] **Clip to Layer Below.** Right-click an adjustment layer and the
+      adjustment stops affecting the whole composite and affects only the one
+      layer beneath it (`mE8b6UqWcIQ`). It is datable: `sZ1H8nLu-sU` is a video
+      *about working around its absence in X4*, so it arrived in X5 and X8 has
+      had it for three releases. `clip_to` appears nowhere in `paint.py`. This
+      is the mechanism the second open box in **D** is missing.
+- [ ] Reveal All / Hide All as mask commands — Layers ▸ Mask ▸ Add ▸ Hide All,
+      then paint white to let the layer through (`S8U00gKD4Yc`, `lT2MEI0iw70`) —
+      and the rule three videos state outright, that an adjustment layer arrives
+      with a reveal-all mask already on it (`hMbp4JOfTFk`, `l3t2PS2x9D0`,
+      `JGQ38Vv1hlM`). Masks here are added blank or from a selection; there is
+      no all-black or all-white command and no mask by default.
 - [ ] Layer offsets: a layer smaller than the canvas is placed at the top-left
       rather than at its stored position. `spp_document` already reports this
       as a note — "PhotoPlus's own layer offset has not been found" — so the
@@ -202,9 +248,30 @@ with a reason when it is absent; on this machine both ran.
 - [x] Lens Correction Studio is reachable — `test_lens_correction_studio_reachable`
 - [ ] **Adjusting raw images (p. 38).** No raw support of any kind: no raw
       decoder, no `.dng`/`.cr2`/`.nef` path, no raw dialog. A whole guide
-      section with nothing behind it, and the largest gap in chapter 4.
+      section with nothing behind it, and the largest gap in chapter 4. Four
+      promos sell the Raw Studio as the professional case (`A0FBv46J1v0`,
+      `aPFQvDvBZfc`, `k9ryjylFA9c`, `6PKZkKTci4A`) and a working photographer
+      names opening Hasselblad 3F-as-DNG and Canon raw directly as why he uses
+      it (`xJfYotsghSE`) — so this is also the clearest statement of intent in
+      the whole video set.
 - [ ] Adjustment layers restricted by a mask — the layer takes a mask, but the
-      adjustment applies to the whole composite below it.
+      adjustment applies to the whole composite below it. Two separate X8
+      mechanisms do this and both are open boxes in **C**: the reveal-all mask
+      every adjustment layer is created with, and Clip to Layer Below.
+- [ ] **Makeover Studio** — a guided retouch studio that sequences whiten
+      teeth, remove blemishes, dark circles, smooth skin and suntan, with a
+      "show me how" for each and a "do this for me" that carries the step out.
+      X8's own promo names it beside Surface Blur and the Clone tool
+      (`2WC0JceVHho`) and five videos demonstrate it (`dnfzNSA44PE`,
+      `bw5J8xusBTo`, `OTq_7HTTXI4`, `cdCRMYZxIM4`, `W7I4C8GqOZs`). The
+      individual retouches are ticked in **G** and **K**; the studio that
+      sequences them is absent. Carried by rule 2 — but note that the witness
+      is the X8 video, which makes this the one rule-2 line with target-version
+      evidence behind it.
+- [ ] PhotoFix's own masking: a mask brush with Select and Protect modes and a
+      green overlay (`V1PHl6wOydc`), and the gradient masks X7 added to fade an
+      adjustment into the photo (`oj_VRbfU7Wg`). The studio is ticked above;
+      limiting what it touches is not in it.
 
 ## E. Adding Image Effects  (guide ch. 5, p. 47)
 
@@ -231,7 +298,23 @@ with a reason when it is absent; on this machine both ran.
       layer. The guide's filter *layer* — a filter that sits in the stack and
       stays re-editable, the way the adjustment layers in **D** already do — has
       no counterpart. The adjustment-layer machinery is the obvious place to
-      build it.
+      build it. **This is the most-demonstrated single feature in the video
+      set**: ten of the 88 say "filter layer" in so many words — `ycdIFAO5UHQ`,
+      `t1dDZxXi5qY`, `3S7QzLsfJik`, `pmsJbKEOZRk`, `cYlBBivp7d4`, `AFcY1ttgePY`,
+      `Oe89gINXDLY`, `1chQvByhyr4`, `7RmDhfZg92s`, `k9ryjylFA9c` — as does
+      `lT2MEI0iw70` among the nine, and between them they document the whole
+      shape of it: the filter *group* the layer lands in, the badge on it,
+      double-click to re-edit, several filters stacked inside one group each
+      with its own enable box and properties, the "Replace selected" checkbox
+      you clear to stack rather than swap, and the layer's opacity used to dial
+      the effect back. PhotoFix lands as a re-editable layer by the same route
+      and is reopened by double-clicking it (`V1PHl6wOydc`). `QMWAayopxRc` is
+      the counterweight and the reason the box is worded as it is: it says
+      plainly that gallery filters are destructive unless you duplicate first.
+- [ ] A Layer Effects *library*: a tab of saved effect combinations in user
+      categories, with "add the current layer's effects" to put a new one into
+      it and a click to apply one (`AgC_GA6Kt1A`). The eight 2D effects are
+      ticked above; there is nowhere to save a combination of them by name.
 - [ ] **3D layer effects (p. 58).** None. No bump map, no pattern map, no 3D
       lighting model. The 2D eight are all there is.
 - [ ] Effects as re-editable layer *properties* rather than one-shot
@@ -268,9 +351,24 @@ with a reason when it is absent; on this machine both ran.
       `test_an_adjustment_stays_inside_the_selection`
 - [ ] A named crop *definition* with a stored aspect and output size (guide
       p. 71, and one of X8's new features). The crop tool is free-form with
-      handles; there is no preset list.
+      handles; there is no preset list. X8's promo is specific about what the
+      re-engineered crop does — live feedback as the area moves, and cropping
+      to *specific pixel sizes and aspect ratios* (`2WC0JceVHho`) — and the
+      older tutorials show the preset list it comes from: 7×5 (`2jiutzJSKvw`),
+      8×10 chosen to match a picture frame (`_bD1BIZMqkQ`), a print-size
+      drop-down in Quick Fix Studio (`F-kXQJumhas`) and an aspect-ratio list
+      inside PhotoFix (`Oe89gINXDLY`, `KwoXqa0NAmc`).
+- [ ] **Non-destructive crop**: re-cropping reveals the area the first crop
+      discarded. X6 shipped it as a headline — "click Reveal All and perform
+      your crop again", even after several later edits (`ITtAIRbyyQk`,
+      `6PKZkKTci4A`) — `8Opq6ubxZaQ` shows it *on by default* with a
+      "destructive" checkbox to turn it off, and X8 re-engineered the tool
+      around it (`2WC0JceVHho`). Crop here throws the pixels away.
 - [ ] Straightening against a drawn reference line rather than a typed angle
-      (p. 68). `straighten(angle)` takes the number; the guide draws the line.
+      (p. 68). `straighten(angle)` takes the number; the guide draws the line,
+      and so do `ycdIFAO5UHQ`, `V1PHl6wOydc`, `KwoXqa0NAmc`, `F-kXQJumhas` and
+      — inside Lens Correction — `gz8jkgv_uVk`. Where a typed angle appears at
+      all it is offered *beside* the line, not instead of it.
 
 ## G. Painting, Drawing and Text  (guide ch. 7, p. 79)
 
@@ -292,9 +390,23 @@ with a reason when it is absent; on this machine both ran.
 - [ ] **Editable vector shapes (p. 89).** The shape tools rasterise on release.
       The guide's QuickShapes keep node handles and stay editable.
 - [ ] Text on a path, and text in a frame that reflows (p. 97).
+- [ ] **Scratch Remover.** The guide's own retouch list is Red Eye, Smudge,
+      Blur, Sharpen, Dodge/Burn, Sponge and Scratch Remover (p. 32). Six are
+      ticked above or in **K**; this is the seventh, and it is not the clone
+      tool — `EfokccVJGdk` is explicit that it takes a source the same way but
+      *blends and restores* instead of copying. Four more name it as a headline
+      repair tool (`A0FBv46J1v0`, `aPFQvDvBZfc`, `posidZRoDQg`, `W7I4C8GqOZs`).
 - [ ] A brush *library* with per-brush texture, spacing and dynamics (p. 80).
-      There is a size and a tool; there is no brush gallery.
-- [ ] Pressure sensitivity from a graphics tablet (p. 81).
+      The Brush Tip dock holds nine size/hardness/opacity/flow presets, which
+      is a start and not the gallery: the videos show categories you pick from a
+      drop-down ("effects clouds"), a brush colour set on the tab itself, user
+      categories you create, and right-click **Define Brush** to make a new tip
+      out of a selection (`_bD1BIZMqkQ`, `XdWU76k3Oic`, `mE8b6UqWcIQ`,
+      `OzKAaXF3W50`, `r3iVpG9-SLc`).
+- [ ] Pressure sensitivity from a graphics tablet (p. 81). Warp Studio puts it
+      on the context toolbar as a "use pen pressure" checkbox (`b2CpvACIS-M`)
+      and a working photographer names the tablet as part of his workflow
+      (`xJfYotsghSE`).
 
 ## H. Colour and Greyscale  (guide ch. 8, p. 99)
 
@@ -306,11 +418,26 @@ with a reason when it is absent; on this machine both ran.
 - [x] A histogram, which every Levels and Curves page leans on —
       `test_histogram_widget_constructs`
 - [x] Greyscale conversion offered — `test_greyscale_conversion_is_offered`
-- [ ] **Colour modes (p. 104).** No mode switching at all: no CMYK, no indexed
-      colour, no duotone, no 16-bit-per-channel. Everything is 8-bit RGBA. Half
-      of chapter 8 with nothing behind it.
+- [ ] **Colour modes (p. 104).** No mode switching at all. Everything here is
+      8-bit RGBA, and Image ▸ Colour Mode does not exist. **Corrected by this
+      pass:** the box used to name CMYK, indexed colour and duotone as the
+      gaps, and X8 has none of those either — its document modes are exactly
+      RGB 8 or 16 Bits/Channel, Greyscale 8 or 16, and **Lab** 8 or 16
+      (guide p. 105; CMYK appears in X8 only as a *colour-selection* model you
+      can set on the Colour tab, not as a document mode). So the real gaps are
+      Lab and 16 bits per channel, and
+      two of the nine ambiguous videos are whole tutorials about Lab —
+      `731CLAW6jZQ` boosts colour with s-curves on the a and b channels and
+      `qxWZPMefR2s` converts to black and white on the Lightness channel alone,
+      both opening with Image ▸ Colour Mode ▸ Lab 16 Bits/Channel. X7's promo
+      sells Lab as its headline (`oj_VRbfU7Wg`); X5's sells 16-bit editing,
+      16-bit export and 16-bit HD Photo (`k9ryjylFA9c`, `A0FBv46J1v0`).
 - [ ] ICC colour management and soft-proofing (p. 105).
-- [ ] A saveable palette / swatch set.
+- [ ] A saveable palette / swatch set. The Colour tab in the videos is a
+      *foreground and background pair*, set by left- and right-click, with a
+      swap arrow and a reset button, and erasing on the background layer
+      exposes the background colour (`RE4zKqHtRcQ`, `nVUIpjyL6LU`,
+      `3YITip2LL5E`) — the pair, not just the saved set, is missing.
 
 ## I. Printing and Exporting  (guide ch. 9, p. 107)
 
@@ -375,8 +502,6 @@ happened to WEBcreator's watermarker before JAN-677 found it.
 - [x] Smooth Skin portrait retouch — `test_smooth_skin_retouch`
 - [x] Smart enlarge, which X8's Image Size dialog has no answer to —
       `test_smart_enlarge`
-- [x] Layer groups, composited as a unit — X8 has none at all —
-      `test_layer_groups`
 - [x] A seasonal sticker library — resources X8 never shipped —
       `test_sticker_library_renders`
 - [x] Auto-hiding dock edges — `test_autohiding_panels`
@@ -406,24 +531,215 @@ other way: *"Edit in Serif PhotoPlus"*.
       it is taken, all 46 PhotoStack sections are out of scope here and none of
       them is counted as a gap in **A**–**J**.
 
-## M. Serif's PhotoPlus videos — the source this pass did not read
+## M. Serif's PhotoPlus videos — read, with a verdict each
 
 WEBcreator's register needed two passes because its first was written off
-video *titles*. JAN-226 was written to avoid repeating that, and the counting
-half is done — but the reading half is not, and it is the single largest
-remaining source.
+video *titles*. JAN-226 was written to avoid repeating that: the counting half
+landed with the register, and JAN-784 did the reading half before any build
+phase, so the register is written once rather than twice.
 
 Measured on this machine, off caption content rather than titles: **372** unique
 video ids have captions on disk (702 files — every video lands twice, as
-`<id>.en.json3` and `<id>.en-orig.json3`); **97** mention PhotoPlus; **88** have
-PhotoPlus as their subject; **61** of those carry ≥2,500 caption characters,
-i.e. are real tutorials rather than promos. **300,741 characters** of caption
-text in the subject set. The card budgeted for 8 videos; it is 88.
+`<id>.en.json3` and `<id>.en-orig.json3`, same content, so the set is
+de-duplicated by id); **97** mention PhotoPlus; **88** have PhotoPlus as their
+subject; **61** of those carry ≥2,500 caption characters, i.e. are real
+tutorials rather than promos. **300,741 characters** of caption text in the
+subject set. The card budgeted for 8 videos; it was 88.
 
-- [ ] Each of the 88 watched — read, not skimmed off its title — and either
-      matched to a line above or declined with a reason. 61 substantive
-      tutorials is a reading pass in its own right, which is why it is its own
-      card and not a box someone ticks in passing.
+**This section has no box.** The reading is done, and what it found lives in
+**A**–**K**, where a box can be ticked by code. What is left here is the
+ledger: every one of the 88 gets exactly one verdict, under *Matched* or under
+*Declined*, and is named there. Because the ledger is the deliverable it is
+checkable rather than asserted — every id is in backticks, so pulling
+`` `[A-Za-z0-9_-]{11}` `` out of this section and comparing it against the 88
+both ways round is the check: nothing missing, and nothing cited that is not
+one of the 88 or one of the nine. A few ids are then referred to again outside
+their verdict group, where one video explains another.
+
+**Nine more ids were adjudicated**, listed at the end. They are *not* part of
+the 88: the subject rule needs PhotoPlus named in the first 250 characters or
+named three times, and these name it once or twice, in the middle. Eight turned
+out to be PhotoPlus tutorials the counter missed; one is a different product.
+
+### What the reading changed
+
+Four things, none of which a title pass would have found:
+
+1. **K claimed "X8 has none at all" about layer groups. It is wrong**, and
+   X8's own promo is the witness: *"easily create new layers or layer groups"*
+   (`2WC0JceVHho`). The tick was real — PAINTcanvas does composite a group as a
+   unit — but it was filed under *beyond X8* when it is plain parity, so it has
+   moved to **C** and kept its case.
+2. **H named the wrong gaps.** It listed CMYK, indexed colour and duotone, and
+   X8 has none of those either. Rewritten against the guide and the two Lab
+   tutorials among the nine; see the box.
+3. **New open boxes** that nothing in the first pass had: a Macros tab and
+   user-definable shortcuts in **A**; animations and batch processing in **B**;
+   Clip to Layer Below and the Reveal All / Hide All mask commands in **C**;
+   Makeover Studio and PhotoFix's own masking in **D**; a Layer Effects library
+   in **E**; non-destructive crop in **F**; and Scratch Remover in **G**. How
+   many that is, and what it does to the totals, is `parity-counts.py`'s to say
+   and not this page's. Two are carried by the X8 video itself — the crop and
+   Makeover Studio — one by the guide's own retouch list (Scratch Remover), and
+   the rest by rule 2, which is why every one of them names its witness.
+4. **Filter layers turned out to be the most-demonstrated feature in the set**,
+   by a distance. The box in **E** was already open; it is now the best-evidenced
+   box in the register, and worth building before anything else in **E**.
+
+The precedence rule at the head of this file was re-checked and stands: the
+spoken version spread reproduces exactly — X3×10, X4×2, X5×11, X6×9, X7×7 and
+**X8×1** — off the same raw, un-de-duplicated caption flattening its 300,741
+characters came off. (De-duplicating first undercounts X5 by two and X6 by one,
+because the repeated ASR line is where the version gets named. Worth knowing
+before anyone re-measures and thinks the preamble drifted.)
+
+### Matched — the video demonstrates something a box above covers
+
+- **A, the window and its chrome.** Five workspace tours, which between them
+  are the best description of X8's furniture outside the guide: `RE4zKqHtRcQ`,
+  `lbEx81rbWdo` (the seven studio tabs by name), `4sW5xL0OxEE` (X8-era: tabs
+  float and re-dock with snapping, hidden tabs switched on), `I7xuRDPqBmA`,
+  `5ON9j4MmypQ`. All four of the workspace-preset details in A's second open
+  box come from these.
+- **B, opening and saving.** `_bD1BIZMqkQ` matters more than its subject
+  suggests: the Edge Library resources it opens are *layered `.spp` files, one
+  element per layer* — which is to say they are the 40 Serif-shipped assets in
+  `~/.local/share/justapps/` that B's biggest open box says cannot be opened.
+  The video is a demonstration of the gap. `gvALqq8xjt0` is the export
+  optimiser, matched to **I**.
+- **C, layers, masks and blending.** `3S7QzLsfJik` and `pmsJbKEOZRk` (one
+  script, two uploads) are the canonical layers tour and the source of the
+  layer-groups correction above; `XdWU76k3Oic` among the nine is a third cut of
+  it. `e527S-is-jg` is blend modes, including arrow-key browsing with live
+  preview. `mE8b6UqWcIQ` is where Clip to Layer Below comes from, and
+  `sZ1H8nLu-sU` is what dates it — a video *about working around its absence in
+  X4*, which puts its arrival in X5. `wdxXgUlsv-U` and `S8U00gKD4Yc` are
+  mask-painting recipes. `G1vNIcNOTcE` (X8-era) puts a blend mode on an
+  adjustment layer.
+- **D, image adjustments.** PhotoFix, four cuts of one script and the fullest
+  single source on it: `V1PHl6wOydc`, `Oe89gINXDLY`, `KwoXqa0NAmc`,
+  `SCidmEc51TU` — saveable filter profiles, split-screen, per-filter
+  enable/disable, and PhotoFix's own retouch set. Curves: `tdbMv7SlFyQ`
+  (per-channel, histogram behind the curve), `Ubk5mVP3ddo` and `hMbp4JOfTFk`
+  (the adjustments tab's preset lists and Add Preset). Black and white, six
+  cuts: `bvEK1S6VP98`, `Vy6lnKw2z_E`, `ogVLUJSaczk`, `7RmDhfZg92s`,
+  `7oNg_QFvFaA`, `l3t2PS2x9D0`; plus `aHtgN7YTDsI` for Black and White Film's
+  seven per-colour sliders and the gradient map. `gz8jkgv_uVk` is Lens
+  Correction Studio, and it matches more of the shipped dialog than D's two
+  ticks say: distortion, chromatic aberration, vignette *with a midpoint*, and
+  vertical and horizontal perspective are all in `lens_correction` already.
+  `oR_LBgu_iDY` is per-channel curves plus a burn-tool vignette by hand.
+- **E, image effects.** Filter gallery: `cYlBBivp7d4`, `AFcY1ttgePY`,
+  `1chQvByhyr4`. `QMWAayopxRc` (X8-era) is Depth of Field with a draggable
+  focal path — matched to the Distort group tick, and `paint.py` does have the
+  effect with a tilt-shift band. `b2CpvACIS-M` is Warp Studio, matched to
+  Liquify Studio. `AgC_GA6Kt1A` is the Layer Effects tab. `eFGtDZdfbmU`
+  (X8-era) is text with a drop shadow off Layers ▸ Effects. `Qkv3Udnj2DA` is a
+  textures-and-overlays content pack, and names Image ▸ Adjust ▸ Negative Image
+  and Refine Border → Extract on the way past.
+- **F, manipulating images.** Selections: `t1dDZxXi5qY` (the fullest — Modify
+  Selection with feather/smooth/contract/expand and a preview mode, QuickShape
+  selections, Colour Range, the selection brush), `3YITip2LL5E`, `rBidld7PxC4`.
+  Cutout Studio, four cuts: `WyGcoHF5FX4`, `tGVnENQRhVs`, `UGoDoXiV2mQ`,
+  `0UG_vghBJAU` (X8-era: resizable, three preview modes, marching-ants toggle).
+  Quickstarts that cover the whole arc: `ycdIFAO5UHQ`, `8Opq6ubxZaQ` (X8-era),
+  `2jiutzJSKvw`. `ITtAIRbyyQk` and `6PKZkKTci4A` are where non-destructive crop
+  comes from.
+- **G, painting, drawing and text.** Clone and repair: `EfokccVJGdk` (and the
+  Scratch Remover box), `F-wrpG4HsB4` (clone opacity, use-all-layers, pick-up
+  preview), `OzKAaXF3W50`, `r3iVpG9-SLc` and `RlCD9FiIOvs` (one script, two
+  cuts; the Aligned checkbox). Text: `nVUIpjyL6LU`. Retouch by hand:
+  `OTq_7HTTXI4`. Makeover Studio: `dnfzNSA44PE`, `bw5J8xusBTo`.
+- **B's merge tick.** HDR merge, one script and a re-recording: `fo_DHiBpdz4`,
+  `2ktWhvkfMl8` — EV editing for scans, align-images, infer-film-response, and
+  a 16-bit output checkbox, which is more detail than the tick carries.
+- **J, X8's own new features.** `2WC0JceVHho`, the one video about the target
+  version. It corroborates nine of J's bullets nearly word for word and adds
+  two the guide's pp. 3–5 list does not name as such: **high-DPI support** and
+  the **Information tab** (which **A** already ticks as the Info dock). Its
+  closing promise — print different image sizes, multiple images over multiple
+  pages, and whole albums — is the strongest single statement of **I**'s print
+  gap, and it is X8 saying it.
+
+### Declined, with the reason
+
+- **Wrong product.** `JRQ_dQBFHyw` is a WebPlus X7 workspace tour;
+  `0x-bNk76CjQ` and `Qf8HjNE2LlQ` are the PagePlus X7 tour, one script uploaded
+  twice. PhotoPlus appears in each only as the host application's *"Edit in
+  PhotoPlus"* picture hand-off. They are in the subject set because ASR spells
+  the sibling products apart and inconsistently ("web plus", "one-plus",
+  "WordPress"), so the per-product counter under-counts the real subject and
+  PhotoPlus wins on a tie. A counting artefact, not a source.
+- **Superseded before X8 — the control was moved or replaced.** `CuWhLu44-Vg`
+  is X3's Extract dialog with its edge marker, edge eraser and edge cleaner;
+  X8's answer is Cutout Studio, which **F** ticks. `F-kXQJumhas` is X3's Quick
+  Fix Studio; X8's answer is PhotoFix, which **D** ticks. `5asov7YYpSU` is X3's
+  Instant Artist, which does not survive into X8 at all — neither the guide nor
+  the X8 video knows the name. Declining these is the precedence rule doing its
+  job: they are real PhotoPlus behaviour and they are not X8 behaviour, so
+  building them would be building the ancestor.
+- **Out of scope here — Organizer and Photo Projects, see L.** `Rp5EKBxPhYo`
+  and `7k7gtFFyXNI` (one script, two uploads) are a full Organizer tour;
+  `9e1OF3bZ0mE` and `Po8aoLaLEk8` are Organizer promos. All four are the
+  application **L** declines as a whole second app, and they sharpen B's
+  "Organizing photos" open box rather than add to it. Photo Projects — photo
+  books, cards, collages, scrapbooks, calendars — go the same way, and go
+  further: X8 does not ship them either.
+- **Promo, read for intent; contributed a named box or nothing.**
+  `A0FBv46J1v0` (X5), `aPFQvDvBZfc` (X4), `LSFf1uYgNbc` (X3), `k9ryjylFA9c`
+  (X5), `0tQivE3Drko` (X5), `cdCRMYZxIM4` (X5), `1McyzVEUzB0` (X5),
+  `rnnHDCRP5gw` (X6), `prAbg9uehm0` (X6), `CrxoIOqHOsI` (X6), `posidZRoDQg`
+  (X6), `3w9Lk3SYfR8` (X7), `oj_VRbfU7Wg` (X7), `W7I4C8GqOZs` (the cut-down
+  *Essentials* edition).
+  These are where the macros, batch-processing and Lab-mode boxes come from and
+  most of the raw intent; the X5 promo alone is the only witness for assignable
+  keyboard shortcuts. `0tQivE3Drko` describes Vibrance in exactly the terms
+  `test_vibrance_spares_the_already_saturated` asserts, which is a useful
+  confirmation that the tick is measuring the right thing. Where they only
+  recite features already ticked — and most of them mostly do — they are
+  declined as marketing rather than counted as evidence.
+- **Testimonial, no behaviour.** `xJfYotsghSE`, a working photographer. It
+  demonstrates nothing, and it is the clearest statement of intent in the set:
+  Hasselblad 3F converted to DNG and Canon raw opened *directly*, a graphics
+  tablet, and adjustment layers recorded as a macro to reproduce a film look on
+  demand. All three are open boxes above (**D** raw, **G** pressure, **A**
+  macros); none is a new one.
+
+### The nine ambiguous ids, adjudicated
+
+- `731CLAW6jZQ` — **PhotoPlus.** Boosting colour in **Lab mode**: Image ▸
+  Colour Mode ▸ Lab 16 Bits/Channel, then curves with a Lightness / a / b
+  channel drop-down. The load-bearing one of the nine; it rewrote **H**.
+- `qxWZPMefR2s` — **PhotoPlus.** Black and white in Lab mode, desaturating with
+  HSL to keep the tone a greyscale conversion would lose, then curves on the
+  Lightness channel alone. Second independent witness for Lab and 16-bit.
+- `JGQ38Vv1hlM` — **PhotoPlus.** The fullest layer-mask tutorial on the
+  machine: mask from a feathered freehand selection, the same mask applied
+  automatically to an adjustment layer added while the selection is live, then
+  painting black and white on it. Matched to **C**.
+- `XdWU76k3Oic` — **PhotoPlus.** Layers basics; a third cut of the
+  `3S7QzLsfJik` script. Matched to **C**, nothing beyond it.
+- `lT2MEI0iw70` — **PhotoPlus.** Tilt-shift by hand: merge, duplicate, convert
+  to filter layer, Gaussian blur, Layers ▸ Mask ▸ Add ▸ Hide All, paint to
+  reveal. Confirms the filter-layer and hide-all boxes from a second angle.
+- `iBr-du1n2qQ` — **PhotoPlus.** Text layers, Alt+0169 for the copyright
+  symbol, and the warning that layer opacity hits the photo if the wrong layer
+  is selected. Matched to **G**.
+- `v6gLz7mWunQ` — **PhotoPlus.** Red eye, and it adds something **G**'s tick
+  does not carry: the tool has two modes, click once for automatic detection or
+  drag an ellipse round the red area.
+- `duVvoBA8Hyg` — **PhotoPlus.** Colour popping. Technique over an adjustment
+  layer and its mask; no feature not already above.
+- `Q4RiUElH8nw` — **declined: wrong product.** A WebPlus workspace tour.
+  PhotoPlus appears once, as WebPlus's *"edit in PhotoPlus"* picture hand-off
+  beside PhotoLab and Cutout Studio. Same cause as `JRQ_dQBFHyw`.
+
+So the subject rule is slightly tight and slightly leaky in opposite
+directions: it let three sibling-product tours in because ASR mangles the
+sibling's name, and it kept eight real PhotoPlus tutorials out because they
+name the product once, in the middle. The 88 is the right order of magnitude
+and the wrong 88 by about four either way. Worth knowing before the forum pass
+in **N** reuses the same rule.
 
 ## N. The forum's PhotoPlus topics — the other source this pass did not read
 
