@@ -5,8 +5,9 @@
 #   * use your system PySide6 if it imports, otherwise build a private venv under
 #     %LOCALAPPDATA%\paint\venv (a one-off ~150 MB download);
 #   * install the SAME dependencies install.sh uses — PySide6, Pillow, numpy —
-#     plus OpenCV as a strictly OPTIONAL extra for the Smart Mask tool: exactly
-#     like install.sh, a failed/offline OpenCV install never aborts the setup;
+#     plus the same two strictly OPTIONAL extras: OpenCV for the Smart Mask tool
+#     and rawpy (LibRaw) for Import Raw. Exactly like install.sh, a failed or
+#     offline install of either never aborts the setup;
 #   * copy the app + its data beside it, register the bundled fonts for your
 #     user, and make a launcher and a Start-Menu shortcut.
 #
@@ -25,8 +26,21 @@ $ProductName = 'just a... PAINTcanvas'
 $MainPy      = 'paint.py'
 $ExtraPy     = @()                                  # no extra python modules
 $Deps        = @('PySide6', 'Pillow', 'numpy')      # same as install.sh
-$OptionalDeps = @('opencv-python-headless')         # optional; never fatal
-$OptionalProbe = 'cv2'                              # import name to test for it
+# Optional extras, in install.sh's order; never fatal. Probe is the import name.
+$OptionalExtras = @(
+  @{ Package = 'opencv-python-headless'; Probe = 'cv2';
+     Adding  = 'Adding OpenCV for the sharpest Smart Mask edges (optional — safe to skip)...';
+     Ready   = 'OpenCV ready.';
+     Missing = 'OpenCV not installed (offline?) — Smart Mask will use its built-in NumPy fallback.' },
+  # rawpy is LibRaw, and it is what Import Raw develops a camera raw file with
+  # (File > Import Raw…, guide ch. 4 p. 38). It matters more on Windows than on
+  # Linux: there is no kimageformats raw plugin here, so without rawpy a .dng
+  # does not open at all. See docs\RAW-DECODER.md.
+  @{ Package = 'rawpy'; Probe = 'rawpy';
+     Adding  = 'Adding rawpy for camera raw (Import Raw) (optional — safe to skip)...';
+     Ready   = 'Raw decoder ready.';
+     Missing = 'rawpy not installed (offline?) — Import Raw will ask for it when you use it.' }
+)
 
 # -----------------------------------------------------------------------------
 $Self = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -103,14 +117,13 @@ else {
   Log 'Private environment ready.'
 }
 
-# ----- optional extras (OpenCV) — NEVER abort on failure, like install.sh ----
-if ($OptionalDeps.Count -gt 0) {
-  & $Run.Exe @($Run.Args + @('-c', "import $OptionalProbe")) 2>$null
+# ----- optional extras — NEVER abort on failure, like install.sh -------------
+foreach ($extra in $OptionalExtras) {
+  & $Run.Exe @($Run.Args + @('-c', "import $($extra.Probe)")) 2>$null
   if ($LASTEXITCODE -ne 0) {
-    Log 'Adding OpenCV for the sharpest Smart Mask edges (optional — safe to skip)...'
-    & $Run.Exe @($Run.Args + @('-m', 'pip', 'install') + $OptionalDeps) *> $null
-    if ($LASTEXITCODE -eq 0) { Log 'OpenCV ready.' }
-    else { Log 'OpenCV not installed (offline?) — Smart Mask will use its built-in NumPy fallback.' }
+    Log $extra.Adding
+    & $Run.Exe @($Run.Args + @('-m', 'pip', 'install', $extra.Package)) *> $null
+    if ($LASTEXITCODE -eq 0) { Log $extra.Ready } else { Log $extra.Missing }
   }
 }
 

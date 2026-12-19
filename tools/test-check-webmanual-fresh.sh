@@ -20,7 +20,9 @@
 #
 # and since JAN-715, the --branch mode beside them: the committed guides are
 # refreshed on main and never on a branch, so the check that enforces that has
-# its own three cases at the foot of this file.
+# its own five cases at the foot of this file. Two of those are about naming
+# the base, because --branch compares against a remote-tracking ref and a
+# clone that has not fetched reports main's commits as the branch's (JAN-814).
 #
 # The staleness is made by editing apps/webcreator/manual.html in place and
 # putting it back afterwards, including on a crash or a Ctrl-C. The file is
@@ -117,6 +119,18 @@ else
     bad "--branch calls a branch with no guide changes clean" "said: $OUT"
 fi
 
+# The base is a remote-tracking ref by default, so it is only as fresh as the
+# last fetch, and a stale one reports main's commits as the branch's (JAN-814).
+# Naming the commit is what lets a reader tell that red from a real one, so the
+# output must carry it -- in the clean case and in the dirty one below.
+HEAD_SHA="$(git -C "$HERE/.." rev-parse --short HEAD)"
+if printf '%s' "$OUT" | grep -q "$HEAD_SHA"; then
+    ok "--branch names the commit it compared against"
+else
+    bad "--branch names the commit it compared against" \
+        "no $HEAD_SHA in: $OUT"
+fi
+
 # The commit before the last one that touched manual.pdf. HEAD differs from it
 # in that file by construction, so --branch must say so.
 GUIDE_REV="$(git -C "$HERE/.." log -1 --format=%H -- apps/webcreator/manual.pdf)"
@@ -128,6 +142,13 @@ if [ -n "$GUIDE_REV" ] && git -C "$HERE/.." rev-parse -q --verify "$GUIDE_REV^" 
         ok "--branch reports a guide change, naming the file"
     else
         bad "--branch reports a guide change, naming the file" "said: $OUT"
+    fi
+    BASE_SHA="$(git -C "$HERE/.." rev-parse --short "$GUIDE_REV^")"
+    if printf '%s' "$OUT" | grep -q "$BASE_SHA"; then
+        ok "--branch names the base in the report too, not only when clean"
+    else
+        bad "--branch names the base in the report too, not only when clean" \
+            "no $BASE_SHA in: $OUT"
     fi
 else
     printf '  skip  --branch reports a guide change (no such commit here)\n'

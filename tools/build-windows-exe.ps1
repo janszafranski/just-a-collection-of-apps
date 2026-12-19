@@ -94,7 +94,7 @@ $Matrix = @(
   # time any app starts.
   @{ id = 'collectionofapps'; product = 'just a... CREATORsuite'; main = 'collectionofapps.py';
      modules = @();
-     data = @('banner.png', 'manual.html');
+     data = @('banner.png', 'manual.html', 'quickstart.pdf', 'quickstart.html');
      assets = @(@{ from = 'fonts'; to = 'licensed-fonts' }) }
 )
 
