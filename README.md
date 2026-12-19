@@ -133,13 +133,22 @@ JUSTA_SCHEME_FILE=tools/fixtures/scheme-light.json apps/draw/draw.py
 `tools/check-theme.py` is what keeps this true: no colour literals in chrome,
 and the resolver has to come out dark on a dark scheme and light on a light one.
 
-There is one deliberate exception, and it is a document rather than chrome.
-PAINTcanvas's canvas desk is a fixed dark grey in both schemes, because the desk
-is the surround a picture's colours are judged against and a surround the
-desktop moves shows you the same photograph two different ways — Jan asked for
-it on 18 December 2026 (JAN-757). The tone is argued once, at `CANVAS_DESK` in
-`apps/paint/paint.py`; `tools/check-canvas-desk.py` is the guard that it stays
-put, and `check-theme.py` excuses that one literal by name with the reason.
+There is one deliberate exception, and it is a document rather than chrome. The
+two apps whose document is a picture — PAINTcanvas and MOVIEeditor — hold their
+canvas desk at a fixed dark grey in both schemes, because the desk is the
+surround a picture's colours are judged against and a surround the desktop moves
+shows you the same photograph two different ways. Jan asked for it on 18 December
+2026, of both apps in the same sentence (JAN-757, JAN-747); on MOVIEeditor it was
+also the louder bug, since "away from the document" from a black film sent the
+light-mode desk to pure #ffffff. The tone is argued once per app, at
+`CANVAS_DESK` in `apps/paint/paint.py` and `apps/movie/movie.py`;
+`tools/check-canvas-desk.py` is the guard that it stays put, and `check-theme.py`
+excuses that one literal by name with the reason.
+
+MOVIEeditor's *timeline* desk still follows the desktop, which is not an
+oversight: it is judged against the track rows beside it rather than against a
+frame of footage. That exception is named, with its reason, in the guard's
+`KEEPS`.
 
 ## Layout
 
@@ -168,8 +177,9 @@ just-a-collection-of-apps/
 │   │                            side, the half the restore used to undo)
 │   ├── check-canvas-desk.py     the one surface that does NOT follow the
 │   │                            desktop: a picture is judged against the desk
-│   │                            it sits on, so PAINTcanvas holds that grey
-│   │                            still in both schemes (JAN-757)
+│   │                            it sits on, so PAINTcanvas and MOVIEeditor
+│   │                            hold that grey still in both schemes
+│   │                            (JAN-757, JAN-747)
 │   ├── fixtures/             one dark scheme and one light, for that guard
 │   └── test-install-destinations.sh   their tests
 └── docs/                    the site at janszafranski.github.io
