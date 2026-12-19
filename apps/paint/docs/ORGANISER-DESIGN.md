@@ -1,0 +1,238 @@
+# The organiser mode — where it lives, before any of it is built
+
+Jan decided the shape on JAN-793 on 19 December 2026: PhotoStack X8's organiser
+is **a mode inside PAINTcanvas**, not a second application. One app, one
+installer, JAN-220's build order unchanged. What is being built is section **L**
+of `FEATURE-PARITY.md` beside this file; this note answers the five questions
+that have to be settled before the first line of it, because each of them is
+cheap now and expensive after there is a catalogue full of Jan's photos.
+
+It is deliberately short. It is not a specification of the Library view — that
+is the register's job, section by section.
+
+## 1. Where the catalogue lives, and what is in it
+
+**A SQLite database at `$XDG_DATA_HOME/justapps/paint/library.sqlite3`**
+(`~/.local/share/justapps/paint/library.sqlite3` by default), through the
+standard library's `sqlite3`.
+
+*Why a database and not a JSON file.* Chapter 5 is five filters that compose,
+chapter 3 is sorting and grouping over six different keys, and a smart album
+(p. 29) is a saved search with AND/OR over date, format, name, tag, rating and a
+map boundary. That is a `WHERE` clause. The alternative — one JSON file read into
+memory and filtered in Python — is the thing that makes PhotoStack's own claim
+("significantly faster than other photo managers") false on a collection the size
+of Jan's, and it has no answer at all for "a photo imported later joins the smart
+album by itself".
+
+*Why `sqlite3` and not `QSqlDatabase`.* `QtSql` is a separate module plus a
+driver plugin to ship and detect; `sqlite3` is in every Python this app can run
+on. `install.sh` already works hard to keep the dependency list at PySide6,
+Pillow and NumPy, with OpenCV and `rawpy` optional — the organiser must not add
+a sixth.
+
+*Why under `justapps/` and not in `QSettings`.* `QSettings` holds preferences —
+window geometry, dock state, which mode you were last in. A catalogue of twenty
+thousand photos is data. `~/.local/share/justapps/` is already where this suite
+keeps data the apps share (`images/`, `frames/`, `recents.json`), so it is the
+directory a backup of Jan's work already covers.
+
+The schema, one table per noun, with the joins the filters need:
+
+```sql
+CREATE TABLE schema_version (v INTEGER NOT NULL);
+
+CREATE TABLE folder (
+  id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE,
+  parent_id INTEGER REFERENCES folder(id),
+  watched INTEGER NOT NULL DEFAULT 1);          -- ch. 2 p. 16
+
+CREATE TABLE photo (
+  id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE,
+  folder_id INTEGER REFERENCES folder(id),
+  mtime REAL, size INTEGER, kind TEXT,          -- what the scanner compares
+  width INTEGER, height INTEGER, duration REAL, -- duration: ch. 3 p. 34 sorts on it
+  taken_at REAL, created_at REAL, modified_at REAL,   -- three dates, ch. 3 p. 34
+  rating INTEGER NOT NULL DEFAULT 0,            -- ch. 3 p. 43, 0 = unrated
+  quick INTEGER NOT NULL DEFAULT 0,             -- Quick-tag bits, ch. 3 p. 43
+  lat REAL, lon REAL,                           -- ch. 4 p. 54
+  stack_id INTEGER, stack_top INTEGER NOT NULL DEFAULT 0,   -- ch. 3 p. 38
+  caption TEXT, author TEXT, copyright TEXT,    -- the editable IPTC, ch. 3 p. 49
+  camera_make TEXT, camera_model TEXT, iso INTEGER, focal_len REAL,
+  exposure TEXT, aperture REAL, flash TEXT, white_balance TEXT);
+
+CREATE TABLE album (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('album','smart','quick')),
+  query TEXT);                                  -- JSON conditions, smart only
+CREATE TABLE album_photo (
+  album_id INTEGER NOT NULL REFERENCES album(id) ON DELETE CASCADE,
+  photo_id INTEGER NOT NULL REFERENCES photo(id) ON DELETE CASCADE,
+  PRIMARY KEY (album_id, photo_id));
+
+CREATE TABLE tag (                              -- ch. 3 p. 42: any depth
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+  parent_id INTEGER REFERENCES tag(id));
+CREATE TABLE photo_tag (
+  photo_id INTEGER NOT NULL REFERENCES photo(id) ON DELETE CASCADE,
+  tag_id INTEGER NOT NULL REFERENCES tag(id) ON DELETE CASCADE,
+  PRIMARY KEY (photo_id, tag_id));
+
+CREATE TABLE boundary (                         -- ch. 4 p. 57
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, polygon TEXT NOT NULL);
+
+CREATE TABLE edit (                             -- "lifelong edit history", p. 6
+  id INTEGER PRIMARY KEY,
+  photo_id INTEGER NOT NULL REFERENCES photo(id) ON DELETE CASCADE,
+  at REAL NOT NULL, kind TEXT NOT NULL, params TEXT);
+
+CREATE INDEX photo_folder ON photo(folder_id);
+CREATE INDEX photo_taken  ON photo(taken_at);
+CREATE INDEX photo_rating ON photo(rating);
+CREATE INDEX photo_stack  ON photo(stack_id);
+CREATE INDEX photo_tag_t  ON photo_tag(tag_id);
+CREATE INDEX album_photo_a ON album_photo(album_id);
+```
+
+Two rules go with it, and both are there to be testable:
+
+1. **The catalogue is a cache of the disk plus the facts only it holds.**
+   Everything the scanner can re-derive — path, mtime, size, dimensions, EXIF —
+   may be thrown away and rebuilt. Everything the *user* put there must not be,
+   so ratings, tags, captions, authors, copyright and geo-tags are **also written
+   back into the file's own EXIF/IPTC** wherever the format has a field. Chapter
+   3 p. 49 says PhotoStack's metadata tab *is* EXIF and IPTC, and the forum's
+   t699 is a user asking whether the tag hierarchy can be carried to a new PC;
+   writing back is how that answer is yes even if the catalogue is lost.
+2. **`schema_version` from the first commit.** A migration path that exists
+   before there is anything to migrate costs one table and one `if`; added later
+   it costs somebody's photo library.
+
+No thumbnail blobs in the database — that is the next question, and it has a
+better answer than a BLOB column.
+
+## 2. How thumbnails are cached
+
+**The freedesktop Thumbnail Managing Standard**, which the rest of Jan's desktop
+already implements: `$XDG_CACHE_HOME/thumbnails/normal/<md5 of the file:// URI>.png`
+at 128 px and `large/` at 256 px, each carrying `Thumb::URI` and `Thumb::MTime`
+PNG text chunks, and a thumbnail is stale exactly when its `Thumb::MTime` does
+not match the file's.
+
+*Why the shared cache rather than our own directory.* A thumbnail the file
+manager has already rendered is one this app does not render, and one this app
+renders is one the file manager then gets for free. Jan's machine is 8 cores and
+16 GB shared with his browser; the cheapest work is work somebody else did.
+
+*Why two sizes are enough.* The magnification slider (ch. 3 p. 23) scales the
+256 px `large` thumbnail down for everything below 256 px, and only above that
+does the grid read the original. The maximised view (double-click, p. 23) reads
+the original always.
+
+*Where the work happens.* A `QThreadPool` owned by the organiser view, with a
+bounded queue, decoding with Pillow — which is already a dependency, and which
+reads the EXIF orientation tag the grid needs to show a portrait shot the right
+way up. Qt does nothing but blit the result, and the GUI thread never decodes.
+In memory, a bounded `QPixmapCache` in front of the disk cache, so scrolling back
+up a long grid does not re-read PNGs.
+
+*What makes this testable without a window.* Generating and validating a
+thumbnail is a function of a path and a size; the stale check is a function of
+two numbers. The register's cases for this box touch no Qt.
+
+## 3. How watched folders are noticed
+
+Two mechanisms, and the note has to be explicit about why one is not enough.
+
+**A rescan is the source of truth.** On entering the organiser, and on demand,
+every watched folder is walked and each file's `(path, mtime, size)` compared
+with its catalogue row: new rows inserted, changed rows refreshed, missing rows
+removed. Batched, one transaction per batch, on the same thread pool as the
+thumbnails, and *interruptible* — which is the direct answer to the forum's t269,
+a PhotoStack that would not shut down and held a quarter of a CPU while the
+window was already gone. The pool is owned by the window and joined on close.
+
+**A `QFileSystemWatcher` makes "as soon as they appear" true while the app is
+open** (that is the guide's promise, ch. 2 p. 16), and nothing more, because:
+
+* it does not recurse — one watch per directory, not per tree;
+* each directory costs an inotify watch out of a per-user pool shared with every
+  other watcher on the desktop — `fs.inotify.max_user_watches`, measured at
+  524,288 on this machine but set per distribution and far lower on some — and
+  the failure when that pool runs out is silent: the watch is simply not added,
+  and the app stops noticing anything without saying so;
+* it reports nothing that happened while the app was closed.
+
+So the watcher subscribes to the watched roots plus the directories currently on
+screen, and a `directoryChanged` signal triggers a scan **of that one directory**,
+not of the tree. Everything else arrives at the next rescan. The register asks
+for both halves separately — a file added while the app is open, and a file added
+while it was closed — because they are two mechanisms and a test of one is not
+evidence for the other.
+
+## 4. How the two modes share one process
+
+`Main`'s central widget becomes a **`QStackedWidget`**: index 0 is the existing
+canvas scroll area, index 1 is the organiser. One window, one menu bar, one
+geometry, one theme.
+
+* A single `Main._set_mode('edit'|'organise')` flips the stack, hides the
+  editor's docks (Layers, Colour, Info, History) and shows the organiser's
+  (Organize, Metadata), and swaps the two mode-specific menus. Everything else on
+  the menu bar — File, Edit, View, Help — stays put.
+* The mode is a `QSettings` key, so the app reopens where you left it, and the
+  Startup Assistant gains a *Browse your photos* entry beside the existing ones.
+* **Chapter 6's hand-off becomes a method call.** `OrganiserView` asks
+  `Main.open_in_editor(path)`, which opens the document and sets the mode;
+  coming back is `_set_mode('organise')`, and the organiser invalidates that
+  photo's thumbnail when the editor saves. No second process, no file-type
+  registration, no waiting on another program — which is the entire reason the
+  section disappears from the register as a hand-off and reappears as a mode
+  switch.
+* The View ▸ Appearance override and the theme watcher (**A**) are
+  window-level and need no change at all.
+
+*Why not a second top-level window.* Two windows is two geometries, two dock
+states and two appearance overrides to keep in step, and JAN-742 has already
+pinned per-window layout memory ("a panel you closed stays closed, and the
+flyout keeps your width") in all five apps — a second window would need its own
+copy of all of it, and the first bug would be the two disagreeing.
+
+## 5. Which file: beside `paint.py`, not in it
+
+**`apps/paint/organiser.py`**, imported by `paint.py`, with its own
+`install -Dm644` line in `apps/paint/install.sh`. That is one app and one
+installer — AC 5 of JAN-829, JAN-220 untouched — and it is the collection's
+existing pattern: `pagecreator.py` already imports `page_templates.py` and
+`page_assets.py`, both installed exactly that way.
+
+Three reasons, in the order they matter:
+
+1. **Nothing in the organiser is about the open document.** `paint.py` is 18,734
+   lines on `183be30` — the card quoted 14,361 at `307d232`, and phases 1–9
+   landed in between — and what makes a file that size navigable is that
+   everything in it is about one picture: layers, a compositor, adjustments,
+   filters, tools. A catalogue, a `stat` scanner, a thumbnail cache and a grid of
+   twenty thousand files share none of that.
+2. **The catalogue and the scanner must be testable without a window.**
+   `test_parity.py` builds the real `Main` for the chrome cases, which costs an
+   offscreen Qt application per case. Most of the organiser's register lines are
+   about SQL, `stat` and EXIF; those cases should `import organiser` and touch no
+   Qt, which is far easier across a module boundary than inside a file that
+   imports PySide6 at the top.
+3. **It keeps the mode switch honest.** If the organiser can only reach the
+   editor through `Main`'s public methods — `open_in_editor`, `_set_mode` — then
+   "an organiser mode in one process" cannot quietly rot into "the editor and the
+   organiser share globals". A module boundary is the cheapest way to hold a
+   decision in place.
+
+What stays in `paint.py`: the `QStackedWidget`, `_set_mode`, the dock and menu
+swap, the Startup Assistant entry, and `open_in_editor(path)`. That is the whole
+of the editor's side of the contract, and it should be under a hundred lines.
+
+If `organiser.py` passes roughly 3,000 lines it splits again on the same rule —
+`organiser_store.py` for the catalogue and the scanner, `organiser_view.py` for
+the grid and the tabs — and the installer gains one more line. The register's
+cases stay in `test_parity.py` either way: `test_every_case_is_cited_and_every_citation_exists`
+reads that file and that file only, and a second suite would put the organiser
+outside the check that holds the register up.
