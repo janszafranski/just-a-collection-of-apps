@@ -11,8 +11,10 @@ separate because "the latest version is the target" is the standard this app is
 held to, and a register that ticks X5 behaviour as X8 parity has missed the
 point. Section **K** is the other axis: what PAINTcanvas has that PhotoPlus
 never had, pinned so a refactor cannot drop it quietly. Section **L** is
-PhotoStack X8, the bundled sibling, which is a whole second application and is
-*not* folded in. Section **M** is Serif's PhotoPlus videos, read in full by
+PhotoStack X8, the bundled sibling — a photo organiser, which Jan decided on
+JAN-793 is a *mode of this application* rather than a second one, so it follows
+the chapters of its own guide (`PhotoStack-X8-Guide.pdf`, 8 Aug 2013) and its
+page numbers are that guide's. Section **M** is Serif's PhotoPlus videos, read in full by
 JAN-784 and carrying one verdict per video; section **N** is the forum, read
 and triaged by JAN-785, and the boxes it produced are folded into **A**–**K**
 above it. With both of those read, no source this register names is still
@@ -209,7 +211,14 @@ honest, is at `_dng_bytes` in `test_parity.py`.
       new-features page goes further than the chapter does and promises *16
       Bits/Channel* Photoshop-compatible plugin support; X3's promo sells plugin
       compatibility as a headline (`LSFf1uYgNbc`).
-- [ ] Organizing photos (p. 20). The guide's answer is PhotoStack; see **L**.
+- [ ] Organizing photos (p. 20). PhotoPlus's own answer here is to point at
+      PhotoStack, and since JAN-793 (19 Dec 2026) PhotoStack is a mode of this
+      application rather than another product — so this box no longer closes by
+      naming a second program. **It closes when section L's chapter 2–5 lines
+      do**: *Importing photos* and *Adding and watching folders*; the fourteen
+      chapter 3 lines from *Managing folders* through *Viewing and adding
+      metadata*; chapter 4's three mapping lines; and chapter 5's five filters.
+      Chapters 6 and 7 are mostly this app already and are ticked there.
       Four videos are whole tours of the Organizer — `Rp5EKBxPhYo` and
       `7k7gtFFyXNI` are one script uploaded twice, `9e1OF3bZ0mE` and
       `Po8aoLaLEk8` are promos — and three more name it in passing
@@ -995,38 +1004,449 @@ happened to WEBcreator's watermarker before JAN-677 found it.
 - [x] Every menu entry explains itself in a sentence (JAN-727) —
       `test_menu_entries_explain_themselves`
 
-## L. PhotoStack X8 — the bundled sibling, and why it is not folded in
+## L. PhotoStack X8 — the organiser, which is a mode of this app
 
-The card asks for "whatever PhotoStack X8 contributes". Measured, it
-contributes a whole second application: `PhotoStack-X8-Guide.pdf` is 129 PDF
-pages, **9 chapters, 46 named sections**, and it is a photo *organizer* — a
-DAM, not an editor. Chapter 3 alone is fourteen sections of folders, library
-view, albums, smart albums, thumbnails, sorting, grouping, stacking, tagging,
-rating, dates and metadata; chapter 4 is mapping and geo-tagging; chapter 5 is
-filtering; chapter 7 is nine sections of sharing.
+**The shape is decided.** Jan took it on JAN-793 on 19 December 2026: *option 1
+— an organiser mode inside PAINTcanvas*. Not a second app. One app, one
+installer, and JAN-220's build order is unchanged. So this section stops being
+a decision and becomes a register like the rest of the file, and section **B**'s
+*Organizing photos* box (guide p. 20) closes on these lines rather than by
+pointing at another product. The reasoning, including what the second-app shape
+would have cost, is the **photostack-shape-decision** document on JAN-793; how
+it is built is `docs/ORGANISER-DESIGN.md` beside this file.
 
-`paint.py` has no counterpart to any of it, and guide ch. 2 p. 20 "Organizing
-photos" — the open box in **B** — is PhotoPlus pointing *at* PhotoStack rather
-than doing it itself. PhotoStack chapter 6 documents the hand-off back the
-other way: *"Edit in Serif PhotoPlus"*.
+**The source.** `PhotoStack-X8-Guide.pdf`, 129 PDF pages, **9 chapters, 46
+named sections**, dated **8 Aug 2013**. There is no later one to chase: the
+PhotoPlus X8 guide is dated 15 Jul 2015 and Serif never revised the organiser
+for X8, so this single document *is* "the latest Serif equivalent" for
+everything below. It is a photo *organizer* — a DAM — so most of it has no
+counterpart in **A**–**K**, and the part that does is chapter 6, where
+PhotoStack hands the photo to PhotoPlus for the editing this app already does.
 
-- [ ] **The decision, not the work.** Two shapes are available and they are
-      very different jobs: an organizer *mode* inside PAINTcanvas, or a second
-      app in the collection with a documented hand-off. This register does not
-      pick one, because picking it is a scope call about the collection rather
-      than about this app, and it should not be buried in a checklist. Until
-      it is taken, all 46 PhotoStack sections are out of scope here and none of
-      them is counted as a gap in **A**–**J**.
+**46 sections are not 46 jobs**, and the register has to say which is which
+rather than leaving a reader to count the contents page. Chapters 1 and 8 are
+front matter. Chapter 6 is mostly PAINTcanvas's own Adjust, Filter, retouch and
+Merge to Panorama wearing PhotoStack's names, and one of its sections — *"Edit
+in Serif PhotoPlus"* — stops being an inter-application hand-off and becomes an
+internal mode switch under the shape Jan chose. Chapter 7 overlaps **I** on
+export and print, and three of its nine sections are 2013 cloud APIs that no
+longer exist in the form the guide documents. The real build is chapters 2–5,
+plus slideshows and watermarking out of chapter 7.
 
-Two of the forum's 23 PhotoPlus topics are PhotoStack topics and are declined
-here on this section's reasoning rather than on their merits: t269 (it will not
-shut down, holds 25% of a CPU, and the taskbar icon then does nothing) and t699
-(is the tag hierarchy a file you can carry to a new PC?). Both are squarely
-chapter 3 of a guide this app has no counterpart to. t94 is the lineage note
-that goes with them — *"PhotoPlus X5 still serves me well along with PhotoPlus
-Organizer"* — which is PhotoStack under the name it had before X8 renamed it,
-and is the only evidence in the corpus of how the pair were actually used
-together.
+**How an open box cites its case here, and why it looks different.** Every
+backticked `test_…` name in this file is checked both ways round by
+`test_every_case_is_cited_and_every_citation_exists`: a citation to a case that
+does not exist yet fails the suite — it did, on the first draft of this very
+paragraph. So a gap below names the case that *will* hold it up in *italics,
+unbackticked*: backticks mean the case is written and passing, italics mean the
+phase card owes it, and a phase card's last edit is to put the backticks on.
+Ticks here follow the file's ordinary rule: every one names a case in
+`test_parity.py` that drives real code.
+
+### Chapter 1 — Welcome (front matter)
+
+- [ ] **Welcome to PhotoStack** (p. 3). **Declined**: a product blurb. It names
+      no behaviour, and the three programs it calls PhotoStack "the ideal
+      companion to" are PhotoPlus (this app), PanoramaPlus (Merge to Panorama,
+      ticked in **B**) and CraftArtist (not in the collection — see chapter 6).
+- [ ] **Key Features** (p. 4). **Declined as a box**: it is a contents page for
+      chapters 2–7, the way guide pp. 3–5 are for PhotoPlus, and every bullet in
+      it resolves to a numbered section below — except three, which no numbered
+      section documents and which are therefore boxes of their own at the end of
+      this register rather than bullets nobody reads.
+- [ ] **Installation** (p. 9). **Declined**: not a feature of the organiser.
+      This app already has an installer, `apps/paint/install.sh`, and JAN-793
+      forbids a second one. The organiser adds files to that installer, not an
+      installer.
+
+### Chapter 2 — Importing
+
+- [ ] **Importing photos** (p. 13). Bring photos into the Library from a card,
+      a camera, a USB drive, a disc or another local drive: a device picker, a
+      grid of what is on it with a per-photo include tick and Check All /
+      Uncheck All, transfer options (copy to a chosen folder, rename, delete
+      from the device afterwards) and tag-on-import. *Include* rather than
+      *Import* leaves the files where they are and greys the transfer options,
+      which is the distinction on p. 16 — *test_import_copies_and_include_leaves_in_place*,
+      *test_import_honours_the_per_photo_include_tick*.
+- [ ] **Adding and watching folders** (p. 16). *Include folder* does two things:
+      every photo in it joins the Library, and the folder is watched, so
+      anything added later appears "as soon as they appear". How that is noticed
+      on Linux — and why a `QFileSystemWatcher` on its own is not enough — is
+      the third part of `docs/ORGANISER-DESIGN.md` —
+      *test_including_a_folder_adds_its_photos*,
+      *test_a_watched_folder_notices_a_file_added_while_the_app_is_open*,
+      *test_a_rescan_notices_a_file_added_while_the_app_was_closed*.
+
+### Chapter 3 — Organizing: the core of the thing
+
+- [ ] **Managing folders** (p. 21). Create, rename, open, and remove a folder
+      from the Organize tab, with photos dragged between them — and the guide is
+      explicit that this is the *real* folder hierarchy, not a view of it:
+      "Rename Folder: Changes the folder's name in PhotoStack and Windows", and
+      Remove optionally deletes the contents off the disk. A rename that moves a
+      file must move the catalogue row with it rather than orphaning it —
+      *test_renaming_a_folder_renames_it_on_disk_and_keeps_the_rows*,
+      *test_removing_a_folder_from_the_library_leaves_the_files_alone_by_default*.
+- [ ] **Viewing photos in the Library** (p. 22). The thumbnail grid itself: a
+      hover flyout carrying the file's metadata, double-click to maximise within
+      the Library and again to come back, Page Up / Page Down through the grid
+      and through the maximised view, and a magnification slider with Zoom In /
+      Zoom Out either side of it that keeps each thumbnail's aspect ratio —
+      *test_the_library_grid_shows_a_thumbnail_per_photo*,
+      *test_the_magnification_slider_keeps_each_thumbnails_aspect*,
+      *test_page_down_walks_the_library_and_the_maximised_view*.
+- [ ] **Selecting photos** (p. 24). Click, rubber-band drag across several,
+      Ctrl+A for everything displayed, and double-click a group's title bar for
+      everything in that group. "Selection is the precursor to performing an
+      operation", so every other box in chapters 3–7 is written against this one
+      — *test_a_rubber_band_drag_selects_the_thumbnails_it_covers*,
+      *test_double_clicking_a_group_title_selects_that_group*.
+- [ ] **Creating albums** (p. 25). Named albums that are independent of folder,
+      date, tag and rating, with a photo free to be in several of them without
+      being copied; create empty, from the selection, or from the Quick album;
+      rename and delete; populate by dragging either way round; *Delete from
+      Album* without deleting the photo. Plus the **Quick album** (p. 28), which
+      is a fixed album that cannot be renamed or deleted, filled by clicking the
+      corner of a thumbnail — *test_a_photo_can_sit_in_two_albums_without_being_copied*,
+      *test_removing_from_an_album_keeps_the_photo*,
+      *test_the_quick_album_cannot_be_renamed_or_deleted*.
+- [ ] **Creating smart albums** (p. 29). A saved search, not a list: conditions
+      over Date Taken (on / before / after / between / since), File Format, Name,
+      Tag, Rating and map boundary (p. 57), combined with AND or OR, re-evaluated
+      so that a photo imported later and matching joins the album by itself.
+      Editable afterwards, condition by condition. This is the box the catalogue's
+      schema exists for — *test_a_smart_album_is_a_query_not_a_list*,
+      *test_a_photo_imported_later_joins_a_smart_album_it_matches*,
+      *test_smart_album_conditions_combine_with_and_and_or*.
+- [ ] **Changing thumbnail display** (p. 32). View ▸ Photo Details, per detail
+      and an All: Rating, Date Taken, Time Taken and the rest written on the
+      thumbnail, plus the overlay badges that say a photo is tagged, in an
+      album, geo-tagged, edited in Develop view, or in the Quick album. Clicking
+      the geo-tag badge jumps to Map view, which is how chapter 4 is reached from
+      chapter 3 — *test_photo_details_write_the_chosen_fields_on_the_thumbnail*,
+      *test_the_badges_say_tagged_album_geotagged_edited_and_quick*.
+- [ ] **Sorting photos** (p. 34). View ▸ Sort By over Date Taken (from Exif),
+      File Creation Date, File Modified Date, Rating, File name and Duration,
+      ascending or descending. Three distinct dates, which is why the catalogue
+      keeps three and not one —
+      *test_sort_by_offers_the_guides_six_criteria*,
+      *test_the_three_dates_are_three_different_sorts*.
+- [ ] **Grouping photos** (p. 35). The grid breaks into bands under grey title
+      bars: by Album, Folder, Date Taken, File Type, Rating, Tag, QuickTag, Music
+      Genre, or None, ascending or descending, with an Auto that follows what is
+      selected on the Organize tab. Each band collapses and expands and carries
+      previous/next arrows — *test_grouping_bands_the_grid_by_the_chosen_key*,
+      *test_auto_grouping_follows_the_organize_tab*,
+      *test_a_group_collapses_and_expands*.
+- [ ] **Stacking photos** (p. 38). Several thumbnails collapsed to one, which
+      the guide wants for bracketed exposures and for a generated panorama kept
+      with its sources — create, unstack, Set Stack Top, add by dragging onto
+      the stack, Remove from Stack, expand and collapse. The panorama case is
+      the one that touches the editor: **B**'s Merge to Panorama should leave its
+      result stacked on the frames it came from —
+      *test_a_stack_shows_one_thumbnail_and_expands_to_all_of_them*,
+      *test_set_stack_top_chooses_the_face_of_the_stack*,
+      *test_a_merged_panorama_is_stacked_with_its_sources*.
+- [ ] **Tagging photos** (p. 40). Descriptive tags assigned and detached by
+      dragging either way round, created and renamed from the Organize tab, and
+      nested to any depth by dragging one tag onto another — with promotion back
+      up by dragging to a grandparent or to the top-level label. Plus the preset
+      action tags (Reviewed, To Fix, To Print, To Share) and the **Quick tags**
+      (p. 43): Flagged / Not flagged, Rejected / Not rejected, where Rejected
+      deletes nothing. Tags already on a file when it is imported arrive as tags
+      — *test_a_tag_hierarchy_nests_to_any_depth*,
+      *test_dragging_a_tag_to_the_top_level_promotes_it*,
+      *test_tags_on_an_imported_file_arrive_as_tags*,
+      *test_rejecting_a_photo_deletes_nothing*.
+- [ ] **Rating photos** (p. 43). Nought to five stars, set by dragging either
+      way round or by the 0–5 keys, with 0 as unrated and a Not rated bucket —
+      *test_the_number_keys_rate_the_selection*,
+      *test_zero_unrates_and_lands_in_not_rated*.
+- [ ] **Changing date and time** (p. 45). Date Taken edited in the Metadata tab
+      one photo at a time, and Edit ▸ Time Zone in bulk — *relative* (add or
+      remove days, hours, minutes, preserving the differences between shots,
+      which is the whole point) or *specific* (every selected photo to one
+      instant), over Date Taken, File Creation Date or File Modified Date. The
+      guide warns the change is permanent, so this box writes to the file and
+      not only to the catalogue —
+      *test_a_relative_time_shift_preserves_the_gaps_between_shots*,
+      *test_a_specific_date_sets_them_all_to_one_instant*,
+      *test_changing_date_taken_writes_the_exif_not_just_the_catalogue*.
+- [ ] **Deleting photos** (p. 49). The Delete key with a confirmation, and the
+      guide is specific that Yes sends the file to the recycle bin and not to
+      nowhere — on Linux that is the XDG trash spec, `~/.local/share/Trash`,
+      with the `.trashinfo` that makes "restore from there" work —
+      *test_deleting_a_photo_trashes_it_rather_than_unlinking_it*,
+      *test_deleting_a_photo_removes_its_catalogue_row*.
+- [ ] **Viewing and adding metadata** (p. 49). The Metadata tab: file properties,
+      Date Taken, Caption, Tags, Rating, Author, Copyright, camera make and
+      model, and the shoot details (ISO, focal length, exposure, aperture,
+      shutter speed, flash, white balance), with uneditable fields greyed out and
+      More Exif / More Iptc expanding to the raw structure. Six of those fields
+      are editable, and editing one writes EXIF/IPTC — which is also the answer
+      to the forum's t699, below —
+      *test_the_metadata_panel_reads_exif_and_iptc_off_a_real_file*,
+      *test_the_six_editable_fields_write_back_to_the_file*,
+      *test_more_exif_and_more_iptc_expand_to_the_raw_structure*.
+
+### Chapter 4 — Mapping
+
+- [ ] **Mapping** (p. 53). A Map view beside the Library, with pan, zoom, a type
+      toolbar, pins for geo-tagged photos and a Photos pane beneath. The guide's
+      map is a Google™ map and its Street View tool; **declined as written** —
+      the 2013 embedded-Google-Maps path needs a key and terms this app cannot
+      take on, and Street View needs an account — and **open as a map view over
+      a tile source that does not**. The pins, the panning, the zoom and the
+      Photos pane are the same work whatever renders the tiles, and the offline
+      half (where a photo *is*) is section **L**'s next box —
+      *test_map_view_places_a_pin_per_geotagged_photo*,
+      *test_map_view_and_library_view_are_two_modes_of_one_window*.
+- [ ] **Geo-Tagging** (p. 54). Latitude and longitude read out of the photo's own
+      Exif, photos placed on the map by dragging from the Photos pane, a single
+      pin repositioned by dragging (a grouped pin not), and Delete Geo-Tag from
+      either the pin's bubble or the thumbnail's context menu. The Exif half
+      needs no network and no tiles at all, which is why it leads —
+      *test_a_geotag_is_read_out_of_the_files_own_exif*,
+      *test_placing_a_photo_on_the_map_writes_the_geotag_back_to_the_file*,
+      *test_deleting_a_geotag_clears_it_in_the_file*.
+- [ ] **Map boundaries** (p. 57). A named polygon drawn segment by segment and
+      closed on its first point, then used as a smart-album condition so an album
+      can be "photos taken on Paradise Island". The geometry — point in polygon,
+      over the catalogue's latitude and longitude — needs no map to test and is
+      where this box's weight is —
+      *test_a_map_boundary_is_a_named_polygon*,
+      *test_a_smart_album_restricted_to_a_boundary_holds_only_photos_inside_it*.
+
+### Chapter 5 — Filtering
+
+Five sections, one mechanism: clicking a thing on the Organize tab narrows the
+Library to it, with Shift-click and Ctrl-click for several, and the filters
+compose. They are five boxes because the guide gives them five sections and
+because each has a wrinkle of its own.
+
+- [ ] **Filter by album** (p. 61), and smart albums filter identically —
+      *test_filtering_by_album_shows_only_that_albums_photos*.
+- [ ] **Filter by folder** (p. 62), over the folders included on p. 16 —
+      *test_filtering_by_folder_shows_only_that_folders_photos*.
+- [ ] **Filter by date** (p. 63), off the Date taken category, which is collapsed
+      by default and expands to the dates actually present —
+      *test_the_date_category_lists_the_dates_actually_present*.
+- [ ] **Filter by tag** (p. 64), including the **Not tagged** bucket — the guide
+      sells it as how you tell processed photos from unprocessed ones — and the
+      Quick tags in any combination —
+      *test_filtering_by_tag_includes_the_not_tagged_bucket*.
+- [ ] **Filter by rating** (p. 66), matching the level *exactly* rather than
+      "or better", and with an unrated bucket —
+      *test_filtering_by_rating_matches_the_level_exactly*.
+- [ ] …and **two filters compose**, which the chapter states rather than
+      sections — "combine search criteria as filters for fine control" (p. 5) —
+      so an album and a rating together is an intersection and not the last one
+      clicked — *test_an_album_filter_and_a_rating_filter_intersect*.
+
+### Chapter 6 — Developing, Adjusting & Creating: mostly already shipped
+
+- [x] **Manipulating photos** (p. 69) — the chapter's own summary of what
+      PhotoStack can do to a picture, and every item on it is a PAINTcanvas
+      feature: Develop view's retouch tools and essential adjustments, its
+      sharpen, blur, black-and-white, lens and colour effects, flip, rotate in
+      90° steps, and "open your photo in PhotoPlus" (which is now the mode
+      switch two boxes down) — `test_adjust_menu_carries_the_guide_list`,
+      `test_filter_menu_carries_the_guide_list`,
+      `test_retouch_tools_cover_the_guide`,
+      `test_rotate_ninety_swaps_the_axes`,
+      `test_flip_horizontal_mirrors_the_pixels`
+- [x] **Applying adjustments** (p. 70) — Develop view is a Presets tab, an
+      Adjustments tab, a Histogram tab and a History tab over one picture. All
+      four exist here: the Adjust menu carries the guide's list, PhotoFix Studio
+      is the one-dialog equivalent with an Auto that proposes settings, Film Look
+      and Art Style are the categorised one-click presets, and the histogram and
+      History dock are in **A**'s chrome —
+      `test_adjust_menu_carries_the_guide_list`,
+      `test_photofix_studio_runs_a_pass`,
+      `test_photofix_auto_proposes_settings`,
+      `test_film_look_and_art_style`,
+      `test_histogram_widget_constructs`,
+      `test_docks_exist`.
+      *What this tick does not cover*: PhotoStack's **custom presets** — save
+      your own cumulative adjustment and reapply it — which is the same gap as
+      section **A**'s Macros tab box and is not counted a second time here.
+- [x] **Retouching adjustments** (p. 76) — red-eye, spot repair, clone, and
+      crop/straighten, all of them present and all of them measured on pixels
+      rather than on a menu — `test_retouch_tools_cover_the_guide`,
+      `test_red_eye_takes_the_red_out`, `test_clone_tool_present`,
+      `test_crop_to_selection_shrinks_the_document`, `test_straighten_runs`
+- [x] **Adjustment masks** (p. 83) — "masking is used to paint regions of your
+      photo to which adjustments are either applied to or protected from", in
+      two kinds: standard, which applies the adjustment uniformly inside the
+      painted region, and gradient, which ramps it. Both hold here, and the
+      gradient one is the harder claim: a mid-grey mask gives a half-strength
+      adjustment rather than an on/off one, which is what a ramp is made of.
+      A mask can also come from a selection, and the brush's Feather control is
+      selection feathering — `test_an_adjustment_layer_mask_restricts_it_to_the_masked_area`,
+      `test_an_adjustment_layer_takes_a_mask_from_the_layers_panel`,
+      `test_an_adjustment_layer_mask_from_a_selection_follows_the_selection`,
+      `test_a_partial_adjustment_layer_mask_gives_a_partial_adjustment`,
+      `test_feather_a_selection`
+- [x] **Rotating and flipping photos** (p. 88) — Rotate Left 90°, Rotate Right
+      90°, Horizontal Flip and Vertical Flip, each measured on the pixels —
+      `test_rotate_ninety_swaps_the_axes`,
+      `test_rotate_one_eighty_keeps_the_axes`,
+      `test_flip_horizontal_mirrors_the_pixels`.
+      *What this tick does not cover*: in PhotoStack these run on a thumbnail
+      selection without opening anything, which is the Library's own work and
+      belongs to the *Selecting photos* and *Viewing photos in the Library*
+      boxes above rather than to a second box here.
+- [ ] **Editing photos in Serif PhotoPlus** (p. 89). **This is the section that
+      changes shape.** In PhotoStack it launches another program, waits for it
+      to save and refreshes the thumbnail. Under JAN-793's answer there is no
+      other program: the organiser asks the one window to show the editor with
+      that photo open, and asks it again to come back. No process, no file-type
+      registration, no second installer — a method call. The register keeps it
+      as a gap rather than declining it, because the mode switch is real work
+      and nothing in **A**–**K** does it —
+      *test_the_organiser_opens_a_photo_in_the_editor_and_comes_back*,
+      *test_saving_in_the_editor_refreshes_the_organisers_thumbnail*.
+- [x] **Creating panoramas** (p. 90) — PhotoStack stitches by handing the
+      selection to PanoramaPlus; PAINTcanvas stitches in its own process, which
+      is strictly the stronger position —
+      `test_merge_to_panorama_and_hdr_offered`.
+      The part PhotoStack does that this does not is stacking the result with
+      its sources, which is the *Stacking photos* box above.
+- [ ] **Adding photos to CraftArtist** (p. 91). **Declined**: CraftArtist is not
+      in this collection. JAN-220 names six applications and CraftArtist is none
+      of them, there is no CraftArtist guide in `~/Documents/`, and nothing in
+      the house has one installed to hand a photo to. The nearest living
+      counterparts are PAGEdesigner and DIGITALartist, and a *send to* between
+      two applications in the collection is a cross-app hand-off — a different
+      card, on a different app, from a register about this one. Written down
+      rather than left blank so nobody re-derives it.
+
+### Chapter 7 — Sharing
+
+- [ ] **Sharing photos** (p. 95). The hub: one Share dialog over export, print,
+      email and upload, which reshapes itself per method, and which always asks
+      *what* — Selection, Quick album, or a named album — before it asks *how*.
+      The export and print it sits on top of are ticked in **I**; the dialog, and
+      the "items to share" question that none of **I**'s paths ask, are not —
+      *test_the_share_dialog_shares_a_selection_an_album_or_the_quick_album*.
+- [x] **Exporting to another file format** (p. 100) — `test_export_writes_a_readable_png`,
+      `test_export_dialog_reachable`, `test_optimiser_reachable`,
+      `test_optimiser_actually_shrinks`.
+      *What this tick does not cover*: PhotoStack exports a whole *set* at a
+      chosen size-and-quality preset. PAINTcanvas exports the open document, and
+      exporting many files in one pass is section **B**'s batch-processing box —
+      the same gap, not a second one.
+- [x] **Printing** (p. 102) — and this one is stronger here than in the source:
+      PhotoStack prints a selection to a local printer, and PAINTcanvas's Print
+      Studio does single image, print layout and contact sheet, with tiling,
+      multiple-up, standard sizes, borders and labels —
+      `test_print_puts_a_page_through_a_real_printer`,
+      `test_print_studio_offers_the_three_modes`,
+      `test_contact_sheet_is_a_grid_of_thumbnails`.
+      *What this tick does not cover* is already written down as **I**'s own
+      *several documents on one sheet* note, and the organiser is what finally
+      answers it: a contact sheet of a Library selection is several *different*
+      pictures on one sheet, which is the thing **I** says this app cannot do.
+      Named here, counted there.
+- [ ] **Using email** (p. 103). Attach the selection to a new message in the
+      user's own mail program, or Save to folder instead — on Linux that is
+      `xdg-email --attach`, which is in the same `xdg-utils` the collection
+      already leans on for `xdg-mime` and `xdg-open`. Small, and it is the only
+      one of chapter 7's four hand-offs that still has a working mechanism —
+      *test_email_attaches_the_selection_through_xdg_email*,
+      *test_save_to_folder_is_the_offline_half_of_the_email_path*.
+- [ ] **Uploading to Facebook** (p. 105). **Declined**: the path the guide
+      documents — a desktop login dialog taking an email and password, then a
+      Destination Album chooser — does not exist any more and cannot be rebuilt.
+      Facebook has not accepted a password from a desktop client in a decade, and
+      uploading a user's photos now needs a reviewed app with
+      `user_photos`-class permissions. Declined on the API, not on the feature.
+- [ ] **Uploading to Flickr** (p. 107). **Declined as written**: the guide's
+      Yahoo!-ID login dialog is gone. Flickr's API does still exist, so unlike
+      Facebook this is declined rather than impossible — it needs a registered
+      API key and per-user OAuth 1.0a, which is a decision about shipping a
+      credential in an installer and therefore Jan's to take, on its own card,
+      not a box this register can tick.
+- [ ] **Uploading to Dropbox** (p. 109). **Declined as written**: the guide's
+      path requires the Dropbox desktop program installed and its 2013 sign-in
+      page. The modern equivalent is an OAuth 2 app key, i.e. the same decision
+      as Flickr; and Jan already syncs through `rclone` (JAN-50), which is a
+      better answer than an upload button in a photo organiser.
+- [ ] **Creating slideshows** (p. 112). **A real gap.** All or selected photos
+      full-screen with a panning transition between them, a playback control
+      with Previous / Pause-Play / Next, and Esc to leave. There is nothing
+      full-screen in `paint.py` at all, and the Map view's pin bubble offers
+      "view slideshow" too (p. 57), so chapter 4 wants it as well —
+      *test_a_slideshow_runs_full_screen_over_the_selection*,
+      *test_the_slideshow_control_steps_pauses_and_escapes*.
+- [ ] **Watermarking photos** (p. 112). **A real gap**, and the one with prior
+      art in the house: WEBcreator has a watermarker, which JAN-677 found had
+      been silently dropped by a refactor and put back. The guide's shape is a
+      Presets tab of watermarks chosen at share time, a Custom tab that adds
+      several at once from a Watermarks available list, and placeholders so a
+      preset can carry your own text — and it is applied to the *shared copy*,
+      never to the original —
+      *test_a_watermark_preset_marks_the_exported_copy_and_not_the_original*,
+      *test_a_watermark_placeholder_takes_the_users_own_text*.
+
+### Chapter 8 — Additional Information (front matter)
+
+- [ ] **Contacting Serif** (p. 119). **Declined**: support addresses and phone
+      numbers for a company that stopped selling this in 2015. The collection's
+      own answer to "where does help come from" is Help ▸ User Guide and Help ▸
+      Quick Start, ticked in **A**.
+- [ ] **Credits** (p. 120). **Declined**: third-party notices for Serif's build.
+
+### The three Key Features bullets that are nobody's section
+
+Chapter 1's feature list resolves to the numbered sections above, bullet by
+bullet, with three exceptions. They are boxes rather than prose because a
+capability named only on a marketing page is exactly the kind of thing a
+register loses.
+
+- [ ] **Archive the collection** (p. 6). "Back up your collection to an external
+      drive or other media with a simple process for your whole collection, or
+      just new photos added since your last back up." The incremental half is the
+      interesting one and the catalogue is what makes it cheap — it already knows
+      what arrived when. Nothing in `paint.py` writes anything anywhere but the
+      file you saved — *test_an_archive_run_copies_only_what_is_new_since_the_last_one*.
+- [ ] **Smart search** (p. 5). A keyword box that searches the collection,
+      distinct from chapter 5's click-a-thing-to-narrow filters: "key words
+      helping you drill down". Chapter 5 filters by things you clicked;
+      this is typing. Over the catalogue it is one query —
+      *test_typing_a_word_searches_names_captions_and_tags*.
+- [ ] **Lifelong edit history** (p. 6). "Make as many changes as you like without
+      original photos being overwritten. All edits are permanently available in a
+      History, beyond your current editing session." This app's History dock is
+      per-session undo and its adjustment layers are non-destructive *within a
+      document*; neither survives closing the file, and an organiser that edits
+      the photos in place needs something that does. The `edit` table in
+      `docs/ORGANISER-DESIGN.md` is where it goes —
+      *test_an_edit_made_yesterday_is_still_in_the_history_today*,
+      *test_developing_a_photo_never_overwrites_the_original_file*.
+
+### The forum's PhotoStack topics, now in scope
+
+Two of the forum's 23 PhotoPlus topics are PhotoStack topics, and under the old
+wording of this section they were declined on scope rather than on their merits.
+They are live again, and each lands on a box above:
+
+- **t269** — it will not shut down, holds 25% of a CPU, and the taskbar icon then
+  does nothing. A background scanner that does not stop when the window closes,
+  which is exactly the failure the *watched folders* design is written to avoid:
+  the worker pool is owned by the window and joined on close, and the rescan is
+  batched and interruptible rather than one long walk.
+- **t699** — is the tag hierarchy a file you can carry to a new PC? Under the
+  schema in the design note the answer is yes twice over: the catalogue is one
+  SQLite file, and tags are written back to each photo's own IPTC keywords, so
+  the tags survive even losing the catalogue. This is why *Viewing and adding
+  metadata* writes back rather than only reading.
+- **t94** is the lineage note that goes with them — *"PhotoPlus X5 still serves
+  me well along with PhotoPlus Organizer"* — which is PhotoStack under the name
+  it had before X8 renamed it, and is the only evidence in the corpus of how the
+  pair were actually used together. It is the forum's one argument for Jan's
+  answer: the pair were used as one thing.
 
 ## M. Serif's PhotoPlus videos — read, with a verdict each
 
