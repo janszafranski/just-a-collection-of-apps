@@ -12,8 +12,9 @@ held to, and a register that ticks X5 behaviour as X8 parity has missed the
 point. Section **K** is the other axis: what PAINTcanvas has that PhotoPlus
 never had, pinned so a refactor cannot drop it quietly. Section **L** is
 PhotoStack X8, the bundled sibling, which is a whole second application and is
-*not* folded in. Sections **M** and **N** are the two sources this first pass
-did not read, each with the card that will.
+*not* folded in. Section **M** is the one source still unread, with the card
+that will; section **N** is the forum, read and triaged by JAN-785, and the
+boxes it produced are folded into **A**–**K** above it.
 
 ## The precedence rule, which this app needs and WEBcreator did not
 
@@ -88,6 +89,33 @@ with a reason when it is absent; on this machine both ran.
 - [ ] Customisable toolbars and palettes (guide p. 7). The docks can be moved
       and pinned; which *controls* sit on them is fixed.
 - [ ] A Studio-style workspace preset the user can save and restore by name.
+- [ ] **Customisable keyboard shortcuts.** Every shortcut in `build_menu` is a
+      literal `QKeySequence` — there is no table to edit and nowhere to edit it
+      from. Not in the guide's feature list, which is why the guide pass missed
+      it; the forum's t707 has a user who lost *"my keyboard shortcuts and
+      toolbar modifications"* resetting X8, so X8 had both and both were worth
+      losing sleep over.
+- [ ] **The chrome does not follow the desktop's font scale.** Several chrome
+      fonts are set with `setPixelSize` — 10, 11, 18 and 34 px — which is a
+      count of device pixels and ignores the desktop's text size entirely, and
+      the only zoom anywhere in the app is the guide viewer's own (Ctrl +/−,
+      with a percentage readout). The forum's t758: *"the UI fonts and toolbars
+      are microscopic to the point where they are unusable"* on a Win 11
+      laptop, with compatibility mode no help. The answer the thread settled on
+      was third-party registry tweaks.
+- [ ] **Reset user settings.** `QSettings` holds the window geometry, the dock
+      state, the right-hand pin width and the startup-screen tick, and there is
+      no way to clear them from inside the app. The forum's standard first
+      answer to *any* broken PhotoPlus is X8's own: hold Ctrl at launch and tick
+      *"Also delete local settings files"* (t707, and t744 where it is tried
+      three times). A saved layout that will not build is a layout you cannot
+      get out of.
+- [ ] **A grid, and rulers and guides with it.** There is no grid on this
+      canvas, no ruler, no guide and no snapping — every `grid` in `paint.py`
+      is a NumPy mesh or a Qt layout. The forum's t1183 is a user laying out a
+      1920×1080 canvas on a grid with subdivisions and wanting the subdivision
+      lines less faint, i.e. two levels past the line this register does not
+      have at all.
 
 ## B. Opening, Saving and Organizing  (guide ch. 2, p. 9)
 
@@ -127,6 +155,13 @@ with a reason when it is absent; on this machine both ran.
       acquisition*.
 - [ ] Using plugins (p. 19) — Photoshop-plugin hosting. No counterpart.
 - [ ] Organizing photos (p. 20). The guide's answer is PhotoStack; see **L**.
+- [ ] **Batch processing a folder of files.** None: the word `batch` occurs once
+      in `paint.py`, in a comment about brush dabs. Every adjustment, filter and
+      resize in **D**–**F** applies to the open document and nothing else. The
+      forum's t861 is a user batch-resizing scans off an Epson V850 and hitting
+      *"The parameter is incorrect"*, whose workaround — open, save, close, once
+      per file, before the batch will take them — is only a workaround because
+      the batch itself exists to be rescued.
 
 ## C. Layers, Masks and Blending  (guide ch. 3, p. 21)
 
@@ -158,6 +193,40 @@ with a reason when it is absent; on this machine both ran.
       rather than at its stored position. `spp_document` already reports this
       as a note — "PhotoPlus's own layer offset has not been found" — so the
       app knows it is wrong and says so.
+- [ ] **A layer's pixels cannot be moved at all, and this is the biggest thing
+      the forum found.** There is no Move tool among the rail's 26, and
+      `build_transform` — the whole of Free Transform's matrix — takes a scale,
+      an angle and a skew and **no translation**, so its nine handles can make a
+      layer any size and any angle at any shear and cannot shift it one pixel
+      sideways. The guide pass recorded the symptom one level down (the layer
+      *offset* box above) and missed the cause. Three forum topics describe a
+      workflow that needs it and stops dead here: t453 (*"Use the Move tool to
+      reposition the new layer as required"* — two A4 photos side by side on
+      A3), t630 (*"Paste this onto the larger image, suitably positioned and
+      sized"*), t811 (*"The new Layer can be moved to wherever you want it"*).
+- [ ] **The clipboard.** The Edit menu holds Undo and Redo and nothing else —
+      no Cut, no Copy, no Paste, no Paste as New Layer — and `paint.py` never
+      touches `QApplication.clipboard()`. The app's own hover text says
+      otherwise: `CONTROL_HINTS['edit']` reads *"Undo, the clipboard, and the
+      current selection"*, so this is a promise on screen with nothing behind
+      it, which is the JAN-727 fault as much as a missing feature. The same
+      three topics as the box above reach for Ctrl+C and Ctrl+L by name, and
+      t811's whole thread is two helpers talking a user through a copy/paste
+      that cannot be performed here.
+- [ ] **A selection from a layer's own transparency.** Ctrl-clicking a layer
+      thumbnail to get a selection of its opaque pixels — the first thing
+      t242's helper reaches for, and the quickest route to the register's
+      already-ticked mask-from-selection. The Magic Wand gets there on a flat
+      shape, which is the other half of the same answer, so t242's workflow does
+      complete; what is missing is the exact one-click route and the only one
+      that is reliable on an anti-aliased edge.
+- [ ] **Disabling a mask without deleting it, and the mask/layer link.** A
+      mask can be added, edited, applied and deleted; it cannot be switched off
+      and left in place, and nothing links it to the layer's position (there
+      being no position — see above). t272's author fixed his export by
+      shift-clicking one of *"three icons: a white box with overlapping circle
+      and square, a chain link, and a plain white box"* and then asked what he
+      had disabled. All three are missing here.
 
 ## D. Making Image Adjustments  (guide ch. 4, p. 31)
 
@@ -236,6 +305,12 @@ with a reason when it is absent; on this machine both ran.
       lighting model. The 2D eight are all there is.
 - [ ] Effects as re-editable layer *properties* rather than one-shot
       applications — the same gap as filter layers, one level up.
+- [ ] A Spherize / polar-coordinate distort. Effects ▸ Distort holds Motion
+      Trail, Twirl, Depth of Field and Liquify Studio; a sphere is the one
+      classic warp of the set that is absent. The forum's t655 wants a sphere
+      montage, had notes for doing it in PhotoPlus and lost them, and the
+      thread's only answer is a Photoshop video. Liquify can be driven there by
+      hand, which is why this is small.
 
 ## F. Manipulating Images  (guide ch. 6, p. 61)
 
@@ -295,6 +370,34 @@ with a reason when it is absent; on this machine both ran.
 - [ ] A brush *library* with per-brush texture, spacing and dynamics (p. 80).
       There is a size and a tool; there is no brush gallery.
 - [ ] Pressure sensitivity from a graphics tablet (p. 81).
+- [ ] **The brush and the eraser show no outline, at any size.** The canvas
+      sets `Qt.CrossCursor` once in `__init__` and never changes it, so the
+      pointer is the same few pixels of crosshair whether the tool in hand
+      paints 1 px wide or 200 — which is the spin box's full range. The forum's
+      t507 asks X8 to let him *recolour* the eraser's circle because on some
+      images he cannot see where it is; here there is no circle to recolour,
+      which makes this a gap one step behind the one he reported.
+- [ ] **A painting tool on a layer that cannot take paint says nothing.**
+      Measured: with a Levels adjustment layer active, a brush stroke writes
+      red into that layer's `img`, consumes an undo slot, and changes the
+      composite by nothing at all — `add_adjust_layer`'s own docstring calls
+      that image a *"placeholder (never drawn)"*, and the compositor skips it.
+      Group markers are skipped the same way. No cursor change, no status line,
+      no refusal. This is the forum's t447 exactly — *"I try to use the eraser
+      tool but the cursor remains as a block"* — including the answer its helper
+      gave, which is the behaviour this app owes and does not have: *"I would
+      expect the cursor to be a 'Not Allowed' symbol if there's any reason why
+      the chosen operation can't currently be performed."* X8's cause was a
+      locked layer, which PAINTcanvas does not have; the silence is ours.
+- [ ] **Tool and text defaults that persist.** Every new text layer starts from
+      `mousePressEvent`'s own literals, and the brush size, wand tolerance and
+      the rest reset with the process. The forum's t407 is a user building
+      twenty-odd movie titles and changing four things — colour, font, size,
+      weight — on every one, told by the thread that no, there is no way to set
+      them up front. This is cross-cutting: it is item **X-3** in WEBcreator's
+      register (*defaults that do not persist*), reported in all five Serif
+      apps, so the mechanism belongs to the suite and only the control list is
+      this app's. Noted here, owned there.
 
 ## H. Colour and Greyscale  (guide ch. 8, p. 99)
 
@@ -306,6 +409,17 @@ with a reason when it is absent; on this machine both ran.
 - [x] A histogram, which every Levels and Curves page leans on —
       `test_histogram_widget_constructs`
 - [x] Greyscale conversion offered — `test_greyscale_conversion_is_offered`
+- [x] **Colourising a black-and-white photograph** — wand-select a tone, mask a
+      colour layer to the selection, blend it as Colour, and the photograph's
+      own luminance survives while the hue arrives: measured at 198.8 on a
+      subject whose tone was 200, where flat blue would have dragged it to 78.
+      The unselected grey is untouched to the byte. The forum found this twice
+      from opposite ends — t1030 stays on PhotoPlus *"for colourising comics,
+      using the Select and Fill functions, and I haven't found those anywhere
+      else"*, and t1224 is a whole topic where nobody could name an in-app
+      answer and the thread settled on MyHeritage and ChatGPT. Three existing
+      parts composed, so this box is the composition and the case is its proof —
+      `test_a_grey_photo_is_colourised_by_selecting_and_filling`
 - [ ] **Colour modes (p. 104).** No mode switching at all: no CMYK, no indexed
       colour, no duotone, no 16-bit-per-channel. Everything is 8-bit RGBA. Half
       of chapter 8 with nothing behind it.
@@ -320,10 +434,22 @@ with a reason when it is absent; on this machine both ran.
 - [x] An export optimiser (Reduce File Size) — `test_optimiser_reachable`
 - [x] And it optimises: quality 20 comes out smaller than quality 95 —
       `test_optimiser_actually_shrinks`
+- [x] **What is on screen is what is written.** The display and the save path
+      call the same `composited()`, so there is no second flattener to disagree
+      with the first — but the register does not tick arguments, so the case
+      builds the forum's own shape (a layer masked over half its width), takes
+      the screen's composite, writes the file through the app's save path, reads
+      it back and compares all 256 pixels. The forum's t272 is a masked layer
+      that looked right on screen, published right to PDF, and came out of the
+      JPEG with half the image unmasked —
+      `test_the_screen_and_the_exported_file_are_the_same_composite`
 - [ ] **Printing the image (p. 108).** There is no print path for the document
       at all. `QPrinter` appears exactly once in `paint.py`, inside the help
       viewer, which prints the *manual*. The one chapter-level feature in the
-      guide with no counterpart whatsoever.
+      guide with no counterpart whatsoever. The forum's t453 is here too — a
+      user getting two A4 photos onto one A3 sheet, which needs this box, the
+      clipboard box in **C** and the move box in **C**, and so is the single
+      topic that lands on the most open boxes at once.
 - [ ] Print layout: tiling, multiple-up, crop marks (p. 110).
 
 ## J. X8's own *New features* list  (guide ch. 1, pp. 3–5)
@@ -406,6 +532,16 @@ other way: *"Edit in Serif PhotoPlus"*.
       it is taken, all 46 PhotoStack sections are out of scope here and none of
       them is counted as a gap in **A**–**J**.
 
+Two of the forum's 23 PhotoPlus topics are PhotoStack topics and are declined
+here on this section's reasoning rather than on their merits: t269 (it will not
+shut down, holds 25% of a CPU, and the taskbar icon then does nothing) and t699
+(is the tag hierarchy a file you can carry to a new PC?). Both are squarely
+chapter 3 of a guide this app has no counterpart to. t94 is the lineage note
+that goes with them — *"PhotoPlus X5 still serves me well along with PhotoPlus
+Organizer"* — which is PhotoStack under the name it had before X8 renamed it,
+and is the only evidence in the corpus of how the pair were actually used
+together.
+
 ## M. Serif's PhotoPlus videos — the source this pass did not read
 
 WEBcreator's register needed two passes because its first was written off
@@ -425,12 +561,77 @@ text in the subject set. The card budgeted for 8 videos; it is 88.
       tutorials is a reading pass in its own right, which is why it is its own
       card and not a box someone ticks in passing.
 
-## N. The forum's PhotoPlus topics — the other source this pass did not read
+## N. The forum's PhotoPlus topics, all 23, triaged
 
 `~/.local/share/paperclip-tools/serif-forum/forum-corpus.json` holds 390
 topics. **23** are PhotoPlus: **130 posts, 45,386 characters**. Small beside
-WebPlus's 123 topics, so this is hours rather than days — but it is the only
-source that says what users actually asked for, and JAN-677 found it produced
-real register lines for WEB rather than confirmations.
+WebPlus's 123 topics, so this was hours rather than days — but it is the only
+source that says what users actually *asked for*, and JAN-677 found it produced
+real register lines for WEB rather than confirmations. JAN-785 read all 130
+posts and this is the result.
 
-- [ ] One verdict per topic, folded into **A**–**K** or declined with a reason.
+**One verdict per topic, and the verdict names its evidence.** Every row was
+read against the post it came from; every "already satisfied" was checked
+against `paint.py` and not against memory, because a register that confirms
+what somebody remembered is the fault this file exists to prevent. Where the
+check found the claim true of this app too, the row says so in those words.
+
+| topic | the forum's claim | verdict | evidence |
+| --- | --- | --- | --- |
+| **t94** | *"PhotoPlus X5 still serves me well along with PhotoPlus Organizer"*, and three more users naming the Serif app they still open | **declined — lineage, not a request** | No claim to test. Kept for one fact: Organizer is PhotoStack under the name it had before X8, which is **L**'s subject |
+| **t242** | a transparent PNG used as a shape mask — how do you get a *second* photo into the shape's hole? | **satisfied, by one of the thread's two routes** | Magic-Wand the shape, then Add Layer Mask from the selection: both ticked (`test_magic_wand_selects_by_colour`, `test_mask_from_selection`), so the workflow completes. The other route — Ctrl-click the thumbnail for a selection of the layer's opaque pixels — is missing, and is a new open box in **C** |
+| **t269** | PhotoStack will not shut down, holds 25% of a CPU, and its icon then does nothing | **declined — PhotoStack** | **L**. A photo organizer, not an editor |
+| **t272** | **a layer mask right on screen and half-ignored in the exported JPEG** | **already satisfied, by construction — and now pinned** | The display and every write call the same `composited()`, so there is no second flattener to disagree with the first. New tick in **I**, driving the forum's own shape rather than arguing it: `test_the_screen_and_the_exported_file_are_the_same_composite`. The thread's other half — what the three mask icons do, and shift-click to disable one — is a new open box in **C** |
+| **t407** | font, size, weight and colour reset on every new text layer; twenty-odd titles, four changes each, and the thread confirms there is no way to set them up front | **real gap — cross-cutting, so noted not owned** | True here: every text layer starts from literals in `mousePressEvent`. This is WEBcreator's item **X-3**, reported in all five Serif apps, so the mechanism is the suite's. New open box in **G**, which says exactly that |
+| **t447** | *"I try to use the eraser tool but the cursor remains as a block"* — a tool that does nothing and says nothing | **real gap, and worse here than in X8** | X8's cause was a locked layer, which this app does not have. Measured here instead: a brush stroke on an adjustment layer writes red into an image the compositor never draws, spends an undo slot, and changes the picture by nothing — no cursor change, no status line, no refusal. The thread's helper names the behaviour we owe: *"I would expect the cursor to be a 'Not Allowed' symbol."* New open box in **G** |
+| **t453** | two A4 photos side by side on one A3 sheet | **real gap ×3 — the topic that lands on the most open boxes at once** | Needs printing (**I**, already open), the clipboard (**C**, new) and a way to move a layer (**C**, new). Canvas Size, the thread's own first step, is ticked |
+| **t507** | the Standard Eraser's circle is hard to see on some images — can its colour or its thickness be changed? | **real gap, one step behind the one reported** | `Qt.CrossCursor`, set once in `__init__`, for every tool at every size the spin box offers from 1 to 200 px. There is no circle here to recolour. New open box in **G** |
+| **t596** | a silent command-line install carrying a serial, across 150 machines | **declined — not the app** | Deployment of a licensed Windows product; the thread's own answer was the licence terms. PAINTcanvas has no product key to pass |
+| **t630** | extend a group photo sideways to put back someone cropped off at the edge | **satisfied as the thread resolved it; the literal wish declined** | Its answer is Cutout Studio twice and then the Clone tool, all three ticked — though the paste and the reposition in the middle of it are the two new **C** boxes. The literal question, *"will this extend beyond the limits of the larger picture"*, was answered **no** in X8 as well, so content-aware extend is a **K** candidate and not an X8 parity line |
+| **t655** | a sphere montage; the notes are long lost and the thread's only answer is a Photoshop video | **real gap — small** | Effects ▸ Distort holds Motion Trail, Twirl, Depth of Field and Liquify; a sphere is the one classic warp absent, and Liquify can be driven there by hand. New open box in **E** |
+| **t699** | is the PhotoStack tag hierarchy a file you can carry to a new PC? | **declined — PhotoStack** | **L** |
+| **t707** | brush tips fail to save, one error dialog per tool, and the Brush tools crash; the fix costs *"my keyboard shortcuts and toolbar modifications"* | **two findings, neither of them the one reported** | The `.tbr` fault is X8's own per-tool AppData state, which this app does not keep and cannot reproduce. What the topic *proves* is that X8 had customisable shortcuts and toolbars worth a user's distress at losing: shortcuts and *reset user settings* are both new open boxes in **A**, and customisable toolbars was already one |
+| **t744** | PhotoPlus X5 stops launching on Win 11; Visual C++, a factory reset and the System File Checker all fail; a clean Windows install fixes it. 32 posts, the longest topic in the set | **declined as platform — one line salvaged, one more confirmed** | Windows rot, with a sub-thread about an external DVD drive. Post 17's *"Graphic filter not found"* on Save cannot arise here: the save is Qt's own image writer, not a separately-installed filter. The factory reset three people reach for is the **A** box above |
+| **t758** | a reinstall with the wrong product key; and *"the UI fonts and toolbars are microscopic to the point where they are unusable"* on a Win 11 laptop, compatibility mode no help | **one declined, one real gap** | Keys and compatibility mode are not ours. The HiDPI half is: chrome fonts set with `setPixelSize`, and the only zoom in the app is the guide viewer's. The thread's answer was third-party registry tweaks. New open box in **A** |
+| **t811** | alt-click then click used to stamp a clone and now will not | **satisfied — and the thread's fallback is a gap** | Clone with a Ctrl-click source is ticked (`test_clone_tool_present`); the user wanted a stamp and the right answer is brush strokes, which is what this app does. Resolved in-thread by a reinstall. Nine posts of it, though, are two helpers talking him through copy, paste-as-new-layer and move — the two new **C** boxes — so the thread cannot be followed here at all |
+| **t861** | batch-resizing scanned negatives fails with *"The parameter is incorrect"*, whatever adjustment is chosen | **real gap — and not the bug reported** | There is no batch processing at all: `batch` occurs once in `paint.py`, in a comment about brush dabs. New open box in **B** |
+| **t868** | is v18.0.0.15 the last X8 patch? | **declined — no claim** | It is |
+| **t1030** | PhotoPlus unobtainable, Starter Editions dead; and *"I mostly use it for colourising comics, using the Select and Fill functions, and I haven't found those anywhere else"* | **already satisfied — and now ticked** | Availability is not ours. Select-and-fill colourising is, and it works: new tick in **H**, measured |
+| **t1183** | a 1920×1080 grid re-divided from one subdivision to two, whose subdivision lines are then too faint to see | **real gap, two levels behind the one reported** | There is no grid on this canvas, no ruler, no guide and no snapping; every `grid` in `paint.py` is a NumPy mesh or a Qt layout. New open box in **A** |
+| **t1186** | *"particularly I like photo adjust and photo fix for ease of use"* — a long-term X5 user shopping for a modern one-touch equivalent and being sent to Affinity and Photoshop Elements | **already satisfied, and the most useful confirmation in the set** | PhotoFix Studio and PhotoFix Auto are both ticked (`test_photofix_studio_runs_a_pass`, `test_photofix_auto_proposes_settings`). The one topic that says plainly which X8 feature a user of thirteen years would not give up, and the register already had it |
+| **t1206** | where is the X5 product key? | **declined — not the app** | Help ▸ Registration Wizard, on the old machine |
+| **t1224** | how do you colourise a black-and-white photograph? Nobody in nine posts can name an in-app answer; the thread settles on MyHeritage, Canva and ChatGPT | **real question, answered — by the same new tick as t1030** | **H**, and it is worth noting that the thread's own fallbacks all failed on their test image while the in-app route keeps the photograph's tones to within 1.2 of 200 |
+
+**Count.** Twenty-three topics, twenty-three verdicts: **9 real gaps**, **7
+already satisfied** (two of them now carrying a tick that did not exist before,
+and two more satisfied only along the route the thread did *not* take), and **7
+declined** — four because they are about installing, licensing or patching a
+Windows product rather than about an editor, two because they are PhotoStack,
+and one because it contains no claim.
+
+**What it was worth.** JAN-677 predicted the forum would produce new register
+lines for WEB rather than confirmations, and it does the same here: the boxes
+this triage added sit in **A**, **B**, **C**, **E** and **G**, and the ticks in
+**H** and **I**. `python3 tools/parity-counts.py --app paint` has the
+arithmetic, as always.
+
+Two of them are the kind of finding no amount of re-reading the guide would
+have produced, because the guide has no chapter for a thing being *absent*:
+
+1. **A layer's pixels cannot be moved** — no Move tool, and no translation term
+   in Free Transform's matrix. Three separate topics (t453, t630, t811)
+   describe a workflow that stops dead on it, and the guide pass had recorded
+   only the symptom one level down, as a `.spp` reader note about layer offsets.
+2. **There is no clipboard** — and `CONTROL_HINTS['edit']` says *"Undo, the
+   clipboard, and the current selection"* on hover, so the app promises it. The
+   same three topics reach for Ctrl+C and Ctrl+L by name.
+
+Together they are why three of the twenty-three topics describe something
+PAINTcanvas cannot do at all, in threads whose helpers considered the matter
+too obvious to dwell on.
+
+And one is a correctness finding rather than a missing feature: **t447's silent
+tool**, measured above, where a brush on an adjustment layer spends an undo slot
+to change nothing and tells the user nothing. A locked layer — X8's cause — does
+not exist here, so no reading of the guide could have found it; it took a user
+describing the symptom.
