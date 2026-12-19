@@ -25,6 +25,14 @@ from YouTube Video down. `ToolRail.reflow()` is the fix in both apps: a
 `QToolBar` cannot wrap, so the rail hands its overflow to a second toolbar
 beside it, which is the "both bars" Jan asked for.
 
+The other half of the card is the same rail read for what it *draws*. Four
+entries -- Page, Index Page, News from a Link and Hyperlink -- named theme icons
+that most desktops do not carry, so `ticon` handed back an empty icon and an
+icon-only bar fell back to the action's text: four words standing among the
+icons, and 53px (PAGE) / 83px (WEB) of rail width spent on them. Jan asked for
+icons on 19 December; `page_action_icon()` paints them, and this guard fails on
+any rail entry that has no icon on either the action or its button.
+
 Walked at several window heights because the number of columns is a function of
 one: the rail must grow a column on a short window *and give it back* on a tall
 one, and a build that simply always draws two columns must fail here rather than
@@ -89,7 +97,7 @@ def settle():
 
 def measure():
     bars = [rail] + list(getattr(rail, "_cols", []))
-    shown, hidden, chevrons = [], [], []
+    shown, hidden, chevrons, labelled = [], [], [], []
     for b in bars:
         ext = b.findChild(QToolButton, "qt_toolbar_ext_button")
         if ext is not None and ext.isVisible():
@@ -99,6 +107,15 @@ def measure():
                 continue
             bw = b.widgetForAction(a)
             (shown if bw is not None and bw.isVisible() else hidden).append(a.text())
+            # An icon-only rail draws the action's *text* when it has no icon, so
+            # an entry whose theme icon is missing arrives as a word among the
+            # icons. The flyouts are addWidget()ed, so their icon is on the button
+            # rather than on the action -- look at both before calling it bare.
+            icon = a.icon()
+            if icon.isNull() and bw is not None and callable(getattr(bw, "icon", None)):
+                icon = bw.icon()
+            if icon.isNull() and a.text():
+                labelled.append(a.text())
     return {
         "height": w.height(),
         "tools": len([a for a in getattr(rail, "_order", rail.actions())
@@ -106,6 +123,7 @@ def measure():
         "shown": len(shown),
         "hidden": hidden,
         "chevrons": chevrons,
+        "labelled": labelled,
         "columns": [b.width() for b in bars if b.isVisible()],
     }
 
@@ -165,6 +183,11 @@ def main() -> int:
             faults.append(f"{app_dir}: could not be measured -- {r['error']}")
             continue
         rows = r["rows"]
+        # Does not vary with the window height, so it is asked once per app.
+        if rows[0]["labelled"]:
+            faults.append(f"{app_dir}: {len(rows[0]['labelled'])} rail entries have no "
+                          f"icon and are drawn as their text: "
+                          f"{', '.join(rows[0]['labelled'])} (JAN-782)")
         for row in rows:
             where = f"{app_dir} at {row['height']}px tall"
             if row["chevrons"]:
@@ -227,8 +250,8 @@ def main() -> int:
 
     total = sum(rows[0]["tools"] for _, rows in counted)
     print(f"tool rail: OK -- {total} tools across {len(counted)} rails, all on the "
-          f"screen with no overflow chevron at {len(HEIGHTS)} window heights "
-          f"({HEIGHTS[0]}-{HEIGHTS[-1]}), and one View toggle still hides the lot")
+          f"screen with an icon each and no overflow chevron at {len(HEIGHTS)} window "
+          f"heights ({HEIGHTS[0]}-{HEIGHTS[-1]}), and one View toggle still hides the lot")
     return 0
 
 
