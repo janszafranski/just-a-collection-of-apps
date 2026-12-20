@@ -39,6 +39,13 @@ The three pieces, in the order the guide introduces them:
   original photos being overwritten" (p. 6). The editor's History dock is
   per-session undo over one open document; this is the ``edit`` table, and it is
   still there next week.
+* :func:`share_items` / :func:`share_export` / :func:`apply_watermarks` /
+  :func:`email_photos` / :func:`pan_source_rect` — chapter 7, minus its window.
+  The Share dialog's own order is the thing to preserve: it asks *what*
+  (Selection, Quick album, named album) before it asks *how*, and every one of
+  those is a function here rather than a copy inside each method's pane. The
+  watermark goes on the **shared copy** and never on the original, which is why
+  :func:`share_export` has no code path that opens the source for writing.
 """
 
 import contextlib
@@ -48,6 +55,7 @@ import re
 import shutil
 import sqlite3
 import struct
+import tempfile
 import threading
 import time
 
@@ -3902,6 +3910,680 @@ def develop(catalogue, path, kind, params=None, dest=None, at=None):
 
 
 # --------------------------------------------------------------------------
+# Sharing — chapter 7, pp. 95-116, without the window on it
+# --------------------------------------------------------------------------
+#
+# "Sharing your photos takes place from a single Share dialog" (p. 97), and the
+# dialog's own order is the thing to get right: it asks **what** before it asks
+# **how**. Every one of the guide's methods repeats the same step 4 — *Select an
+# Items to Export / Print / Email option*, with the same three answers — and only
+# then reshapes itself for the method. So the "what" is one function here
+# (:func:`share_items`) and not a copy inside each method's pane, which is the
+# shape section **I**'s existing export and print paths do not have: they share
+# the open document and never ask.
+#
+# What is in this half: the question, the watermarker, the resize-and-quality
+# pass that writes the shared copy, and the two halves of the email hand-off.
+# What is not: the dialog, which is Qt and sits with the other widgets at the
+# foot of the file.
+
+#: The guide's sharing methods (p. 97), as ``(key, label, verb)`` — the verb is
+#: what the bottom-right button says, which p. 100 is explicit about ("click
+#: Export, Print, Email, or Upload"). *Upload* is absent on purpose and not by
+#: omission: ``L-41``-``L-43`` of the register decline Facebook, Flickr and
+#: Dropbox on their 2013 APIs, and an Upload button that could only ever put up
+#: an apology is worse than a dialog that offers three things it can do.
+SHARE_METHODS = (
+    ('export', 'Export Images', 'Export'),
+    ('print', 'Print', 'Print'),
+    ('email', 'Email', 'Email'),
+)
+
+#: *Choosing items for sharing* (p. 98): "the currently selected photos, all
+#: photos in a previously created album, or photos in a Quick album".
+SHARE_SCOPES = (
+    ('selection', 'Selection'),
+    ('quick', 'Quick Album'),
+    ('album', 'Album'),
+)
+
+
+def share_items(catalogue, scope='selection', selection=(), album=None):
+    """Which photos a share acts on — p. 98's question, answered once.
+
+    *scope* is one of :data:`SHARE_SCOPES`' keys. ``'selection'`` takes the
+    paths the grid handed in and asks the catalogue nothing; ``'quick'`` and
+    ``'album'`` ask it, so a Quick album filled in another session shares
+    correctly on a grid with nothing selected at all.
+
+    Returns a list of paths in the order the guide's own preview pane shows them
+    — the selection in the order it was given, an album in path order, which is
+    what :meth:`Catalogue.album_photos` already returns. Paths that are no
+    longer on the disk are dropped, because a share is about to open each of
+    them and a missing file is not an error worth refusing the other nine for.
+    """
+    if scope == 'selection':
+        paths = [os.path.abspath(p) for p in selection]
+    elif scope == 'quick':
+        paths = [r['path'] for r in catalogue.album_photos(catalogue.quick_album())]
+    elif scope == 'album':
+        if album is None:
+            return []
+        row = catalogue.album(album)
+        if row is None:
+            return []
+        paths = [r['path'] for r in catalogue.album_photos(row['id'])]
+    else:
+        raise ValueError('no such sharing scope: %r (try %s)'
+                         % (scope, ', '.join(k for k, _ in SHARE_SCOPES)))
+    return [p for p in paths if os.path.isfile(p)]
+
+
+# -- Watermarking photos, p. 112 -------------------------------------------
+#
+# WEBcreator has one of these already — ``apply_watermark`` in
+# ``apps/webcreator/webcreator.py``, the one JAN-677 found a refactor had
+# silently dropped and put back — and the card asks that it be read before a
+# second is written. It was. This is a **port of its shape rather than a second
+# design**: the same promise that the input image is never mutated and a new one
+# comes back, the same corner/centre/tile positions, the same opacity-and-scale
+# pair, the same "skip anything too small to be a photograph" guard.
+#
+# What could not be reused is the mechanism. WEBcreator's is ``QImage`` and
+# ``QPainter`` and resolves its logo out of ``site['assets']``; part 5 of
+# ``docs/ORGANISER-DESIGN.md`` forbids this module from importing Qt at module
+# scope, and each app in the collection is self-contained, so there is no import
+# that would reach it. Pillow is what every other pixel in this file goes
+# through, and it is what the watermark goes through too.
+#
+# The guide's own shape sits on top of that: a **Presets** tab of ready
+# watermarks chosen at share time (p. 113), a **Custom** tab that adds several at
+# once out of a *Watermarks available* list (p. 114), and **placeholders** so a
+# preset can carry your own text (p. 114's note, and p. 115's "it therefore makes
+# sense to change the watermark to reflect your own details").
+
+#: Only stamp something big enough to be a photograph. WEBcreator's number, for
+#: WEBcreator's reason: a 48 px icon with "CONFIDENTIAL" across it is not a
+#: protected photo, it is a ruined button.
+WATERMARK_MIN = 200
+
+#: Where a stamp sits, as ``(key, label)``. The five corners-and-middle of
+#: WEBcreator's ``_wm_xy`` plus its tile, which is the one the guide's repeating
+#: cross preset needs.
+WATERMARK_POSITIONS = (
+    ('tl', 'Top left'), ('tr', 'Top right'), ('bl', 'Bottom left'),
+    ('br', 'Bottom right'), ('centre', 'Centre'), ('tile', 'Tiled'),
+)
+
+#: What a placeholder stands for, and what it stands for when nobody has said.
+#: ``My Company`` and the year are the guide's own defaults, named on p. 115 —
+#: "your previewed photo will show a watermark displaying 'My Company' and the
+#: year. It therefore makes sense to change the watermark to reflect your own
+#: details!" — which is exactly the sentence this table is here to make true.
+WATERMARK_DEFAULTS = {
+    'company': 'My Company',
+    'author': '',
+    'title': '',
+}
+
+#: The placeholders a preset's text may carry, in the square-bracket form the
+#: Text field shows them in. ``[year]`` and ``[date]`` are answered from the
+#: clock rather than from the table above, because a year somebody typed last
+#: January is a year that is now wrong.
+WATERMARK_PLACEHOLDERS = ('company', 'author', 'title', 'year', 'date', 'filename')
+
+#: The *Watermarks available* list (p. 114). Each is a plain dict so a user's
+#: own — built from one of these, p. 115 step 4 — is the same kind of thing with
+#: no class to subclass. ``text`` carries placeholders; ``mark`` is a drawn
+#: glyph for the two the guide shows as a shape rather than as words ("some
+#: watermarks will show as a cross, show a padlock symbol, or display the text
+#: 'CONFIDENTIAL'").
+WATERMARK_PRESETS = (
+    {'name': 'Watermarked', 'text': 'Watermarked [year]', 'pos': 'br',
+     'opacity': 55, 'scale': 25, 'colour': (255, 255, 255)},
+    {'name': 'Company Name', 'text': '[company] [year]', 'pos': 'br',
+     'opacity': 55, 'scale': 25, 'colour': (255, 255, 255)},
+    {'name': 'Copyright', 'text': '© [year] [company]', 'pos': 'bl',
+     'opacity': 70, 'scale': 20, 'colour': (255, 255, 255)},
+    {'name': 'CONFIDENTIAL', 'text': 'CONFIDENTIAL', 'pos': 'centre',
+     'opacity': 40, 'scale': 45, 'colour': (255, 60, 60)},
+    {'name': 'Cross', 'mark': 'cross', 'pos': 'tile',
+     'opacity': 25, 'scale': 30, 'colour': (255, 255, 255)},
+    {'name': 'Padlock', 'mark': 'padlock', 'pos': 'tr',
+     'opacity': 60, 'scale': 15, 'colour': (255, 255, 255)},
+)
+
+
+def watermarks_available():
+    """The *Watermarks available* list, by name, in the guide's own order."""
+    return tuple(w['name'] for w in WATERMARK_PRESETS)
+
+
+def watermark_preset(name):
+    """One preset by name, as a fresh dict the caller may edit.
+
+    A copy and not the table's own row: p. 115 step 5 is the user replacing the
+    placeholder text in a preset they selected, and a dialog that handed out the
+    module constant would have the next share carry the last user's company.
+    """
+    for w in WATERMARK_PRESETS:
+        if w['name'] == name:
+            return dict(w)
+    raise ValueError('no such watermark: %r (try %s)'
+                     % (name, ', '.join(watermarks_available())))
+
+
+def expand_placeholders(text, values=None, when=None, path=None):
+    """Put the user's own details into a preset's text (p. 114).
+
+    ``[company]``, ``[author]`` and ``[title]`` come out of *values*, falling
+    back to :data:`WATERMARK_DEFAULTS`; ``[year]`` and ``[date]`` come off the
+    clock; ``[filename]`` off the photo being stamped. An unknown placeholder is
+    **left exactly as it was written** rather than emptied — a watermark reading
+    ``[copyrite]`` is a typo somebody can see and fix, and one reading nothing at
+    all is a watermark that silently stopped protecting the photo.
+    """
+    if not text:
+        return ''
+    stamp = time.localtime(when) if when is not None else time.localtime()
+    table = dict(WATERMARK_DEFAULTS)
+    table.update({k: v for k, v in (values or {}).items() if v is not None})
+    table['year'] = time.strftime('%Y', stamp)
+    table['date'] = time.strftime('%d %B %Y', stamp)
+    table['filename'] = os.path.basename(path) if path else ''
+
+    def one(match):
+        key = match.group(1).strip().lower()
+        if key in table:
+            return str(table[key])
+        return match.group(0)
+
+    return re.sub(r'\[([^\[\]]*)\]', one, text)
+
+
+def watermark_applies(image):
+    """True only for something content-sized — WEBcreator's size guard, kept."""
+    return bool(image is not None
+                and min(image.size) >= WATERMARK_MIN)
+
+
+def _watermark_xy(pos, box_w, box_h, mark_w, mark_h, margin):
+    """Top-left pixel for a ``mark_w`` x ``mark_h`` stamp in corner/centre *pos*.
+
+    WEBcreator's ``_wm_xy``, spelled out rather than nested into one expression:
+    it is the piece a reader of either app comes to this function to check.
+    """
+    if pos in ('tl', 'bl'):
+        x = margin
+    elif pos in ('tr', 'br'):
+        x = box_w - mark_w - margin
+    else:
+        x = (box_w - mark_w) // 2
+    if pos in ('tl', 'tr'):
+        y = margin
+    elif pos in ('bl', 'br'):
+        y = box_h - mark_h - margin
+    else:
+        y = (box_h - mark_h) // 2
+    return max(0, int(x)), max(0, int(y))
+
+
+def _watermark_font(px):
+    """A font of roughly *px* pixels, out of the fonts this app already ships.
+
+    ``apps/paint/fonts`` is installed beside ``paint.py`` and already carries
+    the typefaces the text tool offers, so a watermark needs no font of its own
+    and no fontconfig lookup that could come back with nothing. Pillow's
+    built-in bitmap font is the fallback, which draws small but draws.
+    """
+    from PIL import ImageFont
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fonts')
+    for name in ('Anton.ttf', 'ArchivoBlack.ttf', 'AlegreyaSansSC-Regular.ttf'):
+        candidate = os.path.join(here, name)
+        if os.path.isfile(candidate):
+            try:
+                return ImageFont.truetype(candidate, max(8, int(px)))
+            except Exception:                                   # pragma: no cover
+                break
+    try:
+        return ImageFont.load_default(max(8, int(px)))
+    except TypeError:                                           # pragma: no cover
+        return ImageFont.load_default()
+
+
+def _draw_mark(draw, kind, box, colour, width):
+    """The two watermarks the guide draws as a shape and not as words."""
+    x, y, w, h = box
+    if kind == 'cross':
+        draw.line((x, y, x + w, y + h), fill=colour, width=width)
+        draw.line((x + w, y, x, y + h), fill=colour, width=width)
+        return
+    # A padlock: a body, and a shackle over it.
+    body = (x, int(y + h * 0.45), x + w, y + h)
+    draw.rectangle(body, outline=colour, width=width)
+    draw.arc((int(x + w * 0.2), y, int(x + w * 0.8), int(y + h * 0.7)),
+             start=180, end=360, fill=colour, width=width)
+
+
+def _stamp_size(watermark, box_w, box_h, text, font=None):
+    """How big one stamp is, before it is placed. ``(w, h, font)``."""
+    scale = max(1, min(100, int(watermark.get('scale', 25)))) / 100.0
+    if watermark.get('mark'):
+        side = max(8, int(min(box_w, box_h) * scale * 0.6))
+        return side, side, None
+    # The font height scales with the photo, exactly as WEBcreator's does, so
+    # the same preset reads the same on a phone snap and on a 24 megapixel file.
+    px = max(10, int(min(box_w, box_h) * (0.015 + scale * 0.12)))
+    font = font or _watermark_font(px)
+    left, top, right, bottom = font.getbbox(text or ' ')
+    return max(1, right - left), max(1, bottom - top), font
+
+
+def apply_watermark(image, watermark, values=None, when=None, path=None):
+    """Composite one watermark onto a **copy** of a Pillow *image*.
+
+    The input is never mutated — the promise WEBcreator's version makes and the
+    reason both of them convert before they draw. Returns the new image; returns
+    the input unchanged when the photo is too small to be worth stamping
+    (:func:`watermark_applies`) or the watermark has nothing to draw.
+    """
+    from PIL import Image, ImageDraw
+    if image is None or not watermark:
+        return image
+    if not watermark_applies(image):
+        return image
+    text = expand_placeholders(watermark.get('text'), values, when, path)
+    if not text and not watermark.get('mark'):
+        return image
+
+    out = image.convert('RGBA')
+    box_w, box_h = out.size
+    margin = max(8, int(min(box_w, box_h) * 0.03))
+    alpha = int(round(max(0, min(100, int(watermark.get('opacity', 55)))) * 2.55))
+    colour = tuple(watermark.get('colour', (255, 255, 255))) + (alpha,)
+    width = max(1, int(min(box_w, box_h) * 0.004))
+    mark_w, mark_h, font = _stamp_size(watermark, box_w, box_h, text)
+    # Drawn on a transparent layer and alpha-composited rather than straight onto
+    # the photo: a tiled stamp overlaps itself at the edges, and painting with a
+    # translucent ink twice over makes those overlaps darker than the rest.
+    layer = Image.new('RGBA', out.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    pos = watermark.get('pos', 'br')
+    if pos == 'tile':
+        step_x, step_y = mark_w + margin * 2, mark_h + margin * 2
+        for y in range(margin, box_h, step_y):
+            for x in range(margin, box_w, step_x):
+                _place(draw, watermark, (x, y, mark_w, mark_h), text, font,
+                       colour, width)
+    else:
+        x, y = _watermark_xy(pos, box_w, box_h, mark_w, mark_h, margin)
+        _place(draw, watermark, (x, y, mark_w, mark_h), text, font, colour, width)
+    out.alpha_composite(layer)
+    if image.mode == 'RGBA':
+        return out
+    # Back to the mode it came in as, except for a palette: quantising a
+    # watermark back into 256 colours is how a stamp turns into a stain, so a
+    # GIF's shared copy comes out as RGB and is saved as one.
+    return out.convert('RGB' if image.mode in ('P', 'L', '1') else image.mode)
+
+
+def _place(draw, watermark, box, text, font, colour, width):
+    if watermark.get('mark'):
+        _draw_mark(draw, watermark['mark'], box, colour, width)
+    else:
+        # ``anchor='lt'`` and the bbox's own offset, so the box measured by
+        # ``_stamp_size`` is the box the glyphs land in -- a descender hanging
+        # off the bottom of a corner stamp is the tell that it was not.
+        left, top, _right, _bottom = font.getbbox(text or ' ')
+        draw.text((box[0] - left, box[1] - top), text, font=font, fill=colour)
+
+
+def apply_watermarks(image, watermarks=(), values=None, when=None, path=None):
+    """The *Watermarks used* list (p. 116) — several, in order, onto one copy.
+
+    The Custom tab's whole point: "select it in the Watermarks available list
+    and then click Add", several times over. Each is composited onto the result
+    of the one before, so a tiled cross under a corner padlock is both.
+    """
+    out = image
+    for watermark in watermarks or ():
+        if isinstance(watermark, str):
+            watermark = watermark_preset(watermark)
+        out = apply_watermark(out, watermark, values, when, path)
+    return out
+
+
+# -- Writing the shared copy, pp. 99-101 ------------------------------------
+
+#: The preset thumbnails (p. 99), per method. The guide's own table says what
+#: each method's presets vary: Export is "photo quality options, metadata
+#: control, watermark options", Email is "photo size options, photo quality
+#: options, compression and watermark options". So a preset is a long edge, a
+#: quality, whether the metadata rides along, and which watermark — which is
+#: four fields and not a class.
+#:
+#: ``long_edge`` of 0 means "leave the photo the size it is".
+SHARE_PRESETS = {
+    'export': (
+        {'key': 'original', 'label': 'Original size, best quality',
+         'long_edge': 0, 'quality': 95, 'metadata': True, 'watermark': None},
+        {'key': 'large', 'label': 'Large — 2048 px',
+         'long_edge': 2048, 'quality': 90, 'metadata': True, 'watermark': None},
+        {'key': 'watermarked', 'label': 'Watermarked',
+         'long_edge': 2048, 'quality': 90, 'metadata': True,
+         'watermark': 'Watermarked'},
+        {'key': 'company', 'label': 'Company Name',
+         'long_edge': 2048, 'quality': 90, 'metadata': True,
+         'watermark': 'Company Name'},
+    ),
+    'email': (
+        {'key': 'small', 'label': 'Small — 800 px',
+         'long_edge': 800, 'quality': 80, 'metadata': False, 'watermark': None},
+        {'key': 'medium', 'label': 'Medium — 1600 px',
+         'long_edge': 1600, 'quality': 85, 'metadata': False, 'watermark': None},
+        {'key': 'confidential', 'label': 'Confidential',
+         'long_edge': 1600, 'quality': 85, 'metadata': False,
+         'watermark': 'CONFIDENTIAL'},
+    ),
+    # Print's presets are layouts and not file sizes -- "multi-picture layouts
+    # (using various paper sizes) ... and contact sheets" (p. 99) -- so they
+    # name a mode of ``paint.py``'s print engine and carry no quality at all.
+    # The watermark still rides along, because a contact sheet of somebody
+    # else's photographs is exactly what a watermark is for.
+    'print': (
+        {'key': 'single', 'label': 'One photo per sheet',
+         'mode': 'single', 'cols': 1, 'rows': 1, 'watermark': None},
+        {'key': 'layout', 'label': 'Multi-picture layout — 2 × 2',
+         'mode': 'layout', 'cols': 2, 'rows': 2, 'watermark': None},
+        {'key': 'contact', 'label': 'Contact sheet — 4 × 5',
+         'mode': 'contact', 'cols': 4, 'rows': 5, 'watermark': None},
+    ),
+}
+
+#: Where exported copies go when nobody has said otherwise. "Your photos will
+#: automatically be saved to the default pictures location on your computer"
+#: (p. 101 step 5), and the Share dialog shows it with a Browse beside it.
+SHARE_SUFFIX = '-shared'
+
+
+def share_presets(method):
+    """The preset thumbnails this method offers, as fresh dicts."""
+    return tuple(dict(p) for p in SHARE_PRESETS.get(method, ()))
+
+
+def share_preset(method, key):
+    for preset in SHARE_PRESETS.get(method, ()):
+        if preset['key'] == key:
+            return dict(preset)
+    raise ValueError('no %s preset called %r (try %s)'
+                     % (method, key, ', '.join(p['key'] for p in SHARE_PRESETS.get(method, ()))))
+
+
+def default_share_dir():
+    """``~/Pictures`` if the desktop has one, else the home directory."""
+    pictures = os.path.expanduser('~/Pictures')
+    return pictures if os.path.isdir(pictures) else os.path.expanduser('~')
+
+
+class ShareResult:
+    """What a share wrote, and what it could not. Both, always.
+
+    ``copies`` are the files that landed, in the order the items were shared;
+    ``skipped`` is ``(path, reason)`` for each one that did not, so a share of
+    forty photos that could open thirty-nine says which the fortieth was rather
+    than reporting forty.
+    """
+
+    __slots__ = ('method', 'dest', 'copies', 'skipped', 'watermarked')
+
+    def __init__(self, method, dest, copies, skipped=(), watermarked=0):
+        self.method = method
+        self.dest = dest
+        self.copies = list(copies)
+        self.skipped = list(skipped)
+        self.watermarked = int(watermarked)
+
+    def __len__(self):
+        return len(self.copies)
+
+    def __repr__(self):
+        return ('ShareResult(method=%r, copies=%d, skipped=%d, watermarked=%d)'
+                % (self.method, len(self.copies), len(self.skipped), self.watermarked))
+
+
+def _fit_long_edge(image, long_edge):
+    from PIL import Image
+    if not long_edge or max(image.size) <= long_edge:
+        return image
+    scale = float(long_edge) / max(image.size)
+    return image.resize((max(1, int(round(image.width * scale))),
+                        max(1, int(round(image.height * scale)))),
+                       Image.LANCZOS)
+
+
+def share_export(paths, dest=None, preset=None, watermarks=(), values=None,
+                 method='export', when=None):
+    """Write the shared **copy** of each photo. The original is never opened
+    for writing, and the register's case hashes its bytes to say so.
+
+    That is the one sentence p. 112 and p. 100 both turn on — "exporting leaves
+    your original file intact", and a watermark that reached the original would
+    be a watermark Jan could not take off. So this function has no code path
+    that writes *path*: it reads, it resizes, it stamps, and it writes a new
+    name in *dest*, which defaults to the pictures folder and not to the
+    original's own directory.
+
+    *watermarks* is the Custom tab's used-list, on top of whichever the preset
+    names; a preset's own is applied first, as the dialog stacks them.
+    """
+    from PIL import Image
+    preset = dict(preset or {})
+    dest = os.path.abspath(dest or default_share_dir())
+    os.makedirs(dest, exist_ok=True)
+    marks = []
+    if preset.get('watermark'):
+        marks.append(preset['watermark'])
+    marks.extend(watermarks or ())
+
+    copies, skipped, stamped = [], [], 0
+    for path in paths:
+        source = os.path.abspath(path)
+        stem, suffix = os.path.splitext(os.path.basename(source))
+        target = _free_name(dest, stem + SHARE_SUFFIX + (suffix or '.jpg'))
+        if os.path.abspath(target) == source or (
+                os.path.exists(target) and os.path.samefile(target, source)):
+            skipped.append((source, 'the shared copy would be the original'))
+            continue
+        try:
+            with Image.open(source) as img:
+                img.load()
+                fmt = img.format or 'JPEG'
+                exif = img.info.get('exif') if preset.get('metadata', True) else None
+                shared = _fit_long_edge(img, preset.get('long_edge'))
+                if shared is img:
+                    shared = img.copy()
+        except Exception as why:
+            skipped.append((source, str(why) or why.__class__.__name__))
+            continue
+        marked = apply_watermarks(shared, marks, values, when, source)
+        if marked is not shared:
+            stamped += 1
+        if fmt in ('JPEG', 'JPG') and marked.mode != 'RGB':
+            marked = marked.convert('RGB')
+        kw = {}
+        if preset.get('quality') and fmt in ('JPEG', 'WEBP'):
+            kw['quality'] = int(preset['quality'])
+        if exif:
+            kw['exif'] = exif
+        # ``.part`` then ``os.replace``, as ``develop`` does: a full disk leaves
+        # either nothing or a whole photo, never half of one.
+        scratch = target + '.part'
+        try:
+            marked.save(scratch, format=fmt, **kw)
+            os.replace(scratch, target)
+        finally:
+            if os.path.exists(scratch):
+                os.remove(scratch)
+        copies.append(target)
+    return ShareResult(method, dest, copies, skipped, stamped)
+
+
+# -- Using email, p. 103 ----------------------------------------------------
+#
+# "PhotoStack uses your default email client to send photos" and attaches the
+# files to a new message. On Linux that is ``xdg-email --attach``, out of the
+# same ``xdg-utils`` this collection already leans on for ``xdg-mime`` and
+# ``xdg-open`` -- which makes this the only one of chapter 7's four hand-offs
+# whose 2013 mechanism still works as written. The other half of p. 103 step 5,
+# *Save to folder*, needs no mail program at all and is the answer on a machine
+# with none.
+
+#: The program that opens the user's own mail client. One name, in one place,
+#: because the register's case patches the runner and not the string.
+EMAIL_PROGRAM = 'xdg-email'
+
+
+class EmailResult:
+    """Whether the mail program was reached, and with what."""
+
+    __slots__ = ('argv', 'attached', 'ok', 'reason')
+
+    def __init__(self, argv, attached, ok, reason=''):
+        self.argv = list(argv)
+        self.attached = list(attached)
+        self.ok = bool(ok)
+        self.reason = reason
+
+    def __repr__(self):
+        return 'EmailResult(ok=%r, attached=%d)' % (self.ok, len(self.attached))
+
+
+def email_available():
+    """True when ``xdg-email`` is on the PATH. Asked rather than assumed: the
+    dialog greys *Attach to new email message* out and leaves *Save to folder*
+    live, which is the honest shape of a machine with no mail client."""
+    return shutil.which(EMAIL_PROGRAM) is not None
+
+
+def email_photos(paths, subject=None, body=None, to=None, runner=None):
+    """Attach *paths* to a new message in the user's own mail program (p. 103).
+
+    One ``--attach`` per file, which is what ``xdg-email`` takes and is why this
+    is a list and not a comma-joined string: a photograph called
+    ``holiday, 2013.jpg`` is a file and not two.
+
+    *runner* is ``subprocess.run`` by default and is the seam the register's
+    case uses — opening Jan's mail client during a test run is not evidence of
+    anything and is extremely rude.
+    """
+    attach = [os.path.abspath(p) for p in paths if os.path.isfile(p)]
+    argv = [EMAIL_PROGRAM]
+    if subject:
+        argv += ['--subject', str(subject)]
+    if body:
+        argv += ['--body', str(body)]
+    for path in attach:
+        argv += ['--attach', path]
+    if to:
+        argv.append(str(to))
+    if not attach:
+        return EmailResult(argv, attach, False, 'nothing to attach')
+    if runner is None:
+        if not email_available():
+            return EmailResult(argv, attach, False,
+                               '%s is not installed' % EMAIL_PROGRAM)
+        import subprocess
+        runner = subprocess.run
+    try:
+        completed = runner(argv, check=False)
+    except Exception as why:                                    # pragma: no cover
+        return EmailResult(argv, attach, False, str(why))
+    code = getattr(completed, 'returncode', 0)
+    return EmailResult(argv, attach, code == 0,
+                       '' if code == 0 else '%s exited %s' % (EMAIL_PROGRAM, code))
+
+
+def save_to_folder(paths, dest):
+    """p. 103 step 5's other half: the attachments, in a folder, for later.
+
+    A copy and not a move, and into a destination of its own, so the offline
+    half of the email path is as safe as the online one — the Library's photos
+    stay exactly where they are.
+    """
+    dest = os.path.abspath(dest)
+    os.makedirs(dest, exist_ok=True)
+    copies, skipped = [], []
+    for path in paths:
+        source = os.path.abspath(path)
+        if not os.path.isfile(source):
+            skipped.append((source, 'not on the disk'))
+            continue
+        target = _free_name(dest, os.path.basename(source))
+        if os.path.abspath(target) == source:
+            skipped.append((source, 'the copy would be the original'))
+            continue
+        shutil.copy2(source, target)
+        copies.append(target)
+    return ShareResult('email', dest, copies, skipped)
+
+
+# -- Creating slideshows, p. 112 -------------------------------------------
+#
+# "All or selected photos ... presented in a simple ready-to-go slideshow. With
+# an attractive panning transition between each photo." The window half is at
+# the foot of this file with the other widgets; the pan is arithmetic and lives
+# here, where it can be measured without a screen.
+
+#: How long one photo is held, in seconds. The guide gives no number; this is
+#: slow enough to look at a photograph and fast enough that a selection of
+#: twenty is not an evening.
+SLIDE_SECONDS = 5.0
+
+#: How far in the pan zooms. 1.0 would be no pan at all; much more than this and
+#: a 2 megapixel photo visibly softens as it is enlarged past its own pixels.
+SLIDE_ZOOM = 1.18
+
+
+def pan_source_rect(img_w, img_h, box_w, box_h, t, zoom=SLIDE_ZOOM, across=0):
+    """Which part of the photo fills the screen at progress *t* — the pan.
+
+    Returns ``(x, y, w, h)`` in the photo's own pixels: a window of it, *zoom*
+    times smaller than the whole in the dimension that has room to move, slid
+    from one end to the other as *t* goes 0 → 1. Drawn into a box of the screen's
+    aspect, that is the guide's "attractive panning transition", and it is a
+    function of five numbers with no Qt in it at all.
+
+    The window keeps **the box's** aspect and not the photo's, so the photo
+    always covers the screen — a pan that showed letterboxing on one frame and
+    not the next would be worse than no pan. *across* alternates the direction,
+    so consecutive photos do not all slide the same way.
+    """
+    img_w, img_h = max(1, int(img_w)), max(1, int(img_h))
+    box_w, box_h = max(1, int(box_w)), max(1, int(box_h))
+    t = min(1.0, max(0.0, float(t)))
+    zoom = max(1.0, float(zoom))
+    # The largest window of the photo with the box's aspect: this is the
+    # "fill the screen" crop, before the zoom takes a bite out of it.
+    if img_w * box_h >= img_h * box_w:
+        full_h = float(img_h)
+        full_w = full_h * box_w / box_h
+    else:
+        full_w = float(img_w)
+        full_h = full_w * box_h / box_w
+    w, h = full_w / zoom, full_h / zoom
+    slack_x, slack_y = img_w - w, img_h - h
+    # Pan along whichever axis has the most room, which on a photo whose shape
+    # already matches the screen is the one the zoom just made.
+    travel = 1.0 - t if across % 2 else t
+    if slack_x >= slack_y:
+        x, y = slack_x * travel, max(0.0, slack_y / 2.0)
+    else:
+        x, y = max(0.0, slack_x / 2.0), slack_y * travel
+    return (int(round(x)), int(round(y)),
+            max(1, int(round(w))), max(1, int(round(h))))
+
+
+# --------------------------------------------------------------------------
 # The two Qt-shaped pieces — part 3 of the design note
 # --------------------------------------------------------------------------
 
@@ -4957,7 +5639,8 @@ def flyout_lines(row):
 # without a window and the painting is arithmetic somebody else already checked.
 
 _WIDGETS = {}
-_WIDGET_NAMES = ('ThumbnailLoader', 'LibraryGrid', 'MetadataPanel', 'OrganiserView')
+_WIDGET_NAMES = ('ThumbnailLoader', 'LibraryGrid', 'MetadataPanel', 'Slideshow',
+                 'ShareDialog', 'OrganiserView')
 
 
 def __getattr__(name):                                      # PEP 562
@@ -4969,13 +5652,17 @@ def __getattr__(name):                                      # PEP 562
 
 
 def _build_widgets():
-    from PySide6.QtCore import QEvent, QObject, QRect, QRunnable, Qt, QThreadPool, Signal
+    from PySide6.QtCore import (QEvent, QObject, QRect, QRunnable, Qt, QThreadPool,
+                                QTimer, Signal)
     from PySide6.QtGui import (QColor, QFont, QImage, QPainter, QPalette, QPen,
                                QPixmap, QPixmapCache)
-    from PySide6.QtWidgets import (QAbstractItemView, QFormLayout, QHBoxLayout,
-                                   QLabel, QLineEdit, QMenu, QMessageBox,
-                                   QPushButton, QScrollArea, QSizePolicy, QSlider,
-                                   QSpinBox, QToolButton, QToolTip, QTreeWidget,
+    from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog,
+                                   QDialogButtonBox, QFormLayout, QGroupBox,
+                                   QHBoxLayout, QLabel, QLineEdit, QListWidget,
+                                   QListWidgetItem, QMenu, QMessageBox,
+                                   QPushButton, QRadioButton, QScrollArea,
+                                   QSizePolicy, QSlider, QSpinBox, QTabWidget,
+                                   QToolButton, QToolTip, QTreeWidget,
                                    QTreeWidgetItem, QVBoxLayout, QWidget)
 
     class _Job(QRunnable):
@@ -5970,6 +6657,529 @@ def _build_widgets():
                 self.view.refresh()
             return result
 
+    class Slideshow(QWidget):
+        """*Creating slideshows*, p. 112 — the selection, full screen, panning.
+
+        A top-level widget and not a page of ``Main``'s stack: full screen means
+        over the menu bar, the docks and the status bar, and a stack page is
+        inside all three. It is parented to the window all the same, so closing
+        PAINTcanvas with a slideshow running takes the slideshow with it.
+
+        Everything about *where* the picture lands is :func:`pan_source_rect`,
+        which is five numbers and no Qt — so the panning transition is measured
+        without a screen and this class does nothing but blit. Decoding goes
+        through the organiser's own :class:`ThumbnailLoader`, which means the GUI
+        thread never opens a 24 megapixel file, and the photo after the one on
+        screen is asked for while the one on screen is still being looked at.
+
+        The guide gives it two callers. Chapter 7 is View ▸ Slideshow over the
+        Library's selection; chapter 4's pin bubble offers "view slideshow" over
+        the photos at one pin (p. 57), which is the same widget over a different
+        list — hence :meth:`start` taking paths and the class knowing nothing
+        about the grid, the catalogue or the map.
+        """
+
+        #: Emitted when the show ends, however it ended — Esc, the last photo,
+        #: or the window closing under it. The view puts focus back on the grid.
+        finished = Signal()
+
+        def __init__(self, loader=None, parent=None, seconds=SLIDE_SECONDS):
+            super().__init__(parent)
+            self.setWindowFlag(Qt.Window, True)
+            self.setWindowTitle('Slideshow')
+            self.setAutoFillBackground(True)
+            palette = self.palette()
+            palette.setColor(QPalette.Window, QColor(0, 0, 0))
+            self.setPalette(palette)
+            self.setFocusPolicy(Qt.StrongFocus)
+            self.loader = loader
+            self.paths = []
+            self.index = 0
+            self.paused = False
+            #: 0.0 → 1.0 across one photo's hold. The pan reads it; the timer
+            #: moves it; pausing stops the timer and so stops both.
+            self.progress = 0.0
+            self.seconds = max(0.5, float(seconds))
+            self._own_loader = None
+            #: Which loader :attr:`decoded` is wired to, so a second ``start``
+            #: over the same loader does not stack a second repaint on every
+            #: thumbnail the Library decodes for the rest of the session.
+            self._connected = None
+
+            self.control = QWidget(self)
+            row = QHBoxLayout(self.control)
+            row.setContentsMargins(10, 6, 10, 6)
+            # Previous / Pause (Play) / Next, in the guide's own order and with
+            # the guide's own three labels. The middle one is the one that
+            # changes its text, because it is one button with two states and
+            # the guide writes it as "Pause (Play)".
+            self.prev_btn = QToolButton(); self.prev_btn.setText('◀ Previous')
+            self.play_btn = QToolButton(); self.play_btn.setText('❚❚ Pause')
+            self.next_btn = QToolButton(); self.next_btn.setText('Next ▶')
+            self.close_btn = QToolButton(); self.close_btn.setText('✕ Close')
+            self.prev_btn.setToolTip('Previous photo')
+            self.play_btn.setToolTip('Pause or resume the slideshow')
+            self.next_btn.setToolTip('Next photo')
+            self.close_btn.setToolTip('Leave the slideshow (Esc)')
+            self.prev_btn.clicked.connect(self.previous_slide)
+            self.play_btn.clicked.connect(self.toggle_pause)
+            self.next_btn.clicked.connect(self.next_slide)
+            self.close_btn.clicked.connect(self.stop)
+            for button in (self.prev_btn, self.play_btn, self.next_btn,
+                           self.close_btn):
+                row.addWidget(button)
+            self.caption = QLabel('')
+            row.addStretch(1)
+            row.addWidget(self.caption)
+
+            self._timer = QTimer(self)
+            self._timer.setInterval(40)              # 25 frames a second
+            self._timer.timeout.connect(self._tick)
+
+        # -- running it ----------------------------------------------------
+
+        def start(self, paths, loader=None):
+            """Show *paths*, full screen, from the first of them.
+
+            Returns the number of photos the show is over; ``0`` and nothing
+            happens, because a full-screen black rectangle is not what "select
+            one or more thumbnails" was asked to produce.
+            """
+            paths = [p for p in (paths or []) if os.path.isfile(p)]
+            if not paths:
+                return 0
+            if loader is not None:
+                self.loader = loader
+            if self.loader is None:
+                self.loader = self._own_loader = ThumbnailLoader(self)
+            if self.loader is not self._connected:
+                self.loader.decoded.connect(self._decoded)
+                self._connected = self.loader
+            self.paths = list(paths)
+            self.index = 0
+            self.progress = 0.0
+            self.paused = False
+            self.play_btn.setText('❚❚ Pause')
+            self.showFullScreen()
+            self.raise_()
+            self.activateWindow()
+            self.setFocus()
+            self._show_index(0)
+            self._timer.start()
+            return len(self.paths)
+
+        def _show_index(self, index):
+            self.index = index % max(1, len(self.paths))
+            self.progress = 0.0
+            path = self.paths[self.index]
+            self.caption.setText('%s   (%d of %d)'
+                                 % (os.path.basename(path), self.index + 1,
+                                    len(self.paths)))
+            # The one on screen, and then the one after it: the pool is bounded
+            # and the queue is short, so pre-fetching exactly one is the whole
+            # of "the next photo is ready when this one is done".
+            self.loader.pixmap(path, ZOOM_MAX + 1)
+            if len(self.paths) > 1:
+                self.loader.request(self.paths[(self.index + 1) % len(self.paths)],
+                                    'full')
+            self.update()
+
+        def _decoded(self, path, _kind):
+            if self.paths and path == self.paths[self.index]:
+                self.update()
+
+        def _tick(self):
+            if self.paused or not self.paths:
+                return
+            self.progress += self._timer.interval() / 1000.0 / self.seconds
+            if self.progress >= 1.0:
+                self.next_slide()
+            else:
+                self.update()
+
+        # -- the slideshow control, p. 112 ----------------------------------
+
+        def next_slide(self):
+            """*Next*. Wraps, so a show of three is a show and not a countdown."""
+            if not self.paths:
+                return None
+            self._show_index(self.index + 1)
+            return self.index
+
+        def previous_slide(self):
+            """*Previous*, and it wraps the other way for the same reason."""
+            if not self.paths:
+                return None
+            self._show_index(self.index - 1)
+            return self.index
+
+        def toggle_pause(self):
+            """*Pause (Play)* — one button, two states, as the guide writes it.
+
+            Pausing stops the pan as well as the advance. A photo that kept
+            creeping across the screen while the control said *Play* would be a
+            pause that did not pause.
+            """
+            self.paused = not self.paused
+            self.play_btn.setText('▶ Play' if self.paused else '❚❚ Pause')
+            return self.paused
+
+        def stop(self):
+            """Leave the slideshow. Esc, the Close button, and ``closeEvent``
+            all come through here, so there is one way out and not three."""
+            self._timer.stop()
+            if self.isVisible():
+                self.hide()
+            if self._own_loader is not None:
+                self._own_loader.close()
+                self._own_loader = None
+                self.loader = self._connected = None
+            self.finished.emit()
+            return True
+
+        def keyPressEvent(self, event):
+            """Esc leaves "at any time", which is the guide's own promise; the
+            arrow keys and the space bar are the control's three buttons under
+            the fingers that are already on the keyboard."""
+            key = event.key()
+            if key == Qt.Key_Escape:
+                self.stop()
+                return
+            if key in (Qt.Key_Right, Qt.Key_Down, Qt.Key_PageDown):
+                self.next_slide()
+                return
+            if key in (Qt.Key_Left, Qt.Key_Up, Qt.Key_PageUp):
+                self.previous_slide()
+                return
+            if key == Qt.Key_Space:
+                self.toggle_pause()
+                return
+            super().keyPressEvent(event)
+
+        def closeEvent(self, event):
+            self.stop()
+            super().closeEvent(event)
+
+        def resizeEvent(self, event):
+            super().resizeEvent(event)
+            hint = self.control.sizeHint()
+            self.control.setGeometry(
+                max(0, (self.width() - hint.width()) // 2),
+                max(0, self.height() - hint.height() - 24),
+                min(self.width(), hint.width()), hint.height())
+
+        def paintEvent(self, _event):
+            painter = QPainter(self)
+            painter.fillRect(self.rect(), QColor(0, 0, 0))
+            if not self.paths:
+                return
+            pixmap = self.loader.cached(self.paths[self.index], ZOOM_MAX + 1) \
+                if self.loader is not None else None
+            if pixmap is None or pixmap.isNull():
+                return
+            painter.setRenderHint(QPainter.SmoothPixmapTransform)
+            x, y, w, h = pan_source_rect(pixmap.width(), pixmap.height(),
+                                         max(1, self.width()), max(1, self.height()),
+                                         self.progress, across=self.index)
+            painter.drawPixmap(self.rect(), pixmap, QRect(x, y, w, h))
+
+    class ShareDialog(QDialog):
+        """*The Share dialog*, p. 97 — one dialog over every sharing method.
+
+        "Sharing your photos takes place from a single Share dialog", and it
+        "changes to be specific to that type of sharing". Both halves are the
+        point: a method row at the top, one pane per method underneath, and
+        **above both of them the question the guide asks first** — *Items to
+        share*: Selection, Quick Album, or a named Album (p. 98). That question
+        is the thing section **I**'s export and print paths do not have. They
+        share the open document and never ask which photos, because until the
+        organiser there was only ever one.
+
+        What the dialog itself decides is nothing. Which photos is
+        :func:`share_items`, what a preset means is :data:`SHARE_PRESETS`, the
+        copy is :func:`share_export`, the mail is :func:`email_photos` and the
+        stamp is :func:`apply_watermarks` — every one of them above and testable
+        with no window. This is the form over them.
+        """
+
+        def __init__(self, view=None, parent=None, catalogue=None, selection=()):
+            super().__init__(parent if parent is not None else view)
+            self.setWindowTitle('Share')
+            self.view = view
+            self.catalogue = catalogue
+            self.selection = list(selection)
+            self.result_share = None
+            root = QVBoxLayout(self)
+
+            # -- how: the method row (p. 97) --------------------------------
+            methods = QHBoxLayout()
+            self.method_buttons = {}
+            for key, label, _verb in SHARE_METHODS:
+                button = QToolButton()
+                button.setText(label)
+                button.setCheckable(True)
+                button.setToolTip('Share these photos by %s' % label.lower())
+                button.clicked.connect(lambda _on=False, k=key: self.set_method(k))
+                methods.addWidget(button)
+                self.method_buttons[key] = button
+            methods.addStretch(1)
+            root.addLayout(methods)
+
+            # -- what: items to share (p. 98), asked before any of the rest ---
+            items = QHBoxLayout()
+            items.addWidget(QLabel('Items to share:'))
+            self.scope_box = QComboBox()
+            for key, label in SHARE_SCOPES:
+                self.scope_box.addItem(label, key)
+            self.scope_box.currentIndexChanged.connect(self._scope_changed)
+            items.addWidget(self.scope_box)
+            self.album_box = QComboBox()
+            self.album_box.setToolTip('Which album to share')
+            self.album_box.currentIndexChanged.connect(lambda _n: self._count())
+            items.addWidget(self.album_box, 1)
+            root.addLayout(items)
+            self.count_lbl = QLabel('')
+            root.addWidget(self.count_lbl)
+
+            # -- the presets, and the Custom tab beside them (pp. 99, 114) ----
+            self.tabs = QTabWidget()
+            presets = QWidget()
+            preset_box = QVBoxLayout(presets)
+            self.preset_list = QListWidget()
+            self.preset_list.setToolTip(
+                'Presets group the quality, the size and the watermark under one '
+                'choice (guide p. 99)')
+            preset_box.addWidget(self.preset_list)
+            self.tabs.addTab(presets, 'Presets')
+
+            custom = QWidget()
+            custom_box = QVBoxLayout(custom)
+            custom_box.addWidget(QLabel('Watermarks available'))
+            self.available = QListWidget()
+            self.available.setSelectionMode(QAbstractItemView.ExtendedSelection)
+            for name in watermarks_available():
+                self.available.addItem(name)
+            custom_box.addWidget(self.available)
+            buttons = QHBoxLayout()
+            self.add_btn = QPushButton('Add')
+            self.remove_btn = QPushButton('Remove')
+            self.add_btn.clicked.connect(self.add_watermarks)
+            self.remove_btn.clicked.connect(self.remove_watermarks)
+            buttons.addWidget(self.add_btn)
+            buttons.addWidget(self.remove_btn)
+            buttons.addStretch(1)
+            custom_box.addLayout(buttons)
+            custom_box.addWidget(QLabel('Watermarks used'))
+            self.used = QListWidget()
+            self.used.setSelectionMode(QAbstractItemView.ExtendedSelection)
+            custom_box.addWidget(self.used)
+            # p. 115 step 5: "replace placeholder text in the Text field". One
+            # field, because every preset's placeholders resolve through the
+            # same table and ``[company]`` is the one the guide actually names.
+            placeholder = QHBoxLayout()
+            placeholder.addWidget(QLabel('Your own text for [company]:'))
+            self.company = QLineEdit()
+            self.company.setPlaceholderText(WATERMARK_DEFAULTS['company'])
+            self.company.setToolTip(
+                'Presets carrying [company] show this instead — p. 114’s '
+                'watermark placeholders')
+            placeholder.addWidget(self.company, 1)
+            custom_box.addLayout(placeholder)
+            self.tabs.addTab(custom, 'Custom')
+            root.addWidget(self.tabs, 1)
+
+            # -- the method's own options (p. 98) -----------------------------
+            self.options = QGroupBox('Options')
+            form = QFormLayout(self.options)
+            self.location = QLineEdit(default_share_dir())
+            browse = QPushButton('Browse…')
+            browse.clicked.connect(self._browse)
+            where = QHBoxLayout()
+            where.addWidget(self.location, 1)
+            where.addWidget(browse)
+            self.location_row = QWidget()
+            self.location_row.setLayout(where)
+            self.location_label = QLabel('Location:')
+            form.addRow(self.location_label, self.location_row)
+            # Email's own option, p. 103 step 5: the mail program, or a folder.
+            self.attach = QRadioButton('Attach to new email message')
+            self.to_folder = QRadioButton('Save to folder')
+            self.attach.setChecked(True)
+            if not email_available():
+                # No mail client on the machine: say so and leave the half that
+                # needs none live, rather than offering a button that cannot work.
+                self.attach.setEnabled(False)
+                self.attach.setText('Attach to new email message '
+                                    '(no mail program installed)')
+                self.to_folder.setChecked(True)
+            form.addRow('Email:', self.attach)
+            form.addRow('', self.to_folder)
+            root.addWidget(self.options)
+
+            # -- and the one button that does it (p. 100) ---------------------
+            self.buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
+            self.go = self.buttons.addButton('Export', QDialogButtonBox.AcceptRole)
+            self.buttons.rejected.connect(self.reject)
+            self.go.clicked.connect(self.share)
+            root.addWidget(self.buttons)
+
+            self.method = None
+            self.set_method(SHARE_METHODS[0][0])
+            self.refresh_albums()
+
+        # -- the dialog reshaping itself, p. 97 ------------------------------
+
+        def set_method(self, method):
+            """Switch methods: the preset list, the options and the button text
+            all change, and the *Items to share* question above them does not."""
+            self.method = method
+            for key, button in self.method_buttons.items():
+                button.setChecked(key == method)
+            self.go.setText(dict((k, v) for k, _l, v in SHARE_METHODS)[method])
+            self.preset_list.clear()
+            for preset in share_presets(method):
+                item = QListWidgetItem(preset['label'])
+                item.setData(Qt.UserRole, preset['key'])
+                self.preset_list.addItem(item)
+            if self.preset_list.count():
+                self.preset_list.setCurrentRow(0)
+            emailing = method == 'email'
+            printing = method == 'print'
+            self.attach.setVisible(emailing)
+            self.to_folder.setVisible(emailing)
+            # Print writes no files, so it has no Location; email has one only
+            # for the *Save to folder* half, and export always does (p. 98).
+            for widget in (self.location_row, self.location_label):
+                widget.setVisible(not printing)
+            self._count()
+            return method
+
+        def chosen_preset(self):
+            item = self.preset_list.currentItem()
+            if item is None:
+                return {}
+            return share_preset(self.method, item.data(Qt.UserRole))
+
+        def chosen_watermarks(self):
+            """The Custom tab's *Watermarks used* list, with the user's own text
+            already in it — which is what makes p. 114's placeholders real."""
+            return [self.used.item(n).text() for n in range(self.used.count())]
+
+        def watermark_values(self):
+            typed = self.company.text().strip()
+            return {'company': typed} if typed else {}
+
+        def add_watermarks(self):
+            """*Add* (p. 114 step 3) — several at once, which is the guide's own
+            wording: "select which watermarks you want to use", plural."""
+            already = set(self.chosen_watermarks())
+            added = []
+            for item in self.available.selectedItems():
+                if item.text() not in already:
+                    self.used.addItem(item.text())
+                    added.append(item.text())
+            return added
+
+        def remove_watermarks(self):
+            """"Remove any unwanted watermarks from the list" (p. 116)."""
+            gone = [item.text() for item in self.used.selectedItems()]
+            for item in self.used.selectedItems():
+                self.used.takeItem(self.used.row(item))
+            return gone
+
+        # -- what: p. 98's question, and the count under it -------------------
+
+        def refresh_albums(self):
+            """The named albums, for the *Album* answer's drop-down list."""
+            self.album_box.clear()
+            cat = self._catalogue()
+            if cat is not None:
+                for row in cat.albums('album'):
+                    self.album_box.addItem(row['name'], row['id'])
+            self._scope_changed()
+            return self.album_box.count()
+
+        def scope(self):
+            return self.scope_box.currentData()
+
+        def _scope_changed(self, *_a):
+            self.album_box.setEnabled(self.scope() == 'album')
+            self._count()
+
+        def items(self):
+            """The photos this share is about to act on — :func:`share_items`."""
+            cat = self._catalogue()
+            if cat is None:
+                return list(self.selection) if self.scope() == 'selection' else []
+            return share_items(cat, self.scope(), self.selection,
+                               self.album_box.currentData())
+
+        def _count(self):
+            count = len(self.items())
+            self.count_lbl.setText('%d photo%s to share'
+                                   % (count, '' if count == 1 else 's'))
+            self.go.setEnabled(count > 0)
+            return count
+
+        def _catalogue(self):
+            if self.catalogue is not None:
+                return self.catalogue
+            if self.view is not None:
+                return self.view.open_catalogue()
+            return None
+
+        def _browse(self):
+            from PySide6.QtWidgets import QFileDialog
+            where = QFileDialog.getExistingDirectory(
+                self, 'Where the shared copies go', self.location.text())
+            if where:
+                self.location.setText(where)
+            return where
+
+        # -- and doing it, p. 100 ---------------------------------------------
+
+        def share(self):
+            """*Export*, *Print* or *Email*, over the items the question chose.
+
+            Accepts the dialog on success, as p. 100's step does — the sharing
+            *is* the dialog's purpose, so finishing it closes it — and leaves it
+            open when there was nothing to share, because a dialog that vanishes
+            having done nothing is indistinguishable from one that worked.
+            """
+            paths = self.items()
+            if not paths:
+                return None
+            preset = self.chosen_preset()
+            marks = self.chosen_watermarks()
+            values = self.watermark_values()
+            if self.method == 'print':
+                sheets = self.view.print_items(paths, preset, marks, values) \
+                    if self.view is not None else None
+                # A cancelled print dialog is 0 sheets, and a Share dialog that
+                # closed itself on that would have the user believing the
+                # photographs went to the printer.
+                result = sheets or None
+            elif self.method == 'email' and self.attach.isChecked():
+                # The copies go to a directory of their own under the system
+                # temporary folder and are **left there**: the mail program has
+                # only been handed paths, and deleting them on the way out would
+                # attach nothing to a message nobody has sent yet.
+                prepared = share_export(paths, os.path.join(
+                    tempfile.gettempdir(), 'paintcanvas-email'),
+                    preset, marks, values, method='email')
+                result = email_photos(prepared.copies,
+                                      subject='Photos from PAINTcanvas')
+            elif self.method == 'email':
+                result = share_export(paths, self.location.text(), preset, marks,
+                                      values, method='email')
+            else:
+                result = share_export(paths, self.location.text(), preset, marks,
+                                      values, method='export')
+            self.result_share = result
+            if result is not None:
+                self.accept()
+            return result
+
     class OrganiserView(QWidget):
         """The organiser mode's whole central widget — index 1 of ``Main``'s stack.
 
@@ -5995,6 +7205,27 @@ def _build_widgets():
             self.count_lbl = QLabel('')
             bar.addWidget(self.count_lbl)
             bar.addStretch(1)
+            # "From above your workspace, click Share" — p. 100 step 2, and the
+            # same sentence opens every one of chapter 7's methods. A button on
+            # the Library's own bar rather than only a menu entry, because that
+            # is where the guide puts it and it is the gesture the whole chapter
+            # hangs off.
+            self.share_btn = QToolButton()
+            self.share_btn.setText('Share…')
+            self.share_btn.setToolTip(
+                'Share — export, print or email the selection, an album or the '
+                'Quick album')
+            self.share_btn.clicked.connect(self.share)
+            bar.addWidget(self.share_btn)
+            # *Creating slideshows*, p. 112. Beside Share because they are the
+            # two things chapter 7 does with a selection, and because the guide
+            # reaches both of them from above the workspace.
+            self.slideshow_btn = QToolButton()
+            self.slideshow_btn.setText('Slideshow')
+            self.slideshow_btn.setToolTip(
+                'Slideshow — the selected photos full screen, Esc to leave')
+            self.slideshow_btn.clicked.connect(self.slideshow)
+            bar.addWidget(self.slideshow_btn)
             # *Smart search*, p. 5. On the Library's own bar and not on the
             # Organize tab, because it is the one narrowing gesture that is not
             # a node: chapter 5 filters by what you clicked, this is typing.
@@ -6075,6 +7306,10 @@ def _build_widgets():
             #: Which stacks are open (p. 38), by stack id.
             self.expanded_stacks = set()
             self._sort_actions = self._group_actions = ()
+            #: The running slideshow (p. 112), built on first use. One per view:
+            #: two full-screen windows over the same Library is not a thing the
+            #: guide offers and is a second Esc the user has to find.
+            self.show_window = None
 
         # -- the catalogue behind it -----------------------------------------
 
@@ -6662,6 +7897,13 @@ def _build_widgets():
             m.addAction(win.act('Zoom &In', self.zoom_in))
             m.addAction(win.act('Zoom &Out', self.zoom_out))
             m.addSeparator()
+            # Chapter 7. One entry and not four: "sharing your photos takes
+            # place from a single Share dialog" (p. 97), and the method is a
+            # choice *inside* it rather than four menu entries that each open
+            # three-quarters of the same window.
+            m.addAction(win.act('&Share…', self.share))
+            m.addAction(win.act('Slidesho&w', self.slideshow))
+            m.addSeparator()
             m.addAction(win.act('&Edit Photo in PAINTcanvas', self.open_in_editor))
             return m
 
@@ -6878,6 +8120,117 @@ def _build_widgets():
             set_quick(self.open_catalogue(), path, wanted)
             self.refresh()
             return wanted
+
+        # -- Sharing, chapter 7 -------------------------------------------------
+
+        def share(self, method=None):
+            """Open the Share dialog over the current selection (p. 95).
+
+            The selection is handed in rather than read back by the dialog,
+            because *Selection* is only one of the three answers to p. 98's
+            question and the other two come out of the catalogue — the dialog
+            asks :func:`share_items`, which is the one place that decision lives.
+            """
+            dialog = ShareDialog(self, self.win or self,
+                                 catalogue=self.open_catalogue(),
+                                 selection=self.grid.selected_paths())
+            if method:
+                dialog.set_method(method)
+            dialog.exec()
+            if dialog.result_share is not None:
+                self.refresh()
+            return dialog.result_share
+
+        def print_items(self, paths, preset=None, watermarks=(), values=None):
+            """Share ▸ Print: a Library selection onto paper (p. 102).
+
+            Several *different* pictures on one sheet, which is exactly the
+            thing section **I** of the register says this app cannot do — the
+            print boxes there are ticked over the open document, and what they
+            had never been handed was a selection. The watermark rides along and
+            is applied to the **image on its way to the paper**, never to the
+            file: nothing in this method opens a photo for writing.
+            """
+            from PySide6.QtGui import QImage
+            from PySide6.QtPrintSupport import QPrinter, QPrintDialog
+            if self.win is None or not paths:
+                return None
+            preset = dict(preset or {})
+            marks = ([preset['watermark']] if preset.get('watermark') else []) \
+                + list(watermarks or ())
+            images = []
+            for path in paths:
+                image = QImage(path)
+                if image.isNull():
+                    continue
+                if marks:
+                    image = self._stamp(image, marks, values, path)
+                images.append(image)
+            if not images:
+                return None
+            printer = QPrinter(QPrinter.HighResolution)
+            printer.setDocName('%s photos' % len(images))
+            if QPrintDialog(printer, self).exec() != QPrintDialog.Accepted:
+                return 0
+            dpi = float(printer.resolution() or 300)
+            sheets = self.win.print_selection_to(
+                printer, images, paths,
+                dict(cols=preset.get('cols', 1), rows=preset.get('rows', 1),
+                     mode=preset.get('mode', 'single'), dpi=dpi,
+                     margin=5.0 / 25.4 * dpi, gap=2.0 / 25.4 * dpi),
+                dict(label='Filename'))
+            if self.win is not None:
+                self.win.statusBar().showMessage(
+                    'Printed %d sheet%s' % (sheets, '' if sheets == 1 else 's'),
+                    4000)
+            return sheets
+
+        @staticmethod
+        def _stamp(image, marks, values, path):
+            """One ``QImage`` through the Pillow watermarker and back.
+
+            The watermarker is Pillow because part 5 of the design note keeps Qt
+            out of this module's no-window half, and what the printer wants is a
+            ``QImage``. Rather than write the stamp twice, the picture makes the
+            round trip: it is the print path, once per photo, and it is three
+            lines against a second implementation that could disagree with the
+            first — which is precisely what JAN-677 found WEBcreator had.
+            """
+            from PIL import Image
+            from PySide6.QtGui import QImage
+            # ``RGBA8888`` and not whatever the file decoded to, because that is
+            # the one format whose scanlines are exactly ``width * 4`` bytes at
+            # any width — so Qt's rows and Pillow's rows line up with no stride
+            # arithmetic between them.
+            rgba = image.convertToFormat(QImage.Format_RGBA8888)
+            pil = Image.frombytes('RGBA', (rgba.width(), rgba.height()),
+                                  rgba.constBits().tobytes())
+            marked = apply_watermarks(pil, marks, values, path=path)
+            data = marked.convert('RGBA').tobytes()
+            out = QImage(data, marked.width, marked.height, marked.width * 4,
+                         QImage.Format_RGBA8888)
+            # ``QImage`` over a Python buffer does not own its bytes, and the
+            # buffer dies with this frame: copy before returning it.
+            return out.copy()
+
+        # -- Creating slideshows, p. 112 ---------------------------------------
+
+        def slideshow(self, paths=None):
+            """View ▸ Slideshow: "all or selected photos", full screen.
+
+            *All or selected* literally — an empty selection shows the whole
+            Library as it currently stands, filters and search included, which
+            is the only reading of "all" that respects chapter 5. Chapter 4's
+            pin bubble (p. 57) calls the same method with its own list.
+            """
+            if paths is None:
+                paths = self.grid.selected_paths() or [r['path'] for r in self.grid.rows]
+            if not paths:
+                return 0
+            if self.show_window is None:
+                self.show_window = Slideshow(self.loader, self.win or self)
+                self.show_window.finished.connect(self.grid.setFocus)
+            return self.show_window.start(paths, self.loader)
 
         # -- Deleting photos, p. 49 ---------------------------------------------
 
@@ -7357,4 +8710,5 @@ def _build_widgets():
                 self.catalogue.close()
 
     return {'ThumbnailLoader': ThumbnailLoader, 'LibraryGrid': LibraryGrid,
-            'MetadataPanel': MetadataPanel, 'OrganiserView': OrganiserView}
+            'MetadataPanel': MetadataPanel, 'Slideshow': Slideshow,
+            'ShareDialog': ShareDialog, 'OrganiserView': OrganiserView}
