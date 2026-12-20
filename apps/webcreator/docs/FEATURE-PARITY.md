@@ -152,26 +152,75 @@ longer exist and one is a plugin no browser will load. A line that reaches the
 same end by 2026 means is ticked and says how; a line whose whole content was
 Serif's own paid service is declined in section **N** rather than left blank.
 
+## How a box is addressed
+
+Every box opens with its own id — its section's letter and a two-digit number:
+
+```
+- [x] `A-03` Context toolbar that swaps contents per tool and per selection ...
+```
+
+**An id is written once and never reused.** A card, a commit message or a branch
+says *tick `L-04`*, *add `C-11`*, *reword `J-02`* and means one box, and which
+box it means does not change when the prose does. It is the same rule *What is
+open, in one place* already keeps for its closure numbers — *"the numbering
+never changes, so a card citing a number still points at the same box"* — now
+held by every box in the document rather than by the closed ones only. The two
+schemes are separate and stay separate: a number down there names a **closure**,
+an id up here names a **box**.
+
+That rule is here because of what the prose cost. Before the ids the only way a
+branch could say which box it meant was to quote it, so two branches that agreed
+about a box could not both touch it without colliding on its text. On JAN-835
+six pull requests against PAINTcanvas's register did exactly that, and seven of
+the twelve conflicting regions were two branches editing the *same box* because
+both had learned something about it. Two branches touching different ids now
+touch different lines, even inside one section.
+
+So, to change a box:
+
+- **Tick, reword or correct one** — edit the line carrying that id and leave the
+  id alone. Rewording never renumbers: the id is the only handle a card written
+  last week still has.
+- **Add one** — take the next free id for its section, which
+  `python3 tools/parity-counts.py` prints at the end of each section's row. One
+  *past the highest* written there, never the first gap.
+- **Remove one** — the id retires with it. Nothing takes `C-04` again.
+- **Move one between sections** — it takes a new id in the section it arrives
+  in, because the letter *is* the section. The old id is retired, not
+  re-pointed; say which it was in the commit message.
+
+Two branches that add a box to the same section on the same day will be given
+the same next id and will collide on one line. **That is the right failure.** A
+conflict over an id costs thirty seconds; two boxes for one gap merging clean is
+the quiet double-count nothing catches by reading the diff.
+
+`python3 tools/check-parity-register.py` refuses a register with a box carrying
+no id, an id used twice, an id whose letter is not the section it sits in, a box
+ticked in one place and open in another, or a conflict marker left behind — and
+it asks the one question the ids cannot answer, which is whether two boxes with
+*different* ids open the same way.
+
 ---
 
 ## A. The window  (guide ch. 1–2, p. 11)
 
-- [x] Menu bar: File, Edit, View, Insert, Format, Arrange, Preview, Publish, SEO, Help
+- [x] `A-01` Menu bar: File, Edit, View, Insert, Format, Arrange, Preview, Publish, SEO, Help
       <br>Ten rows, asserted item for item. **SEO is ours and not X8's** — X8 had
       no notion of a sitemap, `robots.txt`, Open Graph or structured data, and
       those are the four things a site published in 2026 is judged on before
       anybody looks at it. Evidence: `TheWindow.test_the_menu_bar_is_the_eight_rows_the_register_lists`.
-- [x] Five toolbars — Standard, Insert, Context, Photo tools, Tools rail — each with its own View-menu toggle
+- [x] `A-02` Five toolbars — Standard, Insert, Context, Photo tools, Tools rail — each with its own View-menu toggle
       <br>The toggle is the bar's own `toggleViewAction()`, not a second action
       that sets the same state, so a bar the user puts away comes back from the
       menu it went to and the two cannot disagree. Evidence:
       `TheWindow.test_every_toolbar_in_the_register_is_built_and_can_be_hidden`.
-- [x] Context toolbar that swaps contents per tool and per selection (p. 12)
+- [x] `A-03` Context toolbar that swaps contents per tool and per selection (p. 12)
       <br>Driven through `M`'s rail census rather than by enumerating states:
       every tool on the rail inserts a type the publisher has a branch for, so
       a tool that swapped in a row for an object the renderer cannot draw fails
       there. Evidence: `TheInertCensus.test_every_tool_on_the_rail_is_a_type_the_publisher_knows`.
-- [x] The Studio: 14 dockable panels (p. 12) — Site, Swatches, Colour, Line, Transparency, Transform, Layers, Fonts, Assets, Character, Paragraph, Align, Styles, **Task Monitor**
+- [x] `A-04` The Studio: 14 dockable panels (p. 12) — Site, Swatches, Colour, Line, Transparency, Transform, Layers, Fonts, Assets, Character, Paragraph, Align, Styles, **Task Monitor**
       <br>The Task Monitor is X8's headline new feature (p. 3) and is a panel
       here rather than a dialog, because a list of what is still wrong with the
       site is only useful while you are working on the site. A Studio tab is
@@ -180,25 +229,25 @@ Serif's own paid service is declined in section **N** rather than left blank.
       that is also a `QDockWidget`, but pinned with `NoDockWidgetFeatures` and no
       grab handle, so it is chrome and not a panel (JAN-620). Evidence:
       `TheWindow.test_the_studio_is_fourteen_panels_including_the_task_monitor`.
-- [x] Hint row under the canvas, status row under that: the current tool, the selection, and a live cursor readout
+- [x] `A-05` Hint row under the canvas, status row under that: the current tool, the selection, and a live cursor readout
       <br>Two rows as of JAN-620; it was one until then, with the hint sharing
       the status bar with the page and zoom readouts. Evidence:
       `TheWindow.test_the_base_of_the_window_is_a_hint_row_over_a_status_row`.
-- [x] Rulers, grid, snap-to-grid and crosshair, each a View-menu tick
+- [x] `A-06` Rulers, grid, snap-to-grid and crosshair, each a View-menu tick
       <br>Each is triggered **twice**: once to prove the tick changes the thing
       it names, once to put the window back. `trigger()` on a checkable action
       flips the check itself, so setting the state first and then triggering
       would fire the slot with the state it started from — which is exactly how
       a case like this passes against a dead control. Evidence:
       `TheWindow.test_rulers_grid_snap_and_crosshair_each_change_the_thing_they_name`.
-- [x] Zoom in, zoom out, 100% and fit-to-window
+- [x] `A-07` Zoom in, zoom out, 100% and fit-to-window
       <br>Read off `view.zoom` after each, not off the control. Evidence:
       `TheWindow.test_the_four_zoom_commands_move_the_view`.
-- [x] View HTML: the canvas swaps for the source the page would publish
+- [x] `A-08` View HTML: the canvas swaps for the source the page would publish
       <br>Not a preview of a preview — the text in the pane is `page_html`
       itself, the same call the publisher makes, so the two cannot drift.
       Evidence: `TheWindow.test_view_html_swaps_the_canvas_for_the_page_that_would_publish`.
-- [x] Startup Assistant (p. 12): new, open, and the route in from a `.wpp`
+- [x] `A-09` Startup Assistant (p. 12): new, open, and the route in from a `.wpp`
       <br>Reachable before a site exists, which is the whole point of the
       screen, and the WebPlus route is on it because a WebPlus user's first act
       is to open what they already have. The importer itself has its own suite,
@@ -206,14 +255,14 @@ Serif's own paid service is declined in section **N** rather than left blank.
       this register's 88 — section **O** is where that importer is a box of its
       own. Evidence:
       `TheWindow.test_the_startup_assistant_offers_new_open_and_the_webplus_route`.
-- [x] Light / dark / follow-the-desktop appearance
+- [x] `A-10` Light / dark / follow-the-desktop appearance
       <br>Ours, not X8's. Evidence: `TheWindow.test_the_appearance_submenu_offers_the_three_modes`.
-- [x] Help: User Guide, Quick Start Guide, Check for Updates, and Buy Me a Coffee last behind its own separator
+- [x] `A-11` Help: User Guide, Quick Start Guide, Check for Updates, and Buy Me a Coffee last behind its own separator
       <br>Not X8's Help menu: two guides of our own (`manual.html`,
       `quickstart.html`, both in this folder), the updater, and the coffee link
       where it sits in every other app in the collection. Evidence:
       `TheWindow.test_the_help_row_is_ours_and_ends_with_the_coffee`.
-- [x] Installation (p. 8) — `install.sh`, `install.ps1`, `uninstall.sh`, desktop entry and MIME type
+- [x] `A-12` Installation (p. 8) — `install.sh`, `install.ps1`, `uninstall.sh`, desktop entry and MIME type
       <br>Not driven by this suite and not claimed as if it were: the installer
       is shell and PowerShell, its evidence is `tools/repo-audit.sh` and the
       install changelog in `janszafranski/webcreator-deploy`, and this line is
@@ -223,36 +272,36 @@ Serif's own paid service is declined in section **N** rather than left blank.
 
 ## B. Sites and pages  (guide ch. 2, p. 11)
 
-- [x] 89 X8 design templates, each with its colour schemes (p. 14)
+- [x] `B-01` 89 X8 design templates, each with its colour schemes (p. 14)
       <br>`serif-templates.json` carries Serif's *structure* — page names, file
       names, the page tree and the scheme names — and nothing of Serif's
       artwork: every page that comes out is drawn here, in the scheme you pick.
       That is the same clean-room rule GRAPHICartist's asset packs keep.
       Evidence: `SitesAndPages.test_the_eighty_nine_x8_design_templates_are_catalogued_and_build`.
-- [x] Start a site from scratch (p. 18)
+- [x] `B-02` Start a site from scratch (p. 18)
       <br>`tpl_blank` is the one every other case in the suite is built on.
-- [x] Open an existing site (p. 19), and the document survives the round trip
+- [x] `B-03` Open an existing site (p. 19), and the document survives the round trip
       <br>Not a format test for its own sake: every other case in this file
       would pass on a document that could not be saved. Evidence:
       `SitesAndPages.test_a_site_survives_being_written_and_read_back`.
-- [x] Site structure (p. 20): add, remove, reorder and indent pages
+- [x] `B-04` Site structure (p. 20): add, remove, reorder and indent pages
       <br>Indenting is what makes a page a child, and chapter **D**'s drop-down
       menu is downstream of it. The delete confirmation is stubbed in the case
       because the case is about the page list, not the dialog. Evidence:
       `SitesAndPages.test_pages_are_added_removed_reordered_and_indented`.
-- [x] Master pages (p. 23): a master's objects appear on every page that uses it
+- [x] `B-05` Master pages (p. 23): a master's objects appear on every page that uses it
       <br>Checked across two published files rather than in the model, which is
       the only place the claim can actually be wrong. Evidence:
       `SitesAndPages.test_a_master_pages_objects_appear_on_every_page_that_uses_it`.
-- [x] Site properties (p. 22) and page properties (p. 30): background colour, with the page beating the site
+- [x] `B-06` Site properties (p. 22) and page properties (p. 30): background colour, with the page beating the site
       <br>Evidence: `SitesAndPages.test_page_and_site_background_colour_reach_the_published_page`.
-- [x] A page can be kept out of the navigation bar (p. 30)
+- [x] `B-07` A page can be kept out of the navigation bar (p. 30)
       <br>A thank-you page is in the site and not in the menu, which needs the
       nav to read the flag rather than the page list. Video `BeKEqa6roXA` opens
       on exactly this — the grey pages with no red tick — and `9GiepfMPAhM` and
       `gEKxFr40Vsk` both demonstrate it too. Evidence:
       `SitesAndPages.test_a_page_can_be_kept_out_of_the_navigation_bar`.
-- [x] An object can be attached to the **bottom** of the page, and stays there however tall the page is
+- [x] `B-08` An object can be attached to the **bottom** of the page, and stays there however tall the page is
       <br>Videos `rh5tpbqz0is` and `Iw1zpiRg8Ec`, both of which put a copyright
       line on a master page and say *"if I attach it to the bottom of the page,
       it will always appear at the bottom of any page that uses this master"*.
@@ -261,7 +310,7 @@ Serif's own paid service is declined in section **N** rather than left blank.
       footer's `top` has to move with the page's own height, so the case
       publishes a 600px page and a 2400px page and subtracts. Evidence:
       `PreviewingAndPublishing.test_an_object_anchored_to_the_bottom_stays_there_on_a_taller_page`.
-- [x] **A favicon, set in Site Properties** — video `rh5tpbqz0is` sets *"the
+- [x] `B-09` **A favicon, set in Site Properties** — video `rh5tpbqz0is` sets *"the
       site's favourites icon"* in the site properties dialog, next to the
       search-engine description. **Help ▸ Settings… ▸ Site ▸ Favourites icon (favicon)**
       is the field; `picture_uri` passes PNG/JPEG/GIF/WebP straight through and
@@ -292,13 +341,13 @@ Serif's own paid service is declined in section **N** rather than left blank.
       kinds to a dozen and still did not reach it, because every one of the
       twelve is a picture an *object* points at. A rule about what a document
       references has to be read from the document down, not from the objects up.
-- [ ] **Backing up your site to web (p. 30) / Maintain Web Site** — *declined, not deferred.* The whole feature is "download your `.wpp` back off the Serif FTP account you published it to". The account is WebPlus.net's, the service was retired with the product, and the general case — get a file back off an FTP server — is a file manager's job and not a web designer's. The thing the feature was really for, not losing the project, is `.wcr` files on disk and whatever Jan's machine already backs up. This is the same shape of refusal as GRAPHICartist's Flash SWF line.
+- [ ] `B-10` **Backing up your site to web (p. 30) / Maintain Web Site** — *declined, not deferred.* The whole feature is "download your `.wpp` back off the Serif FTP account you published it to". The account is WebPlus.net's, the service was retired with the product, and the general case — get a file back off an FTP server — is a file manager's job and not a web designer's. The thing the feature was really for, not losing the project, is `.wcr` files on disk and whatever Jan's machine already backs up. This is the same shape of refusal as GRAPHICartist's Flash SWF line.
 
 ## C. Layout items  (guide ch. 3, p. 33)
 
-- [x] Text frames (p. 34), published as their text
+- [x] `C-01` Text frames (p. 34), published as their text
       <br>Evidence: `LayoutItems.test_a_text_frame_publishes_its_text`.
-- [x] Pictures (p. 36) in each of the four fits — cover, contain, stretch, none
+- [x] `C-02` Pictures (p. 36) in each of the four fits — cover, contain, stretch, none
       <br>Video `QYcBElNSjqc` (*Pictures 1: The Basics*) is the insert, and the
       fit has to survive publishing, so the case reads `object-fit` out of the
       written file for each of them. Three until JAN-689 added `none` — X8's
@@ -310,7 +359,7 @@ Serif's own paid service is declined in section **N** rather than left blank.
       **Edit Properties** — which were then section **M**'s two inert controls —
       and the fits are half a sentence at the end of it. The box below is where
       that video belongs and it is where the fourth mode was built.
-- [x] **Panning and zooming a picture inside its frame, and the fourth scaling mode (p. 38)** — video `2CG_d6bOx30`, in full
+- [x] `C-03` **Panning and zooming a picture inside its frame, and the fourth scaling mode (p. 38)** — video `2CG_d6bOx30`, in full
       <br>X8 gave a framed picture an on-page control bar: *Position Image*
       (pan the photo inside the frame), zoom in and out, rotate inside the
       frame, and *Edit Properties ▸ Picture Frame* with **four** scaling modes —
@@ -343,7 +392,7 @@ Serif's own paid service is declined in section **N** rather than left blank.
       staying put), and
       `…test_the_picture_frame_dialog_and_the_in_frame_zoom_and_rotate_are_live`
       (the real dialog, found by object name, read and written back).
-- [x] **Watermarking the published photos**
+- [x] `C-04` **Watermarking the published photos**
       <br>Named in X8's own new-features video `TW2IXucNY2M` (*"the new
       watermarking feature lets you imprint your own digital mark onto all of
       your photos"*) and in **no line of this register** until JAN-677. Text or
@@ -354,7 +403,7 @@ Serif's own paid service is declined in section **N** rather than left blank.
       publishes the same photo twice and asserts the bytes on disk differ while
       the asset string does not. Evidence:
       `LayoutItems.test_the_watermark_stamps_the_published_photo_and_never_the_asset`.
-- [x] **Picture adjustments in the app — X8's PhotoLab, in the part that matters**
+- [x] `C-05` **Picture adjustments in the app — X8's PhotoLab, in the part that matters**
       <br>PhotoLab is named in videos `Q4RiUElH8nw`, `CdhBO4vrkAc` and
       `6fWKQvEs3WY`. It was a *PhotoLab (PAINTcanvas)* button on the photo bar
       until JAN-749 took it off — it was one of three buttons there and on the
@@ -366,7 +415,7 @@ Serif's own paid service is declined in section **N** rather than left blank.
       beside them for anything beyond. Driven down `adjust_picture`, the same
       call the menu makes, and read back off the asset. Evidence:
       `LayoutItems.test_a_picture_adjustment_rewrites_the_assets_own_pixels`.
-- [x] **Cutout Studio** — the background comes off and the subject stays
+- [x] `C-06` **Cutout Studio** — the background comes off and the subject stays
       <br>Video `_Fjpc1A7SCQ` (*Pictures 3: Cutout Studio*). Driven rather than
       opened: a red square on white, the Discard wand on a white corner, OK, and
       then the two pixels that matter are read out of `result_rgba`. A case that
@@ -383,15 +432,15 @@ Serif's own paid service is declined in section **N** rather than left blank.
       region live, dimmed over a checkerboard, which answers the same question
       without a mode to enter — so this is a difference on purpose and not an
       open box.
-- [x] Panels (p. 42), and a new panel goes behind what is already on the page
+- [x] `C-07` Panels (p. 42), and a new panel goes behind what is already on the page
       <br>A panel is the X8 layout primitive the other two apps have no
       equivalent of: a styled box that groups what is dropped on it. The
       z-order is the part that is silently wrong if nobody checks — a panel
       inserted on top of the text it is meant to sit behind looks like the text
       was deleted. Evidence: `LayoutItems.test_a_panel_publishes_as_a_box_and_sits_behind_what_is_on_it`.
-- [x] Tables (p. 45): every cell published, with a head row
+- [x] `C-08` Tables (p. 45): every cell published, with a head row
       <br>Evidence: `LayoutItems.test_a_table_publishes_every_cell_with_a_head_row`.
-- [x] **WritePlus's editor, on one frame's text, and none of the story overflow model (p. 35)**
+- [x] `C-09` **WritePlus's editor, on one frame's text, and none of the story overflow model (p. 35)**
       <br>**Closed by JAN-679 — the editor half only**, and the entry it replaces
       is kept here because the line it drew is the scope of the fix. It read:
       *"in X8 a text frame holds a story, text that does not fit goes into a
@@ -443,7 +492,7 @@ Serif's own paid service is declined in section **N** rather than left blank.
       *not* built — `…_has_no_overflow_area_to_put_anything_in`, which puts 120
       paragraphs into an 80px frame through the window and reads every one of them
       off the published page.
-- [x] **Pictures linked rather than embedded, and the Resource Manager with them (p. 38)**
+- [x] `C-10` **Pictures linked rather than embedded, and the Resource Manager with them (p. 38)**
       <br>**Closed by JAN-652**, and the entry it replaces is kept here because
       the trade it recorded is the reason the fix has the shape it has. It read:
       *"X8 linked a placed photo to the file on disk by default, embedded it on
@@ -506,28 +555,28 @@ Serif's own paid service is declined in section **N** rather than left blank.
 
 ## D. Navigation items  (guide ch. 4, p. 47)
 
-- [x] Navigation bars built from the site tree (p. 48)
+- [x] `D-01` Navigation bars built from the site tree (p. 48)
       <br>Automatic is the point: nobody maintains the menu. Evidence:
       `NavigationItems.test_the_navigation_bar_builds_itself_from_the_site_tree`.
-- [x] Pop-up menus (p. 51): an indented page becomes a drop-down under its parent
+- [x] `D-02` Pop-up menus (p. 51): an indented page becomes a drop-down under its parent
       <br>X8 did this with a Java applet. Here it is a CSS submenu that opens on
       `:hover` **and** on `:focus-within`, so the drop-down is reachable from
       the keyboard — which the applet never was. Evidence:
       `NavigationItems.test_an_indented_page_becomes_a_drop_down_under_its_parent`.
-- [x] Buttons (p. 53) with a label and a link
+- [x] `D-03` Buttons (p. 53) with a label and a link
       <br>`rel="noopener"` on every outbound one, which is not a 2008 concern
       and is why it is asserted. Evidence: `NavigationItems.test_a_button_publishes_with_its_label_and_its_link`.
-- [x] Hyperlinks and actions (p. 56): page, URL, email, same-page anchor, other-page anchor
+- [x] `D-04` Hyperlinks and actions (p. 56): page, URL, email, same-page anchor, other-page anchor
       <br>Video `BeKEqa6roXA` (*X4: Hyperlinks & Anchors*). Five link types in
       one case because the bug it guards is one branch of five falling through
       to `#`, which no single-link case would show. Evidence:
       `NavigationItems.test_all_five_kinds_of_hyperlink_publish_the_href_they_promise`.
-- [x] Anchors (p. 61) as the element's own id
+- [x] `D-05` Anchors (p. 61) as the element's own id
       <br>An anchor is not a separate object here: it renames the element, so
       `#contact` lands on the thing you named and the hoisted CSS rule follows
       it. That is the same `lift()` rewrite the Visitor Counter was falling out
       of (section **L**). Evidence: `NavigationItems.test_an_anchor_on_an_object_publishes_as_the_elements_own_id`.
-- [x] **A target window on every link** (p. 56, video `BeKEqa6roXA`): same window, a new one, or one you name
+- [x] `D-06` **A target window on every link** (p. 56, video `BeKEqa6roXA`): same window, a new one, or one you name
       <br>**JAN-693**, the first of the two details this line was open for. X8
       offered the choice on every link type and uses it twice in that video to
       put a terms page in its own window; here it was fixed *per type* — a page
@@ -539,7 +588,7 @@ Serif's own paid service is declined in section **N** rather than left blank.
       browser ignores a name the link also calls noopener and opens a fresh
       window instead — which would break the one thing naming a window is for.
       Evidence: `NavigationItems.test_a_link_opens_in_the_window_it_was_told_to`.
-- [x] **Anchors on the navigation bar** (video `BeKEqa6roXA`): *"include anchor in navigation"*, so one long page appears in the menu as its sections
+- [x] `D-07` **Anchors on the navigation bar** (video `BeKEqa6roXA`): *"include anchor in navigation"*, so one long page appears in the menu as its sections
       <br>**JAN-693**, the second. The drop-down was pages only; an anchor can
       now ask to be listed under its own page's nav button, with the title typed
       for it, and lands on `page.html#anchor` — the same address a link to that
@@ -549,11 +598,11 @@ Serif's own paid service is declined in section **N** rather than left blank.
       was. Evidence: `NavigationItems.test_an_anchor_can_be_listed_in_the_navigation_bar`.
       (Until JAN-653 the line these two replace also said "nor a polygon editor".
       The polygon editor exists now — see the two boxes below.)
-- [x] Lightboxes (p. 62), with the overlay emitted once per page
+- [x] `D-08` Lightboxes (p. 62), with the overlay emitted once per page
       <br>Per page and not per image, which is what stops ten thumbnails
       shipping ten copies of the same dialog. Evidence:
       `NavigationItems.test_a_lightbox_image_publishes_the_overlay_and_its_script_once`.
-- [x] **Hotspots / image maps (p. 58)** — drawn over a picture, published as a real `<map>`/`<area>`
+- [x] `D-09` **Hotspots / image maps (p. 58)** — drawn over a picture, published as a real `<map>`/`<area>`
       <br>**JAN-653, and it closed three boxes with one editor.** The thing this
       was waiting on was never the markup — `<map><area>` is older than any of
       this — but the *editor*: a hotspot is a polygon drawn over a photo, which
@@ -584,7 +633,7 @@ Serif's own paid service is declined in section **N** rather than left blank.
       irregular clickable region. Both work now; the first still has a *better*
       answer in most cases — buttons on a panel over the picture — and that is
       advice, not a gap.
-- [x] **The Pen / Curve tool and Node Edit (p. 58)** — a path of nodes on the canvas
+- [x] `D-10` **The Pen / Curve tool and Node Edit (p. 58)** — a path of nodes on the canvas
       <br>The other two of the three JAN-653 turned on, and the same editor:
       place nodes, drag one, double-click a side to add one, Delete to drop one,
       click the first node to close the path. A closed path takes a fill; the
@@ -607,16 +656,16 @@ Serif's own paid service is declined in section **N** rather than left blank.
       canvas handler — a case that called the finish method directly would pass
       against a rail button wired to nothing, which is the failure section **M**
       exists to catch.
-- [ ] **A WebPlus document's own hotspots still import as plain linked boxes** — the one piece of JAN-653 that is still open, and it is import and not authoring. `wpp_to_site` maps WebPlus's `link` object (its hotspot) to a visible, movable rectangle carrying the same link, which works and is honest, but it is a box over the photo rather than a region *on* it — so an irregular imported hotspot comes in as its bounding rectangle. Now that `hotspots` exist the importer could attach it to the picture it overlaps instead. **Open and small**; nothing published is wrong today, it is just squarer than the original.
+- [ ] `D-11` **A WebPlus document's own hotspots still import as plain linked boxes** — the one piece of JAN-653 that is still open, and it is import and not authoring. `wpp_to_site` maps WebPlus's `link` object (its hotspot) to a visible, movable rectangle carrying the same link, which works and is honest, but it is a box over the photo rather than a region *on* it — so an irregular imported hotspot comes in as its bounding rectangle. Now that `hotspots` exist the importer could attach it to the picture it overlaps instead. **Open and small**; nothing published is wrong today, it is just squarer than the original.
 
 ## E. Interactive objects  (guide ch. 5, p. 65)
 
-- [x] Sliders (p. 66) with arrows and dots
+- [x] `E-01` Sliders (p. 66) with arrows and dots
       <br>X8's Slider Studio is a dialog; what this register ticks is what
       reaches the page. Evidence: `InteractiveObjects.test_a_slider_publishes_its_slides_with_arrows_and_dots`.
-- [x] Photo Gallery (p. 69): every photo it was given
+- [x] `E-02` Photo Gallery (p. 69): every photo it was given
       <br>Evidence: `InteractiveObjects.test_a_photo_gallery_publishes_every_photo_it_was_given`.
-- [x] Google Maps (p. 73) — with a pin label, and **no API key**
+- [x] `E-03` Google Maps (p. 73) — with a pin label, and **no API key**
       <br>No key is the feature, not a shortfall. X8's map needed one, and a key
       is a thing that expires on somebody else's schedule and takes the map on
       the published site with it. The pin is here because videos `xW3Kro_gUqE`
@@ -624,14 +673,14 @@ Serif's own paid service is declined in section **N** rather than left blank.
       a name"*, which is the part of the map object people actually use.
       Evidence:
       `InteractiveObjects.test_a_google_map_publishes_an_embed_for_the_place_and_no_api_key`.
-- [x] **Street view on the map object** — videos `CdhBO4vrkAc`, `VNk5KHv1ziI` and `7IDqx3ra9VQ`, all three of which advertise *"an interactive Google map with street view if you want it"*, and `7IDqx3ra9VQ` shows the setting. A tick in the map's own dialog; `layer=c` is the keyless embed's own panorama mode, so **the one thing that made X8's map need an API key is still not needed here**. That pairing is the case, and it is asserted both ways round — off emits no `layer=c`, on emits it and still emits no `key=` — because a build that turned street view on unconditionally would pass either assertion alone. The editor placeholder says *"Street view · …"* instead of *"Map · …"* so the canvas does not claim to be showing the thing it is not. Evidence: `InteractiveObjects.test_the_map_can_open_in_street_view_and_still_needs_no_api_key`.
-- [x] Rollover graphics (p. 75): both images published, and the swap
+- [x] `E-04` **Street view on the map object** — videos `CdhBO4vrkAc`, `VNk5KHv1ziI` and `7IDqx3ra9VQ`, all three of which advertise *"an interactive Google map with street view if you want it"*, and `7IDqx3ra9VQ` shows the setting. A tick in the map's own dialog; `layer=c` is the keyless embed's own panorama mode, so **the one thing that made X8's map need an API key is still not needed here**. That pairing is the case, and it is asserted both ways round — off emits no `layer=c`, on emits it and still emits no `key=` — because a build that turned street view on unconditionally would pass either assertion alone. The editor placeholder says *"Street view · …"* instead of *"Map · …"* so the canvas does not claim to be showing the thing it is not. Evidence: `InteractiveObjects.test_the_map_can_open_in_street_view_and_still_needs_no_api_key`.
+- [x] `E-05` Rollover graphics (p. 75): both images published, and the swap
       <br>The hover image has to be published as a file of its own or the swap
       points at nothing, so the case counts the `<img>` elements. Evidence:
       `InteractiveObjects.test_a_rollover_picture_publishes_both_images_and_the_swap`.
-- [x] Pop-up rollovers (p. 77): the panel the picture opens
+- [x] `E-06` Pop-up rollovers (p. 77): the panel the picture opens
       <br>Evidence: `InteractiveObjects.test_a_pop_up_rollover_publishes_the_panel_it_opens`.
-- [x] Interactive objects X8 never had — **fourteen, not nineteen**
+- [x] `E-07` Interactive objects X8 never had — **fourteen, not nineteen**
       <br>JAN-619 wrote nineteen and listed image zoom among them. Watching
       X8's own new-features video `TW2IXucNY2M` corrects that: the *magnifier*
       — *"visitors can zoom and pan around to see your images at their highest
@@ -642,7 +691,7 @@ Serif's own paid service is declined in section **N** rather than left blank.
       by section **L**'s census. Evidence:
       `PreviewingAndPublishing.test_every_object_type_publishes_an_element_the_mobile_css_can_find`
       and `BeyondX8.test_the_fourteen_object_types_x8_never_had_are_exactly_these`.
-- [x] **Objects fade and animate into view, and the animation can be refused**
+- [x] `E-08` **Objects fade and animate into view, and the animation can be refused**
       <br>Another line `TW2IXucNY2M` named and this register did not: *"you'll
       enjoy having objects fade and animate in and out of view"*. Six effects,
       hung on one shared `IntersectionObserver` rather than a library. The half
@@ -672,16 +721,16 @@ five things X8 hosted are answered here by **naming somebody else** — a real
 provider, a real route through the app, a case that drives it and the honest
 price — rather than by building the thing that would undo the trade.
 
-- [x] Protecting pages with passwords (p. 102) — and **the password is never in the file**
+- [x] `F-01` Protecting pages with passwords (p. 102) — and **the password is never in the file**
       <br>The gate deters, it does not secure; the HTML is downloadable and the
       line says so rather than implying otherwise. The one thing it must never
       do is ship the password itself, which the case is there to keep true.
       Evidence: `SmartObjects.test_a_page_password_ships_a_hash_and_never_the_password`.
-- [x] Site search (p. 88), without an index
+- [x] `F-02` Site search (p. 88), without an index
       <br>A search engine query with a `site:` term, which is a different
       mechanism from X8's and the only one available with no server. Evidence:
       `SmartObjects.test_a_search_box_publishes_a_working_form_scoped_to_the_site`.
-- [x] Using Smart Objects (p. 92) as embeds, including the gadget route
+- [x] `F-03` Using Smart Objects (p. 92) as embeds, including the gadget route
       <br>The HTML object carries the hosted services people actually use now —
       a comment thread, a mailing-list signup, a booking widget, a poll — which
       is what a 2026 "gadget" is, and is also the standing answer to three of the
@@ -696,7 +745,7 @@ price — rather than by building the thing that would undo the trade.
       smart object for a blog, forum or poll, paste a YouTube address, drop a
       map and give it a marker and a street view. It belongs against **E** and
       **H** as much as here, which the section **N** row now says.
-- [x] E-commerce: PayPal Buy Now, Add to Cart and Donate, each posting PayPal's own form
+- [x] `F-04` E-commerce: PayPal Buy Now, Add to Cart and Donate, each posting PayPal's own form
       <br>Video `t-_lrAm6PKA` (*WebPlus X6 Makes E-commerce Easy*). Three modes,
       each the `cmd` value PayPal expects; a wrong one is a button that takes
       somebody's money to the wrong kind of checkout, which is the worst defect
@@ -709,7 +758,7 @@ price — rather than by building the thing that would undo the trade.
       `cmd` value, which was the dangerous value this line names — it did not
       drive the parameter that value needs beside it. Fixed, and the case now
       reads `add=1` back out of the cart mode it was already driving.
-- [x] **A product rather than a button: options, shipping, and a second processor** — *was this section's open box; closed by JAN-692*
+- [x] `F-05` **A product rather than a button: options, shipping, and a second processor** — *was this section's open box; closed by JAN-692*
       <br>Video `t-_lrAm6PKA`, watched, is not the PayPal tour its title
       suggests: it is *stores* — *"you could go further by adding product
       options and shipping details, or even plug in other e-commerce solutions
@@ -782,7 +831,7 @@ column — and its preset list is
 `embed_snippet`, which is a module-level function precisely so the cases can
 drive the real generator rather than a copy of it.
 
-- [x] **Blog (p. 81) → [Bear Blog](https://bearblog.dev)**
+- [x] `F-06` **Blog (p. 81) → [Bear Blog](https://bearblog.dev)**
       <br>**Why this one**: free to start with no card, Markdown in a browser,
       an RSS feed out, and — the reason it is first for somebody with no account
       anywhere — *"no trackers, ads, or scripts"*, no JavaScript and no cookies,
@@ -803,7 +852,7 @@ drive the real generator rather than a copy of it.
       media uploads and email subscriptions need the paid tier — $6/month,
       $49/year, or $189 once. Account required; no tracking, no ads.
       <br>Evidence: `SmartObjects.test_a_hosted_blog_publishes_its_link_and_its_feed_on_every_page`.
-- [x] **Forum (p. 84) → [Discourse](https://www.discourse.org/pricing)**
+- [x] `F-07` **Forum (p. 84) → [Discourse](https://www.discourse.org/pricing)**
       <br>**Why this one**: it is the forum people actually run in 2026, it has
       a documented embed rather than a screen-scrape, and its hosted tier costs
       nothing to start.
@@ -821,7 +870,7 @@ drive the real generator rather than a copy of it.
       so rather than sending you to it blind. Posters need an account on your
       forum; Discourse sets its own cookies.
       <br>Evidence: `SmartObjects.test_a_hosted_forum_publishes_discourses_own_embed_pointing_at_the_forum`.
-- [x] **Login / password-protected pages (p. 80) → [Cloudflare Access](https://www.cloudflare.com/plans/zero-trust-services/)**
+- [x] `F-08` **Login / password-protected pages (p. 80) → [Cloudflare Access](https://www.cloudflare.com/plans/zero-trust-services/)**
       <br>**Why this one**: it is free for up to 50 users, and its one-time-PIN
       method emails the visitor a code, so **your members need an account
       nowhere** — not with Cloudflare, not with us, not with anybody.
@@ -846,7 +895,7 @@ drive the real generator rather than a copy of it.
       — which drives the *precondition* rather than Cloudflare: that publishing
       writes only files a static host can serve, so there is a folder for an
       edge gate to sit in front of at all.
-- [x] **Site Membership Manager (p. 99) → Cloudflare Access, or [Memberstack](https://www.memberstack.com/pricing)**
+- [x] `F-09` **Site Membership Manager (p. 99) → Cloudflare Access, or [Memberstack](https://www.memberstack.com/pricing)**
       <br>**Two answers, because X8's one feature was two things.**
       <br>**(a) A list of people who may read these pages, which you curate** —
       Cloudflare Access again, the same route and the same free 50 users. Your
@@ -871,7 +920,7 @@ drive the real generator rather than a copy of it.
       runs third-party JavaScript on every page it gates, which is a cookie
       banner question. Account required. If (a) covers what you need, do (a).
       <br>Evidence: `SmartObjects.test_a_members_only_gate_publishes_its_loader_in_the_head_and_its_attribute_on_the_object`.
-- [x] **Mailing lists (p. 104) → [Buttondown](https://buttondown.com/pricing)**
+- [x] `F-10` **Mailing lists (p. 104) → [Buttondown](https://buttondown.com/pricing)**
       <br>**Why this one**: free for the first 100 subscribers, and the signup is
       a plain `<form action>` with **no JavaScript at all** — the cheapest and
       most durable thing a static page can carry, and the only one of the five
@@ -901,32 +950,32 @@ and the thing that happened to WebPlus.
 
 ## G. Social media  (guide ch. 7, p. 105)
 
-- [x] Social bookmarking strip (p. 111) with a real share address per network
+- [x] `G-01` Social bookmarking strip (p. 111) with a real share address per network
       <br>The networks that exist in 2026 rather than the four X8 shipped, and
       the case checks each one's host appears in the output, so a network added
       to `SHARE_NETS` without a URL cannot pass. Evidence:
       `SocialMedia.test_the_share_strip_publishes_a_real_share_address_per_network`.
-- [x] Open Graph and Twitter Card head block
+- [x] `G-02` Open Graph and Twitter Card head block
       <br>This is what a Facebook or Twitter *widget* was for in X8 — the site
       appearing properly when somebody shares it — and it is the half of
       chapter 7 that still has a job. Evidence:
       `SocialMedia.test_open_graph_and_twitter_cards_are_written_into_the_head`.
-- [ ] **Facebook widget (p. 106), Twitter widget (p. 108), Google +1 button (p. 110)** — *declined.* Google+ was shut down in 2019 and the +1 button with it, so that third cannot be built at all. The other two can, and are refused on the same ground the YouTube embed is a `youtube-nocookie` one (section **H**): a Facebook Page plugin or a Twitter timeline is a third-party script that profiles every visitor to the page it is on, before they interact with it, which makes the cookie banner in section **L** a lie. The *purpose* of all three — this site, on social media, looking right — is the ticked line above, and the HTML object (section **F**) will embed any of them for somebody who wants one anyway.
+- [ ] `G-03` **Facebook widget (p. 106), Twitter widget (p. 108), Google +1 button (p. 110)** — *declined.* Google+ was shut down in 2019 and the +1 button with it, so that third cannot be built at all. The other two can, and are refused on the same ground the YouTube embed is a `youtube-nocookie` one (section **H**): a Facebook Page plugin or a Twitter timeline is a third-party script that profiles every visitor to the page it is on, before they interact with it, which makes the cookie banner in section **L** a lie. The *purpose* of all three — this site, on social media, looking right — is the ticked line above, and the HTML object (section **F**) will embed any of them for somebody who wants one anyway.
 
 ## H. Media  (guide ch. 8, p. 113)
 
-- [x] Videos (p. 114) as `<video>`, with no plugin and no Flash fallback
+- [x] `H-01` Videos (p. 114) as `<video>`, with no plugin and no Flash fallback
       <br>X8 wrote a Flash fallback. This writes `<video>` and nothing else, and
       the case asserts the *absence* of `.swf` and `<embed>` — the same refusal
       GRAPHICartist makes about SWF export, asserted the same way. Evidence:
       `Media.test_the_html5_video_player_publishes_a_video_element_not_a_plugin`.
-- [x] YouTube (p. 118) — and the embed is `youtube-nocookie`
+- [x] `H-02` YouTube (p. 118) — and the embed is `youtube-nocookie`
       <br>Not `youtube`: a page that drops a tracking cookie before the visitor
       has pressed play is a page whose own cookie banner is a lie. Evidence:
       `Media.test_a_youtube_object_publishes_a_no_cookie_embed_of_the_right_video`.
-- [x] Vimeo (p. 119)
+- [x] `H-03` Vimeo (p. 119)
       <br>Evidence: `Media.test_a_vimeo_object_publishes_a_player_embed`.
-- [x] Audio (p. 120): a single track **and** a playlist
+- [x] `H-04` Audio (p. 120): a single track **and** a playlist
       <br>X8's new Audio Player (p. 5), which the guide says does "single tracks
       or entire playlists". Both shapes are driven, because the playlist is a
       different branch and shipped later. Evidence:
@@ -934,20 +983,20 @@ and the thing that happened to WebPlus.
 
 ## I. Forms  (guide ch. 9, p. 123)
 
-- [x] Forms (p. 124): every field published
+- [x] `I-01` Forms (p. 124): every field published
       <br>Evidence: `Forms.test_a_form_publishes_every_field_it_was_given`.
-- [x] Submission (p. 131): Netlify, Formspree, and `mailto:`
+- [x] `I-02` Submission (p. 131): Netlify, Formspree, and `mailto:`
       <br>X8 submitted to Serif's own form handler, which is gone. These are the
       three routes that work with no server of ours. **A form that looks right
       and posts nowhere is the single worst defect this object can have**, so
       all three branches are driven rather than one. Evidence:
       `Forms.test_each_of_the_three_submission_routes_publishes_its_own_markup`.
-- [x] The pop-up form carries the same three routes in a dialog
+- [x] `I-03` The pop-up form carries the same three routes in a dialog
       <br>Evidence: `Forms.test_the_popup_form_carries_the_same_three_routes_in_a_dialog`.
       X8's new-features video `TW2IXucNY2M` names *"pre-made forms including
       feedback, contact us and signup"*, so the pop-up form is parity here and
       not an extra — which is why it is **not** in section **O**'s fourteen.
-- [x] **A form field has a type** — eleven of them, plus **Required**, plus the file upload §4e/t724 asked for
+- [x] `I-04` **A form field has a type** — eleven of them, plus **Required**, plus the file upload §4e/t724 asked for
       <br>A field used to be a string and nothing else, and the publisher guessed
       its control from the words in it. It still does, for a field left on
       **Automatic** — which is every field in every site built before this, so
@@ -961,7 +1010,7 @@ and the thing that happened to WebPlus.
       leaves the field nobody touched a string. Evidence:
       `Forms.test_one_of_every_field_type_publishes_its_own_control`,
       `Forms.test_the_field_editor_sets_a_type_and_leaves_an_untyped_field_a_string`.
-- [x] **A file field says what each of the three submission routes does with it**
+- [x] `I-05` **A file field says what each of the three submission routes does with it**
       <br>t724 asked for a styled upload button, which is CSS over
       `input[type=file]` and was the last ten minutes of the work. The half that
       could go wrong is that **only two of the three routes can carry a file**:
@@ -979,15 +1028,15 @@ and the thing that happened to WebPlus.
 
 ## J. Text  (guide ch. 10, p. 135)
 
-- [x] Importing text from a file (p. 136): plain text, Markdown and HTML
+- [x] `J-01` Importing text from a file (p. 136): plain text, Markdown and HTML
       <br>Three input shapes, because the converter is the feature. Evidence:
       `Text.test_text_is_imported_from_a_file_and_lands_as_a_text_object`.
-- [x] Artistic text (p. 137) — published as **text**, not as a picture
+- [x] `J-02` Artistic text (p. 137) — published as **text**, not as a picture
       <br>X8 rasterised fancy text on publish. This does not, so the words stay
       selectable, searchable and readable by a screen reader; the case asserts
       no `<img>` appears. Evidence:
       `Text.test_artistic_text_publishes_as_text_and_not_as_a_picture`.
-- [x] Editing text on the page (p. 139), and all eight list styles survive publishing
+- [x] `J-03` Editing text on the page (p. 139), and all eight list styles survive publishing
       <br>Evidence: `Text.test_all_eight_list_styles_publish_their_css_list_style_type`.
       <br>**The long-form companion to this line is section **C**'s writing window**
       (p. 35, closed by JAN-679), which is the same text and the same round trip in
@@ -997,14 +1046,14 @@ and the thing that happened to WebPlus.
       inherited the no-gap format of the one that used to be last, and published a
       missing blank line. Evidence:
       `Text.test_a_paragraph_typed_on_the_end_on_the_page_keeps_the_frames_gap`.
-- [x] Superscript and subscript, applied to the selection and surviving the trip out
+- [x] `J-04` Superscript and subscript, applied to the selection and surviving the trip out
       <br>The forum's §4f (t1091, 21 posts) is a superscript in WebPlus that
       *adds leading above the line* and a symbol table missing half its digits.
       Here it is a character format, so the case drives the real Character-panel
       command on a real editor and then publishes — a case that only checked the
       markup survives the publisher would pass against a button that formatted
       nothing. Evidence: `Text.test_superscript_and_subscript_reach_the_published_page`.
-- [x] **A heading is a level, not a look: Format ▸ Heading publishes a real `<h1>`–`<h6>`** — *was JAN-677's largest new open box; closed by JAN-688*
+- [x] `J-05` **A heading is a level, not a look: Format ▸ Heading publishes a real `<h1>`–`<h6>`** — *was JAN-677's largest new open box; closed by JAN-688*
       <br>The forum's §4f (t1172): *H1–H6 heading styles cannot be found or
       configured; users resize body text instead.* That was true here too. The
       Styles panel's **Heading** entry set a size, a weight, a font and a colour,
@@ -1051,7 +1100,7 @@ and the thing that happened to WebPlus.
       and `Text.test_an_imported_heading_keeps_the_level_it_came_in_with`. All six
       fail on `main` at `d9c20c4`; the last of them fails there with
       `'<p>Type your text here…</p>'`, which is the defect in one line.
-- [x] Spell check
+- [x] `J-06` Spell check
       <br>Not in X8's chapter 10 — it is ours, carried from the Python build's
       Format menu — but it is on Jan's menu, so it is in the register and it is
       driven. **Its own red line is written down**: the suggester walks
@@ -1065,14 +1114,14 @@ and the thing that happened to WebPlus.
 
 ## K. Assets for creativity  (guide ch. 11, p. 141)
 
-- [x] Using assets (p. 142): one file in the output however many objects use it
+- [x] `K-01` Using assets (p. 142): one file in the output however many objects use it
       <br>The thing that makes an asset an asset rather than a copy, and it is
       checked in the published folder rather than in the model. Evidence:
       `Assets.test_an_asset_is_stored_once_and_published_once_however_often_used`.
-- [x] The same picture added twice is the same key
+- [x] `K-02` The same picture added twice is the same key
       <br>Content-addressed, so dragging the same photo in twice does not double
       the size of the site. Evidence: `Assets.test_the_same_asset_added_twice_is_the_same_key`.
-- [x] Asset browsing (p. 144) and custom assets (p. 149) — the Assets panel, drag onto the page
+- [x] `K-03` Asset browsing (p. 144) and custom assets (p. 149) — the Assets panel, drag onto the page
       <br>Videos `xW3Kro_gUqE` and `fq1Goq_AVqc`, both of which open the asset
       browser and drag a graphic onto the page. (JAN-619 cited `EQadNJNWNr8`
       here on its title; watched, that one is an advert and never opens the
@@ -1087,28 +1136,28 @@ and the thing that happened to WebPlus.
       so the drop itself is driven, down the one path `place_asset_at` that the
       drop and the double-click share, including its refusal of a key the site
       has not got. Evidence: `Assets.test_an_asset_dragged_onto_the_page_lands_as_a_picture_there`.
-- [x] The QuickShape gallery: 20 presets, each published as SVG
+- [x] `K-04` The QuickShape gallery: 20 presets, each published as SVG
       <br>X8's own asset range is Serif artwork and is not shippable here. These
       twenty are ours and are **drawn from code**, which is what makes them
       shippable at all — the same rule GRAPHICartist's textures and brushes are
       generated under. Evidence: `Assets.test_the_quickshape_gallery_publishes_every_preset_as_svg`.
-- [x] Type as an asset: a Google font used on a page is linked from **that page's** head
+- [x] `K-05` Type as an asset: a Google font used on a page is linked from **that page's** head
       <br>Per page and not site-wide, so a page that uses none fetches none —
       and the case drives the negative too, which is the half that silently
       regresses. Evidence: `Assets.test_a_google_font_used_on_a_page_is_linked_from_that_pages_head`.
 
 ## L. Previewing and publishing  (guide ch. 12, p. 153)
 
-- [x] Tasks (p. 154) — the Task Monitor, as a Studio panel
+- [x] `L-01` Tasks (p. 154) — the Task Monitor, as a Studio panel
       <br>Counted in section **A**'s fourteen.
-- [x] Previewing (p. 155): website, tablet and phone
+- [x] `L-02` Previewing (p. 155): website, tablet and phone
       <br>The half of X8's mobile story that survives: not a second site, a
       second width. Evidence: `PreviewingAndPublishing.test_the_device_preview_offers_website_phone_and_tablet`.
-- [x] Publishing to a folder (p. 157): one file per page plus one stylesheet
+- [x] `L-03` Publishing to a folder (p. 157): one file per page plus one stylesheet
       <br>Asserted as the exact set of files written, so a stray artefact in the
       output folder fails. Evidence:
       `PreviewingAndPublishing.test_publishing_writes_a_file_per_page_plus_one_stylesheet`.
-- [x] Publishing to a third-party host (p. 157) over FTP **and FTPS**
+- [x] `L-04` Publishing to a third-party host (p. 157) over FTP **and FTPS**
       <br>Video `hhrhh9802Tk` (*Setting up third party hosting*). Driven against
       a recording stand-in rather than a server: the walk and the `mkd` order
       are the part that breaks, and they need no network to check. Evidence:
@@ -1136,7 +1185,7 @@ and the thing that happened to WebPlus.
       `…test_the_test_button_signs_in_and_checks_the_folder_without_uploading`.
       <br>**Three:** the saved password no longer goes into `QSettings` as plain
       text wherever a keyring exists — see the §4b row in the triage table.
-- [x] **Publishing over SFTP (SSH) — the other half of §4b, and the thread that closes it**
+- [x] `L-05` **Publishing over SFTP (SSH) — the other half of §4b, and the thread that closes it**
       <br>Not an X8 box: X8 could not do this, which is the whole point. The
       opening quote of the forum's largest cluster is the error itself —
       `FTP has been disabled, use SFTP instead` — and the community's answer
@@ -1193,11 +1242,11 @@ and the thing that happened to WebPlus.
       the price of route 2 and it is written down rather than hidden. The rest
       of §4b — `550 SSL/TLS required` diagnostics and retry/resume on a dropped
       upload — is not this box and is JAN-677's to triage.
-- [x] Quick Publish (p. 159): a second publish rewrites only the page that changed
+- [x] `L-06` Quick Publish (p. 159): a second publish rewrites only the page that changed
       <br>Measured off `publish_site.last_stats` rather than mtimes, because a
       filesystem with second granularity cannot tell. Evidence:
       `PreviewingAndPublishing.test_a_second_publish_rewrites_only_the_page_that_changed`.
-- [x] One responsive page instead of X8's separate mobile site
+- [x] `L-07` One responsive page instead of X8's separate mobile site
       <br>Video `afk-vV-4NIw` (*Mobile Sites are Easy with WebPlus X6*), watched
       and confirmed: X8 built *separate mobile pages* and *"smart browser
       detection so mobile devices are automatically redirected"*. This reflows
@@ -1205,7 +1254,7 @@ and the thing that happened to WebPlus.
       the phone column must follow the design's top-to-bottom reading order and
       not the DOM.
       Evidence: `PreviewingAndPublishing.test_the_responsive_publish_reflows_every_object_by_its_design_order`.
-- [x] **Two breakpoints, and the hamburger is a real sidebar**
+- [x] `L-08` **Two breakpoints, and the hamburger is a real sidebar**
       <br>The measured answer to the loudest thing in the WebPlus forum (§4a,
       7 topics: *"there is no responsive layout"*, people hand-building a second
       site at 375px and uploading `m.index.html`). There are two layout
@@ -1216,7 +1265,7 @@ and the thing that happened to WebPlus.
       rather than three decorative lines. Both sides are asserted, because a
       static publish growing a media query is the same bug backwards.
       Evidence: `PreviewingAndPublishing.test_the_responsive_publish_has_both_breakpoints_and_a_real_burger`.
-- [x] **The tablet band is fluid, not scaled** — *was this register's largest open box; closed by JAN-684*
+- [x] `L-09` **The tablet band is fluid, not scaled** — *was this register's largest open box; closed by JAN-684*
       <br>§4a asks for *breakpoints* plural and *fluid frames*, and this is the
       half that was missing. Between the phone column and the design width the
       page used to be **scaled**, which is why a 960px design in an 800px window
@@ -1228,14 +1277,14 @@ and the thing that happened to WebPlus.
       **16px** at every width, the frames narrow with the window, and nothing
       scrolls sideways. Scaling now owns one band, the design width and up.
       Evidence: `PreviewingAndPublishing.test_the_tablet_band_goes_fluid_rather_than_shrinking_the_text`.
-- [x] **The phone breakpoint is the author's**
+- [x] `L-10` **The phone breakpoint is the author's**
       <br>The other half of *breakpoints* plural is being able to say where one
       is. Publish ▸ Responsive carries **One column below**, stored as
       `site['breakpoint']`, and moving it moves the tablet band's floor with it
       so the two can neither overlap nor leave a gap. 760px by default, which is
       what every responsive site published before it was settable used.
       Evidence: `PreviewingAndPublishing.test_the_phone_breakpoint_is_the_users_and_moves_both_bands`.
-- [x] **Responsive is the default, and an existing site is left alone**
+- [x] `L-11` **Responsive is the default, and an existing site is left alone**
       <br>§4a is in a register of *our* app partly because the machinery was here
       and nobody found it: the New Site checkbox started clear and the Publish
       dialog pre-selected Static. Both start on Responsive now, and `base_site`
@@ -1243,7 +1292,7 @@ and the thing that happened to WebPlus.
       exactly as it always did — upgrading the app does not change what an
       existing site puts on a server.
       Evidence: `PreviewingAndPublishing.test_a_new_site_is_responsive_and_one_saved_without_the_flag_is_not`.
-- [x] **A reflowed headline wraps instead of being cut off**
+- [x] `L-12` **A reflowed headline wraps instead of being cut off**
       <br>§4a's *"text overflows and gets clipped on phones"* was true of our own
       output, and only measuring found it: artistic text is one unwrappable line
       under `overflow:hidden`, so a headline whose `scrollWidth` was **739px**
@@ -1252,7 +1301,7 @@ and the thing that happened to WebPlus.
       collapsed a 44px button onto its own 18px line box — so a button and a nav
       keep their drawn height as a floor.
       Evidence: `PreviewingAndPublishing.test_a_reflowed_headline_wraps_instead_of_being_cut_off`.
-- [x] **A meta description on every page, configured or not**
+- [x] `L-13` **A meta description on every page, configured or not**
       <br>The forum's §4c (t1017, t823, t837, t878, t1173, t713, t239) reports
       that WebPlus's Page Properties *Description* box **emits no
       `<meta name="description">` at all** — confirmed there by inspecting
@@ -1262,12 +1311,12 @@ and the thing that happened to WebPlus.
       *unconfigured* page: `seo_head` has an early return for it, and a site with
       nothing filled in is the common case. Evidence:
       `SocialMedia.test_a_meta_description_is_emitted_whether_or_not_seo_is_configured`.
-- [x] **Smooth page scroll, opt-in**
+- [x] `L-14` **Smooth page scroll, opt-in**
       <br>`TW2IXucNY2M` again: *"a smooth page scroll when moving up and down
       your pages"*. Opt-in, and both sides are asserted — a page that scrolls
       smoothly without being asked is the same defect in the other direction.
       Evidence: `PreviewingAndPublishing.test_smooth_page_scroll_is_opt_in_and_reaches_the_published_css`.
-- [x] **Check Links — X8's Site Checker, and it reports something**
+- [x] `L-15` **Check Links — X8's Site Checker, and it reports something**
       <br>Video `0BqakbNPvzI` is where Serif demonstrates *"web Plus's automated
       site checker"*; the forum's §4g (t403) says it takes *"an eternity"* on
       5,000 pages *and reports nothing*. Here it walks every object link and
@@ -1279,7 +1328,7 @@ and the thing that happened to WebPlus.
       third state and say so** ("Not tested yet") rather than being guessed at,
       which the case asserts too. Evidence:
       `PreviewingAndPublishing.test_the_link_checker_finds_every_link_and_calls_the_dead_one_broken`.
-- [x] **Every one of the 38 object types publishes an element the mobile CSS can find**
+- [x] `L-16` **Every one of the 38 object types publishes an element the mobile CSS can find**
       <br>This is the census that found the Visitor Counter. `lift()` rewrites
       `class="obj …" style="…"` into an `id="oN"` plus a hoisted rule, and the
       phone media query emits its `order` and `max-width` against that id. An
@@ -1289,23 +1338,23 @@ and the thing that happened to WebPlus.
       and nothing on screen said so. Thirty-nine types, each one placed,
       published and looked for. Fixed in this change. Evidence:
       `PreviewingAndPublishing.test_every_object_type_publishes_an_element_the_mobile_css_can_find`.
-- [x] Cookie consent banner on every page, with no outside script
+- [x] `L-17` Cookie consent banner on every page, with no outside script
       <br>Video `9x4WTj519Mc` (*X7/X8: Cookie Control Scripts*). Serif's answer
       was a third-party script you pasted in; ours is emitted, so there is
       nothing to paste and nothing that can be withdrawn. The case asserts the
       banner is on **both** published pages and that `cookieconsent.min.js` is
       on neither. Evidence:
       `PreviewingAndPublishing.test_the_cookie_banner_publishes_on_every_page_with_no_outside_script`.
-- [x] Analytics id and custom head code, in the head
+- [x] `L-18` Analytics id and custom head code, in the head
       <br>Evidence: `PreviewingAndPublishing.test_analytics_and_custom_head_code_land_in_the_head`.
-- [x] `sitemap.xml` and `robots.txt`, on a base URL
+- [x] `L-19` `sitemap.xml` and `robots.txt`, on a base URL
       <br>Ours, not X8's — and conditional on an absolute base URL for a reason:
       a sitemap of relative URLs is worse than no sitemap. The case drives both
       sides of that condition. Evidence:
       `PreviewingAndPublishing.test_a_base_url_turns_on_the_sitemap_and_robots_points_at_it`.
-- [ ] **Publishing to WebPlus.net (p. 156)** — *declined.* Serif's own paid hosting, retired with the product, and three of the 31 videos are about setting it up. There is nothing to build: the destination does not exist. Publishing to a folder and publishing over FTP are both ticked above and between them reach every host that does.
-- [ ] **`<meta name="keywords">`** — *declined, and the first thing to say is that the SEO dialog's **focus keyword** is a different thing and does exist.* Video `rh5tpbqz0is` sets *"the search engine description and keywords"* in X8's site properties, so this is a real X8 field; it is refused because Google stopped reading the tag in 2009 and the others followed, which makes it a box whose only effect is to tell a competitor what you are targeting. **The correction that belonged with the refusal is made** (JAN-694): the Auto-generate SEO command's tooltip said it fills in *"titles, descriptions and keywords"*, and what it fills in is a title, a description and a single **focus keyword** that no tag carries. The refusal was right and the tooltip was wrong, so the tooltip now says *"the title, description and focus keyword"*. A one-line edit with no case of its own — there is no behaviour under it to drive, and a case asserting the text of a tooltip is the kind of case this register is written to avoid.
-- [x] **Deleting a page on the server, and pruning what the site no longer has** — *was the one open box in this chapter with a correctness argument rather than a convenience one; closed by JAN-690*
+- [ ] `L-20` **Publishing to WebPlus.net (p. 156)** — *declined.* Serif's own paid hosting, retired with the product, and three of the 31 videos are about setting it up. There is nothing to build: the destination does not exist. Publishing to a folder and publishing over FTP are both ticked above and between them reach every host that does.
+- [ ] `L-21` **`<meta name="keywords">`** — *declined, and the first thing to say is that the SEO dialog's **focus keyword** is a different thing and does exist.* Video `rh5tpbqz0is` sets *"the search engine description and keywords"* in X8's site properties, so this is a real X8 field; it is refused because Google stopped reading the tag in 2009 and the others followed, which makes it a box whose only effect is to tell a competitor what you are targeting. **The correction that belonged with the refusal is made** (JAN-694): the Auto-generate SEO command's tooltip said it fills in *"titles, descriptions and keywords"*, and what it fills in is a title, a description and a single **focus keyword** that no tag carries. The refusal was right and the tooltip was wrong, so the tooltip now says *"the title, description and focus keyword"*. A one-line edit with no case of its own — there is no behaviour under it to drive, and a case asserting the text of a tooltip is the kind of case this register is written to avoid.
+- [x] `L-22` **Deleting a page on the server, and pruning what the site no longer has** — *was the one open box in this chapter with a correctness argument rather than a convenience one; closed by JAN-690*
       <br>The forum's §4h (t1179). Publishing wrote and overwrote and never
       deleted: no unlink, no orphan sweep, no record of what went out last time
       anywhere in the publish path. So renaming *About* to *About Us* left
@@ -1357,7 +1406,7 @@ and the thing that happened to WebPlus.
       `…test_the_orphan_dialog_lists_the_files_and_defaults_to_leaving_them`,
       `…test_leaving_an_orphan_alone_means_it_is_offered_again_and_not_forgotten`,
       `…test_a_folder_the_app_did_not_publish_into_is_never_offered_for_deletion`.
-- [x] **Clean URLs, without the `.html`** — *closed by JAN-690, and deliberately not before it*
+- [x] `L-23` **Clean URLs, without the `.html`** — *closed by JAN-690, and deliberately not before it*
       <br>The forum's §4h (t1219). Every page published as `<name>.html` and
       every link pointed at it, measured. The gap was never the file name — a
       static host serves `/about/index.html` at `/about` on its own — it was
@@ -1417,7 +1466,7 @@ that catches the failure a parity list cannot: a command that is present,
 enabled, documented — and wired to a hint that says it is not built. Those are
 not gaps in the register; they are gaps *behind* it.
 
-- [x] **No control on the window is shipped inert, and the census is empty**
+- [x] `M-01` **No control on the window is shipped inert, and the census is empty**
       <br>The case walks the real menus and toolbars looking for the wording a
       stub uses — "not available in this clone" — and asserts the set it finds
       is **exactly** `KNOWN_INERT`, which is now the empty set. Evidence:
@@ -1435,7 +1484,7 @@ not gaps in the register; they are gaps *behind* it.
       to change with it, in the same commit. What it asserts now is that nothing
       new arrives wired to a hint saying it is not built — the one gap a parity
       list cannot catch, because the control is present, enabled and documented.
-- [x] **Every other action on the window is connected to something**
+- [x] `M-02` **Every other action on the window is connected to something**
       <br>A `QAction` with no receiver is a menu item that does nothing at all,
       which is a worse failure than an honest stub because nothing on screen
       says so. Every action on every menu and every toolbar, less the submenus,
@@ -1443,7 +1492,7 @@ not gaps in the register; they are gaps *behind* it.
       rather than commands (and less anything the census above has named, which
       is nothing today). Evidence:
       `TheInertCensus.test_every_other_action_on_the_window_is_connected_to_something`.
-- [x] **Every tool on the rail inserts a type the publisher knows**
+- [x] `M-03` **Every tool on the rail inserts a type the publisher knows**
       <br>The rail and `DEF` are two lists that must stay one list: a tool that
       inserts a type the renderer has no branch for is a tool that drops an
       invisible object on the page. The exceptions — the tools that work on what
@@ -1453,7 +1502,7 @@ not gaps in the register; they are gaps *behind* it.
       the case also asserts every name in that list is a tool the rail really
       built, so it cannot become a place to park a stub. Evidence:
       `TheInertCensus.test_every_tool_on_the_rail_is_a_type_the_publisher_knows`.
-- [x] **Every object type has a name the window can show** (39 types)
+- [x] `M-04` **Every object type has a name the window can show** (39 types)
       <br>`TYPE_NAMES` and `DEF` are a third pair of lists that have to stay one
       list, and this one is a crash rather than a cosmetic gap: the status row,
       the context bar and `Check Links` all index `TYPE_NAMES` by the selected
@@ -1464,7 +1513,7 @@ not gaps in the register; they are gaps *behind* it.
       select, behind a register that ticked it. The case selects every one of
       the 39 types on a real page and reads the name back off the window.
       Evidence: `TheInertCensus.test_every_object_type_has_a_name_the_window_can_show`.
-- [x] **Every Insert-menu entry has a tool or a command behind it** (30+ rows)
+- [x] `M-05` **Every Insert-menu entry has a tool or a command behind it** (30+ rows)
       <br>Evidence: `TheInertCensus.test_every_insert_menu_entry_has_a_tool_or_a_command_behind_it`.
 
 ### The three rail stubs were one gap and not three, and that is how they went
@@ -1726,7 +1775,7 @@ section is the other axis.
 siblings had never happened here, so there is nothing to port. The risk is that
 *this pass's own augmentation* regresses it. Hence: inventory, and a case each.
 
-- [x] **Fourteen object types X8 had no equivalent of**
+- [x] `O-01` **Fourteen object types X8 had no equivalent of**
       <br>News feed, text rotator, accordion, skills bars, 360° spin,
       background video, back-to-top, page-flip, before/after wipe, lightbox
       gallery, tabs, ticker, portfolio with filters, visitor counter.
@@ -1741,7 +1790,7 @@ siblings had never happened here, so there is nothing to port. The risk is that
       parity. A register that claims credit for X8's own features is the same
       lie as one that misses ours. Evidence:
       `BeyondX8.test_the_fourteen_object_types_x8_never_had_are_exactly_these`.
-- [x] **The News Feed — the site's own sub-pages, rendered at publish**
+- [x] `O-02` **The News Feed — the site's own sub-pages, rendered at publish**
       <br>Not X8's RSS gadget, and the difference is the whole feature. X2 and
       X4 advertised *"live RSS news feeds"* (`UGLjvup6Ess`, `6fWKQvEs3WY`):
       somebody else's feed, fetched at view time, from Serif's servers. This is
@@ -1751,10 +1800,10 @@ siblings had never happened here, so there is nothing to port. The risk is that
       silently rots is the order — newest first, by the page's own date and not
       by authoring order — so that is what the case reads. Evidence:
       `BeyondX8.test_the_news_feed_publishes_a_card_per_child_page_newest_first`.
-- [x] **The News Feed can drop entries whose date has passed** — the forum's §4e (t848), whose author's method for an events list was *"to delete and re-stack by hand"*. *Hide entries dated before today* turns the feed into a what's-on list; left off — which is the default — an old news story is still worth reading and nothing changes. `news_drop_past` filters over the existing sort, which was the hard half and was already done.
+- [x] `O-03` **The News Feed can drop entries whose date has passed** — the forum's §4e (t848), whose author's method for an events list was *"to delete and re-stack by hand"*. *Hide entries dated before today* turns the feed into a what's-on list; left off — which is the default — an old news story is still worth reading and nothing changes. `news_drop_past` filters over the existing sort, which was the hard half and was already done.
       <br>**Two edges are the feature, and both are cases.** *Today stays*: an event is on all day, and a list that drops this morning's talk at 00:01 is the same bug pointing the other way. *Undated entries stay*: no date is not a past date, and dropping them would make the flag delete half of an ordinary hub. Driven against real dates either side of a real `date.today()` rather than a frozen clock, because the thing being tested is a date comparison and a frozen clock is the one thing that cannot catch it going stale.
       <br>**And the cards are not the only copy of the list.** `news.json` and the per-hub RSS are built from the same items, so the flag reaches them too — a feed reader showing last month's talk is the same bug one file over. The editor canvas honours it as well, and pays for the byline scan it normally skips only when the flag is on. Evidence: `BeyondX8.test_the_news_feed_can_drop_entries_whose_date_has_passed`, `…test_the_events_flag_reaches_news_json_and_the_rss_feed_too`. It is in **O** rather than **E** because the News Feed is ours; X8 never had one of these to get wrong.
-- [x] **Publishing to GitHub Pages**
+- [x] `O-04` **Publishing to GitHub Pages**
       <br>X8 published to a folder, to FTP, or to Serif's own hosting. This is a
       third route and it is ours, per-site, configured on the document rather
       than the app. Driven with the shell stood in for, so the case reads the
@@ -1778,7 +1827,7 @@ siblings had never happened here, so there is nothing to port. The risk is that
       Evidence:
       `PreviewingAndPublishing.test_a_github_publish_that_worked_says_so_instead_of_going_quiet`,
       `…test_a_netlify_deploy_that_worked_says_so_instead_of_going_quiet`.
-- [x] **Auto-generated SEO for every page, with AI as the optional half**
+- [x] `O-05` **Auto-generated SEO for every page, with AI as the optional half**
       <br>The SEO menu is ours (section **A**): X8 had no notion of a meta
       description it could write for you. The generator runs with no key and no
       account — title, a 120–160 character description from the page's own text
@@ -1788,7 +1837,7 @@ siblings had never happened here, so there is nothing to port. The risk is that
       because a generator whose output never reaches the head is the forum's
       §4c complaint with our name on it. Evidence:
       `BeyondX8.test_auto_generated_seo_reaches_the_published_head`.
-- [x] **Importing an existing website folder back into the editor**
+- [x] `O-06` **Importing an existing website folder back into the editor**
       <br>The thing WebPlus support told the forum *"cannot be converted back
       into design elements"* (§4h, t465, t425). Approximate by nature — the
       import dialog says so to the user's face — and the approximation is: a
@@ -1796,45 +1845,45 @@ siblings had never happened here, so there is nothing to port. The risk is that
       between them. Evidence:
       `BeyondX8.test_an_existing_website_folder_is_imported_back_into_pages`
       (steps aside where BeautifulSoup is not installed).
-- [x] **Opening a WebPlus `.wpp` publication**
+- [x] `O-07` **Opening a WebPlus `.wpp` publication**
       <br>Cross-cutting item **X-2** of the forum register — *users locked out of
       decades of their own work*, people begging strangers to convert files —
       and on that evidence the single biggest reason somebody would install this.
       **This box names no case in `test_parity.py`**: the importer has its own
       suite, `test_webplus_import.py`, which needs Jan's archive and so cannot
       be part of this file's 88. Said here rather than left to be discovered.
-- [x] **Custom CSS, site-wide**
+- [x] `O-08` **Custom CSS, site-wide**
       <br>Insert ▸ Custom CSS. X8 let you paste markup into a page's source; it
       had no stylesheet of your own. Published into `style.css` and **not**
       inlined per page, which is the whole reason to have it — the case asserts
       the rule is in the stylesheet and in neither published page. Evidence:
       `BeyondX8.test_custom_css_reaches_the_published_stylesheet`.
-- [x] **Insert ▸ Index Page — a grouped, linked index that can be regenerated**
+- [x] `O-09` **Insert ▸ Index Page — a grouped, linked index that can be regenerated**
       <br>The forum's §4e (t274), whose author's current method is *"delete and
       re-stack by hand"*. The off-by-one that would make it link to itself is
       the only way this can be wrong and still look right, so that is the
       assertion. Evidence:
       `BeyondX8.test_the_index_page_links_to_every_other_page_in_the_site`.
-- [x] **Arrange ▸ Move Repeated Objects to Master Page**
+- [x] `O-10` **Arrange ▸ Move Repeated Objects to Master Page**
       <br>Ours, and the tidy-up that every site imported from a folder needs,
       because each of its pages carries its own copy of the footer. Driven down
       `find_repeated`, the half that decides: it has to spot the copy on all
       three pages and leave the one-off on the home page alone. Evidence:
       `BeyondX8.test_an_object_repeated_on_every_page_is_offered_to_the_master`.
-- [x] **File ▸ Export As Picture**
+- [x] `O-11` **File ▸ Export As Picture**
       <br>X8 exported a website; it could not hand you a PNG of the page. Scale,
       DPI or an explicit pixel width, optional supersampling, optional
       transparency, PNG/JPEG/TIFF/BMP/WebP. Driven down `render_page_image`, the
       shared paint path the exporter and the Site panel's thumbnails both use,
       and the case reads a pixel rather than trusting a non-null image.
       Evidence: `BeyondX8.test_the_page_exports_as_a_picture_of_itself`.
-- [x] **Insert ▸ Contact details — one set of details, any number of frames**
+- [x] `O-12` **Insert ▸ Contact details — one set of details, any number of frames**
       <br>X8 had no such link, and a phone number typed into nine pages is a
       phone number wrong on eight of them. The email has to come out clickable
       or the frame is a picture of a contact, which is what the case reads.
       Evidence:
       `BeyondX8.test_a_contact_details_frame_carries_the_field_from_site_properties`.
-- [x] **Snowfall and a custom scrollbar, both opt-in**
+- [x] `O-13` **Snowfall and a custom scrollbar, both opt-in**
       <br>The two smallest things in this section, included because the
       alternative is that they are remembered. Both sides asserted: a site that
       snows without being asked is a worse defect than one that cannot snow.
