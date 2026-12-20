@@ -206,10 +206,27 @@ jaca_assets_dir() {
 #: them were in git; copying them in again would give fontconfig two identical
 #: files per family to choose between, which is the exact thing fontinstall.py
 #: refuses to do. Identity is the SHA-256, not the name.
+#:
+#: Not in a reference build, and that is a measurement rather than a tidy-up.
+#: jaca_check skips `fonts/just-a-licensed/*` when it compares the reference
+#: tree against the live one — the question it asks about these faces is
+#: jaca_check_licensed_fonts's "is every committed face on the machine at all",
+#: asked of `$DATA/fonts` and the checkout and not of the throwaway tree. So
+#: every byte copied here in a reference build is copied to be skipped. It is
+#: not a small number: `$DATA` is an empty temporary directory there, so the
+#: "already on this machine" path can never hit and all 817 faces are copied,
+#: every time, for every app. Measured on this box 2026-12-20: one reference
+#: install took 16.0s with the copy and 0.4s without, taking `install.sh
+#: --check` for one application from 48s to 8s and all seven of them from
+#: 5 minutes to 69.2s one at a time -- 17.3s run together, which is what
+#: tools/check-all.py now does after every guard run. That is the difference
+#: between a check something runs for you and the check nobody ran through
+#: JAN-759, JAN-883 and JAN-900.
 jaca_install_licensed_fonts() {
     local assets dest n copied skipped src rel out sum other
     assets="$(jaca_assets_dir)" || return 0
     [ -d "$assets/fonts" ] || return 0
+    [ -z "$JACA_REFERENCE" ] || return 0
 
     dest="$DATA/fonts/just-a-licensed"
     n="$(find "$assets/fonts" -type f \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.ttc' \) | wc -l)"

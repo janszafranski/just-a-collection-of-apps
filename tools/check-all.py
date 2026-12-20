@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Run every guard in tools/ and say which ones are red.
+"""Run every guard in tools/ and say which ones are red, then say whether what
+is installed on this machine is what is in this checkout.
 
     tools/check-all.py             # all of them in their default modes, ~96s,
                                    # non-zero if any is red. What a push to
@@ -256,6 +257,52 @@ and never will. Making it red would be a check that is red by construction,
 which is the thing `--portable` exists to avoid and the thing `--no-verify`
 gets taught by.
 
+And one question that is not about the checkout at all
+------------------------------------------------------
+Every guard above asks whether the tree is sound. A run also ends by asking
+whether **the machine** holds what the tree says it does -- `install.sh --check`
+for each of `apps/*/install.sh`, discovered by the same kind of glob and for the
+same reason.
+
+It is here because it was nowhere. `install.sh --check` has been able to answer
+"is what is installed what is in this checkout" since it was written, and
+`grep -rn 'install.sh --check'` found the installers' own help text and nothing
+else: no hook, no workflow, no script. So it fired only when somebody
+remembered to type it seven times -- the same failure mode as remembering to
+add a hint, which is the whole of this file. What that cost is measured: on
+20 December 2026 all seven applications on Jan's machine were installed from
+`b4c3c6a`, three commits behind `main`, with every guard above green, and it
+was the *third* hand reinstall in a week (JAN-759, JAN-883, JAN-900).
+
+Three properties, all of them deliberate and all of them matching `gate_note`:
+
+  * **a note and never a verdict.** Not installing is a legitimate state --
+    most runs of this file are an agent checking a branch with no intention of
+    touching Jan's menu -- and a red gate on that is one nobody could clear
+    without installing. See `install_drift`.
+  * **not under `CI`, not under `--fast`, not under `--only`.** A runner has no
+    ~/.local; `--fast` is the edit loop and this costs three times what that
+    whole mode does; `--only` named one guard. A plain run, `--push` and
+    `--portable` all ask.
+  * **quiet when the stamp's commit is the only thing that differs.** Every
+    branch is a commit or more ahead of what is installed for most of its life,
+    and the first run of this reported all seven applications over a commit
+    that touched nothing but `tools/`. When the only finding is the stamp, the
+    byte comparison beside it has already said every installed file matches
+    this checkout, so nothing a person could see is missing. `behind_only`,
+    and it is not applied to a payload that is AHEAD of or DIVERGED from the
+    checkout -- those are JAN-368 and are nobody's ordinary state.
+  * **concurrently**, which is the one place this file fans out, against the
+    "one at a time" rule above. That rule is about Qt processes and PySide6
+    against 16 GB; these are shell, `cp` and `sha256sum`. They also spend most
+    of their time hashing the same font root, so together they read it once
+    into the page cache instead of seven times: 69.2s one at a time, 17.3s
+    together, measured on this box.
+
+17.3s rather than the 5 minutes it would have been is itself a change this card
+made, in `tools/install-common.sh`: a reference install was copying all 817
+licensed typefaces into a throwaway tree that `jaca_check` then skipped.
+
 The three guards-on-the-guard
 -----------------------------
 `test-check-site-fresh.sh` (~9 min) and `test-check-webmanual-fresh.sh` (~1
@@ -404,6 +451,153 @@ def guards() -> list[Path]:
                   if p.name != Path(__file__).name)
 
 
+def installers() -> list[Path]:
+    """Every apps/*/install.sh, discovered the way the guards are.
+
+    Not a list, for the reason the glob above is not a list: an eighth
+    application is covered the day its installer lands rather than when
+    somebody remembers this file exists.
+    """
+    return sorted(ROOT.glob("apps/*/install.sh"))
+
+
+#: What `install_source_check` writes when the stamp beside a payload names an
+#: earlier commit than the checkout's. A finding, and a true one -- but on its
+#: own it is the ordinary state of a branch rather than a fault, and see
+#: `behind_only` for why that distinction has to be made here.
+BEHIND = "commit(s) behind this checkout"
+
+
+def behind_only(output: str) -> bool:
+    """Is the stamp's commit the ONLY thing `--check` found.
+
+    Every branch is ahead of what is installed for most of its life -- you
+    commit, and the install is a commit behind until you install again. So the
+    first run of this after it was written reported all seven applications, on
+    a branch whose one commit touched nothing but `tools/`, and the note would
+    have fired on essentially every run in this fleet. A note on the normal
+    case is one people stop reading, along with the real findings beside it,
+    which is the argument this repository keeps relearning.
+
+    What makes it safe to pass over is what the rest of `--check` is: a byte
+    comparison of every installed file against a reference install built from
+    this checkout. If the ONLY finding is the stamp's commit, then every byte
+    of the payload already matches this checkout and there is nothing a person
+    could see that is missing -- the commits in between touched something that
+    is not installed. The moment one of them does touch the payload, there is a
+    second finding and this returns False.
+
+    Not applied to the other three relations `install_source_check` can report.
+    A payload AHEAD of this checkout, a DIVERGED one and a commit this
+    repository does not have at all are each the JAN-368 fault -- another
+    branch's install sitting on this machine -- and none of them is the
+    ordinary state of anything.
+    """
+    found = [ln.strip() for ln in output.splitlines()
+             if ln.strip().startswith("- ")]
+    return bool(found) and all(BEHIND in ln for ln in found)
+
+
+def install_drift(timeout: int) -> list[str]:
+    """`install.sh --check` for every application, as lines to print.
+
+    Empty when every install is this checkout, which is the quiet case and the
+    usual one.
+
+    Why this is here
+    ----------------
+    `install.sh --check` has answered "is what is on this machine what is in
+    this checkout" since it was written, and until now **nothing in this
+    repository ran it**. `grep -rn 'install.sh --check'` found the installers'
+    own help text and nothing else -- no hook, no workflow, no script. So the
+    only way the question got asked was a person remembering to type it seven
+    times, and the measurement is what that cost: all seven applications were
+    installed from b4c3c6a, three commits behind `main`, on 20 December 2026
+    while every guard above was green, and that was the *third* hand reinstall
+    in a week (JAN-759, JAN-883, JAN-900). The fault Jan saw on his screen --
+    docks that had gone backwards -- is invisible to a check nobody runs.
+
+    This file, because this file is what everything in this repository goes
+    through, and because there is nowhere earlier to put it. GRAPHICartist puts
+    its caller after the compile in `tools/run-app.sh` (JAN-243); here there is
+    no compile to come after, so the moment that corresponds to it is the run
+    that asks whether the tree is sound. Not in a workflow, for the reason
+    `gate_note` is not in one either: the question is about this machine's
+    ~/.local and a GitHub runner does not have one.
+
+    A note and never a verdict -- the caller must not let it reach the exit
+    status. Not installing is a legitimate state: most runs of this file are an
+    agent checking a branch with no intention of touching Jan's menu, and a red
+    gate on that would be one nobody could clear without installing, which is
+    worse than the drift. What it buys is that the drift stops being invisible.
+
+    Concurrently, which is the one place this file fans out and so wants its
+    reason stated against the docstring's "guards run one at a time". That rule
+    is about four Qt processes loading PySide6 against 16 GB; these are shell,
+    `cp` and `sha256sum`, and they load no Qt at all. The seven of them also
+    spend most of their time hashing **the same** font root, so running them
+    together reads it once into the page cache instead of seven times -- which
+    is not a guess: measured on this box 2026-12-20, 69.2s one at a time
+    against 17.3s together.
+    """
+    found = installers()
+    if not found:
+        return []
+    running = []
+    for path in found:
+        try:
+            running.append((path, subprocess.Popen(
+                ["bash", str(path), "--check"], cwd=ROOT,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)))
+        except OSError as exc:  # no bash: not this file's business to die of
+            return [f"could not run {path.relative_to(ROOT)} --check: {exc}"]
+
+    drifted = []
+    for path, proc in running:
+        try:
+            output, _ = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            output, _ = proc.communicate()
+            drifted.append((path, f"(no verdict after {timeout}s)"))
+            continue
+        if proc.returncode != 0 and not behind_only(output):
+            drifted.append((path, output))
+
+    if not drifted:
+        return []
+
+    # Truncated per application, rather than reproduced whole. On a machine
+    # with no install at all --check is right about every file it names and
+    # that is hundreds of them; hundreds of lines after a guard run is the
+    # shape of warning that teaches people to scroll past this one. The count
+    # is kept so that nothing is hidden.
+    #
+    # The findings only. --check's own output is its verdict, then its
+    # findings, then the destination report it ends every run with -- and a
+    # blind `[:4]` took "home /home/jan" and "config /home/jan/.config-ii"
+    # into the warning while leaving the second real finding out of it. The
+    # findings are the `  - ` bullets; anything with none (a timeout, or
+    # "could not build a reference install") falls back to its opening lines,
+    # which is where such a thing says what went wrong.
+    lines = ["the installed applications are not this checkout:"]
+    for path, output in drifted:
+        rel = path.relative_to(ROOT)
+        said = [ln.rstrip() for ln in output.splitlines() if ln.strip()]
+        found = [ln.strip() for ln in said if ln.strip().startswith("- ")]
+        lines.append("  " + (said[0] if said else "(said nothing)"))
+        if found:
+            lines += ["    " + ln for ln in found[:3]]
+            if len(found) > 3:
+                lines.append(f"    ...and {len(found) - 3} more finding(s)"
+                             f" -- bash {rel} --check")
+        else:
+            lines += ["    " + ln for ln in said[1:4]]
+        lines.append(f"    `bash {rel}` puts this checkout in the menu"
+                     f" and on the PATH")
+    return lines
+
+
 def gate_note() -> str | None:
     """Whether this clone has the pre-push gate, as a line to print, or None.
 
@@ -539,6 +733,17 @@ def main() -> int:
 
     gate = gate_note()
 
+    # Why those three conditions and not just `--fast`: `CI` because a runner's
+    # ~/.local holds no installed application and never will, so the answer
+    # there is "all seven are missing" on every run -- the same reasoning that
+    # suppresses the gate note; `--only` because a caller who named one guard
+    # asked for one guard; `--fast` because it is the edit loop's mode and 17s
+    # is three times what that mode costs in total. A plain run, a `--push` and
+    # a `--portable` all ask -- `--portable` included, because what makes an
+    # install unanswerable is the machine being foreign, which `CI` is the test
+    # for, and a developer running `--portable` locally has a ~/.local.
+    ask_installs = not (os.environ.get("CI") or args.fast or args.only)
+
     if args.list:
         for path in selected:
             extra = " ".join(argv_for(path.name))
@@ -546,6 +751,9 @@ def main() -> int:
             print(f"  {path.name}{' ' + extra if extra else ''}{cost}")
         for name, why in skipped:
             print(f"  {name}  -- skipped: {why}")
+        if ask_installs:
+            print(f"  ...then `install.sh --check` for each of "
+                  f"{len(installers())} application(s), together, ~17s")
         if gate:
             print(f"\nnote: {gate}")
         return 0
@@ -575,6 +783,21 @@ def main() -> int:
 
     bad = [r for r in results if r[2] != "ok"]
 
+    # After the guards and before the summary, which is where GRAPHICartist's
+    # caller sits relative to its own build: the guards above are about the
+    # checkout, and this is the one question that is about the machine. Its own
+    # timeout rather than --timeout's, because what it waits for is seven `cp`
+    # and `sha256sum` runs and not a Qt window -- 17.3s measured, so 120s is
+    # already seven times the worst case.
+    drift = []
+    if ask_installs:
+        if tty:
+            print(f"  {'...':>7}  install.sh --check x{len(installers())}",
+                  end="\r", flush=True)
+        drift = install_drift(120)
+        if tty:
+            print(" " * 48, end="\r")
+
     for name, shown, result, spent, output in results:
         if result == "ok" and not args.verbose:
             continue
@@ -591,6 +814,10 @@ def main() -> int:
     # no hook means every line above was voluntary. Never part of `bad`.
     if gate:
         print(f"note: {gate}")
+    # And the same again for the machine. Never part of `bad` either -- see
+    # install_drift for why a red gate here would be the wrong trade.
+    for i, line in enumerate(drift):
+        print(f"note: {line}" if i == 0 else line)
     tally = (f"{len(results)} of {len(found)} guard(s), "
              f"{len(results) - len(bad)} ok, {len(bad)} not ok, {total:.1f}s")
     if not bad:
