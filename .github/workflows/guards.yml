@@ -19,13 +19,21 @@ name: Guards
 # push. What the ruleset adds over the classic protection JAN-842 set up is a
 # server-side record -- `rulesets/rule-suites?ref=refs/heads/main` lists one
 # row per push with a `result` -- where classic protection printed "Bypassed
-# rule violations" to the pusher's terminal and kept nothing. Nothing has
-# bypassed it yet, so the six rows there all read `pass`; the ledger exists and
-# has not been exercised. Twelve pull requests were merged over a red run before
-# any of this existed (JAN-841). A record nobody reads is the same silence in a
-# different place, so the daily board sweep now runs
-# `rule_suite_result=bypass` against all three repositories -- pagedesigner's
-# `tools/bypass-sweep.py` (JAN-876) -- and reports any row to the board.
+# rule violations" to the pusher's terminal and kept nothing. Twelve pull
+# requests were merged over a red run before any of this existed (JAN-841). A
+# record nobody reads is the same silence in a different place, so the daily
+# board sweep now runs `rule_suite_result=bypass` against all three
+# repositories -- pagedesigner's tools/bypass-sweep.py (JAN-876) -- and reports
+# any row to the board.
+#
+# Read a row carefully when it does: a required status check cannot have run on
+# a commit that does not exist yet, so **every direct push to main is a bypass
+# row by construction** -- including the WEBcreator guide refresh, which JAN-715
+# requires to be a single-parent commit on main rather than a pull request.
+# 76c6173 is one, pushed with all 23 guards green and no --no-verify, and it is
+# this repository's first such row. A merge through a pull request reads `pass`,
+# because the check ran on the head first. The row says "no check had run", not
+# "somebody dodged a red run".
 #
 # The authoritative gate is still the pre-push hook in tools/hooks/pre-push,
 # which runs the same runner on the machine that produced the artefacts --

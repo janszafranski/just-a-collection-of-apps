@@ -321,18 +321,50 @@ A ruleset does keep that record, and the record is queryable:
 
 ```
 $ gh api 'repos/.../rulesets/rule-suites?ref=refs/heads/main' \
-    --jq '.[]|"\(.pushed_at) \(.actor_name) \(.result)"'
-2026-12-20T14:39:53+00:00 janszafranski pass
-...                                          # six entries, every one `pass`
+    --jq '.[]|"\(.pushed_at) \(.actor_name) \(.result) \(.after_sha[0:7])"'
+2026-12-20T14:54:56+00:00 janszafranski bypass 76c6173
+2026-12-20T14:48:43+00:00 janszafranski pass   c20a55d
+...
 ```
 
-That field's documented values include `bypass`, and nothing has bypassed the
-ruleset since the swap, so this repository has not yet produced one to look at
-— the record exists and has not been exercised. Claim no more than that. A
-record nobody queries is the same silence in a different place, so the daily
+and one `rule-suites/<id>` names the rule, not merely the fact:
+
+```
+"result": "bypass",
+"rule_evaluations": [
+  { "rule_type": "required_status_checks", "result": "fail",
+    "rule_source": { "name": "main: required checks (JAN-863)" },
+    "details": "Required status check \"tools/check-all.py\" is expected." },
+```
+
+A record nobody queries is the same silence in a different place, so the daily
 board sweep reads `rule_suite_result=bypass` for all three repositories and
 reports any row with its actor, timestamp and sha: pagedesigner's
 `tools/bypass-sweep.py`, added by JAN-876.
+
+**But read what a `bypass` row actually is before treating one as a
+confession**, because the sweep will see these routinely. `76c6173` is the
+WEBcreator guide refresh, pushed straight to `main` by the hook in main mode
+with all 23 guards green and no `--no-verify`, and it is recorded as a bypass —
+because a *required status check cannot have run on a commit that does not
+exist yet*, and JAN-715 requires the refresh to be a single-parent commit on
+`main` rather than a pull request. JAN-876 measured `rule_suite_result=bypass`
+as `[]` at 14:53 on 20 December 2026; this push produced the repository's first
+row at 14:54:56, two minutes later. So:
+
+* **Every direct push to `main` is a `bypass` row, by construction** — the
+  guide refresh above most of all, and that cannot be arranged away while
+  JAN-715 holds.
+* A `bypass` row therefore does not mean "somebody dodged a red run". It means
+  "no check had run yet". Read `rule_evaluations[].details`, and for a push to
+  `main` read whether the hook ran — which is what the hook's own output in the
+  pushing terminal is for.
+* A merge *through* a pull request reads `pass`, because the check ran on the
+  head commit first. `c20a55d`, this card's own merge, is one.
+
+So the ledger is real, is now exercised, and is a weaker signal than its name
+suggests. A sweep that treats every row as a fault will cry wolf once per guide
+refresh.
 
 What has *not* changed: `bypass_actors` is `RepositoryRole 5` (admin) at
 `bypass_mode: always`, so `current_user_can_bypass` reads `always` for the only
