@@ -3670,6 +3670,83 @@ CONTROL_HINTS = {
     'delete photos': 'Send the photos you have picked to the Trash and take them '
                      'out of the Library. You can put them back from the file '
                      'manager',
+    # View ▸ Sort By (p. 34). Three of the six are dates and they genuinely
+    # disagree, so each hint says *which* date it is -- that distinction is the
+    # whole reason the menu has three of them (JAN-851).
+    'sort by': 'What order the photos are laid out in',
+    'file creation date': 'Order by when the file arrived on this computer, '
+                          'whenever the photo itself was taken',
+    'file modified date': 'Order by when the file was last written to — a photo '
+                          're-saved yesterday is recent by this and not by the '
+                          'other two',
+    'duration': 'Order by how long a video or sound clip runs',
+    'ascending': 'Smallest, earliest or fewest stars first',
+    'descending': 'Largest, latest or most stars first',
+    # View ▸ Group By (p. 35).
+    'group by': 'Break the grid into bands under grey title bars, by whichever '
+                'of these the photos have in common',
+    'album': 'Band the grid by album, with a photo under each album it is in',
+    'folder': 'Band the grid by the folder each photo sits in',
+    'file type': 'Band the grid by file type — the JPEGs together, the PNGs '
+                 'together',
+    'tag': 'Band the grid by tag, with a photo under each tag it carries',
+    'quicktag': 'Band the grid by Flagged and Rejected',
+    'music genre': 'Band sound and video clips by their genre',
+    'none': 'One plain grid, with no title bars and no bands',
+    'auto': 'Band the grid by whatever you have picked on the Organize tab, and '
+            'keep following it as you pick something else',
+    # Tagging (p. 40). "Either way round" is a drag; these are the same acts
+    # from the menu, and the hints say what happens to the photos.
+    'new tag': 'Make a tag. Picked one on the Organize tab first and the new tag '
+               'goes inside it, to any depth you like',
+    'assign the chosen tag': 'Give the photos you have picked the tag you have '
+                             'picked on the Organize tab',
+    'detach the chosen tag': 'Take that tag off the picked photos. Neither the '
+                             'photos nor the tag are deleted',
+    'add the preset action tags': 'Add the four tags for working through a shoot '
+                                  '— Reviewed, To Fix, To Print and To Share',
+    'show the tag': 'Show only the photos carrying this tag, or any tag inside it',
+    'new tag inside': 'Make a tag inside this one',
+    'rename tag': 'Give this tag another name. Every photo keeps it, and so does '
+                  'every tag nested under it',
+    'assign to the selection': 'Give the photos you have picked this tag',
+    'detach from the selection': 'Take this tag off the picked photos',
+    'promote to the top level': 'Move this tag out to the top of the list, '
+                                'bringing anything nested under it along',
+    'delete tag': 'Throw away this tag and any nested inside it. Every photo '
+                  'stays in the Library',
+    # The Quick tags (p. 43). Rejected deletes nothing, and the hint leads with
+    # that, because it is the one thing a user needs to know before clicking it.
+    'quick tags': 'Mark photos to come back to as you work through them',
+    'flagged': 'Mark the picked photos as ones to come back to',
+    'not flagged': 'Take that mark off the picked photos',
+    'rejected': 'Mark the picked photos as rejects. Nothing is deleted — they '
+                'stay in the Library and on the disk',
+    'not rejected': 'Take the reject mark off the picked photos',
+    # Rating (p. 43). The stars are their own labels, so each gets its own
+    # sentence; 0 is a bucket and not an absence.
+    'rate': 'Give the photos you have picked nought to five stars',
+    'not rated': 'Take the stars off the picked photos — they go to the Not '
+                 'rated group rather than nowhere',
+    '★': 'One star for the picked photos',
+    '★★': 'Two stars for the picked photos',
+    '★★★': 'Three stars for the picked photos',
+    '★★★★': 'Four stars for the picked photos',
+    '★★★★★': 'Five stars for the picked photos',
+    'show the rating': 'Show only the photos at exactly this many stars',
+    'give the selection this rating': 'Give the photos you have picked this many '
+                                      'stars',
+    # Stacking (p. 38). None of it deletes anything, and two of the five read as
+    # though they might, so those two say so.
+    'stack the selection': 'Collapse the picked photos into one thumbnail — '
+                           'useful for a bracketed set, or a panorama kept with '
+                           'the frames it came from',
+    'unstack': 'Spread the stack back out. Every photo in it stays in the Library',
+    'set stack top': 'Make the picked photo the one the collapsed stack shows',
+    'add the selection to the stack': 'Put the picked photos into this stack '
+                                      'behind the one it shows',
+    'remove from stack': 'Take the picked photo out of the stack. It goes back to '
+                         'a thumbnail of its own, not to the Trash',
 }
 
 # --- right-drag pan kit -- generated by tools/check-right-drag-pan.py --write -
@@ -17653,6 +17730,13 @@ class Main(QMainWindow):
         #: Set by open_raw_path to the develop's info dict (see raw_develop), so
         #: what a document was developed from survives the status-bar message.
         self.raw_info = None
+        #: The frames the open document was stitched from, if it was stitched.
+        #: PhotoStack's *Stacking photos* (p. 38) wants "a generated panorama
+        #: kept with its sources", and a panorama is an unsaved document until
+        #: somebody saves it — so which files it came from is remembered here
+        #: and spent by ``_write``, which is the first moment there is a file to
+        #: stack. Cleared when it is spent, and when a new document arrives.
+        self.merged_sources = None
         self.startup_dlg = None
         self.canvas = Canvas(self)
         self.load_bundled_fonts()
@@ -17738,6 +17822,8 @@ class Main(QMainWindow):
             self.edit_menu.addAction(a)
             a.setVisible(False)
         self.view_menu.addMenu(self.organiser.details_menu(self))   # ▸ Photo Details
+        self.view_menu.addMenu(self.organiser.sort_menu(self))      # ▸ Sort By, p. 34
+        self.view_menu.addMenu(self.organiser.group_menu(self))     # ▸ Group By, p. 35
         self.view_menu.addAction(self.act('&Browse your photos', lambda: self._set_mode('organise')))
         self.view_menu.addAction(self.act('Back to the &editor', lambda: self._set_mode('edit')))
 
@@ -20796,6 +20882,7 @@ class Main(QMainWindow):
         if (space, depth) != ('rgb', 8):
             c.set_colour_mode(space, depth, record=False)
         self.path = None
+        self.merged_sources = None          # a blank canvas was not stitched
         self.update_title()
         self.sync_colour_mode()
 
@@ -20959,6 +21046,11 @@ class Main(QMainWindow):
         'that is not a picture' is wrong about a .dng, and 'install a raw decoder'
         is wrong about a corrupt .png."""
         self.open_error = None
+        # A document arriving replaces whatever was on the canvas, so a stitch
+        # that was never saved stops being this document's provenance. Without
+        # this, stitching a panorama, opening something else and saving *that*
+        # would stack the wrong picture on the panorama's frames.
+        self.merged_sources = None
         if not path: return False
         if is_raw_path(path):
             return self.open_raw_path(path, quiet=quiet)
@@ -21190,6 +21282,10 @@ class Main(QMainWindow):
         h, w = rgb.shape[:2]
         qi = QImage(rgb.tobytes(), w, h, 3 * w, QImage.Format_RGB888).convertToFormat(QImage.Format_ARGB32).copy()
         self.canvas.load(qi); self.path = None; self.update_title()
+        # Remember what it was stitched from, so saving it stacks the result on
+        # its own frames (PhotoStack p. 38). `paths` and not `imgs`: the stack
+        # is over catalogue rows, which are addressed by path.
+        self.merged_sources = list(paths)
         msg = (f'Stitched {len(imgs)} photos → {w}×{h}, auto-cropped. Adjust and Save.' if cropped
                else f'Stitched {len(imgs)} photos → {w}×{h}. Crop the ragged edges, then Save.')
         self.statusBar().showMessage(msg, 8000)
@@ -21264,6 +21360,14 @@ class Main(QMainWindow):
             # Chapter 6 again: the organiser's thumbnail of this photo is now a
             # lie, so it goes, and the Library redraws it from what was saved.
             self.organiser.invalidate(path)
+            # ...and if this was a stitch, it now has a file, so it joins the
+            # Library stacked on the frames it came from (PhotoStack p. 38).
+            # Spent here rather than at the stitch because that is the first
+            # moment there is a path to catalogue, and cleared either way so a
+            # second Save does not stack the panorama onto itself.
+            sources, self.merged_sources = self.merged_sources, None
+            if sources:
+                self.organiser.stack_with_sources(path, sources)
         else:
             QMessageBox.warning(self, APP, "Couldn't save the image.")
 
