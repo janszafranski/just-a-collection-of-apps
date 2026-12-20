@@ -792,27 +792,49 @@ def theme_desktop_polarity():
 
 
 def theme_repolish():
-    """Re-parse every stylesheet that names a palette role, after a scheme change.
+    """Re-apply every scheme-dependent stylesheet in the app, in this turn.
 
-    Measured on JAN-206, and it is the half of cfa119f nobody had seen yet: Qt
-    resolves `palette(mid)` inside a stylesheet when the *sheet* is parsed and
-    then keeps the colour. Changing the application palette afterwards does not
-    reach it. So GRAPHICartist's canvas desk --
-    `QScrollArea{background:palette(mid)}` -- stayed on the dark scheme's
-    #47464f with a light window behind it, while everything Qt draws itself had
-    already repainted.
+    Two jobs, and the suite needs both on the *first* switch rather than the next
+    one.
 
-    Setting the same string again is enough to make Qt re-resolve it. One walk
-    here fixes every such sheet in the app at once, which is the alternative to
-    routing a hundred call sites through `flat_restyle` for a colour that was
-    never computed in the first place.
+    **Re-parse the sheets that name a palette role.** Measured on JAN-206, and it
+    is the half of cfa119f nobody had seen yet: Qt resolves `palette(mid)` inside
+    a stylesheet when the *sheet* is parsed and then keeps the colour. Changing
+    the application palette afterwards does not reach it. So GRAPHICartist's
+    canvas desk -- `QScrollArea{background:palette(mid)}` -- stayed on the dark
+    scheme's #47464f with a light window behind it, while everything Qt draws
+    itself had already repainted. Setting the same string again is enough to make
+    Qt re-resolve it.
+
+    **Re-run every recorded `flat_restyle`, whether or not its widget heard
+    anything.** This is JAN-751, and it is why a tab bar was a style behind. A
+    widget wearing a stylesheet has the sheet's own colours written into its
+    palette by `QStyleSheetStyle::polish()`, so its resolved palette never moves
+    and Qt sends it no palette event at all -- measured, a styled QTabBar heard
+    zero events across an `app.setPalette()` where a plain QLabel beside it heard
+    PaletteChange. With the filter mute, a kit surface used to be rebuilt only as
+    a side effect of the walk above re-setting its sheet, which reaches it *only*
+    if the sheet happens to name a role; `flat_menubar` and `flat_scroll` resolve
+    every colour and name none, so those two waited for the posted
+    ApplicationPaletteChange on their top-level anchor and arrived a turn late.
+    Driving the restyles from here instead puts the whole app on the new scheme
+    before this function returns.
+
+    Order matters: the restyle recomputes the tones and sets the sheet, and only a
+    sheet it did *not* rewrite still needs re-parsing for its `palette(...)`
+    references -- so doing it second and skipping what already moved keeps this
+    walk at roughly the cost it had.
     """
     for w in _TApp.allWidgets():
         try:
+            before = w.styleSheet()
+            restyle = getattr(w, '_flat_restyle', None)
+            if restyle is not None:
+                restyle()                   # the filter is mute; this is the path
             sheet = w.styleSheet()
         except RuntimeError:
             continue                        # deleted underneath us mid-walk
-        if sheet and 'palette(' in sheet:
+        if sheet and sheet == before and 'palette(' in sheet:
             w.setStyleSheet(sheet)
 
 
@@ -1014,10 +1036,14 @@ class _ThemeFollower(_TObject):
         first = self._wearing is None
         self._wearing = mark
         self._app.setPalette(pal)
-        # setPalette delivers ApplicationPaletteChange synchronously, so every
-        # flat_restyle() has already rebuilt its computed tones by here; this
-        # picks up the sheets that only *name* a role. Not on the first apply:
-        # that one runs before any window exists.
+        # ApplicationPaletteChange is *posted*, not sent: measured on JAN-751,
+        # nothing at all had heard it by the line below and everything arrived on
+        # the next turn of the event loop. The comment that used to sit here said
+        # the opposite and left this walk mopping up after rebuilds that had not
+        # happened yet, which is why a switch landed a turn -- or, for a widget
+        # whose sheet pins its palette, a whole switch -- late. So this is not a
+        # follow-up to the event; it is the apply, and it does the work itself.
+        # Not on the first one: that runs before any window exists.
         if not first:
             theme_repolish()
 
@@ -1410,6 +1436,45 @@ FLAT_LADDER_MIN_LSTAR = 6.0
 FLAT_LADDER_MAX_LIFT = 4
 
 
+def flat_source_palette(w=None):
+    """The palette `w` is sitting in -- not the one its own chrome wrote into it.
+
+    `flat_ladder_base` and `flat_desk_colour` both work a tone out from a widget's
+    palette, and a widget wearing one of this kit's sheets is not sitting in its
+    palette any more: Qt's stylesheet machinery writes a sheet's own colours into
+    the widget's palette when it polishes it, so `w.palette().color(Window)` comes
+    back as the fill the last sheet painted. Work the next tone out from that and
+    it is computed off itself -- the same colour for ever, whatever the scheme
+    does. That is JAN-751, measured on GRAPHICartist's canvas desk: one
+    permanently stale QScrollArea, every switch, which did not clear on the next
+    event-loop turn either because nothing was wrong with the *event*.
+
+    So the answer is the application's palette, and a widget's own is taken only
+    when it is a palette somebody *set* -- `resolveMask()` non-zero with no sheet
+    on the widget to have written it. That is the dialog-with-its-own-desk case
+    these two functions take a widget for in the first place, and it is the only
+    case a widget's palette is worth more than the application's here.
+
+    The second half of why, measured the same day: a child widget's palette is
+    **stale inside the turn the scheme changed in**. Propagating the application
+    palette down the tree is itself the posted PaletteChange, so during
+    `theme_repolish` -- which runs in that same turn, deliberately -- every
+    non-top-level widget still reports the *previous* colours, and the first walk
+    this function was written as (nearest ancestor with no sheet of its own) duly
+    resolved the previous scheme's desk and looked correct doing it. Only
+    `_FQApp.palette()` is current at that point, which is the whole reason the
+    rest of the kit reads it.
+    """
+    while w is not None:
+        try:
+            if w.palette().resolveMask() and not w.styleSheet():
+                return w.palette()          # set deliberately, not by a sheet
+            w = w.parentWidget()
+        except RuntimeError:                # deleted underneath us
+            break
+    return _FQApp.palette()
+
+
 def flat_ladder_base(w=None):
     """The tone the ladder's rungs are counted off: the window, floored at black.
 
@@ -1439,9 +1504,11 @@ def flat_ladder_base(w=None):
     `check-flat.py --ladder`.
 
     `w` is the widget being painted, so the base comes off the palette that widget
-    actually resolves, for the same reason `flat_desk_colour` takes one.
+    is sitting in, and `flat_source_palette` is what "sitting in" means once the
+    widget is wearing a sheet of its own (JAN-751). Same reason `flat_desk_colour`
+    takes a widget.
     """
-    pal = w.palette() if w is not None else _FQApp.palette()
+    pal = flat_source_palette(w)
     window = pal.color(_FQPalette.Window)
     if flat_lstar(window) >= FLAT_LADDER_MIN_LSTAR:
         return window                       # which is every light scheme, exactly
@@ -1559,12 +1626,14 @@ def flat_desk_colour(w=None, paper=None):
     one pair is flush. It is one token to move back, named in `flat_menubar`.
 
     `w` is the widget being painted, so the tone comes off the palette that
-    widget actually resolves rather than the application's. A dialog given its
-    own palette gets its own desk, which is the same reason `flat_step` reads
-    `toward` off a palette instead of taking a constant. `paper` overrides
+    widget is sitting in rather than the application's. A dialog given its own
+    palette gets its own desk, which is the same reason `flat_step` reads `toward`
+    off a palette instead of taking a constant. Through `flat_source_palette`,
+    because the desk is the one surface that resolves its own fill back out of its
+    own sheet otherwise, and so never moved again (JAN-751). `paper` overrides
     `FLAT_PAPER` for a document that is not a white page.
     """
-    pal = w.palette() if w is not None else _FQApp.palette()
+    pal = flat_source_palette(w)
     window = pal.color(_FQPalette.Window)
     text = pal.color(_FQPalette.WindowText)
     page = _FQColor(paper if paper is not None else FLAT_PAPER)
@@ -1633,6 +1702,35 @@ def flat_restyle(w, build, anchor=None):
     set palette, which by definition does not move, is told nothing at all. One
     filter object installed on two hosts rather than two filters, so the
     "restating a sheet does not stack a restyler" guarantee above still holds.
+
+    **A widget wearing a sheet is one of those explicitly-palette'd widgets**, and
+    that is the half of JAN-218 nobody had measured until JAN-751. Qt's stylesheet
+    machinery writes the sheet's own colours into the widget's palette when it
+    polishes it -- a bare `QTabBar{background:#1a1a1a}` came back with a resolve
+    mask of 0x180800c0400602 -- so the resolved palette of *every* styled widget
+    in the suite stops moving, and Qt therefore tells it nothing at all. Measured:
+    across one `app.setPalette()` a styled QTabBar heard zero palette events while
+    a plain QLabel beside it heard PaletteChange and the window above it heard
+    both. So this filter does not fire on a scheme change for most of the kit's
+    surfaces, and `theme_repolish` driving them is not an optimisation but the
+    only thing that repaints them.
+
+    It also means a `build` must not work a tone out from `w.palette()`: that
+    palette is the one its own last sheet wrote, so the tone would be computed off
+    the tone it computed last time and would never move again. Measured on
+    DRAWmaster's canvas desk, which was one permanently stale QScrollArea per
+    switch. `flat_source_palette` is where a build goes for the palette the widget
+    is actually sitting in, and `flat_desk_colour` and `flat_ladder_base` both go
+    through it.
+
+    (Dropping the sheet before the build, so that Qt restores the pre-sheet
+    palette first, is the obvious alternative and is not available: Qt re-polishes
+    the whole subtree inside setStyleSheet, so clearing a panel's sheet re-enters
+    the restyle of the list inside it, and the launcher's file pane took the heap
+    out -- `corrupted double-linked list`, core dumped -- on the second switch.)
+
+    `busy` still guards the re-entry, because setting the sheet below is itself
+    what wakes this filter on the widgets that can still hear it.
     """
     state = getattr(w, '_flat_state', None)
     if state is None:
