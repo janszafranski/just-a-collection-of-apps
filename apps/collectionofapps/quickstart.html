@@ -98,6 +98,10 @@ latest release instead, and the rest of this section reads the same.</div>
 Click it again to show everything.</li>
 <li><b>Double-click a file</b> &mdash; or select it and press <kbd>Enter</kbd>, or
 select it and press <b>OK</b> &mdash; to open it in the app that made it.</li>
+<li><b>Drag the list about</b> to see the rest of a long filename. Press anywhere in
+<i>Your files</i>, pull, and the list follows your pointer sideways and up and down;
+there is no scroll bar along the bottom to chase. A click that does not move is still
+a plain click.</li>
 </ul>
 <p>A row only launches when its app is installed; a faded row does nothing until you
 have pressed <b>Install</b>.</p>
@@ -121,9 +125,11 @@ says which build you are looking at:</p>
 <tr><td>none</td><td>The only build of that app, under its plain name.</td></tr>
 <tr><td><b>Qt</b></td><td>The native rebuild, sitting beside a Python build of the same
 name.</td></tr>
-<tr><td><b>Qt preview</b>, <b>rebuild</b></td><td>A native build installed under a
-label of its own &mdash; its installer offers the choice, and the row reads back
-whichever was picked rather than guessing.</td></tr>
+<tr><td><b>Qt preview</b></td><td>A native build installed under a label of its own
+&mdash; its installer offers the choice, and the row reads back whichever was picked
+rather than guessing. The PAGEdesigner rebuild&rsquo;s own label, <b>rebuild</b>, is the
+exception: it names a build and not an app, so the launcher drops it and the row keeps
+the plain name. Your app menu still says whichever you chose.</td></tr>
 <tr><td>an app key, e.g. <b>pagedesigner</b></td><td>Two rows resolved to one name and
 this is the second; the key is the command it installs as.</td></tr>
 </table>
