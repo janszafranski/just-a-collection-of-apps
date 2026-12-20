@@ -1483,32 +1483,74 @@ Ticks here follow the file's ordinary rule: every one names a case in
       way round or by the 0–5 keys, with 0 as unrated and a Not rated bucket —
       *test_the_number_keys_rate_the_selection*,
       *test_zero_unrates_and_lands_in_not_rated*.
-- [ ] `L-17` **Changing date and time** (p. 45). Date Taken edited in the Metadata tab
+- [x] `L-17` **Changing date and time** (p. 45). Date Taken edited in the Metadata tab
       one photo at a time, and Edit ▸ Time Zone in bulk — *relative* (add or
       remove days, hours, minutes, preserving the differences between shots,
       which is the whole point) or *specific* (every selected photo to one
       instant), over Date Taken, File Creation Date or File Modified Date. The
       guide warns the change is permanent, so this box writes to the file and
       not only to the catalogue —
-      *test_a_relative_time_shift_preserves_the_gaps_between_shots*,
-      *test_a_specific_date_sets_them_all_to_one_instant*,
-      *test_changing_date_taken_writes_the_exif_not_just_the_catalogue*.
-- [ ] `L-18` **Deleting photos** (p. 49). The Delete key with a confirmation, and the
+      `test_a_relative_time_shift_preserves_the_gaps_between_shots`,
+      `test_a_specific_date_sets_them_all_to_one_instant`,
+      `test_changing_date_taken_writes_the_exif_not_just_the_catalogue`.
+      "Permanent" is measured the only way it can be honestly measured
+      (JAN-852): change the date, **throw the catalogue away**, walk the folder
+      into a brand new one, and read the new date back — because a rescan is
+      the source of truth, anything a rescan cannot see is not permanent
+      however permanent the first catalogue looked. Each of the three dates
+      lands in its own place: Date Taken is EXIF's `DateTimeOriginal`, File
+      Modified Date is the file's own `mtime` *and* EXIF's `DateTime`, and
+      **File Creation Date is EXIF's `DateTimeDigitized`**, because Linux has
+      no settable creation stamp at all — `st_ctime` is the inode's change time
+      and the kernel moves it on every write, so a change to it could not stick
+      anywhere but the file's own tag. `read_metadata` reads it back from
+      there. A photo with no date in the chosen field is left alone rather than
+      dragged to 1970.
+- [x] `L-18` **Deleting photos** (p. 49). The Delete key with a confirmation, and the
       guide is specific that Yes sends the file to the recycle bin and not to
       nowhere — on Linux that is the XDG trash spec, `~/.local/share/Trash`,
       with the `.trashinfo` that makes "restore from there" work —
-      *test_deleting_a_photo_trashes_it_rather_than_unlinking_it*,
-      *test_deleting_a_photo_removes_its_catalogue_row*.
-- [ ] `L-19` **Viewing and adding metadata** (p. 49). The Metadata tab: file properties,
+      `test_deleting_a_photo_trashes_it_rather_than_unlinking_it`,
+      `test_deleting_a_photo_removes_its_catalogue_row`.
+      The first case drives the real Delete key through the real grid and then
+      reads the Trash as directory entries, including the `.trashinfo` — a file
+      in `Trash/files` with nothing in `Trash/info` cannot be restored or even
+      named by the file manager, so "it went to the Trash" would be true and
+      useless (JAN-852). The grid's key only *asks*: the confirmation and the
+      Trash are the view's, `delete_photos` refuses outright without it, and
+      the dialog's default button is **No**. The Trash goes first and the row
+      second, which is the opposite order to *Remove from the Library* and for
+      the stated reason — a row pointing at a file that has gone is removed by
+      the next rescan, while a photo trashed after its row was deleted has lost
+      its rating and its tags for nothing.
+- [x] `L-19` **Viewing and adding metadata** (p. 49). The Metadata tab: file properties,
       Date Taken, Caption, Tags, Rating, Author, Copyright, camera make and
       model, and the shoot details (ISO, focal length, exposure, aperture,
       shutter speed, flash, white balance), with uneditable fields greyed out and
       More Exif / More Iptc expanding to the raw structure. Six of those fields
       are editable, and editing one writes EXIF/IPTC — which is also the answer
       to the forum's t699, below —
-      *test_the_metadata_panel_reads_exif_and_iptc_off_a_real_file*,
-      *test_the_six_editable_fields_write_back_to_the_file*,
-      *test_more_exif_and_more_iptc_expand_to_the_raw_structure*.
+      `test_the_metadata_panel_reads_exif_and_iptc_off_a_real_file`,
+      `test_the_six_editable_fields_write_back_to_the_file`,
+      `test_more_exif_and_more_iptc_expand_to_the_raw_structure`.
+      The panel reads the **file** and not the catalogue row (JAN-852): the
+      rows are a cache a rescan may rebuild, and a panel showing one would be
+      the single place in the app where "the file is the record" stopped being
+      true. Three measurements carry the write. A JPEG is rewritten **segment
+      by segment** — the APP1 and APP13 blocks replaced, the compressed scan
+      copied across byte for byte — and the case asserts those bytes are
+      identical, because a caption must not cost picture quality. The
+      modification time is **put back**, since the pixels did not change and
+      the desktop's shared thumbnail of them is still true. And the tag
+      hierarchy goes into IPTC 2:25 as a slash path, which is what makes
+      t699's answer yes: the hierarchy is in the JPEGs, so the catalogue is
+      losable rather than precious. *What these ticks do not cover*: `set_tags`
+      and `set_rating` are the panel's two boxes, not p. 40's drag-a-tag-on and
+      p. 43's number keys — *Tagging photos* and *Rating photos* below own the
+      gestures and are not ticked by this one. `Exposure` on the panel is the
+      exposure *bias* and `Shutter Speed` the exposure *time*; the bias is the
+      one row read off the file rather than the catalogue, because nothing
+      sorts, groups or filters on it.
 
 ### Chapter 4 — Mapping
 
@@ -1789,7 +1831,10 @@ They are live again, and each lands on a box above:
   schema in the design note the answer is yes twice over: the catalogue is one
   SQLite file, and tags are written back to each photo's own IPTC keywords, so
   the tags survive even losing the catalogue. This is why *Viewing and adding
-  metadata* writes back rather than only reading.
+  metadata* writes back rather than only reading. **Answered as of JAN-852**:
+  `L-19`'s second case reads IPTC 2:25 back off the JPEG and finds
+  `Holiday/Harbour` there — the slash path every other photo manager reads a
+  hierarchy out of, written by `Catalogue.tag_path`.
 - **t94** is the lineage note that goes with them — *"PhotoPlus X5 still serves
   me well along with PhotoPlus Organizer"* — which is PhotoStack under the name
   it had before X8 renamed it, and is the only evidence in the corpus of how the
