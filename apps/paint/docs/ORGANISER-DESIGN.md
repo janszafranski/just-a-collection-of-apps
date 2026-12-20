@@ -50,6 +50,7 @@ CREATE TABLE folder (
 CREATE TABLE photo (
   id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE,
   folder_id INTEGER REFERENCES folder(id),
+  added_at REAL,                                -- when it joined the Library, ch. 1 p. 6
   mtime REAL, size INTEGER, kind TEXT,          -- what the scanner compares
   width INTEGER, height INTEGER, duration REAL, -- duration: ch. 3 p. 34 sorts on it
   taken_at REAL, created_at REAL, modified_at REAL,   -- three dates, ch. 3 p. 34
@@ -86,12 +87,20 @@ CREATE TABLE edit (                             -- "lifelong edit history", p. 6
   photo_id INTEGER NOT NULL REFERENCES photo(id) ON DELETE CASCADE,
   at REAL NOT NULL, kind TEXT NOT NULL, params TEXT);
 
+CREATE TABLE archive_run (                      -- "archive the collection", p. 6
+  id INTEGER PRIMARY KEY, dest TEXT NOT NULL, at REAL NOT NULL,
+  copied INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0,
+  complete INTEGER NOT NULL DEFAULT 0);         -- only a complete run is a watermark
+
 CREATE INDEX photo_folder ON photo(folder_id);
 CREATE INDEX photo_taken  ON photo(taken_at);
 CREATE INDEX photo_rating ON photo(rating);
 CREATE INDEX photo_stack  ON photo(stack_id);
+CREATE INDEX photo_added  ON photo(added_at);
 CREATE INDEX photo_tag_t  ON photo_tag(tag_id);
 CREATE INDEX album_photo_a ON album_photo(album_id);
+CREATE INDEX edit_photo ON edit(photo_id, at);
+CREATE INDEX archive_run_dest ON archive_run(dest, at);
 ```
 
 Two rules go with it, and both are there to be testable:
@@ -107,6 +116,29 @@ Two rules go with it, and both are there to be testable:
 2. **`schema_version` from the first commit.** A migration path that exists
    before there is anything to migrate costs one table and one `if`; added later
    it costs somebody's photo library.
+
+Rule 2 earned itself on JAN-856, three cards after it was written. The schema
+above is **version 2**; version 1 shipped on JAN-848 and had neither
+`photo.added_at` nor `archive_run`, both of which chapter 1's *archive the
+collection* (p. 6) needs. So `organiser.MIGRATIONS` now holds a block per
+version and `Catalogue._migrate` walks forward one at a time, each in its own
+transaction — and a catalogue Jan's machine already wrote gains the column and
+the table on next open rather than having to be thrown away. Two of the columns
+there are worth their own sentence:
+
+* **`photo.added_at` is a fact only the catalogue holds**, like the rating, so
+  it is set on insert and never on refresh. It is what makes "just new photos
+  added since your last back up" answerable at all: `created_at` is `st_ctime`,
+  a fact about the disk, and a file copied off a card last night is not a photo
+  that joined the Library last night.
+* **`archive_run` is kept per destination, and only a complete run counts.** A
+  watermark taken from an interrupted run, or from one that could not write a
+  copy, would make the photos it never reached older than the watermark for
+  ever after and so back them up never. The incremental selection narrows which
+  photos are *looked at*; what is copied is then decided by comparing each one
+  with the copy already at the destination, which is what makes leaving the
+  watermark alone cheap rather than expensive. Restoring a copy deleted off the
+  drive is the whole-collection run — the other half of the guide's sentence.
 
 No thumbnail blobs in the database — that is the next question, and it has a
 better answer than a BLOB column.

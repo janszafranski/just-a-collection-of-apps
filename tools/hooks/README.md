@@ -5,7 +5,7 @@
 | | runs | covers | authoritative? |
 |---|---|---|---|
 | `pre-push` (this directory) | all **14**, `--push`, **77s** | the clone it is installed into | **yes** |
-| `.github/workflows/guards.yml` | **11**, `--push --portable`, ~35s | every clone, including one nobody installed the hook into | no |
+| `.github/workflows/guards.yml` | **11**, `--push --portable`, ~35s | every clone, including one nobody installed the hook into | no — required on `main`, bypassable |
 
 Install the hook with `tools/install-hooks.sh`; `--check` says how it stands and
 `--uninstall` takes it off. One run covers every worktree of the clone, because
@@ -91,6 +91,21 @@ you overrode.
 
 **The workflow** cannot answer for the four guards above, and it runs after the
 push rather than before it.
+
+It is also a *required* status check on `main` since JAN-842, and the honest
+reading of that word is narrower than it sounds. Branch protection there sets
+`enforce_admins: false`, so that a gate we added can never lock Jan out of his
+own repository — and `janszafranski` is the only account on the repository,
+with the agents pushing as him as well, so the admin bypass is in reach of
+every actor that exists here. Both halves were measured on a throwaway
+protected branch on 20 December 2026: with `enforce_admins: false` a push over
+an absent required check succeeded and printed `Bypassed rule violations`;
+with it true the identical push was rejected `GH006`. So the check does not
+stop a merge over a red run. It makes one a deliberate, named act instead of
+the silence under which twelve pull requests went in (JAN-841), which is the
+same bargain `--no-verify` already strikes above. A check that actually binds
+the agents and still leaves Jan alone needs them to stop sharing his GitHub
+identity, which is JAN-863.
 
 Between them: nothing reaches `main` without all sixteen having been asked on
 the machine that can answer them, or without a `--no-verify` somebody has to
