@@ -4904,6 +4904,18 @@ class Launcher(QMainWindow):
         reply.finished.connect(done)
 
     def check_update(self, row):
+        # Set JUSTAPPS_NO_UPDATE_CHECK to photograph the hub as a fresh install
+        # sees it. The badge this raises is not a property of the hub, it is a
+        # property of the machine: offer_update() fires when the VERSION in the
+        # row's .py on GitHub main is ahead of the installed copy, so the shot
+        # turns on network reachability, on what has been merged since, and on
+        # when Jan last reinstalled. `tools/shoot-site.sh` sets it; its header
+        # says why at length. Measured on JAN-837: with PAINTcanvas 1.36-00 on
+        # main and an older one installed here, a red "Update to 1.36-00" pill
+        # landed over the PAINTcanvas name in docs/assets/shot-hub.png -- 0.42%
+        # of the file, and the one piece of it the page is selling.
+        if os.environ.get('JUSTAPPS_NO_UPDATE_CHECK'):
+            return
         path = row.info['dir'] + '/' + row.info['key'] + '.py'
         url = f"{RAW}/{path}"
         req = QNetworkRequest(QUrl(url))
