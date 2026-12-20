@@ -3608,56 +3608,81 @@ class GroupedFontCombo(_QComboBox):
                 it.setData(fam, Qt.UserRole)
                 model.appendRow(it)
                 rows.append(it)
-        self._freeze_row_sizes(rows)
+        self._size_rows_uniformly(rows)
         # start on the first real family, never on a header row
         for i in range(self.count()):
             if self.itemData(i, Qt.UserRole):
                 self.setCurrentIndex(i)
                 break
 
-    def _freeze_row_sizes(self, rows):
-        """Measure every row once, and keep the answer, so a restyle cannot re-ask.
+    def _size_rows_uniformly(self, rows):
+        """Give every row one measured size, so no row is ever measured again.
 
-        Each row here previews in a typeface of its own, and a row with a font
-        of its own is sized by measuring that font. Qt does not cache that
-        measurement: asking the delegate for all 711 families costs 2.7s, and
-        asking a second time costs 2.7s again, while asking 711 times for the
-        same row costs 12ms. So the price is per family per pass, ~4ms, and
-        nothing makes the next pass cheaper.
+        A row with a font of its own is sized by measuring that font, and the
+        widths cost more than everything else here put together. Measured on
+        this machine over 711 families, cold:
 
-        QListView drops its cached geometry on a style change and so takes
-        another pass; and `theme_repolish()` sets a stylesheet on the main
-        window on every light<->dark switch, which re-polishes every descendant
-        it has. Measured on JAN-874, that put one switch at 5.9s in WEBcreator,
-        5.2s in DRAWmaster and 6.0s in PAINTcanvas -- the three apps carrying
-        one of these in the main window rather than in a dialog -- against
-        0.17s with the rows already sized. PAGEcreator, which has no font combo
-        in its window, was 0.22s throughout.
+            QFont(family) + setPointSize, all               0.9 ms
+            QFontMetrics(f).height(), all                  667   ms
+            QFontMetrics(f).horizontalAdvance(name), all  3038   ms
 
-        This does not make the measurement cheaper, it makes it happen once:
-        the pass it costs is one this list was already taking when it first laid
-        itself out, so startup is where it was and every switch after it is
-        free. The delegate does the measuring, so what is frozen is the geometry
-        this list already had and not a height invented here -- a row stays as
-        tall as its own typeface wants it, and only the re-asking is gone.
+        Two things follow. The widths are the bill -- shaping each family name
+        in a face of its own -- and **the popup never spends them**: a combo
+        drop-down is as wide as the combo, so a row's hinted width does not
+        reach it. Measured: hinting every row at 40px, and again at 900px, both
+        leave the popup at 255px, the same 255px it has with no hint at all.
+        So the 2.2s this cost at startup (JAN-885: of WEBcreator's 3336ms
+        `build + show`, 2236ms was this constructor) bought one number nothing
+        reads.
+
+        What a reader does see is the row heights, and those were ragged --
+        12px to 61px, median 20 -- because a line height is the face's, not the
+        glyphs'. The tall rows are the non-Latin Noto faces (Khitan Small
+        Script at 61px, Tibetan and Duployan at 42-45), which cannot draw the
+        Latin family name they preview at all, so Qt draws it in a fallback at
+        ~18px inside a 61px row. Measured over all 711: **no family draws ink
+        taller than the 20px a uniform row leaves** -- every pixel of that
+        raggedness is empty line-metric padding. Qt's own QFontComboBox sizes
+        the same way, from the view's font rather than each family's.
+
+        So: one height, taken from the UI face at the preview size, and
+        `setUniformItemSizes` so the view asks for it once. The padding the
+        delegate adds around the text is read back off one real row rather
+        than assumed, which is what keeps this the geometry the list had and
+        not a number invented here.
+
+        This also keeps what JAN-874 bought. That froze each row's hint so a
+        light<->dark switch could not re-measure the list (5.9s -> 0.17s in
+        WEBcreator); a uniform hint is still a hint, so the switch stays free,
+        and the pass JAN-874 left at startup is now gone as well.
         """
-        from PySide6.QtCore import QRect
+        from PySide6.QtCore import QRect, QSize
+        from PySide6.QtGui import QFont, QFontMetrics
         from PySide6.QtWidgets import QStyleOptionViewItem
         view = self.view()
         delegate = view.itemDelegate() if view is not None else None
-        if delegate is None:
+        if delegate is None or not rows:
             return
         opt = QStyleOptionViewItem()
         opt.initFrom(view)
-        # initFrom copies the view's current geometry, and the delegate reads it
-        # when it decides how wide a row wants to be -- so measuring against it
-        # would freeze whatever width the popup happened to have at build time,
-        # which is the screen's and not the text's (691px under the offscreen
-        # platform, 381 under vnc, for the same list). Null it and the width
-        # comes from the family name, which is what it is meant to come from.
+        # initFrom copies the view's current geometry and the delegate reads it
+        # when it decides how big a row wants to be, which would make the probe
+        # below report the popup's accidental size instead of the text's.
         opt.rect = QRect()
+        # One real row, measured once, says what the delegate adds around the
+        # text. Everything after this is arithmetic on the UI face.
+        probe = rows[-1]
+        hint = delegate.sizeHint(opt, probe.index())
+        pad_h = hint.height() - QFontMetrics(probe.font()).height()
+        pad_w = hint.width() - QFontMetrics(probe.font()).horizontalAdvance(probe.text())
+        ui = QFont()
+        ui.setPointSize(11)
+        fm = QFontMetrics(ui)
+        width = max(fm.horizontalAdvance(it.text()) for it in rows) + max(pad_w, 0)
+        size = QSize(width, fm.height() + max(pad_h, 0))
         for it in rows:
-            it.setSizeHint(delegate.sizeHint(opt, it.index()))
+            it.setSizeHint(size)
+        view.setUniformItemSizes(True)
 
     def _on_index(self, idx):
         fam = self.currentFamily()
