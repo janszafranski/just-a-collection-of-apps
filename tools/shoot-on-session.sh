@@ -785,20 +785,64 @@ fi
 
 # --- the shot -----------------------------------------------------------------
 #
-# The clicks are done, so the focus can go home before the shot — and it has to,
-# because every window Jan opens while the focus is here opens HERE, on a
-# workspace he cannot see. It cannot go home any earlier: an unfocused window
-# spends the first press activating itself, so a --click sent with the focus
-# already handed back aims correctly, lands correctly, and does nothing.
-lua "hl.dsp.focus{monitor='$home_mon'}" >/dev/null 2>&1 || true
-lua "hl.dsp.focus{workspace=$home_ws}"  >/dev/null 2>&1 || true
-
+# The focus handback used to be HERE, immediately above the capture, and moving
+# it to below the capture is the fix for JAN-837. The reason it was here is
+# still true and is still honoured — it is just honoured a second and a half
+# later; see the comment on it where it now stands.
+#
+# What it cost where it was: deactivating our own window one line before
+# photographing it starts `decoration:dim_inactive`, which is `true` in Jan's
+# config at `dim_strength 0.050000` with `animations:enabled`. `grim` was handed
+# the 5% dim in flight, at whatever point the intruder and layer checks between
+# the two had left it, so the four shots `tools/shoot-site.sh` takes came out
+# different every run -- `shot-hub.png` cd4b4b54 and then 466d01fe from one
+# commit against one installed build -- while the geometry was stable to the
+# pixel. Waiting for the dim to finish is not enough either: it settles to a
+# value that is itself a LSB or two different each run, which is 3.3% of
+# `shot-paint.png` changing on every pass.
+#
+# Measured, two full runs of `tools/shoot-site.sh --only shot-paint.png` with
+# the window left active for the capture: **zero** differing pixels outside the
+# 28x24 box the mouse cursor stood in. Nothing else in the frame moves at all.
+# So the rendering was reproducible the whole time and the dim was the only
+# thing between this script and a byte-diff that means something.
 intruders=$(intruders_on_hl)
 if [ -n "$intruders" ]; then
     echo "REFUSING TO SHOOT: $HL also holds $intruders, which is not ours." >&2
     echo "A frame of that output would photograph one of Jan's windows." >&2
     exit 7
 fi
+
+# Rounding off, on our own windows, for this capture.
+#
+# `decoration:rounding` is 18 on this box (`rounding_power` 2.5), so the
+# compositor cuts a squircle out of each corner of the window and then does not
+# paint the ~90 px it has carved away -- while those pixels stay INSIDE the
+# window's own box, which is the frame. So `grim` is handed four corners of
+# whatever was last in this output's buffer: the stale-buffer hazard the note
+# below is about, arriving inside the rectangle rather than beside it, where
+# the `uncovered` count cannot see it. That count reasons about window boxes,
+# and a box contains its own rounded corner.
+#
+# Measured on `shot-movie.png`, two runs from one commit with the dim fix and
+# the seeded clip already in: 353 differing pixels out of 1862x1068, every one
+# of them within 18 px of a corner and nothing else in the frame differing at
+# all. It is the last of the four files to go byte-identical.
+#
+# Per-window via `set_prop` and addressed through `ours`, so Jan's windows keep
+# their rounding -- `decoration:rounding 0` is global and would square every
+# window on his desktop for the minute a site re-shoot takes. Nothing is
+# restored afterwards because the only windows altered are the ones this script
+# is about to kill.
+#
+# The shots come out square-cornered, and the site is where that belongs:
+# `docs/style.css` already draws them under `img.shot { border-radius: 8px }`,
+# so an 18 px corner baked into the file was being clipped by an 8 px one in
+# CSS, which is what put a dark notch just inside the curve of every shot.
+for addr in $(ours "' '.join(c['address'] for c in w)"); do
+    lua "hl.dsp.window.set_prop{window='address:$addr', prop='rounding', value=0}" \
+        >/dev/null 2>&1 || true
+done
 
 # A rectangle round OUR windows, not the whole output, and this is not a framing
 # preference.
@@ -834,6 +878,49 @@ if [ "$uncovered" -gt 0 ]; then
     echo "Those pixels are stale compositor buffer, not a rendering. The numbers in" >&2
     echo "the table above are the measurement; the frame is the illustration." >&2
 fi
+# The pointer, off the frame and still on this output.
+#
+# On a headless output there is no hardware cursor plane, so Hyprland composites
+# the cursor into the framebuffer and `grim` returns it whether or not it is
+# asked for it -- there is no `-c` here and the cursor is in the picture anyway.
+# It never showed up in a committed shot because the focus handback used to warp
+# the pointer onto Jan's monitor on its way past; now that the handback is below
+# the capture, the pointer has to be moved on purpose. It is worth doing on its
+# own account: the cursor was a 28x24 arrow one run and a pointing hand the
+# next, which is a difference no byte-diff should have to forgive.
+#
+# Parked in the WIDEST margin of the output the frame does not cover, and on
+# this output rather than on his: moving it to his screen is what the handback
+# does, and `input:follow_mouse` is 1 with `mouse_refocus` true, so a pointer
+# that lands on one of his windows takes the focus with it and dims ours again.
+# Empty output is not a window and takes nothing.
+#
+# Top and bottom margins are entered at the output's horizontal centre and left
+# and right ones at its vertical centre, which is what keeps this clear of the
+# top-left 250x5 hot corner that JAN-551 is about: the two candidates that could
+# be within 250 px of the left edge are both pinned to y = centre.
+read -r park_x park_y < <(python3 -c "
+fx,fy,fw,fh = $frame_x,$frame_y,$frame_w,$frame_h
+hx,hy,hw,hh = $hl_x,$hl_y,$hl_w,$hl_h
+room = []
+if fy-hy         >= 8: room.append(((fy-hy)*hw,       hx+hw//2,            hy+(fy-hy)//2))
+if (hy+hh)-(fy+fh) >= 8: room.append((((hy+hh)-(fy+fh))*hw, hx+hw//2,      (fy+fh)+((hy+hh)-(fy+fh))//2))
+if fx-hx         >= 8: room.append(((fx-hx)*hh,       hx+(fx-hx)//2,       hy+hh//2))
+if (hx+hw)-(fx+fw) >= 8: room.append((((hx+hw)-(fx+fw))*hh, (fx+fw)+((hx+hw)-(fx+fw))//2, hy+hh//2))
+room.sort(reverse=True)
+print('%d %d' % (room[0][1], room[0][2]) if room else '- -')")
+if [ "$park_x" = "-" ]; then
+    echo "note: the frame covers the whole of $HL, so there is nowhere on it to park the" >&2
+    echo "pointer. The cursor is in the picture and the shot is not reproducible." >&2
+elif aim_at "$park_x" "$park_y"; then
+    echo "pointer parked at $park_x,$park_y, off the frame"
+else
+    echo "REFUSING TO SHOOT: the pointer would not park at $park_x,$park_y; it is at" >&2
+    echo "$cur_x,$cur_y. The cursor is composited into this output, so that is a" >&2
+    echo "mouse pointer somewhere in the frame." >&2
+    exit 6
+fi
+
 arrived=$(comm -13 <(tr ';' '\n' <<<"$LAYER_BASELINE" | sed 's/^ *//' | sort -u) \
                    <(layers_on "$frame_x" "$frame_y" "$frame_w" "$frame_h" | tr ';' '\n' | sed 's/^ *//' | sort -u))
 if [ -n "$arrived" ]; then
@@ -844,7 +931,72 @@ if [ -n "$arrived" ]; then
     exit 7
 fi
 echo "layers over the frame: $(layers_on "$frame_x" "$frame_y" "$frame_w" "$frame_h" 1)"
-grim -g "$frame_x,$frame_y ${frame_w}x${frame_h}" "$OUT"
+
+# Captured until two consecutive frames are byte-identical, rather than once.
+#
+# The dim is out of the way by now and the pointer is off the frame, so this is
+# the backstop rather than the fix: it is what makes "nothing in this picture is
+# still moving" a thing the script checked instead of a thing it assumed.
+# `--settle` is an assumption of exactly that kind — it was raised from 4 to 8
+# in `tools/shoot-site.sh` because movie.py holds `Opened <path>` in the status
+# bar for 4000 ms, and 8 is a number that happened to be enough rather than a
+# measurement. This costs one extra capture on a frame that was already still
+# and closes over any animation anybody adds later, in this repo or in his
+# shell. It settles on the second capture.
+#
+# Byte equality and not a tolerance, for the same reason the 92 template
+# previews in `tools/check-site-fresh.py` are strict: the whole point of the
+# card this comes from is that a byte-diff should mean something here, and a
+# tolerance on the settling end would put the slack straight back.
+#
+# A frame that never settles is reported and the last capture kept: the picture
+# is no worse than the one this script used to take, and the operator is told
+# the byte-diff cannot be trusted for it rather than left to find out from a
+# `git status` that churns all four files on every pass.
+grim_frame() {  # grim_frame <path>
+    grim -g "$frame_x,$frame_y ${frame_w}x${frame_h}" "$1"
+}
+settle_prev="$SHOT_TMP/frame-prev.png"
+settle_cur="$SHOT_TMP/frame.png"
+grim_frame "$settle_prev"
+frames=1
+settled=""
+for _ in $(seq 1 24); do
+    sleep 0.5
+    grim_frame "$settle_cur"
+    frames=$(( frames + 1 ))
+    if cmp -s "$settle_prev" "$settle_cur"; then settled=1; break; fi
+    mv "$settle_cur" "$settle_prev"
+done
+if [ -n "$settled" ]; then
+    cp "$settle_cur" "$OUT"
+    echo "frame settled after $frames captures"
+else
+    cp "$settle_prev" "$OUT"
+    echo "note: the frame was still changing after $frames captures (12s). The shot is" >&2
+    echo "the last of them and is not reproducible, so a byte-diff against it is not a" >&2
+    echo "staleness test. Something on this output is still animating." >&2
+fi
+
+# The focus, home. This is the handback that used to sit above the capture; see
+# the head of this section for what it cost there.
+#
+# It has to happen and the reason has not changed: every window Jan opens while
+# the focus is here opens HERE, on a workspace he cannot see. It cannot go any
+# EARLIER than this -- a dimmed window is an unreproducible window, which is the
+# card -- and it cannot go any earlier than the clicks either, because an
+# unfocused window spends the first press activating itself, so a --click sent
+# after the handback aims correctly, lands correctly and does nothing.
+#
+# What moving it down actually costs is the length of the settle loop, which is
+# about 1.5s on a frame that settles on the second capture. The focus was
+# already away from his monitor for the launch and the whole of --settle -- ten
+# seconds and more -- so this is a few percent more of an exposure the script
+# has always had, and `cleanup` repeats both calls on every exit path including
+# the failure ones.
+lua "hl.dsp.focus{monitor='$home_mon'}" >/dev/null 2>&1 || true
+lua "hl.dsp.focus{workspace=$home_ws}"  >/dev/null 2>&1 || true
+
 echo "wrote $OUT — $(python3 -c "
 import struct
 d = open('$OUT','rb').read(24)
