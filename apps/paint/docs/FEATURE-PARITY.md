@@ -1442,47 +1442,117 @@ Ticks here follow the file's ordinary rule: every one names a case in
       badge **asks** for Map view and gets told it is not built — the jump lands
       when the *Mapping* box below does, and is that box's to tick, not a second
       gap here.
-- [ ] `L-12` **Sorting photos** (p. 34). View ▸ Sort By over Date Taken (from Exif),
+- [x] `L-12` **Sorting photos** (p. 34). View ▸ Sort By over Date Taken (from Exif),
       File Creation Date, File Modified Date, Rating, File name and Duration,
       ascending or descending. Three distinct dates, which is why the catalogue
       keeps three and not one —
-      *test_sort_by_offers_the_guides_six_criteria*,
-      *test_the_three_dates_are_three_different_sorts*.
-- [ ] `L-13` **Grouping photos** (p. 35). The grid breaks into bands under grey title
+      `test_sort_by_offers_the_guides_six_criteria`,
+      `test_the_three_dates_are_three_different_sorts`.
+      The second case is built so the three dates **disagree** — each photo is
+      oldest by one of them and newest by another — because three sorts over
+      three columns that happened to agree would pass whichever one they all
+      read (JAN-851). Two decisions the guide does not make are at `sort_rows`:
+      a photo with no answer for the criterion sorts **last in both
+      directions** (a JPEG has no duration, and that is not a duration of
+      nought), and ties break on the file name, so a Library of unrated photos
+      does not reshuffle itself between two refreshes.
+      *What this tick does not cover*: nothing populates `photo.duration`, so
+      the Duration sort is ordering a column only the Metadata tab will fill —
+      the sort is built and tested, the reader for it is not here.
+- [x] `L-13` **Grouping photos** (p. 35). The grid breaks into bands under grey title
       bars: by Album, Folder, Date Taken, File Type, Rating, Tag, QuickTag, Music
       Genre, or None, ascending or descending, with an Auto that follows what is
       selected on the Organize tab. Each band collapses and expands and carries
-      previous/next arrows. **Part built** (JAN-849): the grid already breaks
-      into bands under grey title bars, by folder, date, file type or rating,
-      because *Selecting photos* above could not have its title-bar gesture
-      without them. The other five keys, the ordering, the collapse, the arrows
-      and the Auto are what is left — *test_grouping_bands_the_grid_by_the_chosen_key*,
-      *test_auto_grouping_follows_the_organize_tab*,
-      *test_a_group_collapses_and_expands*.
-- [ ] `L-14` **Stacking photos** (p. 38). Several thumbnails collapsed to one, which
+      previous/next arrows — `test_grouping_bands_the_grid_by_the_chosen_key`,
+      `test_auto_grouping_follows_the_organize_tab`,
+      `test_a_group_collapses_and_expands`.
+      JAN-849 had four of the nine keys, because *Selecting photos* above could
+      not have its title-bar gesture without bands to double-click; JAN-851 put
+      the other five on, with the ordering, the collapse, the arrows and the
+      Auto. Three choices in it are the register's rather than the guide's, and
+      each is measured: a photo in two albums appears under **both** bands
+      rather than the first; the two Quick tags share **one** band naming both,
+      so the bands still partition the grid; and a key's empty bucket — *Not
+      rated*, *Not tagged*, *No date* — sorts **last whichever way the rest is
+      pointing**, because the absence of a rating is not a rating below one
+      star. Dates band chronologically and not by the `dd/mm/yyyy` on the bar,
+      which is the trap that puts 01/01/2014 before 02/02/2013. The collapse
+      chevron and the two arrows are **separate targets from the bar itself**,
+      so p. 24's double-click on the bar still selects the band.
+      *What this tick does not cover*: nothing sets `photo.genre`, so the Music
+      Genre band has a setter and no reader — `PHOTO_SUFFIXES` admits no audio
+      file to the Library and Pillow would have nothing to say about one. The
+      band is real and tested; the gap is named in part 1 of
+      `docs/ORGANISER-DESIGN.md` rather than hidden behind an empty group.
+- [x] `L-14` **Stacking photos** (p. 38). Several thumbnails collapsed to one, which
       the guide wants for bracketed exposures and for a generated panorama kept
       with its sources — create, unstack, Set Stack Top, add by dragging onto
       the stack, Remove from Stack, expand and collapse. The panorama case is
-      the one that touches the editor: **B**'s Merge to Panorama should leave its
+      the one that touches the editor: **B**'s Merge to Panorama leaves its
       result stacked on the frames it came from —
-      *test_a_stack_shows_one_thumbnail_and_expands_to_all_of_them*,
-      *test_set_stack_top_chooses_the_face_of_the_stack*,
-      *test_a_merged_panorama_is_stacked_with_its_sources*.
-- [ ] `L-15` **Tagging photos** (p. 40). Descriptive tags assigned and detached by
+      `test_a_stack_shows_one_thumbnail_and_expands_to_all_of_them`,
+      `test_set_stack_top_chooses_the_face_of_the_stack`,
+      `test_a_merged_panorama_is_stacked_with_its_sources`.
+      "Collapsed to one" is counted as **cells laid out on screen**, not as
+      rows: every member is still in `photo` and still in the Library, which is
+      exactly why the collapse has to be visible somewhere other than the row
+      count. Two invariants hold the grid up and are measured through every
+      operation the section names — **exactly one** member carries `stack_top`
+      (two faces draws the photo twice; none is a cell that cannot be drawn at
+      all), and a stack left with one member **dissolves**, because a stack of
+      one is a photo. A panorama is an unsaved document until it is saved, so
+      `Main.merged_sources` records the frames at the stitch and `Main._write`
+      spends them — the first moment there is a path to catalogue — and frames
+      the Library has never heard of are not stacked, because a panorama
+      stitched from outside the Library has nothing to be kept *with*.
+      *How the panorama case is driven*: OpenCV is this app's other optional
+      dependency and is absent on this machine, so `Stitcher.stitch` is stood
+      in for and **everything else in `merge_panorama` is real** — it reads the
+      chosen files, checks the status, offers Auto Min Crop, loads the result
+      and records its provenance. Whether OpenCV can stitch is **B**'s claim and
+      is ticked there; skipping here would leave this box held up by nothing on
+      the machine it is ticked on.
+- [x] `L-15` **Tagging photos** (p. 40). Descriptive tags assigned and detached by
       dragging either way round, created and renamed from the Organize tab, and
       nested to any depth by dragging one tag onto another — with promotion back
       up by dragging to a grandparent or to the top-level label. Plus the preset
       action tags (Reviewed, To Fix, To Print, To Share) and the **Quick tags**
       (p. 43): Flagged / Not flagged, Rejected / Not rejected, where Rejected
       deletes nothing. Tags already on a file when it is imported arrive as tags
-      — *test_a_tag_hierarchy_nests_to_any_depth*,
-      *test_dragging_a_tag_to_the_top_level_promotes_it*,
-      *test_tags_on_an_imported_file_arrive_as_tags*,
-      *test_rejecting_a_photo_deletes_nothing*.
-- [ ] `L-16` **Rating photos** (p. 43). Nought to five stars, set by dragging either
+      — `test_a_tag_hierarchy_nests_to_any_depth`,
+      `test_dragging_a_tag_to_the_top_level_promotes_it`,
+      `test_tags_on_an_imported_file_arrive_as_tags`,
+      `test_rejecting_a_photo_deletes_nothing`.
+      "Any depth" is measured at **twelve**, because *any* is the word the
+      guide uses and a cap at three is the kind of limit discovered by the
+      person who hits it. The hierarchy is a parent pointer, so renaming a
+      level moves nothing and the one shape it can take that is not a tree — a
+      tag dropped on its own descendant — is refused rather than written. "Tags
+      already on a file" reads **all three** places keywords live and merges
+      them: XMP `dc:subject`, IPTC-IIM 2:25 and EXIF `XPKeywords`. Merged and
+      not first-hit, because a file that went through Lightroom and then
+      Photoshop carries two that have drifted apart; and the nesting survives,
+      so `Places|Harbour` and `Places/Harbour` are one branch — which is the
+      forum's t699 answered from the file end. Keywords are adopted **on insert
+      and never on refresh**: reading them on every rescan would put back a tag
+      the user had deliberately detached, and the case touches a file and
+      requires that it does not. *Rejected deletes nothing* is asserted against
+      the disk and the Trash, not against the API.
+- [x] `L-16` **Rating photos** (p. 43). Nought to five stars, set by dragging either
       way round or by the 0–5 keys, with 0 as unrated and a Not rated bucket —
-      *test_the_number_keys_rate_the_selection*,
-      *test_zero_unrates_and_lands_in_not_rated*.
+      `test_the_number_keys_rate_the_selection`,
+      `test_zero_unrates_and_lands_in_not_rated`.
+      The keys are pressed on the real grid rather than handed to a setter, so
+      the case drives the whole chain — `keyPressEvent`, the `rate_requested`
+      signal, the view's catalogue write, the refresh, and the stars appearing
+      in p. 32's Rating detail — and a missing link in it shows up as no stars.
+      A rating out of range **raises rather than clamping**: a 7 quietly
+      becoming a 5 is a rating the user did not set, and the keys above 5 are
+      how that would happen daily. 0 *moves* a photo into the Not rated band
+      rather than leaving it out of the grouping, because a bucket the guide
+      names is one a user expects to find their unrated photos in. Ratings and
+      Quick tags are both absent from `_SCANNED_COLUMNS`, and both cases rescan
+      to prove a walk does not eat them.
 - [x] `L-17` **Changing date and time** (p. 45). Date Taken edited in the Metadata tab
       one photo at a time, and Edit ▸ Time Zone in bulk — *relative* (add or
       remove days, hours, minutes, preserving the differences between shots,

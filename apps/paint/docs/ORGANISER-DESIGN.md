@@ -56,6 +56,7 @@ CREATE TABLE photo (
   taken_at REAL, created_at REAL, modified_at REAL,   -- three dates, ch. 3 p. 34
   rating INTEGER NOT NULL DEFAULT 0,            -- ch. 3 p. 43, 0 = unrated
   quick INTEGER NOT NULL DEFAULT 0,             -- Quick-tag bits, ch. 3 p. 43
+  genre TEXT,                                   -- Music Genre, ch. 3 p. 35 groups on it
   lat REAL, lon REAL,                           -- ch. 4 p. 54
   stack_id INTEGER, stack_top INTEGER NOT NULL DEFAULT 0,   -- ch. 3 p. 38
   caption TEXT, author TEXT, copyright TEXT,    -- the editable IPTC, ch. 3 p. 49
@@ -146,14 +147,18 @@ Two rules go with it, and both are there to be testable:
    before there is anything to migrate costs one table and one `if`; added later
    it costs somebody's photo library.
 
-Rule 2 earned itself on JAN-856, three cards after it was written. The schema
-above is **version 2**; version 1 shipped on JAN-848 and had neither
-`photo.added_at` nor `archive_run`, both of which chapter 1's *archive the
-collection* (p. 6) needs. So `organiser.MIGRATIONS` now holds a block per
-version and `Catalogue._migrate` walks forward one at a time, each in its own
-transaction — and a catalogue Jan's machine already wrote gains the column and
-the table on next open rather than having to be thrown away. Two of the columns
-there are worth their own sentence:
+Rule 2 earned itself on JAN-856, three cards after it was written, and again on
+JAN-851. The schema above is **version 3**; version 1 shipped on JAN-848 and had
+neither `photo.added_at` nor `archive_run`, both of which chapter 1's *archive
+the collection* (p. 6) needs, and version 3 added `photo.genre` for the ninth of
+the keys *Grouping photos* (p. 35) bands the grid by. So `organiser.MIGRATIONS`
+holds a block per version and `Catalogue._migrate` walks forward one at a time,
+each in its own transaction — and a catalogue Jan's machine already wrote gains
+the column and the table on next open rather than having to be thrown away. That
+walk is a *chain* and not a special case for the newest build, which is what the
+suite measures: it takes a current catalogue back to version 1 and requires one
+open to bring it all the way forward. Three of the columns there are worth their
+own sentence:
 
 * **`photo.added_at` is a fact only the catalogue holds**, like the rating, so
   it is set on insert and never on refresh. It is what makes "just new photos
@@ -168,6 +173,13 @@ there are worth their own sentence:
   with the copy already at the destination, which is what makes leaving the
   watermark alone cheap rather than expensive. Restoring a copy deleted off the
   drive is the whole-collection run — the other half of the guide's sentence.
+* **`photo.genre` is there because the guide groups on it, and nothing fills it
+  in yet.** *Grouping photos* lists Music Genre among its nine keys, so the key
+  exists and bands the grid the moment a row carries one; what does not exist is
+  a reader to set it, because `PHOTO_SUFFIXES` admits no audio file to the
+  Library and Pillow would have nothing to say about one if it did. A column
+  with a setter and no scanner is the honest shape of that: the band is real and
+  tested, and the gap is named rather than hidden behind an empty group.
 
 No thumbnail blobs in the database — that is the next question, and it has a
 better answer than a BLOB column.
