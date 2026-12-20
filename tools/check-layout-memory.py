@@ -243,12 +243,17 @@ def flyout(win, shut):
     sides; PAINTcanvas pins only the right.
 
     The side returned never contains the `shut` dock, and the APPS table picks `shut`
-    so that one exists. Collapsing a side the closed panel is ON is a DIFFERENT bug:
-    _show_docks() re-opens every dock on the side, including one the user closed from
-    the View menu, because once the side is collapsed nothing records which of the two
-    hid it. Measured on PAINTcanvas; it needs the collapsed set persisted, which is
-    more than JAN-742's restore path, so it is JAN-781 rather than something this pass
-    quietly folds in. When that lands, drop the `closed_dock not in ah.docks` test.
+    so that one exists. Collapsing a side the closed panel is ON was a DIFFERENT bug:
+    _show_docks() re-opened every dock on the side, including one the user closed from
+    the View menu, because once the side is collapsed nothing recorded which of the two
+    hid it. That was JAN-781, parked here because no panel had a close button to reach
+    it with -- and **it is fixed**, by JAN-752, which gave every panel one and so had
+    to: `AutoHidePanels` now remembers the set it owes back and persists it through the
+    quit. The exclusion below stays all the same, because dropping it does NOT cover
+    that bug: `shut` is not on an auto-hiding side in any of the five apps (PAINTcanvas's
+    d_samples is on none of them), so this pass would walk around it either way. The
+    regression test that does cover it is `tools/check-dock-chrome.py --pinned`, which
+    closes a panel that IS on the collapsing side.
     """
     closed_dock = getattr(win, shut, None)
     for name in ('ah_left', 'ah_right'):
