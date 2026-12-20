@@ -32,11 +32,15 @@ import contextlib
 import io
 import os
 import re
+import shutil
 import struct
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
+from unittest import mock
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -3635,6 +3639,419 @@ class TestBeyondX8(unittest.TestCase):
         self.assertGreater(len(P.CONTROL_HINTS), 50)
         longest = max(P.CONTROL_HINTS.values(), key=len)
         self.assertGreater(len(longest), 40, 'the hints are labels, not sentences')
+
+
+# --------------------------------------------------------------------------
+# L. PhotoStack X8's organiser, chapter 2 -- importing and watched folders
+# --------------------------------------------------------------------------
+#
+# These cases import ``organiser`` and touch no Qt except where the mechanism
+# under test *is* Qt, which is the whole reason ``docs/ORGANISER-DESIGN.md``
+# part 5 puts the catalogue and the scanner in their own module. They need no
+# photo of Jan's: a JPEG with real EXIF in it is nineteen lines of Pillow, and
+# a synthesised one exercises exactly the same reader a camera's does.
+
+def _exif_jpeg(path, taken='2013:08:08 14:30:00', size=(64, 48), gps=True):
+    """A real JPEG carrying real EXIF -- the scanner's input, not a stub.
+
+    ``Image.Exif()`` writes the same APP1 segment a camera writes, so
+    ``organiser.read_metadata`` reads it through ``Image.getexif`` with nothing
+    special-cased for the test. The GPS block is the three-rationals-and-a-
+    hemisphere-letter form the guide's p. 54 geo-tag actually arrives in.
+    """
+    from PIL import Image
+    from PIL.ExifTags import GPS, Base
+    exif = Image.Exif()
+    exif[Base.Make.value] = 'Serif'
+    exif[Base.Model.value] = 'PhotoStack X8'
+    exif[Base.Artist.value] = 'Jan Szafranski'
+    exif[Base.Copyright.value] = '(c) Jan Szafranski'
+    exif[Base.ImageDescription.value] = 'the harbour at dusk'
+    exif[Base.DateTimeOriginal.value] = taken
+    exif[Base.ISOSpeedRatings.value] = 400
+    exif[Base.FNumber.value] = 2.8
+    exif[Base.ExposureTime.value] = 1 / 125
+    exif[Base.FocalLength.value] = 35.0
+    exif[Base.Flash.value] = 1
+    exif[Base.WhiteBalance.value] = 0
+    if gps:
+        exif[Base.GPSInfo.value] = {
+            GPS.GPSLatitudeRef.value: 'N',
+            GPS.GPSLatitude.value: (51.0, 27.0, 18.0),
+            GPS.GPSLongitudeRef.value: 'W',
+            GPS.GPSLongitude.value: (0.0, 1.0, 12.0),
+        }
+    Image.new('RGB', size, (120, 60, 30)).save(path, exif=exif)
+    return path
+
+
+def _plain_jpeg(path, size=(16, 16)):
+    from PIL import Image
+    Image.new('RGB', size, (200, 200, 200)).save(path)
+    return path
+
+
+def _spin(predicate, ms=5000):
+    """Run the Qt event loop until *predicate* is true, or give up.
+
+    A ``QFileSystemWatcher`` delivers through the event loop, so a case that
+    writes a file and immediately asserts is a case that tests nothing. This
+    waits for the signal the way the running app receives it, and returns
+    whether it arrived so the assertion can say which happened.
+    """
+    from PySide6.QtCore import QEventLoop, QTimer
+    loop = QEventLoop()
+    deadline = QTimer()
+    deadline.setSingleShot(True)
+    deadline.timeout.connect(loop.quit)
+    deadline.start(ms)
+    poll = QTimer()
+    poll.setInterval(20)
+    poll.timeout.connect(lambda: predicate() and loop.quit())
+    poll.start()
+    loop.exec()
+    poll.stop()
+    deadline.stop()
+    return predicate()
+
+
+class TestOrganiserCatalogue(unittest.TestCase):
+    """Chapter 2 of the PhotoStack guide: how photos get into the Library.
+
+    The register asks for the two halves of *Include folder* separately -- a
+    file added while the app is open, and one added while it was closed --
+    because they are two mechanisms (``QFileSystemWatcher`` and the rescan) and
+    a test of one is not evidence for the other. They are the last two cases
+    below, and neither borrows the other's machinery.
+    """
+
+    def setUp(self):
+        import organiser
+        self.O = organiser
+        self.tmp = tempfile.mkdtemp(prefix='paint-organiser-')
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def dir(self, *parts):
+        path = os.path.join(self.tmp, *parts)
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def catalogue(self, name='library.sqlite3'):
+        cat = self.O.Catalogue(os.path.join(self.tmp, name))
+        self.addCleanup(cat.close)
+        return cat
+
+    # -- Importing photos, p. 13; Import vs Include, p. 16 -----------------
+
+    def test_import_copies_and_include_leaves_in_place(self):
+        """The distinction on p. 16, which is the one that matters.
+
+        *Import* copies the ticked files into a chosen folder -- optionally
+        renaming them, optionally deleting them from the device afterwards --
+        and the catalogue row points at the copy, because that is the file the
+        Library now owns. *Include* leaves every file where it is. The guide
+        greys the transfer options out for Include; here they are refused,
+        because a destination silently ignored is how a user comes to believe
+        their photos were copied when they were not.
+        """
+        card = self.dir('card')
+        dest = os.path.join(self.tmp, 'Imported')          # not created yet
+        sources = [_exif_jpeg(os.path.join(card, n)) for n in
+                   ('DSC_0001.jpg', 'DSC_0002.jpg')]
+        cat = self.catalogue()
+
+        imported = self.O.import_photos(cat, sources, mode='import', dest=dest,
+                                        rename='holiday-{n:03d}{ext}',
+                                        tags=('Holiday', 'Harbour'))
+        self.assertEqual([os.path.basename(p) for p in imported.paths],
+                         ['holiday-001.jpg', 'holiday-002.jpg'],
+                         'Import did not rename into the chosen folder')
+        self.assertTrue(all(os.path.isfile(p) for p in imported.paths))
+        self.assertTrue(all(os.path.isfile(s) for s in sources),
+                        'Import deleted from the device without being asked to')
+        self.assertEqual(cat.photo_paths(), sorted(imported.paths),
+                         'the catalogue rows do not point at the copies')
+        # tag-on-import, same box
+        self.assertEqual(cat.tags_of(imported.photo_ids[0]), ['Harbour', 'Holiday'])
+
+        # Include: the file stays exactly where it is, and nothing is copied
+        elsewhere = self.dir('elsewhere')
+        in_place = _exif_jpeg(os.path.join(elsewhere, 'kept.jpg'))
+        before = sorted(os.listdir(dest))
+        included = self.O.import_photos(cat, [in_place], mode='include')
+        self.assertEqual(included.paths, [in_place],
+                         'Include moved the file instead of cataloguing it in place')
+        self.assertEqual(sorted(os.listdir(dest)), before,
+                         'Include copied into the destination anyway')
+        self.assertEqual(sorted(os.listdir(elsewhere)), ['kept.jpg'])
+        self.assertIsNotNone(cat.photo(in_place))
+
+        # ...and the transfer options are not available to it
+        for option in ({'dest': dest}, {'rename': 'x{n}{ext}'},
+                       {'delete_from_device': True}):
+            with self.assertRaises(ValueError, msg='Include accepted %r' % option):
+                self.O.import_photos(cat, [in_place], mode='include', **option)
+        with self.assertRaises(ValueError, msg='Import ran without a folder to copy to'):
+            self.O.import_photos(cat, sources, mode='import')
+
+        # delete-from-device, which is Import's and only Import's
+        moved = self.O.import_photos(cat, [sources[0]], mode='import', dest=dest,
+                                     delete_from_device=True)
+        self.assertFalse(os.path.exists(sources[0]),
+                         'delete from the device left the file on the device')
+        self.assertTrue(os.path.isfile(moved.paths[0]),
+                        'the file was deleted from the device without arriving')
+
+        # neither Import nor Include watches anything: p. 16 gives watching to
+        # *Include folder*, and a destination that enrolled itself would have
+        # the app walking a folder nobody asked it to keep up with.
+        self.assertEqual(cat.watched_roots(), [],
+                         'importing enrolled a folder as watched')
+
+    def test_import_honours_the_per_photo_include_tick(self):
+        """p. 13's grid: a tick per photo, with Check All and Uncheck All.
+
+        Unticking one photo has to leave it on the device *and* out of the
+        catalogue. A dialog that collects ticks and imports everything anyway is
+        the bug this case exists to make impossible, so it checks both.
+        """
+        card = self.dir('card')
+        names = ['a.jpg', 'b.jpg', 'c.jpg']
+        for name in names:
+            _plain_jpeg(os.path.join(card, name))
+        dest = self.dir('Imported')
+        cat = self.catalogue()
+
+        grid = self.O.ImportSelection(self.O.photo_candidates(card))
+        self.assertEqual(len(grid), 3, 'the grid did not list what is on the device')
+        self.assertEqual([os.path.basename(p) for p in grid.ticked()], names,
+                         'the grid did not arrive ticked')
+
+        grid.uncheck_all()
+        self.assertEqual(grid.ticked(), [], 'Uncheck All left photos ticked')
+        grid.check_all()
+        self.assertEqual(len(grid.ticked()), 3, 'Check All left photos unticked')
+
+        skipped = os.path.join(card, 'b.jpg')
+        grid.set_ticked(skipped, False)
+        self.assertFalse(grid.is_ticked(skipped))
+
+        result = self.O.import_photos(cat, grid, mode='import', dest=dest)
+        self.assertEqual([os.path.basename(p) for p in result.paths],
+                         ['a.jpg', 'c.jpg'],
+                         'the import ignored the per-photo tick')
+        self.assertEqual([os.path.basename(p) for p in cat.photo_paths()],
+                         ['a.jpg', 'c.jpg'],
+                         'the unticked photo was catalogued anyway')
+        self.assertTrue(os.path.isfile(skipped),
+                        'the unticked photo was taken off the device')
+        with self.assertRaises(KeyError):
+            grid.set_ticked(os.path.join(card, 'not-on-the-card.jpg'), True)
+
+    # -- Adding and watching folders, p. 16 -------------------------------
+
+    def test_including_a_folder_adds_its_photos(self):
+        """*Include folder* adds every photo in it, and watches the folder.
+
+        Both halves are one call, because a folder added without being watched
+        is the bug the guide's sentence is written against. This also pins the
+        two things everything after it stands on: the schema is the design
+        note's, character for character, and ``organiser`` imports with no Qt on
+        the machine at all -- which is what makes these cases cheap enough to
+        write in the first place (``ORGANISER-DESIGN.md`` part 5, reason 2).
+        """
+        pics = self.dir('Pictures')
+        year = self.dir('Pictures', '2013')
+        _exif_jpeg(os.path.join(pics, 'harbour.jpg'))
+        _plain_jpeg(os.path.join(year, 'boat.jpg'))
+        with open(os.path.join(pics, 'notes.txt'), 'w') as fh:
+            fh.write('not a photo')
+        cat = self.catalogue()
+
+        result = self.O.include_folder(cat, pics)
+        self.assertEqual(result.added, 2, 'Include folder did not add every photo')
+        self.assertEqual([os.path.basename(p) for p in cat.photo_paths()],
+                         ['boat.jpg', 'harbour.jpg'],
+                         'the walk did not reach the subdirectory, or took the .txt')
+        self.assertEqual(cat.watched_roots(), [pics],
+                         'Include folder added the photos but did not watch the folder')
+        # ...and *only* Include folder watches. Scanning a folder is not
+        # undertaking to keep up with it, or a directory that merely passed
+        # under the grid would enrol itself and the next rescan would walk it.
+        elsewhere = self.dir('Elsewhere')
+        _plain_jpeg(os.path.join(elsewhere, 'stray.jpg'))
+        self.assertEqual(self.O.scan_folder(cat, elsewhere).added, 1)
+        self.assertEqual(cat.watched_roots(), [pics],
+                         'a plain scan enrolled a folder as watched')
+
+        # the folder hierarchy is real: the subdirectory names its parent
+        rows = {r['path']: r for r in cat.query('SELECT * FROM folder')}
+        self.assertEqual(rows[year]['parent_id'], rows[pics]['id'])
+
+        # the EXIF the card asks for: three dates, the dimensions, the camera
+        # fields and the geo-tag
+        photo = cat.photo(os.path.join(pics, 'harbour.jpg'))
+        self.assertEqual((photo['width'], photo['height']), (64, 48))
+        self.assertEqual(time.strftime('%Y-%m-%d %H:%M', time.localtime(photo['taken_at'])),
+                         '2013-08-08 14:30', 'Date Taken did not come out of the EXIF')
+        self.assertTrue(photo['created_at'] and photo['modified_at'])
+        self.assertEqual(photo['modified_at'],
+                         os.stat(os.path.join(pics, 'harbour.jpg')).st_mtime)
+        self.assertEqual((photo['camera_make'], photo['camera_model']),
+                         ('Serif', 'PhotoStack X8'))
+        self.assertEqual((photo['iso'], photo['exposure'], photo['aperture'],
+                          photo['focal_len'], photo['flash']),
+                         (400, '1/125', 2.8, 35.0, 'Fired'))
+        self.assertEqual((photo['author'], photo['caption']),
+                         ('Jan Szafranski', 'the harbour at dusk'))
+        self.assertAlmostEqual(photo['lat'], 51.455, places=3)
+        self.assertAlmostEqual(photo['lon'], -0.02, places=3)
+        self.assertEqual(photo['kind'], 'jpg')
+        self.assertEqual(photo['rating'], 0, 'a scanned photo did not arrive unrated')
+        # a file Pillow has no EXIF for still gets its row and its stat fields
+        plain = cat.photo(os.path.join(year, 'boat.jpg'))
+        self.assertIsNone(plain['taken_at'])
+        self.assertEqual(plain['size'], os.stat(os.path.join(year, 'boat.jpg')).st_size)
+
+        # the schema is the one the design note writes out, verbatim, and
+        # schema_version is in it from the first commit
+        note = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            'docs', 'ORGANISER-DESIGN.md')
+        with open(note, encoding='utf-8') as fh:
+            written = re.search(r'```sql\n(.*?)```', fh.read(), re.S).group(1)
+        self.assertEqual(written.strip(), self.O.SCHEMA_SQL.strip(),
+                         'organiser.py and the design note disagree about the schema')
+        self.assertEqual(cat.schema_version, self.O.SCHEMA_VERSION)
+        tables = {r['name'] for r in cat.query(
+            "SELECT name FROM sqlite_master WHERE type = 'table'")}
+        self.assertEqual(tables, {'schema_version', 'folder', 'photo', 'album',
+                                  'album_photo', 'tag', 'photo_tag', 'boundary',
+                                  'edit'})
+        indices = {r['name'] for r in cat.query(
+            "SELECT name FROM sqlite_master WHERE type = 'index' "
+            "AND name NOT LIKE 'sqlite_%'")}
+        self.assertEqual(indices, {'photo_folder', 'photo_taken', 'photo_rating',
+                                   'photo_stack', 'photo_tag_t', 'album_photo_a'})
+
+        # and it lives where the note says, under XDG_DATA_HOME
+        with mock.patch.dict(os.environ,
+                             {'XDG_DATA_HOME': os.path.join(self.tmp, 'xdg')}):
+            self.assertEqual(self.O.catalogue_path(),
+                             os.path.join(self.tmp, 'xdg', 'justapps', 'paint',
+                                          'library.sqlite3'))
+
+        # the module boundary that makes all of this testable: no Qt needed
+        probe = subprocess.run(
+            [sys.executable, '-c',
+             'import sys; sys.modules["PySide6"] = None; sys.path.insert(0, %r); '
+             'import organiser; print(organiser.SCHEMA_VERSION)'
+             % os.path.dirname(os.path.abspath(__file__))],
+            capture_output=True, text=True)
+        self.assertEqual(probe.returncode, 0,
+                         'organiser.py cannot be imported without Qt:\n' + probe.stderr)
+        self.assertEqual(probe.stdout.strip(), str(self.O.SCHEMA_VERSION))
+
+    def test_a_watched_folder_notices_a_file_added_while_the_app_is_open(self):
+        """The first of the two mechanisms: ``QFileSystemWatcher``.
+
+        This is what makes the guide's "as soon as they appear" true *while the
+        app is open*, and it is tested through the event loop because that is
+        how the signal arrives in the running app -- a case that writes a file
+        and asserts immediately would pass with no watcher at all.
+
+        The pool joined on close rides along, because it is the same mechanism's
+        shutdown and the forum's t269 is explicitly about it: a PhotoStack that
+        held a quarter of a CPU with its window already gone.
+        """
+        pics = self.dir('Pictures')
+        _plain_jpeg(os.path.join(pics, 'first.jpg'))
+        cat = self.catalogue()
+        self.O.include_folder(cat, pics)
+        self.assertEqual(cat.count_photos(), 1)
+
+        scanned = []
+        watcher = self.O.FolderWatcher(cat, on_scanned=lambda d, r: scanned.append(d))
+        self.addCleanup(watcher.stop)
+        watcher.watch_roots()
+        self.assertEqual(watcher.watched(), [pics])
+        self.assertEqual(watcher.failed(), [],
+                         'the inotify pool refused the watch -- see ORGANISER-DESIGN part 3')
+
+        _plain_jpeg(os.path.join(pics, 'appeared.jpg'))
+        self.assertTrue(_spin(lambda: cat.count_photos() >= 2),
+                        'the watcher never noticed a file added while the app was open')
+        self.assertIn(os.path.join(pics, 'appeared.jpg'), cat.photo_paths())
+        self.assertEqual(scanned, [pics],
+                         'directoryChanged scanned something other than that directory')
+
+        # on-screen directories are watched alongside the roots, and swapped
+        year = self.dir('Pictures', '2013')
+        watcher.watch_visible([year])
+        self.assertEqual(watcher.watched(), [pics, year])
+        watcher.watch_visible([])
+        self.assertEqual(watcher.watched(), [pics])
+
+        # the pool is interrupted and joined, which is t269's answer
+        pool = self.O.ScanPool(2)
+        ran = []
+        pool.submit(lambda: ran.append(
+            self.O.scan_folder(cat, pics, should_stop=pool.stopping)))
+        self.assertTrue(pool.close(10000), 'the scan pool did not join on close')
+        self.assertEqual(pool.active(), 0, 'a scan thread outlived the pool')
+        self.assertFalse(pool.submit(lambda: ran.append('after close')),
+                         'the pool took new work after it was closed')
+        self.assertNotIn('after close', ran)
+
+    def test_a_rescan_notices_a_file_added_while_the_app_was_closed(self):
+        """The second mechanism, and deliberately not the first.
+
+        No watcher is built in this case at all: the catalogue is closed, the
+        folder changes while nothing is running, and a fresh ``Catalogue`` over
+        the same file is asked to rescan. A ``QFileSystemWatcher`` reports
+        nothing that happened while there was no process to report it to, which
+        is why the register asks for this separately -- and it is why the rescan,
+        not the watcher, is the source of truth.
+        """
+        pics = self.dir('Pictures')
+        _plain_jpeg(os.path.join(pics, 'before.jpg'))
+        _plain_jpeg(os.path.join(pics, 'doomed.jpg'))
+        db = os.path.join(self.tmp, 'closed.sqlite3')
+
+        cat = self.O.Catalogue(db)
+        self.O.include_folder(cat, pics)
+        self.assertEqual(sorted(os.path.basename(p) for p in cat.photo_paths()),
+                         ['before.jpg', 'doomed.jpg'])
+        cat.close()                       # the app is now closed
+
+        _plain_jpeg(os.path.join(pics, 'while-away.jpg'))
+        os.remove(os.path.join(pics, 'doomed.jpg'))
+        changed = os.path.join(pics, 'before.jpg')
+        _plain_jpeg(changed, size=(32, 32))
+        os.utime(changed, (time.time() + 5, time.time() + 5))
+
+        reopened = self.catalogue('closed.sqlite3')
+        self.assertEqual(reopened.watched_roots(), [pics],
+                         'the watched folder did not survive the app closing')
+        result = reopened.rescan()
+        self.assertFalse(result.interrupted)
+        self.assertEqual((result.added, result.refreshed, result.removed), (1, 1, 1),
+                         'the rescan did not reconcile the folder: %r' % (result,))
+        self.assertEqual(sorted(os.path.basename(p) for p in reopened.photo_paths()),
+                         ['before.jpg', 'while-away.jpg'])
+        self.assertEqual(reopened.photo(changed)['width'], 32,
+                         'the changed file was not refreshed')
+
+        # an *interrupted* rescan is not evidence a missing row should go: it
+        # has not finished looking. Shutting the window mid-walk must not eat
+        # the library.
+        os.remove(os.path.join(pics, 'while-away.jpg'))
+        stopped = reopened.rescan(should_stop=lambda: True)
+        self.assertTrue(stopped.interrupted)
+        self.assertEqual(stopped.removed, 0,
+                         'an interrupted scan removed rows it had not looked at')
+        self.assertEqual(reopened.count_photos(), 2)
+        self.assertEqual(reopened.rescan().removed, 1,
+                         'a walk that ran to the end did not remove the missing row')
 
 
 # --------------------------------------------------------------------------
