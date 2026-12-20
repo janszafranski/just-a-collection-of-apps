@@ -30,8 +30,18 @@ The three pieces, in the order the guide introduces them:
 * :func:`import_photos` / :func:`include_folder` — chapter 2's *Import* and
   *Include*, which are two different things (guide p. 16) and are the pair the
   register asks to be told apart.
+* :func:`archive` — "back up your collection … or just new photos added since
+  your last back up" (p. 6). The catalogue is what makes the incremental half
+  cheap, because it knows what arrived when; the destination is what makes it
+  correct, because it knows what is already there.
+* :func:`develop` and :meth:`Catalogue.edits_of` — "all edits are permanently
+  available in a History, beyond your current editing session", and "without
+  original photos being overwritten" (p. 6). The editor's History dock is
+  per-session undo over one open document; this is the ``edit`` table, and it is
+  still there next week.
 """
 
+import json
 import os
 import re
 import shutil
@@ -42,8 +52,11 @@ import time
 #: Bumped whenever the schema below changes, and written into ``schema_version``
 #: on creation. A migration path that exists before there is anything to migrate
 #: costs one table and one ``if``; added later it costs somebody's photo library
-#: (``docs/ORGANISER-DESIGN.md``, part 1, rule 2).
-SCHEMA_VERSION = 1
+#: (``docs/ORGANISER-DESIGN.md``, part 1, rule 2). Version 2 is the first time
+#: that path carried anything: ``photo.added_at`` and ``archive_run``, which the
+#: incremental archive needs, arrived after version 1 had already written
+#: catalogues.
+SCHEMA_VERSION = 2
 
 #: The schema, copied from ``docs/ORGANISER-DESIGN.md`` part 1 — one table per
 #: noun, with the joins the filters need. The comments are the note's own and
@@ -59,6 +72,7 @@ CREATE TABLE folder (
 CREATE TABLE photo (
   id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE,
   folder_id INTEGER REFERENCES folder(id),
+  added_at REAL,                                -- when it joined the Library, ch. 1 p. 6
   mtime REAL, size INTEGER, kind TEXT,          -- what the scanner compares
   width INTEGER, height INTEGER, duration REAL, -- duration: ch. 3 p. 34 sorts on it
   taken_at REAL, created_at REAL, modified_at REAL,   -- three dates, ch. 3 p. 34
@@ -95,13 +109,39 @@ CREATE TABLE edit (                             -- "lifelong edit history", p. 6
   photo_id INTEGER NOT NULL REFERENCES photo(id) ON DELETE CASCADE,
   at REAL NOT NULL, kind TEXT NOT NULL, params TEXT);
 
+CREATE TABLE archive_run (                      -- "archive the collection", p. 6
+  id INTEGER PRIMARY KEY, dest TEXT NOT NULL, at REAL NOT NULL,
+  copied INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0,
+  complete INTEGER NOT NULL DEFAULT 0);         -- only a complete run is a watermark
+
 CREATE INDEX photo_folder ON photo(folder_id);
 CREATE INDEX photo_taken  ON photo(taken_at);
 CREATE INDEX photo_rating ON photo(rating);
 CREATE INDEX photo_stack  ON photo(stack_id);
+CREATE INDEX photo_added  ON photo(added_at);
 CREATE INDEX photo_tag_t  ON photo_tag(tag_id);
 CREATE INDEX album_photo_a ON album_photo(album_id);
+CREATE INDEX edit_photo ON edit(photo_id, at);
+CREATE INDEX archive_run_dest ON archive_run(dest, at);
 """
+
+#: One statement block per version, applied in order by :meth:`Catalogue._migrate`
+#: to a catalogue written by an older build. Each block has to leave the database
+#: in the state :data:`SCHEMA_SQL` would have created from nothing — the suite
+#: checks that by migrating a database it has deliberately pushed back to
+#: version 1 and comparing what comes out.
+MIGRATIONS = {
+    2: """
+ALTER TABLE photo ADD COLUMN added_at REAL;
+CREATE INDEX photo_added ON photo(added_at);
+CREATE TABLE archive_run (
+  id INTEGER PRIMARY KEY, dest TEXT NOT NULL, at REAL NOT NULL,
+  copied INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0,
+  complete INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX archive_run_dest ON archive_run(dest, at);
+CREATE INDEX edit_photo ON edit(photo_id, at);
+""",
+}
 
 #: What the scanner considers a photo. Everything PAINTcanvas can open, plus the
 #: raw suffixes the optional decoder handles (``docs/RAW-DECODER.md``) — a raw
@@ -138,8 +178,14 @@ _SCANNED_COLUMNS = (
 #: tags, the caption and -- through ``ON DELETE CASCADE`` -- every album and tag
 #: the photo was in with it. The clash this guards against is real: the watcher
 #: can insert a file between the rescan reading its snapshot and writing it.
+#:
+#: ``added_at`` is set on the insert and absent from the update, for the same
+#: reason the rating is: when a photo joined the Library is a fact only the
+#: catalogue holds, and a rescan that reset it would hand every refreshed photo
+#: back to the next incremental archive as though it had just arrived.
 _UPSERT_PHOTO_SQL = (
-    'INSERT INTO photo (path, folder_id, %(cols)s) VALUES (?, ?, %(marks)s) '
+    'INSERT INTO photo (path, folder_id, added_at, %(cols)s) '
+    'VALUES (?, ?, ?, %(marks)s) '
     'ON CONFLICT(path) DO UPDATE SET %(sets)s'
     % {'cols': ', '.join(_SCANNED_COLUMNS),
        'marks': ', '.join('?' * len(_SCANNED_COLUMNS)),
@@ -388,8 +434,14 @@ class Catalogue:
                 'this catalogue was written by a newer PAINTcanvas '
                 '(schema %d, this build understands %d): %s'
                 % (version, SCHEMA_VERSION, self.path))
-        # version < SCHEMA_VERSION is where migrations go, in order. There are
-        # none yet, which is the whole point of having the table on day one.
+        # Forward, one version at a time, each in its own transaction, so a
+        # migration that fails half way leaves the version it has not finished
+        # unclaimed rather than claiming it. This is the path part 1's rule 2
+        # bought on day one; version 2 is the first thing to walk down it.
+        for step in range(version + 1, SCHEMA_VERSION + 1):
+            self.db.executescript(MIGRATIONS[step])
+            self.db.execute('UPDATE schema_version SET v = ?', (step,))
+            self.db.commit()
 
     @property
     def schema_version(self):
@@ -493,7 +545,8 @@ class Catalogue:
                 return row['id']
             cur = self.db.execute(
                 _UPSERT_PHOTO_SQL,
-                (path, folder_id) + tuple(meta.get(c) for c in _SCANNED_COLUMNS))
+                (path, folder_id, time.time())
+                + tuple(meta.get(c) for c in _SCANNED_COLUMNS))
             self.db.commit()
             return cur.lastrowid
 
@@ -536,6 +589,96 @@ class Catalogue:
         return [r['name'] for r in self.query(
             'SELECT tag.name FROM tag JOIN photo_tag ON photo_tag.tag_id = tag.id '
             'WHERE photo_tag.photo_id = ? ORDER BY tag.name', (photo_id,))]
+
+    # -- the edit history, which outlives the session (p. 6) ---------------
+
+    def photo_id(self, photo):
+        """A photo id from an id or a path, so callers may hand over either.
+
+        Raises rather than inventing a row: an edit recorded against a photo the
+        Library has never heard of is an edit nobody will ever find again.
+        """
+        if isinstance(photo, int):
+            return photo
+        row = self.photo(photo)
+        if row is None:
+            raise KeyError('not in the Library: %s' % (photo,))
+        return row['id']
+
+    def record_edit(self, photo, kind, params=None, result=None, at=None):
+        """Write one line of the History. Returns its id.
+
+        *kind* is what was done ('brightness', 'rotate', 'rating'); *params* is
+        what it was asked for; *result* is the file it produced, if it produced
+        one. The three go into ``edit.params`` as one JSON object so the table
+        stays the four columns the design note gives it — photo, timestamp, kind,
+        params — rather than growing a column per caller.
+
+        *at* exists so a caller can record when the edit actually happened; it
+        defaults to now. It is what makes "an edit made yesterday" something a
+        test can state rather than wait a day for.
+        """
+        photo_id = self.photo_id(photo)
+        payload = json.dumps({'params': dict(params or {}), 'result': result},
+                             sort_keys=True)
+        with self._lock:
+            cur = self.db.execute(
+                'INSERT INTO edit (photo_id, at, kind, params) VALUES (?, ?, ?, ?)',
+                (photo_id, float(time.time() if at is None else at), kind, payload))
+            self.db.commit()
+            return cur.lastrowid
+
+    def edits_of(self, photo, newest_first=True):
+        """This photo's History: every edit ever recorded against it.
+
+        Not the editor's History dock, which is per-session undo over the open
+        document and goes when the document closes. These rows are in the
+        catalogue, so they are still here next week — which is the whole of the
+        guide's "beyond your current editing session".
+        """
+        rows = self.query(
+            'SELECT id, at, kind, params FROM edit WHERE photo_id = ? '
+            'ORDER BY at %s, id %s' % (('DESC', 'DESC') if newest_first
+                                       else ('ASC', 'ASC')),
+            (self.photo_id(photo),))
+        for row in rows:
+            payload = json.loads(row.pop('params') or '{}')
+            row['params'] = payload.get('params') or {}
+            row['result'] = payload.get('result')
+        return rows
+
+    # -- archive runs: what the incremental half remembers (p. 6) ----------
+
+    def last_archive(self, dest, complete_only=True):
+        """The most recent archive run to *dest*, or ``None``.
+
+        ``complete_only`` is the honest default. A run that was interrupted, or
+        that could not copy something, has not seen the whole collection, so
+        taking its timestamp as the watermark would hand the photos it never
+        reached to no run at all — they would be older than the watermark for
+        ever after, and the backup would be quietly short.
+        """
+        rows = self.query(
+            'SELECT * FROM archive_run WHERE dest = ? %s ORDER BY at DESC LIMIT 1'
+            % ('AND complete = 1' if complete_only else ''),
+            (os.path.abspath(dest),))
+        return rows[0] if rows else None
+
+    def record_archive_run(self, dest, at, copied, size, complete):
+        with self._lock:
+            cur = self.db.execute(
+                'INSERT INTO archive_run (dest, at, copied, bytes, complete) '
+                'VALUES (?, ?, ?, ?, ?)',
+                (os.path.abspath(dest), float(at), int(copied), int(size),
+                 1 if complete else 0))
+            self.db.commit()
+            return cur.lastrowid
+
+    def archive_runs(self, dest=None):
+        if dest is None:
+            return self.query('SELECT * FROM archive_run ORDER BY at, id')
+        return self.query('SELECT * FROM archive_run WHERE dest = ? ORDER BY at, id',
+                          (os.path.abspath(dest),))
 
     # -- the rescan, which is the source of truth --------------------------
 
@@ -659,11 +802,12 @@ def scan_folder(catalogue, root, recursive=True, batch=SCAN_BATCH,
         # disk takes. The lock covers the writes and nothing else.
         work = [(path, folder_ids[directory], read_metadata(path), known.get(path))
                 for directory, path in pending]
+        arrived = time.time()
         with catalogue._lock:
             for path, folder_id, meta, row in work:
                 if row is None:
                     catalogue.db.execute(_UPSERT_PHOTO_SQL,
-                                         (path, folder_id)
+                                         (path, folder_id, arrived)
                                          + tuple(meta.get(c) for c in _SCANNED_COLUMNS))
                     result.added += 1
                 else:
@@ -930,6 +1074,304 @@ def include_folder(catalogue, path, tags=(), should_stop=None, batch=SCAN_BATCH)
             for tag_id in tag_ids:
                 catalogue.tag_photo(row['id'], tag_id)
     return result
+
+
+# --------------------------------------------------------------------------
+# Archive the collection — chapter 1's Key Features, p. 6
+# --------------------------------------------------------------------------
+#
+# "Back up your collection to an external drive or other media with a simple
+# process for your whole collection, or just new photos added since your last
+# back up." Nothing in ``paint.py`` writes anything anywhere but the file you
+# saved, so all of this is new, and two decisions carry it:
+#
+# 1. **The catalogue narrows; the destination decides.** ``photo.added_at`` says
+#    what arrived since the last complete run, which is the guide's own wording
+#    ("new photos added since your last back up") and keeps an incremental run
+#    from reading twenty thousand files it has already copied. What is then
+#    actually copied is decided by comparing each candidate with the copy at the
+#    destination, so a watermark that is too old costs a ``stat`` and never a
+#    wrong answer — which is what makes it safe for an interrupted or holed run
+#    to leave the watermark where it was. What an incremental run cannot do is
+#    notice a copy deleted off the drive *before* the watermark; that is the
+#    whole-collection run, and it is the other half of the guide's sentence.
+# 2. **It says what it did not do.** A photo whose file has gone, and a copy that
+#    could not be written, are counted and named rather than folded into a total
+#    — and a run with either does not become the next watermark.
+
+class ArchiveResult:
+    """What one archive run did, and what it could not do.
+
+    ``copied`` and ``skipped`` are counts because a backup of twenty thousand
+    photos is twenty thousand uninteresting lines; ``missing`` and ``failed``
+    are lists because those are the ones somebody has to look at. ``failed``
+    holds ``(path, reason)``.
+    """
+
+    __slots__ = ('considered', 'copied', 'copied_bytes', 'skipped',
+                 'missing', 'failed', 'interrupted', 'dest', 'at')
+
+    def __init__(self, dest=None, at=None):
+        self.dest = dest
+        self.at = at
+        self.considered = 0
+        self.copied = 0
+        self.copied_bytes = 0
+        self.skipped = 0
+        self.missing = []
+        self.failed = []
+        self.interrupted = False
+
+    @property
+    def complete(self):
+        """Did this run see the whole collection and get everything it wanted?
+
+        Only a complete run is a watermark. An interrupted one has not finished
+        looking; one that failed to write a copy has a hole in it, and the next
+        run has to be given the chance to fill it.
+        """
+        return not self.interrupted and not self.failed
+
+    def __repr__(self):
+        return ('ArchiveResult(considered=%d, copied=%d, bytes=%d, skipped=%d, '
+                'missing=%d, failed=%d, interrupted=%r)'
+                % (self.considered, self.copied, self.copied_bytes, self.skipped,
+                   len(self.missing), len(self.failed), self.interrupted))
+
+
+def archive_target(dest, path):
+    """Where *path* lands under *dest*: the same absolute path, mirrored.
+
+    ``/home/jan/Pictures/2013/harbour.jpg`` becomes
+    ``<dest>/home/jan/Pictures/2013/harbour.jpg``. Two watched folders called
+    ``Photos`` on different drives are a real thing and a flattened archive
+    would have one overwrite the other; mirroring the absolute path is the one
+    layout that cannot collide, and it makes restoring a copy back rather than a
+    puzzle. It is what ``rsync -R`` writes, for the same reason.
+    """
+    drive, rest = os.path.splitdrive(os.path.abspath(path))
+    return os.path.join(os.path.abspath(dest), rest.lstrip('/\\'))
+
+
+#: How far two modification times may be apart and still be the same file. The
+#: guide's destination is "an external drive or other media", and a great deal of
+#: removable media is still FAT-formatted, where a timestamp is stored to the
+#: nearest two seconds — so an exact compare would re-copy the entire collection
+#: on every run, for ever. This is ``rsync --modify-window=2``, and it exists for
+#: exactly this reason.
+ARCHIVE_MODIFY_WINDOW = 2.0
+
+
+def _is_current_copy(source_stat, target):
+    """Is the copy at *target* this file, unchanged? Size and mtime, as elsewhere.
+
+    The same pair the scanner compares against the catalogue, deliberately: a
+    backup that re-reads a 40 MB raw because a byte-for-byte compare is purer is
+    a backup nobody runs twice.
+    """
+    try:
+        st = os.stat(target)
+    except OSError:
+        return False
+    return (st.st_size == source_stat.st_size
+            and abs(st.st_mtime - source_stat.st_mtime) <= ARCHIVE_MODIFY_WINDOW)
+
+
+def archive(catalogue, dest, incremental=True, should_stop=None, progress=None):
+    """Copy the collection to an external drive or other media. Guide p. 6.
+
+    With *incremental* true — "just new photos added since your last back up" —
+    only photos that joined the Library after the last **complete** run to this
+    same *dest* are considered. A different drive has its own history, so its
+    first run copies everything even if another drive was backed up this morning;
+    that is the point of keeping the run against a destination rather than a date
+    against the catalogue.
+
+    *should_stop* is asked between every photo, for the reason the scanner has
+    one: this runs on :class:`ScanPool`, the pool is joined when the window
+    closes, and a backup that keeps writing to a drive after the app has gone is
+    the forum's t269 with worse consequences. An interrupted run keeps every
+    copy it finished — they are correct, and the next run will skip them — but
+    does not become the watermark.
+
+    ``shutil.copy2`` and not ``copy``: the modification time has to survive, or
+    the next run cannot tell its own copy from a stale one.
+    """
+    at = time.time()
+    result = ArchiveResult(dest=os.path.abspath(dest), at=at)
+    since = None
+    if incremental:
+        last = catalogue.last_archive(dest)
+        since = last['at'] if last else None
+
+    if since is None:
+        rows = catalogue.query('SELECT path FROM photo ORDER BY path')
+    else:
+        # IS NULL as well: a row written by schema 1 has no added_at, and a
+        # photo of unknown vintage belongs in the backup rather than out of it.
+        rows = catalogue.query(
+            'SELECT path FROM photo WHERE added_at > ? OR added_at IS NULL '
+            'ORDER BY path', (since,))
+
+    for row in rows:
+        if should_stop is not None and should_stop():
+            result.interrupted = True
+            break
+        path = row['path']
+        result.considered += 1
+        try:
+            st = os.stat(path)
+        except OSError:
+            # The catalogue is a cache of the disk and this corner of it is out
+            # of date. Not an error — the next rescan drops the row — but not
+            # something to count as backed up either.
+            result.missing.append(path)
+            continue
+        target = archive_target(dest, path)
+        if _is_current_copy(st, target):
+            result.skipped += 1
+            continue
+        try:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            shutil.copy2(path, target)
+        except OSError as exc:
+            result.failed.append((path, str(exc)))
+            continue
+        result.copied += 1
+        result.copied_bytes += st.st_size
+        if progress:
+            progress(result)
+
+    catalogue.record_archive_run(dest, at, result.copied, result.copied_bytes,
+                                 result.complete)
+    return result
+
+
+# --------------------------------------------------------------------------
+# The lifelong edit history, and developing without overwriting — p. 6
+# --------------------------------------------------------------------------
+#
+# "Make as many changes as you like without original photos being overwritten.
+# All edits are permanently available in a History, beyond your current editing
+# session." Both halves are promises this app did not previously keep: the
+# editor's History dock is per-session undo over one open document, and its
+# adjustment layers are non-destructive *within* that document. Neither survives
+# the file being closed, and an organiser that develops photos where they lie
+# needs something that does.
+#
+# So the history is the ``edit`` table, and developing writes a **new file**.
+# Not "writes the original carefully", not "writes it unless you say otherwise":
+# :func:`develop` has no code path that opens the original for writing, and the
+# register's case hashes the bytes either side to say so.
+
+#: What :func:`develop` can do to a photo. Pillow and not ``paint.py``'s own
+#: adjustments, because part 5 of the design note forbids this module from
+#: importing Qt — and because the organiser's develop is the quick pass the
+#: guide's chapter 6 describes, with *Edit in PhotoPlus* (the mode switch) there
+#: for everything else.
+DEVELOPMENTS = ('brightness', 'contrast', 'colour', 'sharpness',
+                'greyscale', 'rotate')
+
+#: What goes between the stem and the suffix of a developed copy.
+DEVELOPED_SUFFIX = '-edited'
+
+
+class DevelopResult:
+    """The new file, its catalogue row, and the line it added to the History."""
+
+    __slots__ = ('path', 'photo_id', 'source', 'edit_id')
+
+    def __init__(self, path, photo_id, source, edit_id):
+        self.path = path
+        self.photo_id = photo_id
+        self.source = source
+        self.edit_id = edit_id
+
+    def __repr__(self):
+        return 'DevelopResult(path=%r, from=%r)' % (self.path, self.source)
+
+
+def _apply_development(img, kind, params):
+    """One adjustment, on a Pillow image. Returns the new image."""
+    from PIL import ImageEnhance, ImageOps
+    if img.mode == 'P':
+        img = img.convert('RGBA' if 'transparency' in img.info else 'RGB')
+    if kind == 'greyscale':
+        return ImageOps.grayscale(img)
+    if kind == 'rotate':
+        return img.rotate(float(params.get('degrees', 90)), expand=True)
+    enhancer = {'brightness': ImageEnhance.Brightness,
+                'contrast': ImageEnhance.Contrast,
+                'colour': ImageEnhance.Color,
+                'sharpness': ImageEnhance.Sharpness}[kind]
+    return enhancer(img).enhance(float(params.get('amount', 1.0)))
+
+
+def develop(catalogue, path, kind, params=None, dest=None, at=None):
+    """Develop a photo into a **new** file, and write the edit into the History.
+
+    *dest* is the directory the copy goes in, defaulting to the original's own —
+    which is where an organiser working in place would put it. The name is the
+    original's stem plus :data:`DEVELOPED_SUFFIX`, and :func:`_free_name` gives
+    the second development of the same photo a ``-1`` rather than letting it
+    stand on the first.
+
+    Three things guard the promise, in the order they fire:
+
+    * the target is refused if it is the original, by path and by inode, so no
+      combination of *dest* and an already-``-edited`` name can land back on it;
+    * the new image is written to a temporary file in the destination directory
+      and then :func:`os.replace`-d into place, so a full disk or a crash leaves
+      either the old file or the new one and never half of either;
+    * the edit is recorded against **the original's** row, because "all edits
+      are permanently available in a History" is a promise about the photo you
+      edited, not about the copy that came out.
+
+    Returns a :class:`DevelopResult`. Raises ``ValueError`` for a *kind* this
+    does not do, and ``RuntimeError`` if Pillow is absent — the organiser does
+    not pretend to have developed a photo it could not open.
+    """
+    if kind not in DEVELOPMENTS:
+        raise ValueError('not something this develops: %r (try %s)'
+                         % (kind, ', '.join(DEVELOPMENTS)))
+    try:
+        from PIL import Image
+    except ImportError:                                         # pragma: no cover
+        raise RuntimeError('developing a photo needs Pillow, which is missing')
+
+    source = os.path.abspath(path)
+    photo_id = catalogue.photo_id(source)
+    params = dict(params or {})
+    directory = os.path.abspath(dest) if dest else os.path.dirname(source)
+    os.makedirs(directory, exist_ok=True)
+    stem, suffix = os.path.splitext(os.path.basename(source))
+    target = _free_name(directory, stem + DEVELOPED_SUFFIX + suffix)
+    if os.path.abspath(target) == source or (
+            os.path.exists(target) and os.path.samefile(target, source)):
+        raise ValueError('developing would overwrite the original: %s' % source)
+
+    with Image.open(source) as img:
+        exif = img.info.get('exif')
+        # The format comes from the file Pillow just read, not from the name it
+        # is about to be written under: the write goes to a ``.part`` first, and
+        # Pillow would have no idea what a ``.part`` is.
+        fmt = img.format
+        developed = _apply_development(img, kind, params)
+    # A temporary beside the target, not in /tmp: os.replace is only atomic
+    # within one filesystem, and the whole point of it here is that the
+    # destination directory never holds a half-written photo.
+    scratch = target + '.part'
+    try:
+        developed.save(scratch, format=fmt, **({'exif': exif} if exif else {}))
+        os.replace(scratch, target)
+    finally:
+        if os.path.exists(scratch):
+            os.remove(scratch)
+
+    developed_id = catalogue.add_photo(target)
+    edit_id = catalogue.record_edit(photo_id, kind, params=params,
+                                    result=target, at=at)
+    return DevelopResult(target, developed_id, source, edit_id)
 
 
 # --------------------------------------------------------------------------
