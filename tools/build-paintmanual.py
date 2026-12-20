@@ -1249,8 +1249,10 @@ box. Under that, <b>Swatches</b> is a set you can add to and save, and <b>Recent
 last eight colours you used.</p>"""),
       ("The Brush and Eraser", f"""
 <p>The <b>Brush</b> paints a soft round stroke in the current colour; drag to draw freehand. The
-<b>Eraser</b> works the same way but removes pixels instead — on a layer with transparency it erases to
-see-through; on the solid Background it reveals whatever is beneath.</p>
+<b>Eraser</b> works the same way but removes pixels instead. What it uncovers depends on which layer
+you are on: an ordinary layer erases to <b>see-through</b>, so the layers below show; the
+<b>Background</b> layer is solid, and erasing there paints the <b>background colour</b> from the
+Colour panel. See <i>The Background layer</i> in the Layers chapter.</p>
 {fig(IM.get('shapes'), 'A brush squiggle and a straight line (top), with outlined and filled shapes and a gradient below.')}
 {proc('paint a freehand stroke',
   'Choose the <b>Brush</b>, set a colour and size.',
@@ -1646,6 +1648,31 @@ touching the photo beneath.</p>
   'Click <b>Add to new layer</b>. The frame lands on its own layer at Normal / 100%, framing the photo through its clear centre.',
   'Fine-tune if you like: move or resize the frame layer, lower its <b>opacity</b> for a softer edge, or mask parts of it away.')}
 {note('The frame / edge library is your own installed collection, read live from <code>~/.local/share/justapps/frames</code>. It is deeply nested — sets such as <i>Extreme Edges / Vol. 1 Artistic Edges</i> — and the picker lists each folder of frames as its own category. If the library is not installed, the dialog still offers <b>Browse</b> so you can use any transparent-centre PNG of your own.')}"""),
+      ("The Background layer", f"""
+<p>The bottom layer of a new picture is special, and the Layers panel marks it: it is called
+<b>Background</b> and carries a small <b>▪</b>. Think of it as paint on a solid surface rather than
+on a sheet of glass — it has no transparency at all, and it is the only layer that behaves this
+way.</p>
+<p>Three things follow from that, and they are the reason it is worth knowing which layer you are
+on:</p>
+<ul>
+<li>The <b>Eraser</b> cannot make a hole in it. Erasing on the Background paints the
+<b>background colour</b> — the small plate beside the Colour button — instead of clearing to
+see-through. Change that plate and the eraser changes colour.</li>
+<li><b>Enlarging the canvas</b> (<b>Image ▸ Canvas Size</b>) fills the new strip with the background
+colour on the Background layer, and leaves it clear on every other layer.</li>
+<li>It takes <b>no mask and no layer effects</b> — both of those work by making parts of a layer
+see-through, which is exactly what this layer does not do. The buttons grey out on it.</li>
+</ul>
+{proc('turn the Background into an ordinary layer',
+  'Select it in the <b>Layers</b> panel.',
+  'Choose <b>Layer ▸ Promote to Layer</b>.',
+  'It is renamed <b>Layer 1</b> and the <b>▪</b> goes. It now holds transparency: the eraser rubs holes in it, and masks and effects are available.')}
+{proc('turn an ordinary bottom layer back into the Background',
+  'Choose <b>Layer ▸ Layer to Background</b>.',
+  'Anything see-through in it is filled with the current background colour, any mask is baked in, and it is renamed <b>Background</b>.')}
+{note('The <b>Background Eraser</b> and <b>Flood Eraser</b> on the Eraser flyout do <i>not</i> paint the background colour. They erase by colour similarity across a whole region, so using either one on the Background layer promotes it to an ordinary layer first and then erases to see-through — the same as choosing Promote to Layer yourself.')}
+{tip('Starting a picture with <b>File ▸ New</b> and ticking <b>Transparent background</b> gives you a document with no Background layer at all — the bottom layer is an ordinary <b>Layer 1</b>. That is what you want for a logo, a cut-out or anything that has to sit on top of something else later.')}"""),
       ("Merging and flattening", f"""
 <p><b>Layer ▸ Merge Down</b> (or the <b>⌄</b> button) fuses the active layer into the one below, baking in its
 opacity and blend. Merge when you are happy with a combination and want to simplify the stack.</p>
@@ -2193,6 +2220,7 @@ behind to the largest clean rectangle automatically — so a stitched panorama i
 <tr><td>Filter ▸ Emboss · Find Edges · Contour</td><td>Artistic / line-art effects</td></tr>
 <tr><td>Select ▸ Select All · Deselect</td><td>Select the whole picture; clear the selection</td></tr>
 <tr><td>Layer ▸ New · Duplicate · Merge Down · Delete</td><td>Manage the layer stack</td></tr>
+<tr><td>Layer ▸ Promote to Layer / Layer to Background</td><td>Swap the bottom layer between solid Background and ordinary layer</td></tr>
 <tr><td>Layer ▸ Add Layer Mask · From Selection · Apply · Delete Mask</td><td>Attach, apply or remove a non-destructive layer mask</td></tr>
 <tr><td>Effects ▸ Drop Shadow… · Outer Glow…</td><td>A soft shadow or halo behind the artwork</td></tr>
 <tr><td>Effects ▸ Bevels &amp; edges ▸ Bevel… · Chrome… · Glass… · Gradient Glow…</td><td>3D edge treatments driven by the layer's shape</td></tr>
