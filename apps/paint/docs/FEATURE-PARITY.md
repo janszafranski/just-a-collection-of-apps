@@ -1156,8 +1156,9 @@ Ticks here follow the file's ordinary rule: every one names a case in
       are `import_photos`, and Include *refuses* them rather than greying them,
       because a destination silently ignored is how a user comes to believe
       their photos were copied. What is missing is the window over it: the
-      device picker and the grid as chrome, which is the one part of chapter 2
-      that needs the organiser view JAN-849 builds —
+      device picker and the grid as chrome. JAN-849 has since built the Library
+      view this hangs off — the thumbnail cache, the grid and its selection are
+      all there to borrow — so what is left is the dialog itself —
       *test_the_import_dialog_picks_a_device_and_greys_the_transfer_options*.
       The box stays open until that lands, because a ticked box whose dialog
       does not exist is exactly what this file is written to make impossible.
@@ -1184,20 +1185,29 @@ Ticks here follow the file's ordinary rule: every one names a case in
       file must move the catalogue row with it rather than orphaning it —
       *test_renaming_a_folder_renames_it_on_disk_and_keeps_the_rows*,
       *test_removing_a_folder_from_the_library_leaves_the_files_alone_by_default*.
-- [ ] **Viewing photos in the Library** (p. 22). The thumbnail grid itself: a
+- [x] **Viewing photos in the Library** (p. 22). The thumbnail grid itself: a
       hover flyout carrying the file's metadata, double-click to maximise within
       the Library and again to come back, Page Up / Page Down through the grid
       and through the maximised view, and a magnification slider with Zoom In /
       Zoom Out either side of it that keeps each thumbnail's aspect ratio —
-      *test_the_library_grid_shows_a_thumbnail_per_photo*,
-      *test_the_magnification_slider_keeps_each_thumbnails_aspect*,
-      *test_page_down_walks_the_library_and_the_maximised_view*.
-- [ ] **Selecting photos** (p. 24). Click, rubber-band drag across several,
+      `test_the_library_grid_shows_a_thumbnail_per_photo`,
+      `test_the_magnification_slider_keeps_each_thumbnails_aspect`,
+      `test_page_down_walks_the_library_and_the_maximised_view`.
+      The thumbnails come out of the freedesktop shared cache the rest of the
+      desktop writes, so one the file manager has already rendered is one this
+      app does not — `docs/ORGANISER-DESIGN.md` part 2, and the first case
+      reads the `Thumb::URI` and `Thumb::MTime` chunks back off the disk and
+      checks the staleness rule in both directions (JAN-849).
+- [x] **Selecting photos** (p. 24). Click, rubber-band drag across several,
       Ctrl+A for everything displayed, and double-click a group's title bar for
       everything in that group. "Selection is the precursor to performing an
       operation", so every other box in chapters 3–7 is written against this one
-      — *test_a_rubber_band_drag_selects_the_thumbnails_it_covers*,
-      *test_double_clicking_a_group_title_selects_that_group*.
+      — `test_a_rubber_band_drag_selects_the_thumbnails_it_covers`,
+      `test_double_clicking_a_group_title_selects_that_group`.
+      *What this tick does not cover*: the shape of the selection's **bands** is
+      here only as far as the title-bar gesture needs it — grouping by folder,
+      date, file type and rating. The *Grouping photos* box below owns the other
+      keys, the collapse, the arrows and the Auto, and is not ticked by this one.
 - [ ] **Creating albums** (p. 25). Named albums that are independent of folder,
       date, tag and rating, with a photo free to be in several of them without
       being copied; create empty, from the selection, or from the Quick album;
@@ -1215,13 +1225,19 @@ Ticks here follow the file's ordinary rule: every one names a case in
       schema exists for — *test_a_smart_album_is_a_query_not_a_list*,
       *test_a_photo_imported_later_joins_a_smart_album_it_matches*,
       *test_smart_album_conditions_combine_with_and_and_or*.
-- [ ] **Changing thumbnail display** (p. 32). View ▸ Photo Details, per detail
+- [x] **Changing thumbnail display** (p. 32). View ▸ Photo Details, per detail
       and an All: Rating, Date Taken, Time Taken and the rest written on the
       thumbnail, plus the overlay badges that say a photo is tagged, in an
       album, geo-tagged, edited in Develop view, or in the Quick album. Clicking
       the geo-tag badge jumps to Map view, which is how chapter 4 is reached from
-      chapter 3 — *test_photo_details_write_the_chosen_fields_on_the_thumbnail*,
-      *test_the_badges_say_tagged_album_geotagged_edited_and_quick*.
+      chapter 3 — `test_photo_details_write_the_chosen_fields_on_the_thumbnail`,
+      `test_the_badges_say_tagged_album_geotagged_edited_and_quick`.
+      All five badges read five independent facts off the catalogue, which is
+      what makes this the mechanism the later cards light up rather than five
+      hard-coded corners (JAN-849). *What this tick does not cover*: the geo-tag
+      badge **asks** for Map view and gets told it is not built — the jump lands
+      when the *Mapping* box below does, and is that box's to tick, not a second
+      gap here.
 - [ ] **Sorting photos** (p. 34). View ▸ Sort By over Date Taken (from Exif),
       File Creation Date, File Modified Date, Rating, File name and Duration,
       ascending or descending. Three distinct dates, which is why the catalogue
@@ -1232,7 +1248,11 @@ Ticks here follow the file's ordinary rule: every one names a case in
       bars: by Album, Folder, Date Taken, File Type, Rating, Tag, QuickTag, Music
       Genre, or None, ascending or descending, with an Auto that follows what is
       selected on the Organize tab. Each band collapses and expands and carries
-      previous/next arrows — *test_grouping_bands_the_grid_by_the_chosen_key*,
+      previous/next arrows. **Part built** (JAN-849): the grid already breaks
+      into bands under grey title bars, by folder, date, file type or rating,
+      because *Selecting photos* above could not have its title-bar gesture
+      without them. The other five keys, the ordering, the collapse, the arrows
+      and the Auto are what is left — *test_grouping_bands_the_grid_by_the_chosen_key*,
       *test_auto_grouping_follows_the_organize_tab*,
       *test_a_group_collapses_and_expands*.
 - [ ] **Stacking photos** (p. 38). Several thumbnails collapsed to one, which
@@ -1393,16 +1413,23 @@ because each has a wrinkle of its own.
       selection without opening anything, which is the Library's own work and
       belongs to the *Selecting photos* and *Viewing photos in the Library*
       boxes above rather than to a second box here.
-- [ ] **Editing photos in Serif PhotoPlus** (p. 89). **This is the section that
-      changes shape.** In PhotoStack it launches another program, waits for it
+- [x] **Editing photos in Serif PhotoPlus** (p. 89). **This is the section that
+      changed shape.** In PhotoStack it launches another program, waits for it
       to save and refreshes the thumbnail. Under JAN-793's answer there is no
       other program: the organiser asks the one window to show the editor with
       that photo open, and asks it again to come back. No process, no file-type
-      registration, no second installer — a method call. The register keeps it
+      registration, no second installer — a method call. The register kept it
       as a gap rather than declining it, because the mode switch is real work
       and nothing in **A**–**K** does it —
-      *test_the_organiser_opens_a_photo_in_the_editor_and_comes_back*,
-      *test_saving_in_the_editor_refreshes_the_organisers_thumbnail*.
+      `test_the_organiser_opens_a_photo_in_the_editor_and_comes_back`,
+      `test_saving_in_the_editor_refreshes_the_organisers_thumbnail`.
+      `Main`'s central widget is a two-page stack, one `Main._set_mode` flips it
+      and swaps the docks and the document menus, the mode is a `QSettings` key
+      the next launch reads, and `Main._write` drops the saved photo's thumbnail
+      so the Library shows what was saved and not what was opened. Invalidation
+      and not the staleness check is the mechanism on purpose, and the second
+      case says why: a save inside the same second as the original write leaves
+      `Thumb::MTime` matching (JAN-849).
 - [x] **Creating panoramas** (p. 90) — PhotoStack stitches by handing the
       selection to PanoramaPlus; PAINTcanvas stitches in its own process, which
       is strictly the stronger position —

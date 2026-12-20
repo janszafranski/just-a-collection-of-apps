@@ -41,6 +41,7 @@ The three pieces, in the order the guide introduces them:
   still there next week.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -679,6 +680,68 @@ class Catalogue:
             return self.query('SELECT * FROM archive_run ORDER BY at, id')
         return self.query('SELECT * FROM archive_run WHERE dest = ? ORDER BY at, id',
                           (os.path.abspath(dest),))
+
+    # -- albums, far enough to light the badges -----------------------------
+    # Chapter 3's *Creating albums* (p. 25) is its own box on its own card.
+    # What is here is the two primitives the Library's overlay badges read — a
+    # photo is in an album, a photo is in the Quick album — because a badge
+    # mechanism with no way to set the fact it reports is a mechanism nobody can
+    # test. The third badge fact, "this photo has been edited", reads the ``edit``
+    # table JAN-856 put above. The behaviour that box is about (rename, delete,
+    # drag either way round, and the Quick album's refusal to be renamed) is not
+    # here.
+
+    def ensure_album(self, name, kind='album'):
+        with self._lock:
+            row = self.db.execute('SELECT id FROM album WHERE name = ? AND kind = ?',
+                                  (name, kind)).fetchone()
+            if row:
+                return row['id']
+            cur = self.db.execute('INSERT INTO album (name, kind) VALUES (?, ?)',
+                                  (name, kind))
+            self.db.commit()
+            return cur.lastrowid
+
+    def add_to_album(self, album_id, photo_id):
+        with self._lock:
+            self.db.execute(
+                'INSERT OR IGNORE INTO album_photo (album_id, photo_id) VALUES (?, ?)',
+                (album_id, photo_id))
+            self.db.commit()
+
+    # -- what the Library grid reads --------------------------------------
+
+    #: Every scanned column, plus the five facts the overlay badges on p. 32
+    #: report. They are computed in SQL rather than in five queries per
+    #: thumbnail because the grid asks for them once per refresh and a library
+    #: is twenty thousand photos: `EXISTS` stops at the first matching row and
+    #: uses the indices the schema already declares.
+    _LIBRARY_SQL = """
+    SELECT p.*,
+      EXISTS(SELECT 1 FROM photo_tag pt WHERE pt.photo_id = p.id)      AS tagged,
+      EXISTS(SELECT 1 FROM album_photo ap JOIN album a ON a.id = ap.album_id
+             WHERE ap.photo_id = p.id AND a.kind <> 'quick')           AS in_album,
+      (p.lat IS NOT NULL AND p.lon IS NOT NULL)                        AS geotagged,
+      EXISTS(SELECT 1 FROM edit e WHERE e.photo_id = p.id)             AS edited,
+      EXISTS(SELECT 1 FROM album_photo ap JOIN album a ON a.id = ap.album_id
+             WHERE ap.photo_id = p.id AND a.kind = 'quick')            AS in_quick,
+      (SELECT f.path FROM folder f WHERE f.id = p.folder_id)           AS folder_path
+    FROM photo p ORDER BY p.path
+    """
+
+    def library_rows(self):
+        """Every photo in the Library, as the grid wants it: one dict per photo.
+
+        Dicts and not ``sqlite3.Row`` because the grid adds keys of its own
+        (the tag list, which is a second query, and nothing else so far) and a
+        ``Row`` is read-only.
+        """
+        rows = []
+        for r in self.query(self._LIBRARY_SQL):
+            row = dict(r)
+            row['tags'] = self.tags_of(row['id'])
+            rows.append(row)
+        return rows
 
     # -- the rescan, which is the source of truth --------------------------
 
@@ -1518,3 +1581,1223 @@ class FolderWatcher:
         if self.on_scanned:
             self.on_scanned(directory, result)
         return result
+
+
+# --------------------------------------------------------------------------
+# The thumbnail cache — the design note's part 2
+# --------------------------------------------------------------------------
+# The freedesktop Thumbnail Managing Standard, which the rest of Jan's desktop
+# already implements: `$XDG_CACHE_HOME/thumbnails/normal/<md5 of the file:// URI>.png`
+# at 128 px and `large/` at 256 px, each carrying `Thumb::URI` and `Thumb::MTime`
+# PNG text chunks, and a thumbnail is stale exactly when its `Thumb::MTime` does
+# not match the file's. A thumbnail the file manager has already rendered is one
+# this app does not render, and one this app renders the file manager then gets
+# for free.
+#
+# Everything below is a function of a path and a size, and the stale check is a
+# function of two numbers, so none of it touches Qt and the register's cases for
+# this box run on a machine with no window system at all.
+
+#: The standard's two sizes, in pixels on the longest edge.
+THUMB_SIZES = {'normal': 128, 'large': 256}
+
+#: Above this the grid reads the original rather than scaling `large` up, which
+#: is the design note's reason two sizes are enough.
+LARGE_PX = THUMB_SIZES['large']
+
+
+def cache_dir(size='normal'):
+    """``$XDG_CACHE_HOME/thumbnails/<size>``, shared with the whole desktop."""
+    if size not in THUMB_SIZES:
+        raise ValueError('no such thumbnail size: %r' % (size,))
+    base = os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache')
+    return os.path.join(base, 'thumbnails', size)
+
+
+def file_uri(path):
+    """The ``file://`` URI the standard hashes, which is what makes the cache shared.
+
+    Percent-encoded the way the spec and every file manager encode it, so a
+    photo with a space in its name hashes to the thumbnail Nautilus or Dolphin
+    already wrote for it rather than to one only this app can find.
+    """
+    from urllib.parse import quote
+    return 'file://' + quote(os.path.abspath(path))
+
+
+def thumbnail_path(path, size='normal'):
+    """Where this photo's thumbnail of this size lives. No I/O."""
+    import hashlib
+    digest = hashlib.md5(file_uri(path).encode('utf-8')).hexdigest()
+    return os.path.join(cache_dir(size), digest + '.png')
+
+
+def thumbnail_tags(thumb):
+    """The ``Thumb::`` text chunks out of a thumbnail PNG, or ``{}``."""
+    try:
+        from PIL import Image
+    except ImportError:                                         # pragma: no cover
+        return {}
+    try:
+        with Image.open(thumb) as img:
+            return {k: v for k, v in (img.text or {}).items()
+                    if k.startswith('Thumb::')}
+    except Exception:
+        return {}
+
+
+def thumbnail_is_stale(path, thumb=None, size='normal'):
+    """Is the cached thumbnail for ``path`` missing or out of date?
+
+    Stale is *exactly* "``Thumb::MTime`` does not match the file's" — not "the
+    thumbnail is older than the file", which gets a restored backup wrong, and
+    not a size comparison, which gets a crop that kept the byte count wrong.
+    A thumbnail with no ``Thumb::MTime`` at all is stale: it was written by
+    something that is not following the standard and cannot be trusted.
+    """
+    thumb = thumb or thumbnail_path(path, size)
+    if not os.path.isfile(thumb):
+        return True
+    stamp = thumbnail_tags(thumb).get('Thumb::MTime')
+    if stamp is None:
+        return True
+    try:
+        return int(stamp) != int(os.stat(path).st_mtime)
+    except (OSError, ValueError):
+        return True
+
+
+def make_thumbnail(path, size='normal'):
+    """Render ``path`` into the shared cache and return the thumbnail's path.
+
+    Pillow, on whatever thread the caller is on — :class:`ThumbnailLoader` is
+    what keeps that off the GUI thread. ``exif_transpose`` because a portrait
+    shot off a camera is a landscape JPEG plus an orientation tag, and a grid
+    that ignores it shows half of Jan's library on its side.
+
+    Written to a temporary name in the same directory and renamed over, so a
+    half-written PNG is never visible to the file manager sharing this cache;
+    0700 on the directory and 0600 on the file, as the standard requires.
+    Returns ``None`` if the file is not an image this machine can decode, which
+    is the honest answer for a raw with no decoder rather than a broken image.
+    """
+    try:
+        from PIL import Image, ImageOps
+        from PIL.PngImagePlugin import PngInfo
+    except ImportError:                                         # pragma: no cover
+        return None
+    try:
+        st = os.stat(path)
+        with Image.open(path) as img:
+            img = ImageOps.exif_transpose(img)
+            img.thumbnail((THUMB_SIZES[size], THUMB_SIZES[size]), Image.LANCZOS)
+            img = img.convert('RGBA')
+    except Exception:
+        return None
+    info = PngInfo()
+    info.add_text('Thumb::URI', file_uri(path))
+    info.add_text('Thumb::MTime', str(int(st.st_mtime)))
+    info.add_text('Thumb::Size', str(st.st_size))
+    info.add_text('Software', 'PAINTcanvas')
+    out = thumbnail_path(path, size)
+    directory = os.path.dirname(out)
+    os.makedirs(directory, exist_ok=True)
+    try:
+        os.chmod(directory, 0o700)
+    except OSError:                                             # pragma: no cover
+        pass
+    tmp = out + '.%d.tmp' % os.getpid()
+    try:
+        img.save(tmp, 'PNG', pnginfo=info)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, out)
+    except Exception:                                           # pragma: no cover
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        return None
+    return out
+
+
+def ensure_thumbnail(path, size='normal'):
+    """The cached thumbnail for ``path``, rendering it only if it is stale."""
+    thumb = thumbnail_path(path, size)
+    if not thumbnail_is_stale(path, thumb, size):
+        return thumb
+    return make_thumbnail(path, size)
+
+
+def invalidate_thumbnail(path):
+    """Forget both cached sizes of ``path``. Returns how many were there.
+
+    This is the editor's side of chapter 6's hand-off: ``Main._write`` calls it
+    so that coming back to the organiser shows the photo as it was just saved
+    and not as it was opened.
+    """
+    gone = 0
+    for size in THUMB_SIZES:
+        thumb = thumbnail_path(path, size)
+        try:
+            os.unlink(thumb)
+            gone += 1
+        except OSError:
+            pass
+    return gone
+
+
+# --------------------------------------------------------------------------
+# The Library's arithmetic — guide ch. 3, pp. 22-34, with no Qt in it
+# --------------------------------------------------------------------------
+# Where a thumbnail lands, how big it is drawn, which cells a rubber band
+# covers, what a page of Page Down is, which fields are written on a thumbnail
+# and which badges it carries are all functions of numbers and a catalogue row.
+# They are here, at module scope, rather than inside the widgets below, for the
+# same reason the catalogue is: a case that asks "does the magnification slider
+# keep the aspect ratio" should be able to ask it without a window, and a widget
+# whose geometry is a pure function is a widget whose painting is a formality.
+
+#: The magnification slider's range (guide p. 23), in pixels on a cell's edge.
+#: 64 is four columns of contact sheet on a narrow window; 512 is two per row
+#: and is where the grid stops reading `large` and reads the original.
+ZOOM_MIN, ZOOM_MAX, ZOOM_STEP = 64, 512, 32
+
+#: Gap between cells and the height of a group's grey title bar (p. 35).
+CELL_GAP, BAND_HEAD = 8, 22
+
+#: How much of a cell the caption takes when View ▸ Photo Details is on.
+DETAIL_LINE = 13
+
+
+def clamp_zoom(px):
+    return max(ZOOM_MIN, min(ZOOM_MAX, int(px)))
+
+
+def fit_within(width, height, box):
+    """``(w, h)`` of a ``width × height`` photo drawn inside a ``box`` square.
+
+    The whole of *"keeps each thumbnail's aspect ratio"* (p. 23). Never zero and
+    never larger than the box on either edge, so a 4000 × 3 panorama in a 64 px
+    cell is 64 × 1 rather than 64 × 0 and disappearing.
+    """
+    if not width or not height or width <= 0 or height <= 0:
+        return (box, box)
+    scale = box / float(max(width, height))
+    return (max(1, int(round(width * scale))), max(1, int(round(height * scale))))
+
+
+def thumbnail_size_for(cell):
+    """Which cached size a cell of this many pixels should read (note part 2).
+
+    ``large`` is scaled down for everything up to 256 px, and only above that
+    does the grid read the original — which is why two cached sizes are enough.
+    """
+    return 'large' if cell <= LARGE_PX else None
+
+
+def grid_columns(viewport_width, cell, gap=CELL_GAP):
+    """How many cells fit across. At least one, however narrow the window."""
+    return max(1, int((max(0, viewport_width) - gap) // (cell + gap)) or 1)
+
+
+def cell_height(cell, detail_count=0):
+    """A cell is square, plus a caption strip per detail that is switched on."""
+    return cell + DETAIL_LINE * max(0, int(detail_count))
+
+
+def library_layout(bands, columns, cell, detail_count=0, gap=CELL_GAP,
+                   head=BAND_HEAD):
+    """Lay the grid out. ``bands`` is ``[(title, [photo index, …]), …]``.
+
+    Returns ``(cells, heads, height)``: ``cells`` maps a photo's index to its
+    ``(x, y, w, h)``, ``heads`` is one ``(x, y, w, h)`` per *titled* band — the
+    grey title bar p. 35 describes and p. 24 says a double-click on selects the
+    band — and ``height`` is what the scrolled widget has to be.
+
+    A band with no title (the ungrouped Library is one band called ``None``)
+    gets no bar and no gap for one, so grouping off is an ordinary grid.
+    """
+    ch = cell_height(cell, detail_count)
+    cells, heads, y = {}, [], gap
+    width = columns * (cell + gap) + gap
+    for title, members in bands:
+        if title is not None:
+            heads.append((gap, y, width - 2 * gap, head))
+            y += head + gap
+        for n, index in enumerate(members):
+            row, col = divmod(n, columns)
+            cells[index] = (gap + col * (cell + gap), y + row * (ch + gap), cell, ch)
+        if members:
+            y += ((len(members) + columns - 1) // columns) * (ch + gap)
+    return cells, heads, max(y, gap)
+
+
+def rows_per_page(viewport_height, cell, detail_count=0, gap=CELL_GAP):
+    """A Page Down (p. 23) is a viewport's worth of rows, and never nought."""
+    ch = cell_height(cell, detail_count) + gap
+    return max(1, int(max(0, viewport_height) // ch))
+
+
+def rects_touching(band, rects):
+    """Which of ``rects`` a rubber band ``(x, y, w, h)`` covers (p. 24).
+
+    *Covers* is intersection and not containment: PhotoStack's rubber band
+    takes in a thumbnail the band clips the corner of, and a band that had to
+    enclose a whole 256 px cell would select nothing on a first short drag.
+    """
+    bx, by, bw, bh = band
+    bx2, by2 = bx + bw, by + bh
+    out = []
+    for index, (x, y, w, h) in rects.items():
+        if x < bx2 and bx < x + w and y < by2 and by < y + h:
+            out.append(index)
+    return sorted(out)
+
+
+def rect_at(point, rects):
+    """Which rect contains ``(x, y)``, or ``None``."""
+    px, py = point
+    for index, (x, y, w, h) in rects.items():
+        if x <= px < x + w and y <= py < y + h:
+            return index
+    return None
+
+
+# -- View ▸ Photo Details, p. 32 -------------------------------------------
+
+#: The details the guide lists, in its order, with the key each is toggled by.
+#: *All* is not in here; it is the menu's own entry and sets every one of them.
+DETAIL_FIELDS = (
+    ('rating', 'Rating'),
+    ('date_taken', 'Date Taken'),
+    ('time_taken', 'Time Taken'),
+    ('name', 'File Name'),
+    ('size', 'File Size'),
+    ('dimensions', 'Dimensions'),
+    ('camera', 'Camera'),
+    ('tags', 'Tags'),
+)
+DETAIL_KEYS = tuple(k for k, _ in DETAIL_FIELDS)
+
+
+def _stamp(row):
+    taken = row.get('taken_at') or row.get('modified_at')
+    return time.localtime(taken) if taken else None
+
+
+def detail_lines(row, details):
+    """The lines View ▸ Photo Details writes on one thumbnail.
+
+    One line per detail that is switched on, in the guide's order, and a detail
+    the file has nothing to say about still gets its line — a grid where some
+    thumbnails are a line taller than their neighbours is a grid that jumps
+    about as you scroll.
+    """
+    when = _stamp(row)
+    out = []
+    for key in DETAIL_KEYS:
+        if key not in details:
+            continue
+        if key == 'rating':
+            stars = int(row.get('rating') or 0)
+            out.append('★' * stars + '☆' * (5 - stars))
+        elif key == 'date_taken':
+            out.append(time.strftime('%d/%m/%Y', when) if when else '—')
+        elif key == 'time_taken':
+            out.append(time.strftime('%H:%M', when) if when else '—')
+        elif key == 'name':
+            out.append(os.path.basename(row.get('path') or ''))
+        elif key == 'size':
+            out.append(human_size(row.get('size')))
+        elif key == 'dimensions':
+            w, h = row.get('width'), row.get('height')
+            out.append('%d × %d' % (w, h) if w and h else '—')
+        elif key == 'camera':
+            out.append(' '.join(x for x in (row.get('camera_make'),
+                                            row.get('camera_model')) if x) or '—')
+        elif key == 'tags':
+            out.append(', '.join(row.get('tags') or ()) or '—')
+    return out
+
+
+def human_size(n):
+    if not n:
+        return '—'
+    n = float(n)
+    for unit in ('bytes', 'KB', 'MB', 'GB'):
+        if n < 1024 or unit == 'GB':
+            return ('%d %s' if unit == 'bytes' else '%.1f %s') % (n, unit)
+        n /= 1024.0
+
+
+# -- the overlay badges, p. 32 ---------------------------------------------
+
+#: The five the guide names, in its order, with the glyph each is drawn as and
+#: what it means. The facts behind them are set by the cards that own them —
+#: tagging (p. 40), albums (p. 25), geo-tagging (p. 54), Develop view, the Quick
+#: album (p. 28) — and read here through `Catalogue.library_rows`. This card
+#: builds the mechanism; the badges light up as those cards land.
+BADGES = (
+    ('tagged', '🏷', 'Tagged'),
+    ('album', '❏', 'In an album'),
+    ('geotagged', '📍', 'Geo-tagged — click to show on the map'),
+    ('edited', '✎', 'Edited in Develop view'),
+    ('quick', '★', 'In the Quick album'),
+)
+BADGE_KEYS = tuple(k for k, _, _ in BADGES)
+
+
+def badges_for(row):
+    """Which badges this photo carries, in the guide's order.
+
+    The row's own columns and nothing else, so the five are five independent
+    facts and a case can turn one on without touching the other four.
+    """
+    present = {
+        'tagged': bool(row.get('tagged')) or bool(row.get('tags')),
+        'album': bool(row.get('in_album')),
+        'geotagged': bool(row.get('geotagged'))
+                     or (row.get('lat') is not None and row.get('lon') is not None),
+        'edited': bool(row.get('edited')),
+        'quick': bool(row.get('in_quick')) or bool(row.get('quick')),
+    }
+    return tuple(k for k in BADGE_KEYS if present[k])
+
+
+# -- grouping, far enough for p. 24's double-click -------------------------
+
+#: *Grouping photos* (p. 35) is its own box on its own card — the collapse, the
+#: previous/next arrows, the Auto that follows the Organize tab and the other
+#: four keys belong to it. What is here is the band structure, because p. 24's
+#: "double-click a group's title bar for everything in that group" cannot be
+#: built, let alone tested, without a group to double-click.
+GROUP_KEYS = ('folder', 'date', 'type', 'rating')
+
+
+def group_bands(rows, key=None):
+    """``[(title, [index, …]), …]``. ``key=None`` is one untitled band."""
+    if key is None:
+        return [(None, list(range(len(rows))))]
+    if key not in GROUP_KEYS:
+        raise ValueError('no such grouping: %r' % (key,))
+    bands = {}
+    for index, row in enumerate(rows):
+        bands.setdefault(group_title(row, key), []).append(index)
+    bands = sorted(bands.items())
+    if key != 'folder':
+        return bands
+    # A band is named by its folder, not by the path to it: "Harbour 2013" is
+    # what the title bar should say. Two folders with the same leaf name are a
+    # real case (2013/holiday and 2014/holiday), and they keep their full paths
+    # rather than being silently merged or silently indistinguishable.
+    leaves = [os.path.basename(path.rstrip(os.sep)) or path for path, _ in bands]
+    return [(path if leaves.count(leaf) > 1 else leaf, members)
+            for leaf, (path, members) in zip(leaves, bands)]
+
+
+def group_title(row, key):
+    if key == 'folder':
+        return row.get('folder_path') or os.path.dirname(row.get('path') or '')
+    if key == 'date':
+        when = _stamp(row)
+        return time.strftime('%d/%m/%Y', when) if when else 'No date'
+    if key == 'type':
+        return (row.get('kind') or '?').upper()
+    stars = int(row.get('rating') or 0)
+    return '★' * stars if stars else 'Not rated'
+
+
+def flyout_lines(row):
+    """The hover flyout's text (p. 22): "the file's metadata", as it has it.
+
+    Every field the Metadata tab will later make editable, minus the ones that
+    are already written on the thumbnail by a detail — so hovering tells you
+    something the grid is not already saying.
+    """
+    when = _stamp(row)
+    lines = [os.path.basename(row.get('path') or ''),
+             os.path.dirname(row.get('path') or '')]
+    pairs = [
+        ('Taken', time.strftime('%d/%m/%Y %H:%M', when) if when else None),
+        ('Size', human_size(row.get('size'))),
+        ('Pixels', '%s × %s' % (row.get('width'), row.get('height'))
+                   if row.get('width') else None),
+        ('Camera', ' '.join(x for x in (row.get('camera_make'),
+                                        row.get('camera_model')) if x) or None),
+        ('ISO', row.get('iso')),
+        ('Focal length', '%g mm' % row['focal_len'] if row.get('focal_len') else None),
+        ('Exposure', row.get('exposure')),
+        ('Aperture', 'f/%g' % row['aperture'] if row.get('aperture') else None),
+        ('Caption', row.get('caption')),
+        ('Author', row.get('author')),
+        ('Copyright', row.get('copyright')),
+        ('Tags', ', '.join(row.get('tags') or ()) or None),
+        ('Geo-tag', '%.5f, %.5f' % (row['lat'], row['lon'])
+                    if row.get('lat') is not None and row.get('lon') is not None
+                    else None),
+    ]
+    lines += ['%s: %s' % (k, v) for k, v in pairs if v not in (None, '', '—')]
+    return lines
+
+
+# --------------------------------------------------------------------------
+# The Library view — guide ch. 3 pp. 22-32, and chapter 6's hand-off
+# --------------------------------------------------------------------------
+# These are the only things in this module that are Qt, and they are built on
+# first use rather than defined at import, so the promise at the top of the file
+# still holds: ``import organiser`` works on a machine with no PySide6, and the
+# catalogue, the scanner and the thumbnail cache above are testable without a
+# window. ``organiser.OrganiserView`` resolves through the module ``__getattr__``
+# below, so nothing that uses them has to know.
+#
+# The widgets themselves are deliberately thin. Every number they draw with —
+# where a cell lands, how big a thumbnail is inside it, which cells a rubber band
+# covers, what a page is, which details are written and which badges are carried
+# — is one of the functions above, so the hard half of this view is tested
+# without a window and the painting is arithmetic somebody else already checked.
+
+_WIDGETS = {}
+_WIDGET_NAMES = ('ThumbnailLoader', 'LibraryGrid', 'OrganiserView')
+
+
+def __getattr__(name):                                      # PEP 562
+    if name in _WIDGET_NAMES:
+        if not _WIDGETS:
+            _WIDGETS.update(_build_widgets())
+        return _WIDGETS[name]
+    raise AttributeError('module %r has no attribute %r' % (__name__, name))
+
+
+def _build_widgets():
+    from PySide6.QtCore import QEvent, QObject, QRect, QRunnable, Qt, QThreadPool, Signal
+    from PySide6.QtGui import (QColor, QFont, QImage, QPainter, QPalette, QPen,
+                               QPixmap, QPixmapCache)
+    from PySide6.QtWidgets import (QHBoxLayout, QLabel, QMenu, QPushButton,
+                                   QScrollArea, QSizePolicy, QSlider, QToolButton,
+                                   QToolTip, QTreeWidget, QTreeWidgetItem,
+                                   QVBoxLayout, QWidget)
+
+    class _Job(QRunnable):
+        def __init__(self, fn):
+            super().__init__()
+            self._fn = fn
+            self.setAutoDelete(True)
+
+        def run(self):
+            try:
+                self._fn()
+            except Exception:                               # pragma: no cover
+                import traceback
+                traceback.print_exc()
+
+    class ThumbnailLoader(QObject):
+        """Thumbnails off the GUI thread, with a bounded cache in front.
+
+        The design note's part 2, as machinery: Pillow renders into the shared
+        freedesktop cache on a bounded ``QThreadPool``, the PNG is read into a
+        ``QImage`` on that same thread, and the GUI thread does nothing but turn
+        the finished ``QImage`` into a ``QPixmap`` and blit it. **The GUI thread
+        never decodes** — not the thumbnail, and not the original the maximised
+        view reads either, which is the one that would actually be felt on a
+        twenty-four megapixel file.
+
+        In front of the disk cache is a bounded ``QPixmapCache``, so scrolling
+        back up a long grid re-reads nothing. The key is the *cached size* and
+        not the cell size, so dragging the magnification slider scales a pixmap
+        that is already in memory instead of asking the pool for a new one on
+        every tick.
+        """
+
+        #: Emitted on the GUI thread once ``path``'s pixmap is in the cache.
+        decoded = Signal(str, str)
+        _loaded = Signal(str, str, QImage)
+
+        #: Two threads, as the scanner uses: Jan's machine is 8 cores and 16 GB
+        #: shared with his browser, and a grid that takes the whole machine to
+        #: draw itself is the complaint, not the feature.
+        def __init__(self, parent=None, max_threads=2, max_pending=64,
+                     cache_kb=32 * 1024):
+            super().__init__(parent)
+            self._pool = QThreadPool()
+            self._pool.setMaxThreadCount(max(1, int(max_threads)))
+            self._max_pending = max(1, int(max_pending))
+            self._pending = set()
+            self._stop = threading.Event()
+            QPixmapCache.setCacheLimit(int(cache_kb))
+            self._loaded.connect(self._store)
+
+        @staticmethod
+        def key(path, kind):
+            return 'paint-organiser:%s:%s' % (kind, path)
+
+        def cached(self, path, box):
+            """The pixmap if it is already in memory, else ``None``. No I/O."""
+            return QPixmapCache.find(self.key(path, thumbnail_size_for(box) or 'full'))
+
+        def pixmap(self, path, box):
+            """The pixmap for ``path`` at a cell of ``box`` px, or ``None`` yet.
+
+            ``None`` means "ask again on the next paint" — never "no thumbnail".
+            The grid draws a frame in the meantime and repaints when
+            :attr:`decoded` says the pixmap has landed.
+            """
+            kind = thumbnail_size_for(box) or 'full'
+            pm = QPixmapCache.find(self.key(path, kind))
+            if pm is not None:
+                return pm
+            self.request(path, kind)
+            return None
+
+        def request(self, path, kind='large'):
+            """Queue one decode. Beyond ``max_pending`` the request is dropped
+            rather than queued, which is what *bounded* means: a thirty-thousand
+            photo library must not become thirty thousand live jobs. The grid
+            re-asks for what is on screen the next time it paints."""
+            job = (path, kind)
+            if (self._stop.is_set() or job in self._pending
+                    or len(self._pending) >= self._max_pending):
+                return False
+            self._pending.add(job)
+            self._pool.start(_Job(lambda: self._work(path, kind)))
+            return True
+
+        def _work(self, path, kind):
+            """On a pool thread: render if stale, then decode. No Qt painting."""
+            if self._stop.is_set():          # the window is closing: do not start
+                return
+            if kind == 'full':
+                image = QImage(path)
+            else:
+                thumb = ensure_thumbnail(path, kind)
+                image = QImage(thumb) if thumb else QImage()
+            self._loaded.emit(path, kind, image)
+
+        def _store(self, path, kind, image):
+            self._pending.discard((path, kind))
+            if not image.isNull():
+                QPixmapCache.insert(self.key(path, kind), QPixmap.fromImage(image))
+            self.decoded.emit(path, kind)
+
+        def invalidate(self, path):
+            """Drop both cached sizes, in memory and on disk (chapter 6)."""
+            for kind in list(THUMB_SIZES) + ['full']:
+                QPixmapCache.remove(self.key(path, kind))
+            return invalidate_thumbnail(path)
+
+        def close(self, timeout_ms=5000):
+            """Stop queueing, then wait for what is already decoding.
+
+            The same rule :class:`ScanPool` is written to -- forum t269, a
+            PhotoStack that would not shut down -- applied to the other pool the
+            window owns. Jobs that have not started are refused rather than run.
+            """
+            self._stop.set()
+            return self._pool.waitForDone(timeout_ms)
+
+    class LibraryGrid(QWidget):
+        """The thumbnail grid, its selection, and the maximised view (pp. 22-32).
+
+        Selection is *"the precursor to performing an operation"* (p. 24), so
+        this widget's selection is its public surface: every later card in
+        chapters 3-7 operates on :meth:`selected_paths`.
+        """
+
+        selection_changed = Signal()
+        #: Double-clicked, or Enter — chapter 6's hand-off asks ``Main`` for it.
+        activated = Signal(str)
+        #: The geo-tag badge was clicked, which is how p. 32 reaches chapter 4.
+        map_requested = Signal(str)
+
+        def __init__(self, loader=None, parent=None):
+            super().__init__(parent)
+            self.rows = []
+            self.selection = set()
+            self.current = 0
+            self.cell = 128
+            self.details = set()
+            self.group_key = None
+            self.maximised = None
+            self.scroll = None
+            self.loader = loader or ThumbnailLoader(self)
+            self.loader.decoded.connect(lambda *_: self.update())
+            self._cells, self._heads, self._bands = {}, [], []
+            self._band = None
+            self._press = None
+            self.setMouseTracking(True)
+            self.setFocusPolicy(Qt.StrongFocus)
+            self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            self.relayout()
+
+        # -- what is in it -------------------------------------------------
+
+        def set_photos(self, rows):
+            self.rows = list(rows)
+            self.selection = {i for i in self.selection if i < len(self.rows)}
+            self.current = min(self.current, max(0, len(self.rows) - 1))
+            if self.maximised is not None and self.maximised >= len(self.rows):
+                self.maximised = None
+            self.relayout()
+            self.selection_changed.emit()
+
+        def row(self, index):
+            return self.rows[index]
+
+        def path(self, index):
+            return self.rows[index]['path']
+
+        # -- the magnification slider, p. 23 --------------------------------
+
+        def set_cell(self, px):
+            self.cell = clamp_zoom(px)
+            self.relayout()
+
+        def zoom_in(self):
+            self.set_cell(self.cell + ZOOM_STEP)
+            return self.cell
+
+        def zoom_out(self):
+            self.set_cell(self.cell - ZOOM_STEP)
+            return self.cell
+
+        # -- View ▸ Photo Details, p. 32 ------------------------------------
+
+        def set_detail(self, key, on=True):
+            if key not in DETAIL_KEYS:
+                raise ValueError('no such detail: %r' % (key,))
+            self.details.add(key) if on else self.details.discard(key)
+            self.relayout()
+
+        def set_all_details(self, on=True):
+            self.details = set(DETAIL_KEYS) if on else set()
+            self.relayout()
+
+        def detail_lines(self, index):
+            return detail_lines(self.rows[index], self.details)
+
+        def badges(self, index):
+            return badges_for(self.rows[index])
+
+        def flyout_text(self, index):
+            """The hover flyout (p. 22), as the tooltip shows it."""
+            return '\n'.join(flyout_lines(self.rows[index]))
+
+        # -- grouping, enough for p. 24's double-click ----------------------
+
+        def set_group_key(self, key):
+            self.group_key = key
+            self.relayout()
+
+        def bands(self):
+            return list(self._bands)
+
+        # -- geometry -------------------------------------------------------
+
+        def columns(self):
+            return grid_columns(self._viewport_width(), self.cell)
+
+        def _viewport_width(self):
+            if self.scroll is not None:
+                return self.scroll.viewport().width()
+            return self.width() or 640
+
+        def _viewport_height(self):
+            if self.scroll is not None:
+                return self.scroll.viewport().height()
+            return self.height() or 480
+
+        def relayout(self):
+            self._bands = group_bands(self.rows, self.group_key)
+            self._cells, self._heads, height = library_layout(
+                self._bands, self.columns(), self.cell, len(self.details))
+            self.setMinimumHeight(0 if self.maximised is not None else height)
+            self.update()
+
+        def resizeEvent(self, e):
+            super().resizeEvent(e)
+            self.relayout()
+
+        def cell_rects(self):
+            return dict(self._cells)
+
+        def head_rects(self):
+            return list(self._heads)
+
+        def thumb_rect(self, index):
+            """Where this thumbnail's *pixels* land — the aspect-ratio claim.
+
+            The cell is square; the picture inside it is the picture's own shape,
+            centred, never cropped and never stretched, at every magnification.
+            """
+            x, y, w, _h = self._cells[index]
+            row = self.rows[index]
+            tw, th = fit_within(row.get('width'), row.get('height'), w)
+            return (x + (w - tw) // 2, y + (self.cell - th) // 2, tw, th)
+
+        def badge_rects(self, index):
+            """One rect per badge this photo carries, along the cell's top edge."""
+            x, y, w, _h = self._cells[index]
+            step = max(12, min(20, self.cell // 7))
+            out = {}
+            for n, key in enumerate(self.badges(index)):
+                out[key] = (x + w - (n + 1) * step - 2, y + 2, step, step)
+            return out
+
+        # -- selection, p. 24 ------------------------------------------------
+
+        def select(self, indices, emit=True):
+            self.selection = {i for i in indices if 0 <= i < len(self.rows)}
+            if emit:
+                self.selection_changed.emit()
+            self.update()
+
+        def select_all(self):
+            """Ctrl+A — "everything displayed", which is every row the grid holds."""
+            self.select(range(len(self.rows)))
+            return sorted(self.selection)
+
+        def select_band(self, n):
+            """Double-clicking a group's title bar selects that group (p. 24)."""
+            self.select(self._bands[n][1])
+            return sorted(self.selection)
+
+        def selected_paths(self):
+            return [self.rows[i]['path'] for i in sorted(self.selection)]
+
+        # -- the maximised view, p. 23 ---------------------------------------
+
+        def toggle_maximise(self, index=None):
+            """Double-click maximises within the Library, and again comes back."""
+            if self.maximised is None:
+                self.maximised = self.current if index is None else index
+                self.current = self.maximised
+                self.loader.pixmap(self.path(self.maximised), ZOOM_MAX + 1)
+            else:
+                self.maximised = None
+            self.relayout()
+            return self.maximised
+
+        # -- Page Up / Page Down, p. 23 --------------------------------------
+
+        def page(self, delta):
+            """A page through the grid, or one photo through the maximised view.
+
+            Two different things under one key, which is what p. 23 asks for:
+            maximised there is one photo on screen, so a page *is* the next one.
+            Returns the index the view is now on.
+            """
+            if not self.rows:
+                return 0
+            if self.maximised is not None:
+                self.maximised = max(0, min(len(self.rows) - 1,
+                                            self.maximised + (1 if delta > 0 else -1)))
+                self.current = self.maximised
+                self.loader.pixmap(self.path(self.maximised), ZOOM_MAX + 1)
+                self.update()
+                return self.current
+            step = self.columns() * rows_per_page(self._viewport_height(), self.cell,
+                                                  len(self.details))
+            self.current = max(0, min(len(self.rows) - 1, self.current + delta * step))
+            self._scroll_to(self.current)
+            self.update()
+            return self.current
+
+        def _scroll_to(self, index):
+            rect = self._cells.get(index)
+            if rect is None or self.scroll is None:
+                return
+            bar = self.scroll.verticalScrollBar()
+            top, height = rect[1], rect[3]
+            # The gap above the row comes with it: a thumbnail flush against the
+            # top edge reads as a clipped one, and paging back to the first row
+            # should land on the top of the grid rather than one gap below it.
+            if top - CELL_GAP <= bar.value():
+                bar.setValue(max(0, top - CELL_GAP))
+            elif top + height > bar.value() + self.scroll.viewport().height():
+                bar.setValue(top + height - self.scroll.viewport().height())
+
+        # -- input ------------------------------------------------------------
+
+        def _at(self, pos):
+            return rect_at((pos.x(), pos.y()), self._cells)
+
+        def _head_at(self, pos):
+            for n, (x, y, w, h) in enumerate(self._heads):
+                if x <= pos.x() < x + w and y <= pos.y() < y + h:
+                    return n
+            return None
+
+        def mousePressEvent(self, e):
+            pos = e.position().toPoint()
+            index = self._at(pos)
+            if index is not None:
+                for key, (bx, by, bw, bh) in self.badge_rects(index).items():
+                    if key == 'geotagged' and bx <= pos.x() < bx + bw and by <= pos.y() < by + bh:
+                        self.map_requested.emit(self.path(index))
+                        break
+                self.current = index
+                if e.modifiers() & Qt.ControlModifier:
+                    self.selection.symmetric_difference_update({index})
+                    self.selection_changed.emit()
+                    self.update()
+                else:
+                    self.select([index])
+                self._press = None
+            else:
+                # Not on a thumbnail: this is the start of a rubber band (p. 24).
+                self._press = (pos.x(), pos.y())
+                if not e.modifiers() & Qt.ControlModifier:
+                    self.select([])
+            super().mousePressEvent(e)
+
+        def mouseMoveEvent(self, e):
+            if self._press is not None and (e.buttons() & Qt.LeftButton):
+                pos = e.position().toPoint()
+                x0, y0 = self._press
+                self._band = (min(x0, pos.x()), min(y0, pos.y()),
+                              abs(pos.x() - x0), abs(pos.y() - y0))
+                self.select(rects_touching(self._band, self._cells))
+            super().mouseMoveEvent(e)
+
+        def mouseReleaseEvent(self, e):
+            if self._band is not None:
+                self.select(rects_touching(self._band, self._cells))
+            self._band = self._press = None
+            self.update()
+            super().mouseReleaseEvent(e)
+
+        def mouseDoubleClickEvent(self, e):
+            # No `super()` call on a gesture this widget handled: QWidget's own
+            # double-click default re-delivers the event to mousePressEvent, and
+            # a press on a title bar is the start of a rubber band -- which
+            # cleared the very selection the title bar had just made.
+            pos = e.position().toPoint()
+            head = self._head_at(pos)
+            if head is not None:
+                self.select_band(head)
+                return
+            index = self._at(pos)
+            if index is not None or self.maximised is not None:
+                self.toggle_maximise(index)
+                return
+            super().mouseDoubleClickEvent(e)
+
+        def keyPressEvent(self, e):
+            if e.key() == Qt.Key_PageDown:
+                self.page(1)
+            elif e.key() == Qt.Key_PageUp:
+                self.page(-1)
+            elif e.key() == Qt.Key_A and e.modifiers() & Qt.ControlModifier:
+                self.select_all()
+            elif e.key() in (Qt.Key_Return, Qt.Key_Enter) and self.rows:
+                self.activated.emit(self.path(self.current))
+            else:
+                super().keyPressEvent(e)
+
+        def event(self, e):
+            if e.type() == QEvent.ToolTip and self.rows:
+                index = self._at(e.pos())
+                if index is not None:
+                    QToolTip.showText(e.globalPos(), self.flyout_text(index), self)
+                    return True
+                QToolTip.hideText()
+            return super().event(e)
+
+        # -- painting -----------------------------------------------------------
+
+        def paintEvent(self, _e):
+            p = QPainter(self)
+            pal = self.palette()
+            p.fillRect(self.rect(), pal.color(QPalette.Base))
+            if self.maximised is not None:
+                self._paint_maximised(p)
+                return
+            font = QFont(self.font())
+            font.setPixelSize(max(8, DETAIL_LINE - 3))
+            for n, (x, y, w, h) in enumerate(self._heads):
+                p.fillRect(QRect(x, y, w, h), pal.color(QPalette.Mid))
+                p.setPen(pal.color(QPalette.WindowText))
+                p.drawText(QRect(x + 6, y, w - 12, h), Qt.AlignVCenter | Qt.AlignLeft,
+                           self._bands[n][0] or '')
+            for index, rect in self._cells.items():
+                self._paint_cell(p, index, rect, pal, font)
+            if self._band is not None:
+                p.setPen(QPen(pal.color(QPalette.Highlight), 1, Qt.DashLine))
+                p.drawRect(QRect(*self._band))
+
+        def _paint_cell(self, p, index, rect, pal, font):
+            x, y, w, h = rect
+            if index in self.selection:
+                p.fillRect(QRect(x - 2, y - 2, w + 4, h + 4),
+                           pal.color(QPalette.Highlight))
+            pm = self.loader.pixmap(self.path(index), self.cell)
+            tx, ty, tw, th = self.thumb_rect(index)
+            if pm is not None and not pm.isNull():
+                p.drawPixmap(QRect(tx, ty, tw, th), pm)
+            else:
+                p.setPen(QPen(pal.color(QPalette.Mid)))
+                p.drawRect(QRect(tx, ty, max(1, tw - 1), max(1, th - 1)))
+            if self.details:
+                p.setFont(font)
+                p.setPen(pal.color(QPalette.HighlightedText if index in self.selection
+                                   else QPalette.Text))
+                for n, line in enumerate(self.detail_lines(index)):
+                    p.drawText(QRect(x, y + self.cell + n * DETAIL_LINE, w, DETAIL_LINE),
+                               Qt.AlignHCenter | Qt.AlignVCenter, line)
+            glyphs = dict((k, g) for k, g, _t in BADGES)
+            for key, (bx, by, bw, bh) in self.badge_rects(index).items():
+                p.fillRect(QRect(bx, by, bw, bh), QColor(0, 0, 0, 110))
+                p.setPen(QColor('#ffffff'))
+                p.drawText(QRect(bx, by, bw, bh), Qt.AlignCenter, glyphs[key])
+
+        def _paint_maximised(self, p):
+            path = self.path(self.maximised)
+            pm = self.loader.pixmap(path, ZOOM_MAX + 1)
+            box = self.rect().adjusted(8, 8, -8, -8)
+            if pm is None or pm.isNull():
+                p.setPen(QPen(self.palette().color(QPalette.Mid)))
+                p.drawRect(box)
+                return
+            tw, th = fit_within(pm.width(), pm.height(), min(box.width(), box.height()))
+            p.drawPixmap(QRect(box.x() + (box.width() - tw) // 2,
+                               box.y() + (box.height() - th) // 2, tw, th), pm)
+
+    class OrganiserView(QWidget):
+        """The organiser mode's whole central widget — index 1 of ``Main``'s stack.
+
+        It owns the grid, the magnification slider with Zoom In / Zoom Out either
+        side of it (p. 23), the two docks the mode swaps in, and the two menus
+        the mode swaps in. It reaches the editor through ``Main``'s public
+        methods only — ``open_in_editor`` and ``_set_mode`` — which is the module
+        boundary the design note's part 5 is there to hold in place.
+        """
+
+        def __init__(self, win=None, catalogue=None, parent=None):
+            super().__init__(parent if parent is not None else win)
+            self.win = win
+            self.catalogue = catalogue
+            self.loader = ThumbnailLoader(self)
+            self.grid = LibraryGrid(self.loader, self)
+            root = QVBoxLayout(self)
+            root.setContentsMargins(0, 0, 0, 0)
+            root.setSpacing(0)
+
+            bar = QHBoxLayout()
+            bar.setContentsMargins(8, 6, 8, 6)
+            self.count_lbl = QLabel('')
+            bar.addWidget(self.count_lbl)
+            bar.addStretch(1)
+            # Zoom Out, the slider, Zoom In — in the guide's own order, which is
+            # why these are three controls and not a combo box.
+            self.zoom_out_btn = QToolButton()
+            self.zoom_out_btn.setText('−')
+            self.zoom_out_btn.setToolTip('Zoom Out — smaller thumbnails')
+            self.zoom_out_btn.clicked.connect(self.zoom_out)
+            bar.addWidget(self.zoom_out_btn)
+            self.zoom = QSlider(Qt.Horizontal)
+            self.zoom.setRange(ZOOM_MIN, ZOOM_MAX)
+            self.zoom.setSingleStep(ZOOM_STEP)
+            self.zoom.setPageStep(ZOOM_STEP * 2)
+            self.zoom.setFixedWidth(160)
+            self.zoom.setToolTip('Magnification — how big each thumbnail is drawn')
+            self.zoom.valueChanged.connect(self.grid.set_cell)
+            bar.addWidget(self.zoom)
+            self.zoom_in_btn = QToolButton()
+            self.zoom_in_btn.setText('+')
+            self.zoom_in_btn.setToolTip('Zoom In — larger thumbnails')
+            self.zoom_in_btn.clicked.connect(self.zoom_in)
+            bar.addWidget(self.zoom_in_btn)
+            root.addLayout(bar)
+
+            self.area = QScrollArea()
+            self.area.setWidgetResizable(True)
+            self.area.setWidget(self.grid)
+            self.grid.scroll = self.area
+            root.addWidget(self.area, 1)
+
+            self.zoom.setValue(self.grid.cell)
+            self.grid.activated.connect(self.open_in_editor)
+            self.grid.selection_changed.connect(self._refresh_metadata)
+            self.grid.map_requested.connect(self._map_requested)
+            self._organize_tree = self._metadata_label = None
+
+        # -- the catalogue behind it -----------------------------------------
+
+        def open_catalogue(self):
+            if self.catalogue is None:
+                os.makedirs(data_dir(), exist_ok=True)
+                self.catalogue = Catalogue()
+            return self.catalogue
+
+        def refresh(self):
+            """Reload the grid, the Organize tab and the count from the catalogue."""
+            rows = self.open_catalogue().library_rows()
+            self.grid.set_photos(rows)
+            self.count_lbl.setText('%d photo%s' % (len(rows), '' if len(rows) == 1 else 's'))
+            self._refresh_organize()
+            return rows
+
+        # -- zoom -------------------------------------------------------------
+
+        def zoom_in(self):
+            self.zoom.setValue(clamp_zoom(self.grid.cell + ZOOM_STEP))
+            return self.grid.cell
+
+        def zoom_out(self):
+            self.zoom.setValue(clamp_zoom(self.grid.cell - ZOOM_STEP))
+            return self.grid.cell
+
+        # -- chapter 6's hand-off ----------------------------------------------
+
+        def open_in_editor(self, path=None):
+            """Ask the one window to show the editor with this photo open.
+
+            A method call and not a process: there is no other program to launch,
+            nothing to register a file type with, and nothing to wait on. This is
+            the whole of *Editing photos in Serif PhotoPlus* (p. 89) under the
+            shape Jan chose on JAN-793.
+            """
+            if path is None:
+                chosen = self.grid.selected_paths()
+                path = chosen[0] if chosen else None
+            if not path or self.win is None:
+                return False
+            return bool(self.win.open_in_editor(path))
+
+        def invalidate(self, path):
+            """The editor saved this photo, so its thumbnail is a lie. Drop it."""
+            gone = self.loader.invalidate(path)
+            self.grid.update()
+            return gone
+
+        def _map_requested(self, path):
+            if self.win is not None:
+                self.win.statusBar().showMessage(
+                    'Map view is not built yet — %s is geo-tagged.'
+                    % os.path.basename(path), 4000)
+
+        # -- the two docks the mode swaps in -----------------------------------
+
+        def docks(self, win):
+            """``(Organize, Metadata)``, built with ``Main``'s own ``_dock``.
+
+            Both are deliberately shallow: the Organize tab's filters are chapter
+            5 and the Metadata tab's editable fields are p. 49, each its own box
+            on its own card. What they are here is the two panels the mode switch
+            has to show and hide, carrying what this card's catalogue can answer.
+            """
+            tree = QTreeWidget()
+            tree.setHeaderHidden(True)
+            self._organize_tree = tree
+            body = QWidget()
+            v = QVBoxLayout(body)
+            v.setContentsMargins(6, 6, 6, 6)
+            v.addWidget(tree, 1)
+            rescan = QPushButton('Rescan Library')
+            rescan.setToolTip('Walk every watched folder and bring the Library up to date')
+            rescan.clicked.connect(self.rescan)
+            v.addWidget(rescan)
+
+            meta = QLabel('—')
+            meta.setWordWrap(True)
+            meta.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+            self._metadata_label = meta
+            mbody = QWidget()
+            mv = QVBoxLayout(mbody)
+            mv.setContentsMargins(6, 6, 6, 6)
+            mv.addWidget(meta, 1)
+            self._refresh_organize()
+            return (win._dock('Organize', body), win._dock('Metadata', mbody))
+
+        def _refresh_organize(self):
+            tree = self._organize_tree
+            if tree is None or self.catalogue is None:
+                return
+            tree.clear()
+            for label, rows in (
+                    ('Folders', [r['path'] for r in self.catalogue.query(
+                        'SELECT path FROM folder ORDER BY path')]),
+                    ('Albums', [r['name'] for r in self.catalogue.query(
+                        'SELECT name FROM album ORDER BY name')]),
+                    ('Tags', [r['name'] for r in self.catalogue.query(
+                        'SELECT name FROM tag ORDER BY name')])):
+                head = QTreeWidgetItem([label])
+                tree.addTopLevelItem(head)
+                for text in rows:
+                    # The folder's own name on the row, the path to it on hover:
+                    # a tab full of elided absolute paths tells nobody anything.
+                    item = QTreeWidgetItem([os.path.basename(text.rstrip(os.sep))
+                                            or text if label == 'Folders' else text])
+                    item.setToolTip(0, text)
+                    head.addChild(item)
+                head.setExpanded(True)
+
+        def _refresh_metadata(self):
+            if self._metadata_label is None:
+                return
+            chosen = sorted(self.grid.selection)
+            if len(chosen) == 1:
+                self._metadata_label.setText('\n'.join(flyout_lines(self.grid.row(chosen[0]))))
+            else:
+                self._metadata_label.setText('%d photos selected' % len(chosen)
+                                             if chosen else '—')
+
+        # -- the two menus the mode swaps in -----------------------------------
+
+        def menu(self, win):
+            """The *Library* menu — the organiser's own, swapped in by the mode."""
+            m = QMenu('&Library', win.menuBar())
+            m.addAction(win.act('&Include Folder…', self.include_folder))
+            m.addAction(win.act('&Rescan Library', self.rescan))
+            m.addSeparator()
+            m.addAction(win.act('Select &All', self.grid.select_all, 'Ctrl+A'))
+            m.addAction(win.act('&Maximise / Restore', self.grid.toggle_maximise))
+            m.addSeparator()
+            m.addAction(win.act('Zoom &In', self.zoom_in))
+            m.addAction(win.act('Zoom &Out', self.zoom_out))
+            m.addSeparator()
+            m.addAction(win.act('&Edit Photo in PAINTcanvas', self.open_in_editor))
+            return m
+
+        def details_menu(self, win=None):
+            """View ▸ Photo Details (p. 32): one entry per detail, plus *All*."""
+            m = QMenu('Photo &Details', win if win is not None else self)
+            for key, label in DETAIL_FIELDS:
+                a = m.addAction(label)
+                a.setCheckable(True)
+                a.toggled.connect(lambda on, k=key: self.grid.set_detail(k, on))
+            m.addSeparator()
+            allow = m.addAction('All')
+            allow.setCheckable(True)
+            allow.toggled.connect(self._set_all_details)
+            self._details_actions = list(m.actions())
+            return m
+
+        def _set_all_details(self, on):
+            for a in self._details_actions:
+                if a.isCheckable() and a.text() != 'All':
+                    a.setChecked(on)
+
+        # -- the folder half, which the catalogue already has ------------------
+
+        def include_folder(self):
+            from PySide6.QtWidgets import QFileDialog
+            start = os.path.expanduser('~/Pictures')
+            path = QFileDialog.getExistingDirectory(
+                self, 'Include folder in the Library',
+                start if os.path.isdir(start) else os.path.expanduser('~'))
+            if not path:
+                return None
+            result = include_folder(self.open_catalogue(), path)
+            self.refresh()
+            return result
+
+        def rescan(self):
+            result = self.open_catalogue().rescan()
+            self.refresh()
+            return result
+
+        def shutdown(self):
+            self.loader.close()
+            if self.catalogue is not None:
+                self.catalogue.close()
+
+    return {'ThumbnailLoader': ThumbnailLoader, 'LibraryGrid': LibraryGrid,
+            'OrganiserView': OrganiserView}
