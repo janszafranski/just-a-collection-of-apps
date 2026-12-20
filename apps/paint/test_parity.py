@@ -4188,6 +4188,15 @@ class TestOrganiserArchiveAndHistory(unittest.TestCase):
                          self._digest(changed),
                          'the copy on the drive is the photo as it used to be')
 
+        # ...and a refresh is not an arrival. ``added_at`` is outside
+        # ``_SCANNED_COLUMNS`` for the same reason the rating is, so neither the
+        # refresh nor the upsert's conflict path writes it; a rescan that reset
+        # it would hand every photo it touched back to the next incremental run
+        # as though it had just come in.
+        self.assertEqual(cat.rescan().refreshed, 1)
+        self.assertEqual(self.O.archive(cat, drive).considered, 0,
+                         'a rescan made a photo that was already there look new')
+
         # a second drive has its own history, and so gets the whole collection
         other = os.path.join(self.tmp, 'other-drive')
         other_run = self.O.archive(cat, other)
