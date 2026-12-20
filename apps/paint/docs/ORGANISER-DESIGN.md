@@ -268,3 +268,15 @@ the grid and the tabs — and the installer gains one more line. The register's
 cases stay in `test_parity.py` either way: `test_every_case_is_cited_and_every_citation_exists`
 reads that file and that file only, and a second suite would put the organiser
 outside the check that holds the register up.
+
+**That threshold has been passed.** JAN-850 — folders, albums and smart albums —
+took the file to roughly 3,900 lines, and the split is owed. It is deliberately
+*not* in that card: the split is a move of whole sections with no behaviour in
+it, and doing it in the same commit as three new boxes would bury the three
+boxes in a diff nobody can read. The two things it has to get right when it
+happens are named here so the card that does it does not have to rediscover
+them: `SCHEMA_SQL`, `SCHEMA_VERSION` and `catalogue_path` are read off
+`organiser` by name from `test_parity.py` and must stay reachable there, and the
+no-Qt probe (`import organiser` with `PySide6` set to `None`) must keep passing,
+so the shim has to re-export the store eagerly and the widgets lazily — which is
+what `__getattr__` already does for the three widget classes.

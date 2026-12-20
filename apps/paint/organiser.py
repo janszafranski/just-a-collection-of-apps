@@ -381,6 +381,208 @@ def read_metadata(path):
 
 
 # --------------------------------------------------------------------------
+# Smart albums — chapter 3, p. 29: a saved search, not a list
+# --------------------------------------------------------------------------
+#
+# "This is the box the catalogue's schema exists for." A smart album is a set of
+# conditions over Date Taken, File Format, Name, Tag, Rating and a map boundary,
+# combined with AND or OR, and **re-evaluated** — so it is a ``WHERE`` clause,
+# and the work here is turning one condition into one SQL fragment and its
+# parameters. Nothing is cached and nothing is materialised: ``album_photo`` has
+# no rows for a smart album at all, which is what makes "a photo imported later
+# and matching joins the album by itself" true by construction rather than by a
+# hook somebody has to remember to call from every path that adds a photo.
+#
+# Three decisions are worth naming, because each is a thing that could have been
+# done the easy and wrong way:
+#
+# 1. **The conditions are checked when they are written, not when they are
+#    run.** A smart album is saved once and read for years; a typo in a field
+#    name that only shows up as an empty album in six months is the bug this
+#    guards against. :func:`smart_search` normalises and checks, and
+#    :meth:`Catalogue.create_album` goes through it.
+# 2. **``since`` is relative and ``after`` is absolute**, which is why the guide
+#    lists both. ``after`` takes an instant; ``since`` takes a number of days and
+#    is measured from *now* every time the album is read. An album that says
+#    "the last thirty days" and means "after 20 November 2026" is not a smart
+#    album.
+# 3. **The map boundary is a slot, not a stub.** ``boundary`` is a known field
+#    with no builder yet — the polygon test is the *Mapping* box's (p. 53), and
+#    it fills the slot by adding one key to :data:`CONDITION_SQL`. Until then
+#    asking for one raises rather than silently matching nothing, because a smart
+#    album that quietly returns no photos is indistinguishable from one that
+#    correctly returns no photos.
+
+#: ``field: (operators, …)`` — the conditions the guide's dialog offers, p. 29.
+CONDITION_FIELDS = {
+    'date': ('on', 'before', 'after', 'between', 'since'),
+    'format': ('is', 'is not'),
+    'name': ('is', 'contains', 'starts with', 'ends with'),
+    'tag': ('is', 'is not'),
+    'rating': ('is', 'at least', 'at most'),
+    'boundary': ('inside', 'outside'),
+}
+
+#: How two conditions are joined. The guide's own two words.
+MATCH_MODES = {'all': 'AND', 'any': 'OR'}
+
+
+def smart_search(conditions=(), match='all'):
+    """Normalise and check a saved search. Returns ``{'match', 'conditions'}``.
+
+    Every condition arrives as ``{'field', 'op', 'value'}`` and leaves the same
+    shape with the field and the operator checked against
+    :data:`CONDITION_FIELDS`, so what goes into ``album.query`` is something a
+    later build can still read. A condition this build cannot *run* — the map
+    boundary — still normalises, because an album saved by a build that has the
+    Map view must survive being opened by one that does not.
+    """
+    if match not in MATCH_MODES:
+        raise ValueError('match is "all" or "any", not %r' % (match,))
+    out = []
+    for condition in conditions:
+        field = condition['field']
+        op = condition.get('op')
+        if field not in CONDITION_FIELDS:
+            raise ValueError('no such condition field: %r' % (field,))
+        if op not in CONDITION_FIELDS[field]:
+            raise ValueError('%s cannot be %r — only %s'
+                             % (field, op, ', '.join(CONDITION_FIELDS[field])))
+        value = condition.get('value')
+        if op == 'between' and (not isinstance(value, (list, tuple)) or len(value) != 2):
+            raise ValueError('"between" wants two dates, got %r' % (value,))
+        out.append({'field': field, 'op': op,
+                    'value': list(value) if isinstance(value, tuple) else value})
+    return {'match': match, 'conditions': out}
+
+
+def smart_where(conditions, match='all'):
+    """``(sql, params)`` for the ``WHERE`` of a smart album's photo query.
+
+    The photo table is aliased ``p`` by every caller. An empty condition list is
+    ``0`` and not ``1``: a smart album with no conditions matches **nothing**,
+    because a half-built album that silently holds the whole Library is how
+    somebody comes to delete twenty thousand photos out of one.
+    """
+    if isinstance(conditions, dict):          # a whole saved search, as stored
+        conditions, match = conditions['conditions'], conditions['match']
+    if match not in MATCH_MODES:
+        raise ValueError('match is "all" or "any", not %r' % (match,))
+    parts, params = [], []
+    for condition in conditions:
+        field = condition['field']
+        builder = CONDITION_SQL.get(field)
+        if builder is None:
+            if field not in CONDITION_FIELDS:
+                raise ValueError('no such condition field: %r' % (field,))
+            raise NotImplementedError(
+                'the %s condition lands with the Mapping box (p. 53); '
+                'this build cannot evaluate it' % field)
+        sql, bound = builder(condition.get('op'), condition.get('value'))
+        parts.append('(%s)' % sql)
+        params.extend(bound)
+    if not parts:
+        return ('0', [])
+    return ((' %s ' % MATCH_MODES[match]).join(parts), params)
+
+
+def _as_timestamp(value):
+    """A UNIX timestamp from a timestamp, a ``date``/``datetime``, or ISO text.
+
+    Three forms because three callers have three different things to hand: the
+    dialog has a ``QDate``, which gives a ``date``; the catalogue has a float;
+    and the JSON in ``album.query`` has whichever of those survived
+    ``json.dumps`` — a float or a string.
+    """
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if hasattr(value, 'timetuple'):                     # date / datetime
+        return time.mktime(value.timetuple()[:8] + (-1,))
+    if isinstance(value, str):
+        text = value.strip().replace('T', ' ')
+        for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M', '%Y-%m-%d'):
+            try:
+                return time.mktime(time.strptime(text, fmt))
+            except ValueError:
+                continue
+    raise ValueError('not a date: %r' % (value,))
+
+
+def _day_bounds(value):
+    """``(start, end)`` of the local day *value* falls in, as timestamps.
+
+    *on* a date is a day and not an instant, and the day is the local one: a
+    photo taken at nine in the evening on the 8th was taken on the 8th wherever
+    UTC thinks it was.
+    """
+    start = time.mktime(time.localtime(_as_timestamp(value))[:3] + (0, 0, 0, 0, 0, -1))
+    return (start, start + 86400.0)
+
+
+def _date_condition(op, value):
+    # NULL is not a date: a photo with no Date Taken matches no date condition,
+    # rather than falling through SQL's three-valued logic into "maybe".
+    if op == 'on':
+        start, end = _day_bounds(value)
+        return ('p.taken_at >= ? AND p.taken_at < ?', [start, end])
+    if op == 'before':
+        return ('p.taken_at IS NOT NULL AND p.taken_at < ?', [_as_timestamp(value)])
+    if op == 'after':
+        return ('p.taken_at > ?', [_as_timestamp(value)])
+    if op == 'between':
+        first, last = sorted(_as_timestamp(v) for v in value)
+        return ('p.taken_at >= ? AND p.taken_at <= ?', [first, last])
+    # 'since': the last N days, measured now — see decision 2 above.
+    return ('p.taken_at >= ?', [time.time() - float(value) * 86400.0])
+
+
+def _format_condition(op, value):
+    kind = str(value).strip().lower().lstrip('.')
+    if op == 'is':
+        return ('p.kind = ?', [kind])
+    # ``IS NOT`` and not ``<>``: a raw this machine could not identify has a NULL
+    # kind, and "File Format is not JPEG" is true of it.
+    return ('p.kind IS NOT ?', [kind])
+
+
+def _name_condition(op, value):
+    pattern = {'is': '%s', 'contains': '%%%s%%',
+               'starts with': '%s%%', 'ends with': '%%%s'}[op]
+    # ``basename`` is registered on the connection rather than spelled out of
+    # ``rtrim``/``replace``: the SQL idiom for it misreads a path whose directory
+    # name repeats inside it, and a folder called ``2013`` under ``2013`` is not
+    # an exotic case.
+    return ("basename(p.path) LIKE ? ESCAPE '\\'",
+            [pattern % re.sub(r'([\\%_])', r'\\\1', str(value))])
+
+
+def _tag_condition(op, value):
+    exists = ('EXISTS(SELECT 1 FROM photo_tag pt JOIN tag t ON t.id = pt.tag_id '
+              'WHERE pt.photo_id = p.id AND t.name = ?)')
+    return (exists if op == 'is' else 'NOT ' + exists, [str(value)])
+
+
+def _rating_condition(op, value):
+    sql = {'is': 'p.rating = ?', 'at least': 'p.rating >= ?',
+           'at most': 'p.rating <= ?'}[op]
+    return (sql, [int(value)])
+
+
+#: ``field: builder`` — one fragment builder per condition field. A dict and not
+#: an ``if`` chain because the *Mapping* box (p. 53) fills the ``boundary`` slot
+#: by adding a key here, and nothing else about smart albums has to change for
+#: it. :func:`smart_where` raises for a field that is in
+#: :data:`CONDITION_FIELDS` and absent from this.
+CONDITION_SQL = {
+    'date': _date_condition,
+    'format': _format_condition,
+    'name': _name_condition,
+    'tag': _tag_condition,
+    'rating': _rating_condition,
+}
+
+
+# --------------------------------------------------------------------------
 # The catalogue
 # --------------------------------------------------------------------------
 
@@ -404,6 +606,12 @@ class Catalogue:
             self.db.execute('PRAGMA foreign_keys = ON')
             if self.path != ':memory:':
                 self.db.execute('PRAGMA journal_mode = WAL')
+            # A smart album's Name condition is about the file's name and not the
+            # path to it (p. 29). Python's own ``basename`` through
+            # ``create_function`` rather than the ``rtrim``/``replace`` idiom,
+            # which misreads a path whose directory name repeats inside it.
+            self.db.create_function('basename', 1, os.path.basename,
+                                    deterministic=True)
             self._migrate()
 
     # -- lifecycle ---------------------------------------------------------
@@ -503,6 +711,75 @@ class Catalogue:
             if not any(path == r or path.startswith(r + os.sep) for r in roots):
                 roots.append(path)
         return roots
+
+    def folders(self, parent_id=False):
+        """Folder rows. ``parent_id=False`` is every one; ``None`` the roots."""
+        if parent_id is False:
+            return self.query('SELECT * FROM folder ORDER BY path')
+        if parent_id is None:
+            return self.query(
+                'SELECT * FROM folder WHERE parent_id IS NULL ORDER BY path')
+        return self.query('SELECT * FROM folder WHERE parent_id = ? ORDER BY path',
+                          (parent_id,))
+
+    def move_rows(self, old_root, new_root):
+        """Carry every row under *old_root* across to *new_root*. One transaction.
+
+        This is the half of *Rename Folder* (p. 21) that the guide's own sentence
+        — "changes the folder's name in PhotoStack **and Windows**" — makes
+        unavoidable. The file moves, so the row has to move with it: a row left
+        pointing at the old path is an orphan, and the next rescan would delete it
+        and re-insert the photo as a stranger, losing the rating, the tags, the
+        captions and every album it was in. Rewriting the paths in place keeps the
+        photo ids, so the memberships are untouched.
+
+        Both the folder's own row and every descendant folder's, because
+        ``folder.path`` is absolute and a rename moves a whole subtree at once.
+        Returns ``(folders, photos)`` — how many rows of each were carried.
+        """
+        old_root = os.path.abspath(old_root)
+        new_root = os.path.abspath(new_root)
+        if old_root == new_root:
+            return (0, 0)
+        old_prefix, new_prefix = old_root + os.sep, new_root + os.sep
+        cut = len(old_prefix)
+        like, esc = _like_prefix(old_prefix), '\\'
+        with self._lock:
+            # ``substr(path, cut)`` and not ``replace``: the old prefix can occur
+            # again further down the path (``/photos/2013/photos/x.jpg``), and
+            # ``replace`` would rewrite that occurrence too.
+            folders = self.db.execute(
+                'UPDATE folder SET path = ? || substr(path, ?) '
+                'WHERE path LIKE ? ESCAPE ?',
+                (new_prefix, cut + 1, like, esc)).rowcount
+            photos = self.db.execute(
+                'UPDATE photo SET path = ? || substr(path, ?) '
+                'WHERE path LIKE ? ESCAPE ?',
+                (new_prefix, cut + 1, like, esc)).rowcount
+            folders += self.db.execute(
+                'UPDATE folder SET path = ? WHERE path = ?',
+                (new_root, old_root)).rowcount
+            self.db.commit()
+        return (folders, photos)
+
+    def forget_folder(self, path):
+        """Drop the folder's rows and its photos' rows. No file is touched.
+
+        *Remove from the Library* (p. 21) with the box unticked: the Library
+        stops knowing about the folder, and everything in it stays on the disk.
+        Deleting the files is the caller's second, explicit step.
+        """
+        path = os.path.abspath(path)
+        like, esc = _like_prefix(path + os.sep), '\\'
+        with self._lock:
+            photos = self.db.execute(
+                'DELETE FROM photo WHERE path = ? OR path LIKE ? ESCAPE ?',
+                (path, like, esc)).rowcount
+            folders = self.db.execute(
+                'DELETE FROM folder WHERE path = ? OR path LIKE ? ESCAPE ?',
+                (path, like, esc)).rowcount
+            self.db.commit()
+        return (folders, photos)
 
     # -- photos ------------------------------------------------------------
 
@@ -681,15 +958,24 @@ class Catalogue:
         return self.query('SELECT * FROM archive_run WHERE dest = ? ORDER BY at, id',
                           (os.path.abspath(dest),))
 
-    # -- albums, far enough to light the badges -----------------------------
-    # Chapter 3's *Creating albums* (p. 25) is its own box on its own card.
-    # What is here is the two primitives the Library's overlay badges read — a
-    # photo is in an album, a photo is in the Quick album — because a badge
-    # mechanism with no way to set the fact it reports is a mechanism nobody can
-    # test. The third badge fact, "this photo has been edited", reads the ``edit``
-    # table JAN-856 put above. The behaviour that box is about (rename, delete,
-    # drag either way round, and the Quick album's refusal to be renamed) is not
-    # here.
+    # -- albums (p. 25), the Quick album (p. 28), smart albums (p. 29) ------
+    #
+    # Three kinds behind one noun, and the ``album.kind`` column is what keeps
+    # them honest:
+    #
+    # * ``'album'`` — a named list. ``album_photo`` holds the membership, a photo
+    #   may be in as many as it likes, and nothing is copied: the rows are photo
+    #   *ids*.
+    # * ``'quick'`` — the one fixed album (p. 28). Exactly one row ever, and it
+    #   refuses to be renamed or deleted, because the guide says it cannot be.
+    # * ``'smart'`` — a saved search (p. 29). ``album.query`` holds the
+    #   conditions as JSON and ``album_photo`` holds **nothing**: membership is
+    #   evaluated on every read, which is the whole of "a photo imported later
+    #   and matching joins the album by itself".
+
+    #: The Quick album's name. One album, fixed, and the name is not the user's
+    #: to change — :meth:`rename_album` refuses it.
+    QUICK_ALBUM = 'Quick Album'
 
     def ensure_album(self, name, kind='album'):
         with self._lock:
@@ -702,12 +988,218 @@ class Catalogue:
             self.db.commit()
             return cur.lastrowid
 
+    def quick_album(self):
+        """The Quick album's id, created on first use. There is only ever one."""
+        return self.ensure_album(self.QUICK_ALBUM, kind='quick')
+
+    def albums(self, kind=None):
+        if kind is None:
+            return self.query('SELECT * FROM album ORDER BY kind, name')
+        return self.query('SELECT * FROM album WHERE kind = ? ORDER BY name', (kind,))
+
+    def album(self, album):
+        """One album row from an id or a name, or ``None``."""
+        if isinstance(album, int):
+            rows = self.query('SELECT * FROM album WHERE id = ?', (album,))
+        else:
+            rows = self.query('SELECT * FROM album WHERE name = ? ORDER BY id',
+                              (album,))
+        return rows[0] if rows else None
+
+    def album_id(self, album):
+        """An album id from an id, a name or a row. Raises rather than inventing."""
+        if isinstance(album, dict):
+            return album['id']
+        row = self.album(album)
+        if row is None:
+            raise KeyError('no such album: %r' % (album,))
+        return row['id']
+
+    def create_album(self, name, photos=(), kind='album', conditions=None,
+                     match='all'):
+        """A new album, optionally with the selection already in it (p. 25).
+
+        *Create empty* and *create from the selection* are one call with an empty
+        or a full *photos*, because they differ in nothing else. A smart album
+        takes *conditions* instead and never takes *photos*: its membership is
+        not a thing anybody puts rows into.
+        """
+        name = (name or '').strip()
+        if not name:
+            raise ValueError('an album needs a name')
+        if kind == 'quick':
+            raise ValueError('there is only one Quick album: use quick_album()')
+        if kind not in ('album', 'smart'):
+            raise ValueError('no such kind of album: %r' % (kind,))
+        if kind == 'smart':
+            if photos:
+                raise ValueError('a smart album is a query, not a list of photos')
+            query = json.dumps(smart_search(conditions or (), match), sort_keys=True)
+        elif conditions:
+            raise ValueError('only a smart album has conditions')
+        else:
+            query = None
+        with self._lock:
+            cur = self.db.execute(
+                'INSERT INTO album (name, kind, query) VALUES (?, ?, ?)',
+                (name, kind, query))
+            album_id = cur.lastrowid
+            self.db.commit()
+        for photo in photos:
+            self.add_to_album(album_id, self.photo_id(photo))
+        return album_id
+
+    def rename_album(self, album, name):
+        """Rename an album. The Quick album refuses (p. 28)."""
+        row = self.album(album if isinstance(album, (int, str)) else album['id'])
+        if row is None:
+            raise KeyError('no such album: %r' % (album,))
+        if row['kind'] == 'quick':
+            raise ValueError('the Quick album cannot be renamed')
+        name = (name or '').strip()
+        if not name:
+            raise ValueError('an album needs a name')
+        with self._lock:
+            self.db.execute('UPDATE album SET name = ? WHERE id = ?',
+                            (name, row['id']))
+            self.db.commit()
+        return row['id']
+
+    def delete_album(self, album):
+        """Delete an album. The photos stay; the Quick album refuses (p. 28).
+
+        ``album_photo`` is cleared by ``ON DELETE CASCADE``, and that is the only
+        thing that goes: the rows it held were photo *ids*, so no photo is so
+        much as read, let alone deleted.
+        """
+        row = self.album(album if isinstance(album, (int, str)) else album['id'])
+        if row is None:
+            raise KeyError('no such album: %r' % (album,))
+        if row['kind'] == 'quick':
+            raise ValueError('the Quick album cannot be deleted')
+        with self._lock:
+            self.db.execute('DELETE FROM album WHERE id = ?', (row['id'],))
+            self.db.commit()
+        return row['id']
+
     def add_to_album(self, album_id, photo_id):
+        row = self.album(album_id)
+        if row is not None and row['kind'] == 'smart':
+            raise ValueError('a smart album is a query: nothing is put into it')
         with self._lock:
             self.db.execute(
                 'INSERT OR IGNORE INTO album_photo (album_id, photo_id) VALUES (?, ?)',
                 (album_id, photo_id))
             self.db.commit()
+
+    def remove_from_album(self, album, photo):
+        """*Delete from Album* (p. 25) — which deletes nothing but the membership.
+
+        The guide is explicit that this is not deleting the photo, and the
+        distinction is the whole reason the box exists: one row out of
+        ``album_photo``, and the ``photo`` row and the file on the disk are not
+        touched.
+        """
+        album_id = self.album_id(album)
+        photo_id = self.photo_id(photo)
+        with self._lock:
+            gone = self.db.execute(
+                'DELETE FROM album_photo WHERE album_id = ? AND photo_id = ?',
+                (album_id, photo_id)).rowcount
+            self.db.commit()
+        return bool(gone)
+
+    def album_photo_ids(self, album):
+        """The photo ids in this album — evaluated, if it is a smart one."""
+        row = self.album(album if isinstance(album, (int, str)) else album['id'])
+        if row is None:
+            raise KeyError('no such album: %r' % (album,))
+        if row['kind'] == 'smart':
+            # The whole saved search and not just its conditions: `match` is half
+            # of what the album means, and a caller that forgets it silently
+            # turns every OR album into an AND one.
+            where, params = smart_where(self.smart_query(row['id']))
+            return [r['id'] for r in self.query(
+                'SELECT p.id FROM photo p WHERE %s ORDER BY p.path' % where, params)]
+        return [r['photo_id'] for r in self.query(
+            'SELECT ap.photo_id FROM album_photo ap JOIN photo p ON p.id = ap.photo_id '
+            'WHERE ap.album_id = ? ORDER BY p.path', (row['id'],))]
+
+    def album_photos(self, album):
+        """The photo rows in this album, in path order."""
+        ids = self.album_photo_ids(album)
+        if not ids:
+            return []
+        return self.query(
+            'SELECT * FROM photo WHERE id IN (%s) ORDER BY path'
+            % ', '.join('?' * len(ids)), ids)
+
+    def albums_of(self, photo):
+        """Which albums this photo is in, smart ones included.
+
+        The smart ones are asked rather than looked up, for the same reason the
+        membership is not stored: the answer is only true as of now.
+        """
+        photo_id = self.photo_id(photo)
+        out = [r['name'] for r in self.query(
+            'SELECT a.name FROM album a JOIN album_photo ap ON ap.album_id = a.id '
+            'WHERE ap.photo_id = ? ORDER BY a.name', (photo_id,))]
+        for row in self.albums('smart'):
+            if photo_id in self.album_photo_ids(row['id']):
+                out.append(row['name'])
+        return sorted(out)
+
+    # -- smart albums: the conditions, editable one at a time (p. 29) -------
+
+    def smart_query(self, album):
+        """The saved search behind a smart album, as ``{'match', 'conditions'}``."""
+        row = self.album(album if isinstance(album, (int, str)) else album['id'])
+        if row is None:
+            raise KeyError('no such album: %r' % (album,))
+        if row['kind'] != 'smart':
+            raise ValueError('%r is not a smart album' % (row['name'],))
+        return (smart_search(**json.loads(row['query']))
+                if row['query'] else smart_search((), 'all'))
+
+    def smart_conditions(self, album):
+        return self.smart_query(album)['conditions']
+
+    def set_smart_query(self, album, conditions=None, match=None):
+        """Rewrite a smart album's search. Returns the stored query.
+
+        *conditions* or *match* alone, so "AND or OR" is one call that does not
+        have to restate the conditions — which is what the guide's Match combo is.
+        """
+        current = self.smart_query(album)
+        album_id = self.album_id(album)
+        query = smart_search(
+            current['conditions'] if conditions is None else conditions,
+            current['match'] if match is None else match)
+        with self._lock:
+            self.db.execute('UPDATE album SET query = ? WHERE id = ?',
+                            (json.dumps(query, sort_keys=True), album_id))
+            self.db.commit()
+        return query
+
+    def set_condition(self, album, index, condition):
+        """Replace one condition. "Editable afterwards, condition by condition."
+
+        A smart album with four conditions is edited by changing the third, and a
+        caller that has to hand back all four to do it will sooner or later hand
+        back three.
+        """
+        conditions = list(self.smart_conditions(album))
+        conditions[index] = condition                 # IndexError, rather than append
+        return self.set_smart_query(album, conditions)
+
+    def add_condition(self, album, condition):
+        return self.set_smart_query(
+            album, list(self.smart_conditions(album)) + [condition])
+
+    def remove_condition(self, album, index):
+        conditions = list(self.smart_conditions(album))
+        del conditions[index]
+        return self.set_smart_query(album, conditions)
 
     # -- what the Library grid reads --------------------------------------
 
@@ -1137,6 +1629,215 @@ def include_folder(catalogue, path, tags=(), should_stop=None, batch=SCAN_BATCH)
             for tag_id in tag_ids:
                 catalogue.tag_photo(row['id'], tag_id)
     return result
+
+
+# --------------------------------------------------------------------------
+# Chapter 3 — Managing folders (p. 21)
+# --------------------------------------------------------------------------
+#
+# The guide is unusually explicit that this is the *real* hierarchy and not a
+# view of one: "Rename Folder: Changes the folder's name in PhotoStack **and
+# Windows**", and Remove offers to delete the contents off the disk. So every
+# function here does two things — the disk, and the catalogue — and the order
+# matters in both directions:
+#
+# * **Rename does the disk first.** If ``os.rename`` fails, nothing has been
+#   written to the catalogue and the Library still describes the disk
+#   accurately. Rewriting the rows first and then failing to move the files
+#   would leave every row an orphan.
+# * **Remove does the catalogue first**, for the mirror reason: the catalogue is
+#   a cache of the disk, so a folder forgotten whose files are still there is
+#   recoverable by including it again, while files deleted whose rows survive
+#   leave the Library pointing at nothing.
+#
+# And the default is the safe one. *Remove from the Library* leaves the files
+# alone unless it is asked, in as many words, to delete them.
+
+
+def create_folder(catalogue, parent, name, watched=None):
+    """*Create Folder* (p. 21) — on the disk, then in the catalogue.
+
+    ``watched`` defaults to whatever the parent is: a new folder inside a watched
+    tree is already covered by the parent's watch, and one made outside any
+    watched folder should not quietly enrol itself.
+    """
+    parent = os.path.abspath(parent)
+    if not os.path.isdir(parent):
+        raise ValueError('not a folder: %s' % parent)
+    if not name or os.sep in name or name in ('.', '..'):
+        raise ValueError('not a folder name: %r' % (name,))
+    path = os.path.join(parent, name)
+    if os.path.exists(path):
+        raise ValueError('already there: %s' % path)
+    os.mkdir(path)
+    parent_row = catalogue.folder(parent)
+    if watched is None:
+        watched = bool(parent_row and parent_row['watched'])
+    catalogue.ensure_folder(path, watched=watched,
+                            parent_id=parent_row['id'] if parent_row else None)
+    return path
+
+
+def rename_folder(catalogue, path, name):
+    """*Rename Folder* (p. 21) — "in PhotoStack **and** Windows". Returns the path.
+
+    The file moves, so the rows move with it: :meth:`Catalogue.move_rows` keeps
+    every photo id, which is what keeps the ratings, the tags, the captions and
+    the album memberships attached to a photo that has just been moved. The
+    alternative — leaving the rows and letting the next rescan notice — loses all
+    of it, because to a rescan a renamed file is a file that went and a stranger
+    that arrived.
+    """
+    path = os.path.abspath(path)
+    if not os.path.isdir(path):
+        raise ValueError('not a folder: %s' % path)
+    if not name or os.sep in name or name in ('.', '..'):
+        raise ValueError('not a folder name: %r' % (name,))
+    target = os.path.join(os.path.dirname(path), name)
+    if target == path:
+        return path
+    if os.path.exists(target):
+        raise ValueError('already there: %s' % target)
+    os.rename(path, target)                  # the disk first — see the note above
+    catalogue.move_rows(path, target)
+    return target
+
+
+def remove_folder(catalogue, path, delete_files=False):
+    """*Remove from the Library* (p. 21). The files stay unless asked otherwise.
+
+    ``delete_files`` is the guide's own tick box, and it is ``False``: a user who
+    meant "stop watching this" and got "delete two thousand photos" has lost
+    something no undo in this app can give back. When it *is* asked for, the
+    folder goes to the desktop's Trash **whole** rather than being walked and
+    unlinked — one move, reversible from the file manager, and the files that
+    were never photos go with their folder instead of being left behind in an
+    empty tree.
+
+    Returns a :class:`RemoveResult`.
+    """
+    path = os.path.abspath(path)
+    result = RemoveResult(path)
+    result.folders, result.photos = catalogue.forget_folder(path)
+    if delete_files and os.path.isdir(path):
+        result.trashed = trash(path)
+    return result
+
+
+class RemoveResult:
+    """What *Remove from the Library* forgot, and where the folder went."""
+
+    __slots__ = ('path', 'folders', 'photos', 'trashed')
+
+    def __init__(self, path):
+        self.path = path
+        self.folders = self.photos = 0
+        #: Where in the Trash the folder landed, or ``None`` if it was left alone.
+        self.trashed = None
+
+    def __repr__(self):
+        return ('<RemoveResult %s folders=%d photos=%d trashed=%r>'
+                % (self.path, self.folders, self.photos, self.trashed))
+
+
+def move_photos(catalogue, paths, dest):
+    """Photos dragged between folders (p. 21). The rows follow the files.
+
+    One file at a time and the catalogue updated per file, because a drag of
+    four hundred photos that fails on the three hundredth must leave the
+    Library describing where the first two hundred and ninety-nine actually are.
+    """
+    dest = os.path.abspath(dest)
+    if not os.path.isdir(dest):
+        raise ValueError('not a folder: %s' % dest)
+    folder_row = catalogue.folder(dest)
+    folder_id = (folder_row['id'] if folder_row
+                 else catalogue.ensure_folder(dest, watched=False))
+    moved = []
+    for source in [paths] if isinstance(paths, str) else list(paths):
+        source = os.path.abspath(source)
+        if os.path.dirname(source) == dest:
+            continue
+        target = _free_name(dest, os.path.basename(source))
+        shutil.move(source, target)
+        with catalogue._lock:
+            catalogue.db.execute(
+                'UPDATE photo SET path = ?, folder_id = ? WHERE path = ?',
+                (target, folder_id, source))
+            catalogue.db.commit()
+        moved.append(target)
+    return moved
+
+
+def trash(path):
+    """Send a file to the desktop's Trash, per the XDG trash specification.
+
+    ``~/.local/share/Trash/files`` with a ``.trashinfo`` beside it in ``info``,
+    which is what makes *Restore* work in the file manager. *Deleting photos*
+    (p. 49) is its own box and will want this too; it is here because the one
+    destructive branch of *Remove from the Library* must not be an ``unlink``.
+    """
+    path = os.path.abspath(path)
+    home = os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share')
+    bin_dir = os.path.join(home, 'Trash')
+    files, info = os.path.join(bin_dir, 'files'), os.path.join(bin_dir, 'info')
+    os.makedirs(files, exist_ok=True)
+    os.makedirs(info, exist_ok=True)
+    target = _free_name(files, os.path.basename(path))
+    # The .trashinfo is written first: a file in `files` with no `info` beside it
+    # is an orphan the file manager cannot restore or even name.
+    with open(os.path.join(info, os.path.basename(target) + '.trashinfo'),
+              'w', encoding='utf-8') as fh:
+        fh.write('[Trash Info]\nPath=%s\nDeletionDate=%s\n'
+                 % (path, time.strftime('%Y-%m-%dT%H:%M:%S')))
+    shutil.move(path, target)
+    return target
+
+
+# --------------------------------------------------------------------------
+# Chapter 3 — Creating albums (p. 25) and the Quick album (p. 28)
+# --------------------------------------------------------------------------
+#
+# The catalogue holds all of the behaviour; what is here is the two creation
+# routes the guide names that are not just "a new empty album": *from the
+# selection*, and *from the Quick album*. Both are one call so that the dialog
+# behind them has nothing to get wrong.
+
+
+def album_from_selection(catalogue, name, paths):
+    """*Create album from selection* (p. 25). Nothing is copied.
+
+    The album holds photo ids, so a photo already in three albums is in four and
+    there is still one file on the disk — which is the claim the guide makes and
+    the one this is written to keep.
+    """
+    return catalogue.create_album(name, photos=[catalogue.photo_id(p) for p in paths])
+
+
+def album_from_quick(catalogue, name, empty=False):
+    """*Create album from the Quick album* (p. 28).
+
+    ``empty=True`` is the guide's "and clear it afterwards": the Quick album is
+    a staging area, and the point of turning it into a real album is usually to
+    start the next one.
+    """
+    quick = catalogue.quick_album()
+    album_id = catalogue.create_album(name, photos=catalogue.album_photo_ids(quick))
+    if empty:
+        for photo_id in catalogue.album_photo_ids(quick):
+            catalogue.remove_from_album(quick, photo_id)
+    return album_id
+
+
+def set_quick(catalogue, photo, on=True):
+    """The thumbnail's corner (p. 28): in the Quick album, or out of it."""
+    quick = catalogue.quick_album()
+    photo_id = catalogue.photo_id(photo)
+    if on:
+        catalogue.add_to_album(quick, photo_id)
+    else:
+        catalogue.remove_from_album(quick, photo_id)
+    return bool(on)
 
 
 # --------------------------------------------------------------------------
@@ -2205,6 +2906,10 @@ def _build_widgets():
         activated = Signal(str)
         #: The geo-tag badge was clicked, which is how p. 32 reaches chapter 4.
         map_requested = Signal(str)
+        #: The thumbnail's corner was clicked — the Quick album's one gesture
+        #: (p. 28). ``(path, wanted)``, and the view does the catalogue work, so
+        #: the grid stays a view of rows and nothing else.
+        quick_toggled = Signal(str, bool)
 
         def __init__(self, loader=None, parent=None):
             super().__init__(parent)
@@ -2340,6 +3045,20 @@ def _build_widgets():
                 out[key] = (x + w - (n + 1) * step - 2, y + 2, step, step)
             return out
 
+        def quick_rect(self, index):
+            """The corner that adds a photo to the Quick album (p. 28).
+
+            The *top-left* corner, where the badges are the top-right: the one
+            gesture the Quick album has must not land on the badge that reports
+            it, or clicking the star to see what it means would turn it off.
+            """
+            x, y, w, _h = self._cells[index]
+            step = max(12, min(20, self.cell // 7))
+            return (x + 2, y + 2, step, step)
+
+        def in_quick(self, index):
+            return 'quick' in self.badges(index)
+
         # -- selection, p. 24 ------------------------------------------------
 
         def select(self, indices, emit=True):
@@ -2428,6 +3147,12 @@ def _build_widgets():
             pos = e.position().toPoint()
             index = self._at(pos)
             if index is not None:
+                qx, qy, qw, qh = self.quick_rect(index)
+                if qx <= pos.x() < qx + qw and qy <= pos.y() < qy + qh:
+                    # The corner is the gesture, so it does not also select:
+                    # p. 28's whole point is collecting photos as you pass them.
+                    self.quick_toggled.emit(self.path(index), not self.in_quick(index))
+                    return
                 for key, (bx, by, bw, bh) in self.badge_rects(index).items():
                     if key == 'geotagged' and bx <= pos.x() < bx + bw and by <= pos.y() < by + bh:
                         self.map_requested.emit(self.path(index))
@@ -2546,6 +3271,12 @@ def _build_widgets():
                 p.fillRect(QRect(bx, by, bw, bh), QColor(0, 0, 0, 110))
                 p.setPen(QColor('#ffffff'))
                 p.drawText(QRect(bx, by, bw, bh), Qt.AlignCenter, glyphs[key])
+            # The Quick album's corner (p. 28): a hollow star until the photo is
+            # in it, so the gesture is discoverable without being loud.
+            qx, qy, qw, qh = self.quick_rect(index)
+            p.setPen(QColor(255, 255, 255, 200 if self.in_quick(index) else 110))
+            p.drawText(QRect(qx, qy, qw, qh), Qt.AlignCenter,
+                       '★' if self.in_quick(index) else '☆')
 
         def _paint_maximised(self, p):
             path = self.path(self.maximised)
@@ -2616,7 +3347,12 @@ def _build_widgets():
             self.grid.activated.connect(self.open_in_editor)
             self.grid.selection_changed.connect(self._refresh_metadata)
             self.grid.map_requested.connect(self._map_requested)
+            self.grid.quick_toggled.connect(self._quick_toggled)
             self._organize_tree = self._metadata_label = None
+            #: ``None`` for the whole Library, else ``('folder', path)`` or
+            #: ``('album', id)`` — what the Organize tab last chose.
+            self.scope = None
+            self._scoping = False
 
         # -- the catalogue behind it -----------------------------------------
 
@@ -2628,7 +3364,7 @@ def _build_widgets():
 
         def refresh(self):
             """Reload the grid, the Organize tab and the count from the catalogue."""
-            rows = self.open_catalogue().library_rows()
+            rows = self.scoped_rows(self.open_catalogue().library_rows())
             self.grid.set_photos(rows)
             self.count_lbl.setText('%d photo%s' % (len(rows), '' if len(rows) == 1 else 's'))
             self._refresh_organize()
@@ -2685,6 +3421,9 @@ def _build_widgets():
             """
             tree = QTreeWidget()
             tree.setHeaderHidden(True)
+            tree.currentItemChanged.connect(self._scope_chosen)
+            tree.setContextMenuPolicy(Qt.CustomContextMenu)
+            tree.customContextMenuRequested.connect(self._organize_menu)
             self._organize_tree = tree
             body = QWidget()
             v = QVBoxLayout(body)
@@ -2707,27 +3446,117 @@ def _build_widgets():
             return (win._dock('Organize', body), win._dock('Metadata', mbody))
 
         def _refresh_organize(self):
+            """Rebuild the Organize tab: folders, albums, smart albums, tags.
+
+            The folders are **nested**, because p. 21's hierarchy is the real one
+            — a flat list of absolute paths was what this tab had while the
+            catalogue was all there was, and it cannot show a folder inside a
+            folder, which is the thing the box is about.
+            """
             tree = self._organize_tree
             if tree is None or self.catalogue is None:
                 return
+            chosen = self.scope
+            # The guard covers the whole rebuild and not only the reselect at the
+            # end: `QTreeWidget.clear()` emits `currentItemChanged(None, old)`,
+            # which without this reads as "the user chose nothing" and throws the
+            # scope away. Measured — scope to an album, star a thumbnail, and the
+            # grid jumped back to the whole Library.
+            self._scoping = True
+            try:
+                self._build_organize(tree, chosen)
+            finally:
+                self._scoping = False
+
+        def _build_organize(self, tree, chosen):
             tree.clear()
-            for label, rows in (
-                    ('Folders', [r['path'] for r in self.catalogue.query(
-                        'SELECT path FROM folder ORDER BY path')]),
-                    ('Albums', [r['name'] for r in self.catalogue.query(
-                        'SELECT name FROM album ORDER BY name')]),
-                    ('Tags', [r['name'] for r in self.catalogue.query(
-                        'SELECT name FROM tag ORDER BY name')])):
+            folders = QTreeWidgetItem(['Folders'])
+            tree.addTopLevelItem(folders)
+            self._add_folder_items(folders, self.catalogue.folders(parent_id=None))
+            for label, kind in (('Albums', 'album'), ('Smart Albums', 'smart'),
+                                ('Quick Album', 'quick')):
                 head = QTreeWidgetItem([label])
                 tree.addTopLevelItem(head)
-                for text in rows:
-                    # The folder's own name on the row, the path to it on hover:
-                    # a tab full of elided absolute paths tells nobody anything.
-                    item = QTreeWidgetItem([os.path.basename(text.rstrip(os.sep))
-                                            or text if label == 'Folders' else text])
-                    item.setToolTip(0, text)
+                for row in self.catalogue.albums(kind):
+                    item = QTreeWidgetItem([row['name']])
+                    item.setData(0, Qt.UserRole, ('album', row['id']))
                     head.addChild(item)
                 head.setExpanded(True)
+            tags = QTreeWidgetItem(['Tags'])
+            tree.addTopLevelItem(tags)
+            for row in self.catalogue.query('SELECT name FROM tag ORDER BY name'):
+                tags.addChild(QTreeWidgetItem([row['name']]))
+            tags.setExpanded(True)
+            folders.setExpanded(True)
+            if chosen is not None:
+                self._select_scope(chosen)
+
+        def _add_folder_items(self, parent_item, rows):
+            """One item per folder, its children beneath it, recursively.
+
+            The folder's own name on the row and the path to it on hover: a tab
+            full of elided absolute paths tells nobody anything.
+            """
+            for row in rows:
+                item = QTreeWidgetItem([os.path.basename(row['path'].rstrip(os.sep))
+                                        or row['path']])
+                item.setToolTip(0, row['path'])
+                item.setData(0, Qt.UserRole, ('folder', row['path']))
+                parent_item.addChild(item)
+                self._add_folder_items(item, self.catalogue.folders(row['id']))
+                item.setExpanded(True)
+
+        def _select_scope(self, scope):
+            """Put the highlight back on the node the grid is scoped to."""
+            stack = [self._organize_tree.topLevelItem(n)
+                     for n in range(self._organize_tree.topLevelItemCount())]
+            while stack:
+                item = stack.pop()
+                if item.data(0, Qt.UserRole) == scope:
+                    self._organize_tree.setCurrentItem(item)
+                    return True
+                stack.extend(item.child(n) for n in range(item.childCount()))
+            return False
+
+        # -- what the grid is showing: everything, a folder, or an album -------
+
+        def _scope_chosen(self, item, _previous=None):
+            # Every rebuild of the tree is two ``currentItemChanged``s of its own
+            # — one from ``clear()`` and one from putting the highlight back — and
+            # neither is the user choosing anything. Without the guard, choosing a
+            # folder would refresh, which would reselect, which would refresh.
+            if self._scoping:
+                return
+            self.set_scope(item.data(0, Qt.UserRole) if item is not None else None)
+
+        def set_scope(self, scope):
+            """Show the whole Library (``None``), one folder tree, or one album.
+
+            *Open folder* (p. 21) and clicking an album (p. 25) are the same
+            gesture on the same tab, so they are one method — and because a smart
+            album's membership is a query, scoping to one re-evaluates it rather
+            than reading anything that was stored.
+            """
+            self.scope = scope
+            self.refresh()
+            return self.grid.rows
+
+        def scoped_rows(self, rows):
+            if self.scope is None:
+                return rows
+            what, key = self.scope
+            if what == 'folder':
+                prefix = key.rstrip(os.sep) + os.sep
+                return [r for r in rows
+                        if r['path'] == key or r['path'].startswith(prefix)]
+            if self.catalogue.album(key) is None:
+                # The album went while the grid was scoped to it — deleted from
+                # another window, or its catalogue replaced. Fall back to the
+                # whole Library rather than raising at a repaint.
+                self.scope = None
+                return rows
+            wanted = set(self.catalogue.album_photo_ids(key))
+            return [r for r in rows if r['id'] in wanted]
 
         def _refresh_metadata(self):
             if self._metadata_label is None:
@@ -2746,6 +3575,24 @@ def _build_widgets():
             m = QMenu('&Library', win.menuBar())
             m.addAction(win.act('&Include Folder…', self.include_folder))
             m.addAction(win.act('&Rescan Library', self.rescan))
+            m.addSeparator()
+            # Managing folders (p. 21) — on the folder the Organize tab is on.
+            m.addAction(win.act('&New Folder…', self.new_folder))
+            m.addAction(win.act('Re&name Folder…', self.rename_folder))
+            m.addAction(win.act('Remove Folder from the Library…', self.remove_folder))
+            m.addSeparator()
+            # Creating albums (p. 25), the Quick album (p. 28), smart ones (p. 29).
+            m.addAction(win.act('New &Album…', self.new_album))
+            m.addAction(win.act('New Album from &Selection…',
+                                lambda: self.new_album(from_selection=True)))
+            m.addAction(win.act('New Album from the &Quick Album…',
+                                self.new_album_from_quick))
+            m.addAction(win.act('New S&mart Album…', self.new_smart_album))
+            m.addSeparator()
+            m.addAction(win.act('Add to the &Quick Album', self.add_to_quick))
+            m.addAction(win.act('&Delete from Album', self.remove_from_album))
+            m.addAction(win.act('Show the &Whole Library',
+                                lambda: self.set_scope(None)))
             m.addSeparator()
             m.addAction(win.act('Select &All', self.grid.select_all, 'Ctrl+A'))
             m.addAction(win.act('&Maximise / Restore', self.grid.toggle_maximise))
@@ -2793,6 +3640,282 @@ def _build_widgets():
             result = self.open_catalogue().rescan()
             self.refresh()
             return result
+
+        # -- Managing folders, p. 21 -------------------------------------------
+
+        def chosen_folder(self):
+            """The folder the Organize tab is on, or ``None``."""
+            if self.scope and self.scope[0] == 'folder':
+                return self.scope[1]
+            return None
+
+        def new_folder(self, parent=None, name=None):
+            parent = parent or self.chosen_folder()
+            if parent is None:
+                return None
+            if name is None:
+                name = self._ask('New Folder', 'Name of the new folder in %s:'
+                                 % os.path.basename(parent.rstrip(os.sep)))
+            if not name:
+                return None
+            path = create_folder(self.open_catalogue(), parent, name)
+            self.refresh()
+            return path
+
+        def rename_folder(self, path=None, name=None):
+            """*Rename Folder* — "in PhotoStack and Windows", so the file moves."""
+            path = path or self.chosen_folder()
+            if path is None:
+                return None
+            if name is None:
+                name = self._ask('Rename Folder', 'New name:',
+                                 os.path.basename(path.rstrip(os.sep)))
+            if not name:
+                return None
+            target = rename_folder(self.open_catalogue(), path, name)
+            if self.scope == ('folder', path):
+                self.scope = ('folder', target)
+            self.refresh()
+            return target
+
+        def remove_folder(self, path=None, delete_files=None):
+            """*Remove from the Library*, with the guide's tick box in front of it.
+
+            The dialog's default button is *Keep the files*, and the destructive
+            answer is a separate button rather than a checkbox somebody can leave
+            ticked from last time: this is the one gesture in the Organize tab
+            that can cost photos.
+            """
+            path = path or self.chosen_folder()
+            if path is None:
+                return None
+            if delete_files is None:
+                from PySide6.QtWidgets import QMessageBox
+                box = QMessageBox(self)
+                box.setWindowTitle('Remove from the Library')
+                box.setText('Remove “%s” from the Library?'
+                            % os.path.basename(path.rstrip(os.sep)))
+                box.setInformativeText(
+                    'The photos can stay on the disk, or go to the Trash with '
+                    'the folder.')
+                keep = box.addButton('Keep the Files', QMessageBox.AcceptRole)
+                box.addButton('Move to Trash', QMessageBox.DestructiveRole)
+                box.addButton(QMessageBox.Cancel)
+                box.setDefaultButton(keep)
+                box.exec()
+                clicked = box.clickedButton()
+                if clicked is None or box.buttonRole(clicked) == QMessageBox.RejectRole:
+                    return None
+                delete_files = clicked is not keep
+            result = remove_folder(self.open_catalogue(), path, delete_files)
+            if self.scope == ('folder', path):
+                self.scope = None
+            self.refresh()
+            return result
+
+        def move_to_folder(self, dest, paths=None):
+            """Photos dragged from the grid onto a folder (p. 21)."""
+            paths = self.grid.selected_paths() if paths is None else paths
+            moved = move_photos(self.open_catalogue(), paths, dest)
+            self.refresh()
+            return moved
+
+        # -- Creating albums, p. 25, and the Quick album, p. 28 -----------------
+
+        def chosen_album(self):
+            if self.scope and self.scope[0] == 'album':
+                return self.scope[1]
+            return None
+
+        def new_album(self, name=None, from_selection=False):
+            """*Create album*, empty or from the selection — one dialog, p. 25."""
+            if name is None:
+                name = self._ask('New Album', 'Name of the new album:')
+            if not name:
+                return None
+            cat = self.open_catalogue()
+            album_id = (album_from_selection(cat, name, self.grid.selected_paths())
+                        if from_selection else cat.create_album(name))
+            self.refresh()
+            return album_id
+
+        def new_album_from_quick(self, name=None, empty=False):
+            if name is None:
+                name = self._ask('New Album', 'Name for the Quick album’s photos:')
+            if not name:
+                return None
+            album_id = album_from_quick(self.open_catalogue(), name, empty)
+            self.refresh()
+            return album_id
+
+        def rename_album(self, album=None, name=None):
+            album = self.chosen_album() if album is None else album
+            if album is None:
+                return None
+            cat = self.open_catalogue()
+            row = cat.album(album)
+            if row is None:
+                return None
+            if row['kind'] == 'quick':
+                return self._refuse('The Quick album cannot be renamed.')
+            if name is None:
+                name = self._ask('Rename Album', 'New name:', row['name'])
+            if not name:
+                return None
+            cat.rename_album(album, name)
+            self.refresh()
+            return album
+
+        def delete_album(self, album=None):
+            """Delete an album. The photos stay — p. 25 is explicit about it."""
+            album = self.chosen_album() if album is None else album
+            if album is None:
+                return None
+            cat = self.open_catalogue()
+            row = cat.album(album)
+            if row is None:
+                return None
+            if row['kind'] == 'quick':
+                return self._refuse('The Quick album cannot be deleted.')
+            cat.delete_album(album)
+            if self.scope == ('album', row['id']):
+                self.scope = None
+            self.refresh()
+            return row['id']
+
+        def add_to_album(self, album, paths=None):
+            paths = self.grid.selected_paths() if paths is None else paths
+            cat = self.open_catalogue()
+            album_id = cat.album_id(album)
+            for path in paths:
+                cat.add_to_album(album_id, cat.photo_id(path))
+            self.refresh()
+            return album_id
+
+        def remove_from_album(self, album=None, paths=None):
+            """*Delete from Album* — which does not delete the photo (p. 25)."""
+            album = self.chosen_album() if album is None else album
+            if album is None:
+                return None
+            paths = self.grid.selected_paths() if paths is None else paths
+            cat = self.open_catalogue()
+            for path in paths:
+                cat.remove_from_album(album, path)
+            self.refresh()
+            return len(paths)
+
+        def add_to_quick(self, paths=None):
+            paths = self.grid.selected_paths() if paths is None else paths
+            cat = self.open_catalogue()
+            for path in paths:
+                set_quick(cat, path, True)
+            self.refresh()
+            return len(paths)
+
+        def _quick_toggled(self, path, wanted):
+            set_quick(self.open_catalogue(), path, wanted)
+            self.refresh()
+            return wanted
+
+        # -- Creating smart albums, p. 29 ---------------------------------------
+
+        def new_smart_album(self, name=None, conditions=None, match='all'):
+            """A saved search. The conditions are the caller's, or the dialog's.
+
+            The dialog is one row per condition with a field, an operator and a
+            value, which is :data:`CONDITION_FIELDS` rendered — so a condition
+            field added later (the map boundary, p. 53) appears in it without
+            this method changing at all.
+            """
+            if name is None:
+                name = self._ask('New Smart Album', 'Name of the smart album:')
+            if not name:
+                return None
+            if conditions is None:
+                conditions = self._ask_condition()
+                if conditions is None:
+                    return None
+            album_id = self.open_catalogue().create_album(
+                name, kind='smart', conditions=conditions, match=match)
+            self.refresh()
+            return album_id
+
+        def _ask_condition(self):
+            """One condition, through the three combos the guide's dialog has."""
+            from PySide6.QtWidgets import QInputDialog
+            fields = sorted(CONDITION_FIELDS)
+            field, ok = QInputDialog.getItem(self, 'Condition', 'Match on:',
+                                             fields, 0, False)
+            if not ok:
+                return None
+            ops = list(CONDITION_FIELDS[field])
+            op, ok = QInputDialog.getItem(self, 'Condition', '%s:' % field,
+                                          ops, 0, False)
+            if not ok:
+                return None
+            value, ok = QInputDialog.getText(self, 'Condition', 'Value:')
+            if not ok:
+                return None
+            return [{'field': field, 'op': op, 'value': value}]
+
+        # -- the Organize tab's context menu -------------------------------------
+
+        def _organize_menu(self, pos):
+            tree = self._organize_tree
+            item = tree.itemAt(pos)
+            if item is None:
+                return None
+            what = item.data(0, Qt.UserRole)
+            m = self._hint(QMenu(tree))
+            if what and what[0] == 'folder':
+                path = what[1]
+                m.addAction('Open Folder', lambda: self.set_scope(('folder', path)))
+                m.addAction('New Folder…', lambda: self.new_folder(path))
+                m.addAction('Rename Folder…', lambda: self.rename_folder(path))
+                m.addAction('Remove from the Library…',
+                            lambda: self.remove_folder(path))
+            elif what and what[0] == 'album':
+                album_id = what[1]
+                row = self.open_catalogue().album(album_id)
+                m.addAction('Open Album', lambda: self.set_scope(('album', album_id)))
+                if row and row['kind'] != 'quick':
+                    m.addAction('Rename Album…', lambda: self.rename_album(album_id))
+                    m.addAction('Delete Album', lambda: self.delete_album(album_id))
+                if row and row['kind'] == 'album':
+                    m.addAction('Add the Selection',
+                                lambda: self.add_to_album(album_id))
+                    m.addAction('Delete the Selection from Album',
+                               lambda: self.remove_from_album(album_id))
+            else:
+                m.addAction('Show the Whole Library', lambda: self.set_scope(None))
+            m.exec(tree.viewport().mapToGlobal(pos))
+            return m
+
+        def _hint(self, menu):
+            """Put a menu built after ``__init__`` through the window's hint kit.
+
+            ``paint.install_menu_hints`` reaches the menus standing at the end of
+            ``Main.__init__`` and no others, so a menu built on a right-click is
+            exactly the hint-blind case the kit's own comment names. The import
+            is late because ``paint`` imports *this* module and not the other way
+            round, and absent when a case builds the view on its own.
+            """
+            try:
+                import paint
+            except ImportError:                             # pragma: no cover
+                return menu
+            return paint.hint_menu(menu)
+
+        def _ask(self, title, prompt, text=''):
+            from PySide6.QtWidgets import QInputDialog
+            name, ok = QInputDialog.getText(self, title, prompt, text=text)
+            return name.strip() if ok else None
+
+        def _refuse(self, message):
+            """Say no where the guide says no, rather than doing nothing."""
+            if self.win is not None:
+                self.win.statusBar().showMessage(message, 4000)
+            return None
 
         def shutdown(self):
             self.loader.close()
