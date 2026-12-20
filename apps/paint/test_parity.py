@@ -8338,6 +8338,520 @@ class TestLibraryView(unittest.TestCase):
         self.assertIsNone(cat.stack_of(again) if cat.photo(again) else None,
                           'an unrelated save was stacked on the stitch frames')
 
+    # -- Filtering, ch. 5 pp. 61-66, and the smart search of p. 5 ----------
+
+    def tab(self, view):
+        """The Organize tree, shown and sized so its nodes can be clicked.
+
+        ``organize_tab`` builds the dock but does not show it, which is enough
+        for a case that reads the items. Chapter 5's gesture is a *click*, with
+        modifiers, and ``visualItemRect`` of an unshown tree is empty -- so a
+        case that drives the real gesture needs the real layout.
+        """
+        tree = self.organize_tab(view)
+        tree.resize(280, 900)
+        tree.show()
+        return tree
+
+    def tab_click(self, tree, data, mods=Qt.NoModifier):
+        """Click the node carrying *data*, with *mods*. The real gesture.
+
+        Left button, through ``QTest`` on the viewport, so the Shift-click and
+        the Ctrl-click chapter 5 asks for are Qt's own extended selection and
+        not a modifier check this suite wrote to pass itself.
+        """
+        from PySide6.QtTest import QTest
+        item = self._tree_item(tree, data)
+        self.assertIsNotNone(item, 'the Organize tab has no node for %r' % (data,))
+        parent = item.parent()
+        while parent is not None:                       # a collapsed category
+            parent.setExpanded(True)                    # has no rect to click
+            parent = parent.parent()
+        tree.scrollToItem(item)
+        rect = tree.visualItemRect(item)
+        self.assertFalse(rect.isEmpty(),
+                         'the node for %r is not laid out' % (data,))
+        QTest.mouseClick(tree.viewport(), Qt.LeftButton, mods, rect.center())
+        return item
+
+    @staticmethod
+    def names(view):
+        return sorted(os.path.basename(r['path']) for r in view.grid.rows)
+
+    def _library(self, view, paths):
+        """Every photo is in the grid and the filter set is empty."""
+        self.assertEqual(view.filters, {})
+        self.assertEqual(self.names(view),
+                         sorted(os.path.basename(p) for p in paths))
+
+    def test_filtering_by_album_shows_only_that_albums_photos(self):
+        """p. 61, clicked on the real tab -- "and smart albums filter identically".
+
+        Three claims, and the third is the one the guide makes and a lazy build
+        would miss: an ordinary album narrows the grid to its members, a *smart*
+        album clicked on the same tab narrows it to the same photos by
+        re-evaluating its query rather than reading a list, and Ctrl-clicking a
+        second album **unions** -- because two albums chosen at once is "show me
+        both", not "show me what is in both".
+
+        The smart album's membership is asserted against ``album_photo``, which
+        must stay empty: a saved search that quietly materialises itself would
+        pass this case while making ``L-10``'s claim false.
+        """
+        pics = self.dir('pics')
+        paths = [_colour_jpeg(os.path.join(pics, name), rgb) for name, rgb in
+                 (('harbour.jpg', (200, 90, 40)), ('sunset.jpg', (40, 90, 200)),
+                  ('tree.png', (40, 200, 90)))]
+        # a PNG as well as the JPEGs, so the smart album's File Format condition
+        # picks out a real subset rather than the whole Library
+        from PIL import Image
+        Image.new('RGB', (64, 48), (40, 200, 90)).save(paths[2])
+
+        v = self.view(paths, cell=64, size=(420, 400))
+        cat = v.catalogue
+        holiday = cat.create_album('Holiday', photos=paths[:1])
+        trips = cat.create_album('Trips', photos=[paths[1]])
+        pngs = cat.create_album('PNGs only', kind='smart', conditions=[
+            {'field': 'format', 'op': 'is', 'value': 'png'}])
+        tree = self.tab(v)
+        self._library(v, paths)
+
+        # one album, clicked
+        self.tab_click(tree, ('album', holiday))
+        self.assertEqual(v.filters, {'album': (holiday,)})
+        self.assertEqual(self.names(v), ['harbour.jpg'])
+        self.assertEqual(v.count_lbl.text(), '1 photo')
+
+        # a smart album, the same gesture, and nothing stored to read
+        self.tab_click(tree, ('album', pngs))
+        self.assertEqual(self.names(v), ['tree.png'],
+                         'a smart album did not filter like an album')
+        self.assertEqual(
+            cat.query('SELECT * FROM album_photo WHERE album_id = ?', (pngs,)), [],
+            'the smart album materialised itself to be filtered on')
+        # ...and it is still a query: a photo that starts matching joins it
+        later = os.path.join(pics, 'later.png')
+        Image.new('RGB', (64, 48), (90, 90, 90)).save(later)
+        cat.add_photo(later)
+        v.refresh()
+        self.assertEqual(self.names(v), ['later.png', 'tree.png'])
+
+        # Ctrl-click a second album: the union, not the intersection
+        self.tab_click(tree, ('album', holiday))
+        self.tab_click(tree, ('album', trips), Qt.ControlModifier)
+        self.assertEqual(sorted(v.filters['album']), sorted([holiday, trips]))
+        self.assertEqual(self.names(v), ['harbour.jpg', 'sunset.jpg'],
+                         'two albums chosen at once did not union')
+
+        # the tab shows both of them highlighted after the rebuild a refresh is,
+        # so the next click is read against a selection the user can see
+        v.refresh()
+        self.assertEqual(
+            sorted(tuple(i.data(0, Qt.UserRole)) for i in tree.selectedItems()),
+            sorted([('album', holiday), ('album', trips)]),
+            'the Organize tab forgot half of the filter it is showing')
+
+        # an album deleted under the filter drops that key and nothing else
+        cat.delete_album(trips)
+        v.refresh()
+        self.assertEqual(v.filters, {'album': (holiday,)})
+        self.assertEqual(self.names(v), ['harbour.jpg'])
+
+    def test_filtering_by_folder_shows_only_that_folders_photos(self):
+        """p. 62, over p. 16's included folders -- and over p. 21's hierarchy.
+
+        A folder filter is the folder **and everything under it**, because p. 21
+        is explicit that the tab's tree is the real one: clicking *pics* when
+        *pics/harbour* is inside it has to show the harbour shots too, or the
+        parent node means something no user would guess.
+
+        Driven through ``include_folder``, which is the gesture that puts a
+        folder on the tab at all, so the nodes clicked here are the ones p. 16
+        creates rather than rows this case wrote.
+        """
+        pics = self.dir('pics')
+        harbour = self.dir('pics', 'harbour')
+        other = self.dir('other')
+        top = _colour_jpeg(os.path.join(pics, 'top.jpg'), (200, 90, 40))
+        inner = _colour_jpeg(os.path.join(harbour, 'boat.jpg'), (40, 90, 200))
+        away = _colour_jpeg(os.path.join(other, 'away.jpg'), (40, 200, 90))
+
+        v = self.view([], cell=64, size=(420, 400))
+        self.O.include_folder(v.catalogue, pics)
+        self.O.include_folder(v.catalogue, other)
+        v.refresh()
+        tree = self.tab(v)
+        self._library(v, [top, inner, away])
+
+        # the parent folder answers for its branch
+        self.tab_click(tree, ('folder', pics))
+        self.assertEqual(v.filters, {'folder': (pics,)})
+        self.assertEqual(self.names(v), ['boat.jpg', 'top.jpg'],
+                         'a folder filter did not reach the folder inside it')
+
+        # ...and the child answers for itself only
+        self.tab_click(tree, ('folder', harbour))
+        self.assertEqual(self.names(v), ['boat.jpg'])
+
+        # a sibling with a name that is a prefix of nothing: ``pics`` must not
+        # pick up ``pics-old``, which is what a bare ``startswith`` would do
+        old = self.dir('pics-old')
+        stale = _colour_jpeg(os.path.join(old, 'stale.jpg'), (120, 120, 120))
+        self.O.include_folder(v.catalogue, old)
+        self.tab_click(tree, ('folder', pics))
+        self.assertEqual(self.names(v), ['boat.jpg', 'top.jpg'],
+                         'the folder filter matched a sibling by prefix')
+        self.assertTrue(os.path.isfile(stale))
+
+        # Ctrl-click takes two folders that are not neighbours on the tree
+        self.tab_click(tree, ('folder', other))
+        self.tab_click(tree, ('folder', old), Qt.ControlModifier)
+        self.assertEqual(self.names(v), ['away.jpg', 'stale.jpg'],
+                         'Ctrl-click did not take both folders')
+
+    def test_the_date_category_lists_the_dates_actually_present(self):
+        """p. 63: collapsed by default, and it expands to the days there are.
+
+        The claim is about what the category *contains*: one node per day the
+        Library actually has photos on, newest first, plus *No date* last for
+        the photos with none -- and not a calendar. So the case shoots on three
+        days out of five, and requires the tab to offer three.
+
+        The day is the **local** one, and it is cut by the same
+        ``organiser.local_day`` the grid's Date Taken bands are cut by: a photo
+        taken at half past eleven at night must land on the tab under the day
+        the band bar names it, and a second implementation of "which day is
+        this" is how those two come to disagree by one.
+        """
+        pics = self.dir('pics')
+        taken = ('2013:08:08 10:00:00', '2013:08:08 23:30:00',
+                 '2013:08:09 09:00:00', '2014:01:01 00:30:00')
+        paths = [_colour_jpeg(os.path.join(pics, 'd%d.jpg' % n), (200, 90, 40),
+                              taken=when) for n, when in enumerate(taken)]
+        undated = os.path.join(pics, 'undated.png')
+        from PIL import Image
+        Image.new('RGB', (64, 48), (90, 90, 90)).save(undated)
+        paths.append(undated)
+
+        v = self.view(paths, cell=64, size=(420, 400))
+        cat = v.catalogue
+
+        # the days present, off the catalogue, newest first, No date last
+        days = cat.dates_present()
+        self.assertEqual([d['date'] for d in days],
+                         ['2014-01-01', '2013-08-09', '2013-08-08', None])
+        self.assertEqual([d['count'] for d in days], [1, 1, 2, 1])
+        self.assertEqual([d['label'] for d in days],
+                         ['01/01/2014', '09/08/2013', '08/08/2013', 'No date'])
+        # ascending flips the days and leaves No date at the end, which is the
+        # rule every empty bucket in this app follows
+        self.assertEqual([d['date'] for d in cat.dates_present(descending=False)],
+                         ['2013-08-08', '2013-08-09', '2014-01-01', None])
+
+        tree = self.tab(v)
+        category = None
+        for n in range(tree.topLevelItemCount()):
+            if tree.topLevelItem(n).text(0) == 'Date taken':
+                category = tree.topLevelItem(n)
+        self.assertIsNotNone(category, 'the Organize tab has no Date taken category')
+        self.assertFalse(category.isExpanded(),
+                         'the Date taken category is not collapsed by default')
+        self.assertEqual(category.childCount(), 4,
+                         'the category does not hold one node per day present')
+        self.assertEqual(
+            [category.child(n).data(0, Qt.UserRole) for n in range(4)],
+            [('date', '2014-01-01'), ('date', '2013-08-09'),
+             ('date', '2013-08-08'), ('date', None)])
+
+        # the day the tab names is the day the band bar names
+        v.set_group('date')
+        self.assertIn('08/08/2013', v.grid.band_titles())
+        self.assertIn('01/01/2014', v.grid.band_titles())
+        self.assertEqual(self.O.day_label(self.O.local_day(
+            v.catalogue.photo(paths[1])['taken_at'])), '08/08/2013')
+
+        # ...and clicking one filters to it, including the half past eleven shot
+        v.set_group(None)
+        self.tab_click(tree, ('date', '2013-08-08'))
+        self.assertEqual(self.names(v), ['d0.jpg', 'd1.jpg'])
+        self.tab_click(tree, ('date', None))
+        self.assertEqual(self.names(v), ['undated.png'],
+                         'the No date node did not hold the undated photo')
+
+        # a day with nothing left on it leaves the category when the photo does
+        v.set_filters([])
+        self.assertTrue(v.delete_selection(paths=[paths[3]], confirmed=True))
+        self.assertEqual([d['date'] for d in cat.dates_present()],
+                         ['2013-08-09', '2013-08-08', None])
+
+    def test_filtering_by_tag_includes_the_not_tagged_bucket(self):
+        """p. 64: the branch, the **Not tagged** bucket, and the Quick tags.
+
+        *Not tagged* is what the guide sells the filter on -- "tell the
+        processed photos from the unprocessed ones" -- so it is a node of its
+        own under Tags and it is the absence of a tag rather than a tag called
+        nothing.
+
+        The Quick tags come with it, "in any combination", and that phrase
+        forces a decision the guide does not make: *Flagged* and *Not flagged*
+        chosen together are two states of one bit and mean "either", while
+        *Flagged* and *Not rejected* are two different bits and mean both. So
+        the keys union within a bit and intersect across the two, which is the
+        only reading under which any combination is useful -- and it is the
+        reading this case pins.
+        """
+        pics = self.dir('pics')
+        paths = [_colour_jpeg(os.path.join(pics, n), (200, 90, 40))
+                 for n in ('boat.jpg', 'quay.jpg', 'plain.jpg', 'flagged.jpg')]
+        v = self.view(paths, cell=64, size=(420, 400))
+        cat = v.catalogue
+        places = cat.ensure_tag('Places')
+        harbour = cat.ensure_tag_path('Places/Harbour')
+        cat.tag_photo(cat.photo_id(paths[0]), harbour)
+        cat.tag_photo(cat.photo_id(paths[1]), places)
+        v.refresh()
+        tree = self.tab(v)
+
+        # the branch, which is what makes a parent tag worth clicking
+        self.tab_click(tree, ('tag', places))
+        self.assertEqual(self.names(v), ['boat.jpg', 'quay.jpg'])
+        self.tab_click(tree, ('tag', harbour))
+        self.assertEqual(self.names(v), ['boat.jpg'])
+
+        # the Not tagged bucket, which is a real node and not a filter nobody
+        # can reach
+        self.tab_click(tree, ('tag', self.O.FILTER_NONE))
+        self.assertEqual(v.filters, {'tag': (None,)})
+        self.assertEqual(self.names(v), ['flagged.jpg', 'plain.jpg'],
+                         'Not tagged did not hold the photos with no tags')
+        # ...and it unions with a tag, like any two keys in one category
+        self.tab_click(tree, ('tag', harbour), Qt.ControlModifier)
+        self.assertEqual(self.names(v), ['boat.jpg', 'flagged.jpg', 'plain.jpg'])
+
+        # the Quick tags, both states of both bits
+        v.set_filters([])
+        cat.set_quick_tag(paths[3], 'flagged', True)
+        cat.set_quick_tag(paths[0], 'rejected', True)
+        v.refresh()
+        self.tab_click(tree, ('quick', 'flagged'))
+        self.assertEqual(self.names(v), ['flagged.jpg'])
+        self.tab_click(tree, ('quick', 'not-flagged'))
+        self.assertEqual(self.names(v), ['boat.jpg', 'plain.jpg', 'quay.jpg'])
+
+        # ...in any combination: both states of one bit is "either", so it is
+        # the whole Library back
+        self.tab_click(tree, ('quick', 'flagged'))
+        self.tab_click(tree, ('quick', 'not-flagged'), Qt.ControlModifier)
+        self.assertEqual(self.names(v), sorted(os.path.basename(p) for p in paths),
+                         'Flagged and Not flagged together lost photos')
+
+        # ...and two *different* bits intersect: flagged and not rejected
+        self.tab_click(tree, ('quick', 'flagged'))
+        self.tab_click(tree, ('quick', 'not-rejected'), Qt.ControlModifier)
+        self.assertEqual(self.names(v), ['flagged.jpg'])
+        # rejected deletes nothing, here as in p. 43
+        self.assertTrue(all(os.path.isfile(p) for p in paths))
+
+        # a tag deleted under the filter drops that key rather than the set
+        v.set_filters([('tag', harbour), ('quick', 'not-flagged')])
+        self.assertEqual(self.names(v), ['boat.jpg'])
+        cat.delete_tag(harbour)
+        v.refresh()
+        self.assertEqual(v.filters, {'quick': ('not-flagged',)})
+
+    def test_filtering_by_rating_matches_the_level_exactly(self):
+        """p. 66: three stars is three stars, not "three or better".
+
+        The distinction is the whole box. Every other photo manager of the era
+        filtered on "at least", and this guide's own smart albums offer *at
+        least* and *at most* as separate operators (p. 29) -- so a rating filter
+        that quietly meant "or better" would be indistinguishable from a working
+        one on a Library where nobody had used four stars.
+
+        So the case rates five photos 1 to 5 and requires the three-star filter
+        to hold exactly one of them, and it checks the top of the range as well:
+        a five-star filter under an "or better" implementation looks right.
+        """
+        pics = self.dir('pics')
+        paths = [_colour_jpeg(os.path.join(pics, 'r%d.jpg' % n), (200, 90, 40))
+                 for n in range(6)]
+        v = self.view(paths, cell=64, size=(420, 420))
+        cat = v.catalogue
+        for stars, path in enumerate(paths):           # r0 unrated, r5 at five
+            if stars:
+                cat.set_rating(path, stars)
+        v.refresh()
+        tree = self.tab(v)
+
+        for stars in range(1, 6):
+            self.tab_click(tree, ('rating', stars))
+            self.assertEqual(self.names(v), ['r%d.jpg' % stars],
+                             '%d stars did not match the level exactly' % stars)
+        # the unrated bucket, which is a level and not a missing value
+        self.tab_click(tree, ('rating', 0))
+        self.assertEqual(self.names(v), ['r0.jpg'])
+        self.assertEqual(
+            self._tree_item(tree, ('rating', 0)).text(0), 'Not rated')
+
+        # several levels union, so "three or four stars" is two clicks and not a
+        # threshold that would also take five
+        self.tab_click(tree, ('rating', 4))
+        self.tab_click(tree, ('rating', 3), Qt.ControlModifier)
+        self.assertEqual(self.names(v), ['r3.jpg', 'r4.jpg'],
+                         'two ratings chosen at once were not both taken')
+        self.assertNotIn('r5.jpg', self.names(v),
+                         'the rating filter is "or better" after all')
+
+        # Shift-click takes the *run* between two nodes, which is the other
+        # modifier chapter 5 names. The Ratings category is the one place on the
+        # tab whose order is fixed by the guide (five stars down to Not rated),
+        # so a range on it is a range a case can state: 5 to 3 is 5, 4 and 3.
+        self.tab_click(tree, ('rating', 5))
+        self.tab_click(tree, ('rating', 3), Qt.ShiftModifier)
+        self.assertEqual(sorted(v.filters['rating']), [3, 4, 5])
+        self.assertEqual(self.names(v), ['r3.jpg', 'r4.jpg', 'r5.jpg'],
+                         'Shift-click did not take the run between two levels')
+
+        # and the store half says the same thing without a window
+        rows = cat.library_rows()
+        self.assertEqual(
+            [os.path.basename(r['path'])
+             for r in self.O.filter_rows(cat, rows, {'rating': (3,)})],
+            ['r3.jpg'])
+
+    def test_an_album_filter_and_a_rating_filter_intersect(self):
+        """`L-28`: "combine search criteria as filters for fine control" (p. 5).
+
+        The chapter asserts composition and no section demonstrates it, which is
+        why this is a box of its own. Two filters in two categories are an
+        **intersection**: the album's five-star photos, not the album, not the
+        five-star photos, and not the last node clicked -- which is the three
+        wrong answers a build can give, so the case names all three.
+
+        It is driven as the user drives it: Ctrl-click a node in one category
+        and then a node in another, on the real tree, and read the grid.
+        """
+        pics = self.dir('pics')
+        names = ('in-and-five.jpg', 'in-and-three.jpg', 'out-and-five.jpg',
+                 'out-and-three.jpg')
+        paths = [_colour_jpeg(os.path.join(pics, n), (200, 90, 40)) for n in names]
+        v = self.view(paths, cell=64, size=(420, 420))
+        cat = v.catalogue
+        holiday = cat.create_album('Holiday', photos=paths[:2])
+        cat.set_rating([paths[0], paths[2]], 5)
+        cat.set_rating([paths[1], paths[3]], 3)
+        v.refresh()
+        tree = self.tab(v)
+
+        self.tab_click(tree, ('album', holiday))
+        self.assertEqual(self.names(v), ['in-and-five.jpg', 'in-and-three.jpg'])
+        self.tab_click(tree, ('rating', 5), Qt.ControlModifier)
+
+        self.assertEqual(v.filters, {'album': (holiday,), 'rating': (5,)})
+        self.assertEqual(self.names(v), ['in-and-five.jpg'],
+                         'an album filter and a rating filter did not intersect')
+        self.assertEqual(v.count_lbl.text(), '1 photo')
+        # the three wrong answers, named
+        self.assertNotEqual(self.names(v),
+                            ['in-and-five.jpg', 'in-and-three.jpg'],
+                            'the rating filter was ignored')
+        self.assertNotEqual(self.names(v), ['in-and-five.jpg', 'out-and-five.jpg'],
+                            'the last filter clicked replaced the first')
+        self.assertEqual(
+            len(self.O.filter_rows(cat, cat.library_rows(),
+                                   {'album': (holiday,), 'rating': (5,)})), 1,
+            'two filters unioned instead of intersecting')
+
+        # a third category composes with the other two rather than replacing one
+        tag = cat.ensure_tag('Reviewed')
+        cat.tag_photo(cat.photo_id(paths[2]), tag)
+        v.refresh()
+        self.tab_click(tree, ('tag', tag), Qt.ControlModifier)
+        self.assertEqual(self.names(v), [],
+                         'three filters that intersect to nothing showed something')
+        self.assertEqual(sorted(v.filters), ['album', 'rating', 'tag'])
+        self.assertEqual(v.count_lbl.text(), '0 photos')
+
+        # ...and *Show the Whole Library* is the way back out of all of them
+        self.assertEqual(len(v.clear_filters()), 4)
+        self._library(v, paths)
+
+    # -- Smart search, p. 5 (Key Features) ---------------------------------
+
+    def test_typing_a_word_searches_names_captions_and_tags(self):
+        """`L-49`: the keyword box, which is the chapter-5 filters' other half.
+
+        Chapter 5 narrows by a node you clicked; this narrows by what you typed,
+        over three fields at once -- so the case gives one photo the word in its
+        **name**, one in its **caption** and one in a **tag**, and requires all
+        three back from one query. A build that searched names only passes a
+        case that used a file name, which is why none of the three photos here
+        shares its match with another.
+
+        Typed into the real box, so the signal, the view's refresh and the
+        catalogue's query are all in the chain, and it composes with a filter:
+        a search is a sixth criterion and not a mode that turns the others off.
+        """
+        pics = self.dir('pics')
+        by_name = _colour_jpeg(os.path.join(pics, 'harbour-at-dawn.jpg'), (200, 90, 40))
+        by_caption = _colour_jpeg(os.path.join(pics, 'img_0041.jpg'), (40, 90, 200))
+        by_tag = _colour_jpeg(os.path.join(pics, 'img_0042.jpg'), (40, 200, 90))
+        miss = _colour_jpeg(os.path.join(pics, 'img_0043.jpg'), (90, 90, 90))
+        paths = [by_name, by_caption, by_tag, miss]
+
+        v = self.view(paths, cell=64, size=(420, 420))
+        cat = v.catalogue
+        cat.execute('UPDATE photo SET caption = ? WHERE path = ?',
+                    ('The Harbour at noon', by_caption))
+        cat.db.commit()
+        cat.tag_photo(cat.photo_id(by_tag), cat.ensure_tag_path('Places/Harbour'))
+        v.refresh()
+        self._library(v, paths)
+
+        v.search_box.setText('harbour')
+        self.assertEqual(v.search_text, 'harbour')
+        self.assertEqual(self.names(v),
+                         ['harbour-at-dawn.jpg', 'img_0041.jpg', 'img_0042.jpg'],
+                         'the search box did not read all three fields')
+        self.assertEqual(v.count_lbl.text(), '3 photos')
+
+        # each of the three is matched by its own field and by no other, so a
+        # build that read one field cannot pass this by accident
+        self.assertEqual(cat.search('dawn'), [cat.photo_id(by_name)])
+        self.assertEqual(cat.search('noon'), [cat.photo_id(by_caption)])
+        self.assertEqual(
+            set(cat.search('Harbour')),
+            {cat.photo_id(by_name), cat.photo_id(by_caption), cat.photo_id(by_tag)})
+
+        # case does not matter, and not only for ASCII: SQL LIKE folds A-Z only
+        cat.execute('UPDATE photo SET caption = ? WHERE path = ?',
+                    ('Café on the quay', miss))
+        cat.db.commit()
+        self.assertEqual(cat.search('CAFÉ'), [cat.photo_id(miss)])
+        self.assertEqual(cat.search('café'), [cat.photo_id(miss)])
+
+        # two words narrow rather than widen
+        self.assertEqual(cat.search('harbour noon'), [cat.photo_id(by_caption)])
+        self.assertEqual(cat.search('harbour kittens'), [])
+
+        # a blank box is not a search — at the box and at the query both
+        self.assertEqual(len(cat.search('')), len(paths))
+        self.assertEqual(len(cat.search('   ')), len(paths))
+        v.search_box.setText('')
+        self._library(v, paths)
+
+        # ...and the box composes with a filter rather than replacing it
+        holiday = cat.create_album('Holiday', photos=[by_caption, miss])
+        v.refresh()
+        tree = self.tab(v)
+        self.tab_click(tree, ('album', holiday))
+        self.assertEqual(self.names(v), ['img_0041.jpg', 'img_0043.jpg'])
+        v.search_box.setText('harbour')
+        self.assertEqual(self.names(v), ['img_0041.jpg'],
+                         'the search box and the album filter did not compose')
+        self.assertEqual(v.filters, {'album': (holiday,)},
+                         'typing in the search box threw the album filter away')
+
     # -- Editing photos in Serif PhotoPlus, p. 89 --------------------------
 
     def test_the_organiser_opens_a_photo_in_the_editor_and_comes_back(self):
