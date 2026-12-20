@@ -57,8 +57,9 @@ import time
 #: (``docs/ORGANISER-DESIGN.md``, part 1, rule 2). Version 2 is the first time
 #: that path carried anything: ``photo.added_at`` and ``archive_run``, which the
 #: incremental archive needs, arrived after version 1 had already written
-#: catalogues.
-SCHEMA_VERSION = 2
+#: catalogues. Version 3 adds ``photo.genre``, which is the ninth of the keys
+#: *Grouping photos* (p. 35) bands the grid by.
+SCHEMA_VERSION = 3
 
 #: The schema, copied from ``docs/ORGANISER-DESIGN.md`` part 1 — one table per
 #: noun, with the joins the filters need. The comments are the note's own and
@@ -80,6 +81,7 @@ CREATE TABLE photo (
   taken_at REAL, created_at REAL, modified_at REAL,   -- three dates, ch. 3 p. 34
   rating INTEGER NOT NULL DEFAULT 0,            -- ch. 3 p. 43, 0 = unrated
   quick INTEGER NOT NULL DEFAULT 0,             -- Quick-tag bits, ch. 3 p. 43
+  genre TEXT,                                   -- Music Genre, ch. 3 p. 35 groups on it
   lat REAL, lon REAL,                           -- ch. 4 p. 54
   stack_id INTEGER, stack_top INTEGER NOT NULL DEFAULT 0,   -- ch. 3 p. 38
   caption TEXT, author TEXT, copyright TEXT,    -- the editable IPTC, ch. 3 p. 49
@@ -143,6 +145,9 @@ CREATE TABLE archive_run (
 CREATE INDEX archive_run_dest ON archive_run(dest, at);
 CREATE INDEX edit_photo ON edit(photo_id, at);
 """,
+    3: """
+ALTER TABLE photo ADD COLUMN genre TEXT;
+""",
 }
 
 #: What the scanner considers a photo. Everything PAINTcanvas can open, plus the
@@ -192,6 +197,222 @@ _UPSERT_PHOTO_SQL = (
     % {'cols': ', '.join(_SCANNED_COLUMNS),
        'marks': ', '.join('?' * len(_SCANNED_COLUMNS)),
        'sets': ', '.join('%s = excluded.%s' % (c, c) for c in _SCANNED_COLUMNS)})
+
+
+# --------------------------------------------------------------------------
+# What the user puts on a photo — tags, stars and quick tags (ch. 3, pp. 40-43)
+# --------------------------------------------------------------------------
+
+#: What separates one level of a tag path from the next, in every direction a
+#: nested tag is written or read: ``ensure_tag_path``, ``tag_path``, the band
+#: title *Grouping photos* draws, and the keywords :func:`read_keywords` finds
+#: on a file. One constant because a hierarchy spelled two ways is two
+#: hierarchies — ``Places/Harbour`` arriving beside ``Places|Harbour`` is the
+#: bug, and it is silent.
+TAG_SEPARATOR = '/'
+
+#: The separators a *file* may have used, which is not our choice to make.
+#: Lightroom and Bridge write ``Places|Harbour`` into XMP, Windows and some
+#: cameras write ``Places/Harbour``, and a keyword with neither is one level
+#: deep. All three arrive as the same branch.
+TAG_PATH_SEPARATORS = '/|>'
+
+#: The preset action tags the guide ships (p. 42). Ordinary top-level tags —
+#: see :meth:`Catalogue.ensure_action_tags` for why they are not a fifth kind
+#: of thing.
+ACTION_TAGS = ('Reviewed', 'To Fix', 'To Print', 'To Share')
+
+#: Nought to five stars (p. 43). 0 is *unrated* and is a bucket of its own, not
+#: a missing value: the guide's Not rated filter is a thing you can click.
+RATING_MAX = 5
+
+#: The Quick tags (p. 43), as bits of ``photo.quick``, each with the label the
+#: guide gives its *on* state and the label it gives its *off* state. The pair
+#: of labels is the whole reason this is a table and not two booleans — chapter
+#: 5 filters on *Not flagged* and *Not rejected* by name, and the words belong
+#: beside the bit rather than in whichever panel got there first.
+QUICK_FLAGGED, QUICK_REJECTED = 1, 2
+QUICK_TAGS = (
+    ('flagged', QUICK_FLAGGED, 'Flagged', 'Not flagged'),
+    ('rejected', QUICK_REJECTED, 'Rejected', 'Not rejected'),
+)
+QUICK_KEYS = tuple(k for k, _, _, _ in QUICK_TAGS)
+QUICK_BITS = {k: b for k, b, _, _ in QUICK_TAGS}
+
+
+def _as_list(photos):
+    """One photo or many, as many. A path is one photo and not six characters."""
+    if isinstance(photos, (str, bytes, int)) or isinstance(photos, dict):
+        return [photos]
+    return list(photos)
+
+
+def _tag_parts(path):
+    """``'Places / Harbour'`` → ``['Places', 'Harbour']``, blanks dropped.
+
+    Blanks are dropped rather than refused because they are what a trailing
+    separator means, and a file's keyword list is full of them.
+    """
+    if isinstance(path, (list, tuple)):
+        parts = list(path)
+    else:
+        parts = re.split('[%s]' % re.escape(TAG_PATH_SEPARATORS), path or '')
+    return [p.strip() for p in parts if p and p.strip()]
+
+
+def _ancestor_ids(catalogue, tag_id):
+    """Every tag above this one, nearest first. Cycle-safe, as ``tag_path`` is."""
+    out, seen = [], {tag_id}
+    row = catalogue.tag(tag_id)
+    while row is not None and row['parent_id'] is not None:
+        if row['parent_id'] in seen:                            # pragma: no cover
+            break
+        seen.add(row['parent_id'])
+        out.append(row['parent_id'])
+        row = catalogue.tag(row['parent_id'])
+    return out
+
+
+def quick_tags_for(row):
+    """Which Quick tags this row carries, in the guide's order."""
+    bits = int(row.get('quick') or 0)
+    return tuple(k for k, bit, _, _ in QUICK_TAGS if bits & bit)
+
+
+def quick_tag_title(row):
+    """What a *Grouping photos* band of Quick tags is called (p. 35).
+
+    A photo with both is under one band naming both, rather than under two: the
+    bands partition the grid, and a thumbnail that appeared twice would be
+    selected twice by one double-click on a title bar.
+    """
+    held = quick_tags_for(row)
+    if not held:
+        return 'No quick tag'
+    labels = {k: on for k, _, on, _ in QUICK_TAGS}
+    return ', '.join(labels[k] for k in held)
+
+
+# --------------------------------------------------------------------------
+# Keywords already written on a file — "tags ... arrive as tags" (p. 40)
+# --------------------------------------------------------------------------
+
+def read_keywords(path):
+    """Every tag the *file* already carries, as paths, de-duplicated and sorted.
+
+    Three places hold keywords and a real collection has all three, so all
+    three are read and the results are merged rather than the first hit winning:
+
+    * **XMP ``dc:subject``** — what Lightroom, Bridge, digiKam and darktable
+      write, and the only one of the three that is a list by construction;
+    * **IPTC-IIM 2:25** — the Photoshop APP13 block, which is what PhotoStack's
+      own contemporaries wrote and is still in anything that passed through
+      Photoshop CS;
+    * **EXIF ``XPKeywords`` (0x9C9E)** — Windows Explorer's *Tags* field, UTF-16
+      and semicolon-separated, which is where a photo tagged on Jan's old PC
+      would have it.
+
+    Merged and not first-hit because the three disagree in practice: a file
+    tagged in Lightroom and then edited in Photoshop carries XMP and IPTC that
+    have drifted apart, and taking either alone loses whichever the user did
+    last. Nesting survives — ``Places|Harbour`` from XMP and ``Places/Harbour``
+    from Explorer are one branch, which is what :data:`TAG_PATH_SEPARATORS` is
+    for.
+
+    A file Pillow cannot open, or one with no metadata at all, gets ``[]``. No
+    new dependency: this is the same Pillow ``read_metadata`` already uses.
+    """
+    found = []
+    try:
+        from PIL import Image
+    except ImportError:                                         # pragma: no cover
+        return found
+    try:
+        with Image.open(path) as img:
+            found += _xmp_subjects(img)
+            found += _iptc_keywords(img)
+            found += _xp_keywords(img)
+    except Exception:
+        return found
+    out = []
+    for raw in found:
+        path_text = TAG_SEPARATOR.join(_tag_parts(raw))
+        if path_text and path_text not in out:
+            out.append(path_text)
+    return sorted(out)
+
+
+def _xmp_subjects(img):
+    """``dc:subject`` out of the XMP packet, however deeply Pillow nests it.
+
+    ``Image.getxmp`` hands back the XML as nested dictionaries, and how deep
+    ``subject`` sits depends on whether the writer used an ``rdf:Bag``, an
+    ``rdf:Seq`` or a bare value — so this walks for the key rather than
+    indexing a path that holds for one writer's files.
+    """
+    try:
+        xmp = img.getxmp()
+    except Exception:                                           # pragma: no cover
+        return []
+    return _strings_under(_find_key(xmp, 'subject'))
+
+
+def _iptc_keywords(img):
+    try:
+        from PIL import IptcImagePlugin
+        info = IptcImagePlugin.getiptcinfo(img) or {}
+    except Exception:                                           # pragma: no cover
+        return []
+    return [v.decode('utf-8', 'replace') if isinstance(v, bytes) else str(v)
+            for v in _as_list(info.get((2, 25)) or [])]
+
+
+def _xp_keywords(img):
+    """Explorer's *Tags*: UTF-16-LE, NUL-terminated, semicolons between."""
+    try:
+        raw = img.getexif().get(0x9C9E)
+    except Exception:                                           # pragma: no cover
+        return []
+    if isinstance(raw, bytes):
+        raw = raw.decode('utf-16-le', 'replace')
+    if not isinstance(raw, str):
+        return []
+    return raw.replace('\x00', '').split(';')
+
+
+def _find_key(blob, want):
+    """The first value under *want*, anywhere in nested dicts and lists."""
+    if isinstance(blob, dict):
+        if want in blob:
+            return blob[want]
+        for value in blob.values():
+            found = _find_key(value, want)
+            if found is not None:
+                return found
+    elif isinstance(blob, list):
+        for value in blob:
+            found = _find_key(value, want)
+            if found is not None:
+                return found
+    return None
+
+
+def _strings_under(blob):
+    if blob is None:
+        return []
+    if isinstance(blob, str):
+        return [blob]
+    if isinstance(blob, dict):
+        out = []
+        for value in blob.values():
+            out += _strings_under(value)
+        return out
+    if isinstance(blob, (list, tuple)):
+        out = []
+        for value in blob:
+            out += _strings_under(value)
+        return out
+    return []                                                   # pragma: no cover
 
 
 # --------------------------------------------------------------------------
@@ -858,7 +1079,14 @@ class Catalogue:
                             (os.path.abspath(path),))
             self.db.commit()
 
-    # -- tags (tag-on-import; the hierarchy itself is p. 40's box) ----------
+    # -- tags, and the hierarchy of them (p. 40) ---------------------------
+    # ``tag.parent_id`` is a self-reference and nothing here caps how deep it
+    # goes, because the guide does not: "nested to any depth". So the depth is
+    # a property of the rows rather than of the schema, and the only thing the
+    # writes below have to defend is the one shape a parent pointer can take
+    # that is not a tree — a tag reparented under its own descendant, which
+    # would leave a ring of tags with no root and ``tag_path`` walking it for
+    # ever. :meth:`nest_tag` refuses that and nothing else.
 
     def ensure_tag(self, name, parent_id=None):
         with self._lock:
@@ -872,6 +1100,198 @@ class Catalogue:
             self.db.commit()
             return cur.lastrowid
 
+    def ensure_tag_path(self, path, parent_id=None):
+        """``'Places/Harbour/Boats'`` → the leaf's id, creating what is missing.
+
+        One call for a whole branch, because that is how a nested tag arrives
+        from anywhere that is not the Organize tab: a keyword written on a file
+        (:func:`read_keywords`) and a drag that lands three levels down are both
+        a path, and spelling them out level by level at every call site is how
+        two of them come to disagree about which separator they use.
+        """
+        parts = _tag_parts(path)
+        if not parts:
+            # Not a silent ``None``. ``tag_photo(photo_id, None)`` writes a
+            # ``photo_tag`` row with a NULL tag, which belongs to no tag, shows
+            # up in no band and cannot be detached from the Organize tab
+            # (JAN-852 refused it first, on the Metadata tab's Tags box).
+            raise ValueError('not a tag: %r' % (path,))
+        for part in parts:
+            parent_id = self.ensure_tag(part, parent_id)
+        return parent_id
+
+    def tag(self, tag):
+        """One tag's row, from an id or a ``'Places/Harbour'`` path."""
+        if isinstance(tag, int):
+            rows = self.query('SELECT * FROM tag WHERE id = ?', (tag,))
+            return rows[0] if rows else None
+        parent_id, row = None, None
+        for part in _tag_parts(tag):
+            rows = self.query('SELECT * FROM tag WHERE name = ? AND parent_id IS ?',
+                              (part, parent_id))
+            if not rows:
+                return None
+            row = rows[0]
+            parent_id = row['id']
+        return row
+
+    def tag_id(self, tag):
+        """A tag id from an id or a path. Raises rather than inventing one."""
+        if isinstance(tag, int):
+            return tag
+        row = self.tag(tag)
+        if row is None:
+            raise KeyError('no such tag: %s' % (tag,))
+        return row['id']
+
+    def tags(self, parent_id=False):
+        """Every tag, or the children of one. ``parent_id=None`` is the top level.
+
+        ``False`` and not ``None`` for "all of them", for the same reason
+        :meth:`folders` uses it: ``None`` is a real answer here — it is the
+        top-level label the guide drags a tag onto to promote it — so it cannot
+        also be the word for "never mind the parent".
+        """
+        if parent_id is False:
+            return self.query('SELECT * FROM tag ORDER BY name')
+        return self.query('SELECT * FROM tag WHERE parent_id IS ? ORDER BY name',
+                          (parent_id,))
+
+    def tag_path(self, tag):
+        """``'Places/Harbour/Boats'`` — the tag and every parent above it."""
+        row = self.tag(tag) if not isinstance(tag, int) else None
+        tag_id = row['id'] if row is not None else self.tag_id(tag)
+        parts, seen = [], set()
+        while tag_id is not None and tag_id not in seen:
+            seen.add(tag_id)
+            rows = self.query('SELECT name, parent_id FROM tag WHERE id = ?', (tag_id,))
+            if not rows:
+                break
+            parts.append(rows[0]['name'])
+            tag_id = rows[0]['parent_id']
+        return TAG_SEPARATOR.join(reversed(parts))
+
+    def tag_depth(self, tag):
+        """How many levels down this tag sits. A top-level tag is 1."""
+        return len(_tag_parts(self.tag_path(tag)))
+
+    def tag_paths(self):
+        """``{id: 'Places/Harbour'}`` for every tag, out of **one** query.
+
+        :meth:`tag_path` walks the parents a row at a time, which is right for
+        one tag and wrong for a Library: the grid needs a path per tag per
+        photo on every refresh, and that is thousands of statements through the
+        same lock the grid is reading rows under. The whole table is small —
+        a tag per subject, not per photo — so it is cheaper to read all of it
+        once and resolve the paths in memory.
+        """
+        rows = {r['id']: (r['name'], r['parent_id'])
+                for r in self.query('SELECT id, name, parent_id FROM tag')}
+        paths = {}
+
+        def resolve(tag_id):
+            if tag_id in paths:
+                return paths[tag_id]
+            name, parent_id = rows[tag_id]
+            # A ring would recurse for ever, and `nest_tag` is what stops one
+            # being written. Guarded anyway, because a catalogue on disk can
+            # have been written by a build where it was not.
+            paths[tag_id] = name
+            if parent_id is not None and parent_id in rows:
+                paths[tag_id] = TAG_SEPARATOR.join((resolve(parent_id), name))
+            return paths[tag_id]
+
+        for tag_id in rows:
+            resolve(tag_id)
+        return paths
+
+    def tag_descendants(self, tag):
+        """Every tag beneath this one, at any depth, ids only."""
+        out, stack = [], [self.tag_id(tag)]
+        while stack:
+            for row in self.tags(stack.pop()):
+                out.append(row['id'])
+                stack.append(row['id'])
+        return sorted(out)
+
+    def rename_tag(self, tag, name):
+        """*Rename* from the Organize tab. The branch beneath it comes along.
+
+        Nothing moves, because a child points at its parent's *id* and not at
+        its name — which is the whole reason the hierarchy is a parent pointer
+        and not a path string in a column.
+        """
+        tag_id = self.tag_id(tag)
+        name = (name or '').strip()
+        if not name:
+            raise ValueError('a tag needs a name')
+        with self._lock:
+            self.db.execute('UPDATE tag SET name = ? WHERE id = ?', (name, tag_id))
+            self.db.commit()
+        return tag_id
+
+    def nest_tag(self, tag, parent):
+        """Drag one tag onto another (p. 42). ``parent=None`` is the top level.
+
+        The one refusal is a cycle: a tag dragged onto its own descendant would
+        leave that branch pointing in a ring, with no root to reach it from and
+        nothing to draw it under. The guide's gesture cannot express it — you
+        cannot drop a tag on a child it is carrying — but the method can be
+        called, so it says no here rather than writing a catalogue that cannot
+        be read back.
+        """
+        tag_id = self.tag_id(tag)
+        parent_id = None if parent is None else self.tag_id(parent)
+        if parent_id == tag_id or (parent_id is not None
+                                   and parent_id in self.tag_descendants(tag_id)):
+            raise ValueError('a tag cannot be nested under itself')
+        with self._lock:
+            self.db.execute('UPDATE tag SET parent_id = ? WHERE id = ?',
+                            (parent_id, tag_id))
+            self.db.commit()
+        return tag_id
+
+    def promote_tag(self, tag, to=None):
+        """Drag a tag back up (p. 42) — to a grandparent, or to the top level.
+
+        The guide gives promotion two targets and they are the same write, so
+        this is :meth:`nest_tag` with a default: ``to=None`` is the top-level
+        *Tags* label, and any ancestor is a plain reparent. What it adds is the
+        refusal that belongs to *promotion* rather than to nesting — promoting
+        to something that is not above the tag is a demotion wearing the wrong
+        name, and silently doing it is how a branch ends up somewhere nobody
+        dragged it.
+        """
+        tag_id = self.tag_id(tag)
+        if to is not None:
+            target = self.tag_id(to)
+            if target not in _ancestor_ids(self, tag_id):
+                raise ValueError('promotion goes to an ancestor, and %r is not one'
+                                 % (self.tag_path(target),))
+            return self.nest_tag(tag_id, target)
+        return self.nest_tag(tag_id, None)
+
+    def delete_tag(self, tag):
+        """Forget a tag and the branch under it. No photo is touched.
+
+        ``photo_tag`` cascades, so the photos lose the tag and keep everything
+        else — which is the difference between detaching a tag and deleting a
+        photo, and the guide is emphatic about it in both directions.
+        """
+        tag_id = self.tag_id(tag)
+        doomed = [tag_id] + self.tag_descendants(tag_id)
+        # Deepest first. ``tag.parent_id`` is a foreign key onto ``tag.id``, so
+        # deleting a parent while a child still points at it is an
+        # ``IntegrityError`` — and the natural order to collect a branch in is
+        # exactly the wrong order to delete it in. Sorted by depth rather than
+        # recursed, so one statement list does the whole branch.
+        order = sorted(doomed, key=self.tag_depth, reverse=True)
+        with self._lock:
+            self.db.executemany('DELETE FROM tag WHERE id = ?',
+                                [(i,) for i in order])
+            self.db.commit()
+        return doomed
+
     def tag_photo(self, photo_id, tag_id):
         with self._lock:
             self.db.execute(
@@ -879,42 +1299,24 @@ class Catalogue:
                 (photo_id, tag_id))
             self.db.commit()
 
+    def untag_photo(self, photo, tag):
+        """Detach a tag — a photo dragged off a tag, or a tag off a photo.
+
+        "Either way round" is one row going in ``photo_tag`` and one row coming
+        out of it, which is why the two gestures are one method: the direction
+        of the drag is the view's business and not the catalogue's.
+        """
+        with self._lock:
+            cur = self.db.execute(
+                'DELETE FROM photo_tag WHERE photo_id = ? AND tag_id = ?',
+                (self.photo_id(photo), self.tag_id(tag)))
+            self.db.commit()
+            return cur.rowcount
+
     def tags_of(self, photo_id):
         return [r['name'] for r in self.query(
             'SELECT tag.name FROM tag JOIN photo_tag ON photo_tag.tag_id = tag.id '
             'WHERE photo_tag.photo_id = ? ORDER BY tag.name', (photo_id,))]
-
-    def tag_path(self, tag_id):
-        """``'Holiday/Harbour'`` — the tag with every parent above it.
-
-        The flat name is what a thumbnail and the Organize tab show; the path is
-        what goes *into the file*, because IPTC keywords are flat strings and the
-        slash is the convention every other photo manager reads a hierarchy out
-        of. The forum's t699 — "can I carry the tag hierarchy to a new PC" — is
-        answered by this string and not by the catalogue.
-        """
-        parts = []
-        while tag_id is not None:
-            rows = self.query('SELECT name, parent_id FROM tag WHERE id = ?',
-                              (tag_id,))
-            if not rows:
-                break
-            parts.append(rows[0]['name'])
-            tag_id = rows[0]['parent_id']
-        return '/'.join(reversed(parts))
-
-    def tag_paths_of(self, photo_id):
-        return sorted(self.tag_path(r['tag_id']) for r in self.query(
-            'SELECT tag_id FROM photo_tag WHERE photo_id = ?', (photo_id,)))
-
-    def ensure_tag_path(self, path):
-        """``'Holiday/Harbour'`` to a tag id, making each level that is missing."""
-        parent_id = None
-        for part in [p.strip() for p in str(path).split('/') if p.strip()]:
-            parent_id = self.ensure_tag(part, parent_id)
-        if parent_id is None:
-            raise ValueError('not a tag: %r' % (path,))
-        return parent_id
 
     def set_tags(self, photo, names):
         """Replace a photo's tags with *names*, which may be slash-paths.
@@ -937,22 +1339,232 @@ class Catalogue:
             self.db.commit()
         return self.tag_paths_of(photo_id)
 
-    def set_rating(self, photo, stars):
-        """Nought to five (p. 43). 0 is unrated, and out of range is an error.
+    def tag_paths_of(self, photo):
+        """This photo's tags as full paths, so a nested one says where it sits."""
+        return sorted(self.tag_path(r['tag_id']) for r in self.query(
+            'SELECT tag_id FROM photo_tag WHERE photo_id = ?',
+            (self.photo_id(photo),)))
 
-        Clamping would turn a typo into a silent demotion of a five-star photo;
-        the panel and p. 43's number keys both hand over a number they already
-        know is in range, so the only caller that can get here with 7 is a bug.
+    def photos_tagged(self, tag, descendants=True):
+        """Photo ids carrying this tag — and, by default, anything under it.
+
+        A parent tag answers for its branch, which is the point of nesting: a
+        photo tagged *Places/Harbour* is a photo in *Places*. Chapter 5's filter
+        box owns what the Organize tab does with that; what is here is the one
+        question the band and the filter both ask.
+        """
+        ids = [self.tag_id(tag)]
+        if descendants:
+            ids += self.tag_descendants(ids[0])
+        marks = ', '.join('?' * len(ids))
+        return [r['photo_id'] for r in self.query(
+            'SELECT DISTINCT photo_id FROM photo_tag WHERE tag_id IN (%s) '
+            'ORDER BY photo_id' % marks, ids)]
+
+    # -- the preset action tags, p. 42 --------------------------------------
+
+    def ensure_action_tags(self):
+        """The four the guide ships with: Reviewed, To Fix, To Print, To Share.
+
+        Top-level and ordinary — the guide presents them as tags you are given
+        rather than a fifth kind of thing, so they are rows in ``tag`` like any
+        other and can be renamed, nested and deleted. What makes them presets is
+        that they are there before you make one.
+        """
+        return [self.ensure_tag(name) for name in ACTION_TAGS]
+
+    # -- Rating photos, p. 43 ------------------------------------------------
+
+    def set_rating(self, photos, stars):
+        """Nought to five stars over one photo or many. Returns how many moved.
+
+        One method for both of the guide's gestures — photos dragged onto a star
+        and a star dragged onto photos — and for the number keys, because all
+        three say the same thing to the catalogue. Out of range raises: a rating
+        quietly clamped to five is a rating the user did not set, and the keys
+        above 5 are how that would happen daily.
         """
         stars = int(stars)
-        if not 0 <= stars <= 5:
-            raise ValueError('a rating is 0 to 5 stars, not %d' % stars)
-        photo_id = self.photo_id(photo)
+        if not 0 <= stars <= RATING_MAX:
+            raise ValueError('a rating is 0 to %d stars, not %r' % (RATING_MAX, stars))
+        ids = [self.photo_id(p) for p in _as_list(photos)]
         with self._lock:
-            self.db.execute('UPDATE photo SET rating = ? WHERE id = ?',
-                            (stars, photo_id))
+            self.db.executemany('UPDATE photo SET rating = ? WHERE id = ?',
+                                [(stars, i) for i in ids])
             self.db.commit()
-        return stars
+        return len(ids)
+
+    def rating_of(self, photo):
+        rows = self.query('SELECT rating FROM photo WHERE id = ?',
+                          (self.photo_id(photo),))
+        return int(rows[0]['rating']) if rows else 0
+
+    def photos_rated(self, stars):
+        """Photo ids at *exactly* this rating — 0 being the Not rated bucket."""
+        return [r['id'] for r in self.query(
+            'SELECT id FROM photo WHERE rating = ? ORDER BY id', (int(stars),))]
+
+    # -- the Quick tags, p. 43 -----------------------------------------------
+
+    def set_quick_tag(self, photos, which, on=True):
+        """Flagged / Not flagged and Rejected / Not rejected, as two bits.
+
+        **Rejected deletes nothing.** It is a mark, and the guide is explicit
+        that it is there so a reject can be found later and dealt with — or
+        unmarked — rather than being an irreversible act dressed as a tag. So
+        this writes one bit of ``photo.quick`` and touches no file, no
+        ``photo`` row beyond that column, and nothing in ``photo_tag``.
+
+        Two bits and not two columns because the pair is a set a photo can hold
+        any combination of: a photo can be flagged *and* rejected, which is how
+        "I marked this to come back to, and having come back to it I am
+        rejecting it" is said.
+        """
+        bit = QUICK_BITS.get(which)
+        if bit is None:
+            raise ValueError('no such quick tag: %r' % (which,))
+        ids = [self.photo_id(p) for p in _as_list(photos)]
+        sql = ('UPDATE photo SET quick = quick | ? WHERE id = ?' if on else
+               'UPDATE photo SET quick = quick & ~? WHERE id = ?')
+        with self._lock:
+            self.db.executemany(sql, [(bit, i) for i in ids])
+            self.db.commit()
+        return len(ids)
+
+    def quick_tags_of(self, photo):
+        rows = self.query('SELECT quick FROM photo WHERE id = ?',
+                          (self.photo_id(photo),))
+        return quick_tags_for({'quick': rows[0]['quick'] if rows else 0})
+
+    # -- Stacking photos, p. 38 ----------------------------------------------
+    # A stack is ``photo.stack_id`` shared by its members and ``photo.stack_top``
+    # set on exactly one of them. No ``stack`` table: a stack has no name, no
+    # date and nothing else of its own that the member rows do not already
+    # carry, so a table for it would hold one column and a join.
+
+    def create_stack(self, photos, top=None):
+        """Collapse several photos into one. Returns the new stack's id.
+
+        *top* is the face of the stack; the first photo given is the default,
+        which is what the guide's "stack the selection" does. Fewer than two is
+        refused — a stack of one is a photo, and letting one exist would put a
+        stack badge on a thumbnail that expands to itself.
+        """
+        ids = [self.photo_id(p) for p in _as_list(photos)]
+        seen = list(dict.fromkeys(ids))
+        if len(seen) < 2:
+            raise ValueError('a stack is two photos or more')
+        face = self.photo_id(top) if top is not None else seen[0]
+        if face not in seen:
+            raise ValueError('the stack top has to be in the stack')
+        with self._lock:
+            row = self.db.execute('SELECT MAX(stack_id) AS n FROM photo').fetchone()
+            stack_id = int(row['n'] or 0) + 1
+            self.db.executemany(
+                'UPDATE photo SET stack_id = ?, stack_top = ? WHERE id = ?',
+                [(stack_id, 1 if i == face else 0, i) for i in seen])
+            self.db.commit()
+        return stack_id
+
+    def stack_of(self, photo):
+        """The stack this photo is in, or ``None``."""
+        rows = self.query('SELECT stack_id FROM photo WHERE id = ?',
+                          (self.photo_id(photo),))
+        return rows[0]['stack_id'] if rows else None
+
+    def stack_members(self, stack_id):
+        """Every photo in the stack, the top first and the rest by path."""
+        return self.query(
+            'SELECT * FROM photo WHERE stack_id = ? ORDER BY stack_top DESC, path',
+            (stack_id,))
+
+    def stack_top(self, stack_id):
+        rows = self.query(
+            'SELECT * FROM photo WHERE stack_id = ? AND stack_top = 1', (stack_id,))
+        return rows[0] if rows else None
+
+    def set_stack_top(self, photo):
+        """*Set Stack Top* — which thumbnail the collapsed stack shows.
+
+        Exactly one member carries the flag, so this clears the stack's other
+        members in the same transaction as it sets this one. A stack showing two
+        faces is a grid that draws the photo twice.
+        """
+        photo_id = self.photo_id(photo)
+        stack_id = self.stack_of(photo_id)
+        if stack_id is None:
+            raise ValueError('that photo is not in a stack')
+        with self._lock:
+            self.db.execute('UPDATE photo SET stack_top = 0 WHERE stack_id = ?',
+                            (stack_id,))
+            self.db.execute('UPDATE photo SET stack_top = 1 WHERE id = ?', (photo_id,))
+            self.db.commit()
+        return stack_id
+
+    def add_to_stack(self, stack_id, photos):
+        """Photos dragged onto a stack. They join it; the top does not change."""
+        ids = [self.photo_id(p) for p in _as_list(photos)]
+        if self.stack_top(stack_id) is None:
+            raise ValueError('no such stack: %r' % (stack_id,))
+        with self._lock:
+            self.db.executemany(
+                'UPDATE photo SET stack_id = ?, stack_top = 0 WHERE id = ?',
+                [(stack_id, i) for i in ids])
+            self.db.commit()
+        return len(ids)
+
+    def remove_from_stack(self, photo):
+        """*Remove from Stack* — one photo leaves, the rest stay stacked.
+
+        Two consequences follow and both are here rather than at the call site.
+        A stack left with one member is dissolved, for the reason
+        :meth:`create_stack` refuses to make one. And a stack that has just lost
+        its *top* is given a new one, because the alternative is a stack the
+        grid cannot draw: the collapsed cell reads the top and there would not
+        be one.
+        """
+        photo_id = self.photo_id(photo)
+        stack_id = self.stack_of(photo_id)
+        if stack_id is None:
+            return None
+        with self._lock:
+            self.db.execute(
+                'UPDATE photo SET stack_id = NULL, stack_top = 0 WHERE id = ?',
+                (photo_id,))
+            self.db.commit()
+        rest = self.stack_members(stack_id)
+        if len(rest) < 2:
+            self.unstack(stack_id)
+            return None
+        if self.stack_top(stack_id) is None:
+            self.set_stack_top(rest[0]['id'])
+        return stack_id
+
+    def unstack(self, stack_id):
+        """*Unstack* — the stack goes, every photo in it stays."""
+        with self._lock:
+            cur = self.db.execute(
+                'UPDATE photo SET stack_id = NULL, stack_top = 0 WHERE stack_id = ?',
+                (stack_id,))
+            self.db.commit()
+            return cur.rowcount
+
+    # -- Music Genre, which p. 35 groups on -----------------------------------
+
+    def set_genre(self, photos, genre):
+        """The ninth grouping key's column. See the design note's part 1.
+
+        There is no reader behind this: the Library admits no audio file, so
+        nothing sets a genre by itself. The setter is here because the band is,
+        and a grouping key whose column can never hold anything is a band that
+        can never be tested.
+        """
+        ids = [self.photo_id(p) for p in _as_list(photos)]
+        with self._lock:
+            self.db.executemany('UPDATE photo SET genre = ? WHERE id = ?',
+                                [(genre or None, i) for i in ids])
+            self.db.commit()
+        return len(ids)
 
     # -- the edit history, which outlives the session (p. 6) ---------------
 
@@ -1303,21 +1915,47 @@ class Catalogue:
       EXISTS(SELECT 1 FROM edit e WHERE e.photo_id = p.id)             AS edited,
       EXISTS(SELECT 1 FROM album_photo ap JOIN album a ON a.id = ap.album_id
              WHERE ap.photo_id = p.id AND a.kind = 'quick')            AS in_quick,
-      (SELECT f.path FROM folder f WHERE f.id = p.folder_id)           AS folder_path
+      (SELECT f.path FROM folder f WHERE f.id = p.folder_id)           AS folder_path,
+      (SELECT COUNT(*) FROM photo s WHERE p.stack_id IS NOT NULL
+             AND s.stack_id = p.stack_id)                              AS stack_size
     FROM photo p ORDER BY p.path
     """
 
     def library_rows(self):
         """Every photo in the Library, as the grid wants it: one dict per photo.
 
-        Dicts and not ``sqlite3.Row`` because the grid adds keys of its own
-        (the tag list, which is a second query, and nothing else so far) and a
-        ``Row`` is read-only.
+        Dicts and not ``sqlite3.Row`` because the grid adds keys of its own —
+        the tags, the tags as *paths*, and the albums the photo is in, all of
+        which *Grouping photos* (p. 35) bands on — and a ``Row`` is read-only.
+
+        Those three are **three queries for the whole Library**, not three per
+        photo. The tags used to be one query per row, which is a thousand
+        statements on a thousand photos and was affordable only while nothing
+        else needed the same treatment; grouping by album and by tag needs the
+        other two, and three N+1s on every refresh is the grid going quiet for a
+        second every time a star is pressed. The paths come from
+        :meth:`tag_paths`, which is the third query, for the same reason.
         """
+        tags, tag_paths, albums = {}, {}, {}
+        paths_by_tag = self.tag_paths()
+        for r in self.query(
+                'SELECT pt.photo_id, pt.tag_id, t.name FROM photo_tag pt '
+                'JOIN tag t ON t.id = pt.tag_id ORDER BY t.name'):
+            tags.setdefault(r['photo_id'], []).append(r['name'])
+            tag_paths.setdefault(r['photo_id'], []).append(
+                paths_by_tag.get(r['tag_id'], r['name']))
+        for r in self.query(
+                'SELECT ap.photo_id, a.name FROM album_photo ap '
+                "JOIN album a ON a.id = ap.album_id WHERE a.kind <> 'quick' "
+                'ORDER BY a.name'):
+            albums.setdefault(r['photo_id'], []).append(r['name'])
         rows = []
         for r in self.query(self._LIBRARY_SQL):
             row = dict(r)
-            row['tags'] = self.tags_of(row['id'])
+            row['tags'] = tags.get(row['id'], [])
+            row['tag_paths'] = sorted(tag_paths.get(row['id'], []))
+            row['albums'] = albums.get(row['id'], [])
+            row['quick_tags'] = quick_tags_for(row)
             rows.append(row)
         return rows
 
@@ -1346,13 +1984,20 @@ class Catalogue:
 class ScanResult:
     """What one walk did, and whether it got to the end of it."""
 
-    __slots__ = ('added', 'refreshed', 'removed', 'interrupted')
+    __slots__ = ('added', 'refreshed', 'removed', 'interrupted', 'tagged')
 
-    def __init__(self, added=0, refreshed=0, removed=0, interrupted=False):
+    def __init__(self, added=0, refreshed=0, removed=0, interrupted=False,
+                 tagged=0):
         self.added = added
         self.refreshed = refreshed
         self.removed = removed
         self.interrupted = interrupted
+        #: Tags adopted off the files themselves (p. 40). Counted and not folded
+        #: into ``added`` because it answers a different question: a walk that
+        #: added a hundred photos and adopted nothing found a hundred files with
+        #: no keywords on them, which is a fact about the collection, not a
+        #: failure of the walk.
+        self.tagged = tagged
 
     @property
     def changed(self):
@@ -1362,12 +2007,33 @@ class ScanResult:
         self.added += other.added
         self.refreshed += other.refreshed
         self.removed += other.removed
+        self.tagged += other.tagged
         self.interrupted = self.interrupted or other.interrupted
         return self
 
     def __repr__(self):
-        return ('ScanResult(added=%d, refreshed=%d, removed=%d, interrupted=%r)'
-                % (self.added, self.refreshed, self.removed, self.interrupted))
+        return ('ScanResult(added=%d, refreshed=%d, removed=%d, interrupted=%r, '
+                'tagged=%d)' % (self.added, self.refreshed, self.removed,
+                                self.interrupted, self.tagged))
+
+
+def adopt_keywords(catalogue, path, photo=None):
+    """Give a photo the tags its *file* already carries. Returns how many.
+
+    The nesting in a keyword survives the trip: ``Places|Harbour`` written by
+    Lightroom becomes the tag *Harbour* under the tag *Places*, at whatever
+    depth the keyword goes, through :meth:`Catalogue.ensure_tag_path`. That is
+    the forum's t699 answered from the other end — a hierarchy written into the
+    files is a hierarchy that survives the catalogue being lost, and this is the
+    half that reads it back.
+    """
+    keywords = read_keywords(path)
+    if not keywords:
+        return 0
+    photo_id = catalogue.photo_id(path if photo is None else photo)
+    for keyword in keywords:
+        catalogue.tag_photo(photo_id, catalogue.ensure_tag_path(keyword))
+    return len(keywords)
 
 
 def _walk_photos(root, recursive):
@@ -1398,7 +2064,7 @@ def _walk_photos(root, recursive):
 
 
 def scan_folder(catalogue, root, recursive=True, batch=SCAN_BATCH,
-                should_stop=None, progress=None):
+                should_stop=None, progress=None, keywords=True):
     """Compare a folder on disk with the catalogue, and make the catalogue agree.
 
     New files are inserted with their EXIF read, files whose ``(mtime, size)``
@@ -1411,6 +2077,17 @@ def scan_folder(catalogue, root, recursive=True, batch=SCAN_BATCH,
     row it has not reached yet is not evidence the file is gone — deleting on a
     partial walk is how a catalogue eats a library when a laptop is shut.
     Removals wait for a walk that ran to the end.
+
+    **Keywords are adopted on insert and never on refresh** (p. 40: "tags
+    already on a file ... arrive as tags"), which is the same rule
+    ``added_at`` follows and it is rule 1 of the design note's part 1 read
+    carefully. Reading a file's keywords is not *eating* user data the way a
+    ``REPLACE`` would be — but doing it on every refresh would put back a tag
+    the user had deliberately detached, every time the file was touched, and
+    that is indistinguishable from eating the detachment. So it happens once,
+    when the photo joins the Library, and after that the catalogue's tags are
+    the user's. *keywords* is the switch for a caller that wants the rows and
+    not the tags; nothing in the app turns it off.
     """
     root = os.path.abspath(root)
     result = ScanResult()
@@ -1444,17 +2121,22 @@ def scan_folder(catalogue, root, recursive=True, batch=SCAN_BATCH,
         work = [(path, folder_ids[directory], read_metadata(path), known.get(path))
                 for directory, path in pending]
         arrived = time.time()
+        fresh = []
         with catalogue._lock:
             for path, folder_id, meta, row in work:
                 if row is None:
                     catalogue.db.execute(_UPSERT_PHOTO_SQL,
                                          (path, folder_id, arrived)
                                          + tuple(meta.get(c) for c in _SCANNED_COLUMNS))
+                    fresh.append(path)
                     result.added += 1
                 else:
                     catalogue._write_scanned(row['id'], meta)
                     result.refreshed += 1
             catalogue.db.commit()
+        if keywords:
+            for path in fresh:
+                result.tagged += adopt_keywords(catalogue, path)
         if progress:
             progress(result)
         del pending[:]
@@ -1587,12 +2269,15 @@ def photo_candidates(source, recursive=True):
 class ImportResult:
     """Which photos came in, where they landed, and what was left behind."""
 
-    __slots__ = ('photo_ids', 'paths', 'skipped')
+    __slots__ = ('photo_ids', 'paths', 'skipped', 'tagged')
 
     def __init__(self):
         self.photo_ids = []
         self.paths = []
         self.skipped = []
+        #: Tags adopted off the files themselves, as :class:`ScanResult` counts
+        #: them — the same fact arriving down the other of the two import paths.
+        self.tagged = 0
 
     def __len__(self):
         return len(self.photo_ids)
@@ -1621,7 +2306,9 @@ def import_photos(catalogue, selection, mode='import', dest=None, rename=None,
     rather than overwriting: nothing in an import destroys a file that was
     already there.
 
-    *tags* is tag-on-import: every photo that comes in gets them.
+    *tags* is tag-on-import: every photo that comes in gets them. Tags the
+    *files* already carry arrive as well, through :func:`adopt_keywords`, and
+    are added to these rather than replacing them.
     """
     if mode not in ('import', 'include'):
         raise ValueError("mode is 'import' or 'include', not %r" % (mode,))
@@ -1671,6 +2358,12 @@ def import_photos(catalogue, selection, mode='import', dest=None, rename=None,
         photo_id = catalogue.add_photo(target, folder_id=here)
         for tag_id in tag_ids:
             catalogue.tag_photo(photo_id, tag_id)
+        # ...and the tags the file brought with it (p. 40), which are *added to*
+        # the tag-on-import ones rather than replacing them. A card tagged
+        # "Holiday" on the way in, holding photos somebody already keyworded
+        # "Harbour", should end up with both: neither the user at the import
+        # dialog nor the user who keyworded the file was wrong.
+        result.tagged += adopt_keywords(catalogue, target, photo_id)
         result.photo_ids.append(photo_id)
         result.paths.append(target)
     return result
@@ -3451,7 +4144,7 @@ def cell_height(cell, detail_count=0):
 
 
 def library_layout(bands, columns, cell, detail_count=0, gap=CELL_GAP,
-                   head=BAND_HEAD):
+                   head=BAND_HEAD, collapsed=()):
     """Lay the grid out. ``bands`` is ``[(title, [photo index, …]), …]``.
 
     Returns ``(cells, heads, height)``: ``cells`` maps a photo's index to its
@@ -3461,14 +4154,23 @@ def library_layout(bands, columns, cell, detail_count=0, gap=CELL_GAP,
 
     A band with no title (the ungrouped Library is one band called ``None``)
     gets no bar and no gap for one, so grouping off is an ordinary grid.
+
+    *collapsed* is the band *titles* that are rolled up (p. 35). A collapsed
+    band keeps its title bar — that is what you click to get it back — and
+    contributes no cells and no height beyond the bar. Titles and not indices,
+    because the bands are rebuilt on every relayout and a band's position in the
+    list changes the moment a photo is rated; its name does not.
     """
     ch = cell_height(cell, detail_count)
+    collapsed = set(collapsed)
     cells, heads, y = {}, [], gap
     width = columns * (cell + gap) + gap
     for title, members in bands:
         if title is not None:
             heads.append((gap, y, width - 2 * gap, head))
             y += head + gap
+            if title in collapsed:
+                continue
         for n, index in enumerate(members):
             row, col = divmod(n, columns)
             cells[index] = (gap + col * (cell + gap), y + row * (ch + gap), cell, ch)
@@ -3604,52 +4306,289 @@ def badges_for(row):
         'geotagged': bool(row.get('geotagged'))
                      or (row.get('lat') is not None and row.get('lon') is not None),
         'edited': bool(row.get('edited')),
-        'quick': bool(row.get('in_quick')) or bool(row.get('quick')),
+        # ``in_quick`` and *not* ``photo.quick``: they are two different things
+        # with confusingly similar names. ``in_quick`` is membership of the
+        # Quick *album* (p. 28), which is what this badge reports;
+        # ``photo.quick`` holds the Quick *tag* bits (p. 43), Flagged and
+        # Rejected. Reading both lit the Quick-album badge on every flagged
+        # photo — harmless while nothing set the bits, and wrong the moment
+        # JAN-851 did.
+        'quick': bool(row.get('in_quick')),
     }
     return tuple(k for k in BADGE_KEYS if present[k])
 
 
-# -- grouping, far enough for p. 24's double-click -------------------------
+# -- Sorting photos, p. 34 -------------------------------------------------
 
-#: *Grouping photos* (p. 35) is its own box on its own card — the collapse, the
-#: previous/next arrows, the Auto that follows the Organize tab and the other
-#: four keys belong to it. What is here is the band structure, because p. 24's
-#: "double-click a group's title bar for everything in that group" cannot be
-#: built, let alone tested, without a group to double-click.
-GROUP_KEYS = ('folder', 'date', 'type', 'rating')
+#: View ▸ Sort By, with the guide's six criteria in the guide's own order, each
+#: with the label the menu shows and the ``photo`` column it reads.
+#:
+#: **Three of the six are dates**, and that is the reason the schema keeps three
+#: date columns rather than one: *Date Taken* is the EXIF the camera wrote,
+#: *File Creation Date* is ``st_ctime``, and *File Modified Date* is
+#: ``st_mtime``. They are three different facts and they genuinely disagree — a
+#: photo shot in 2013, copied off a card last month and re-saved yesterday has a
+#: different answer to each — so a Library that kept one of them could not offer
+#: the other two sorts at all.
+SORT_FIELDS = (
+    ('taken', 'Date Taken', 'taken_at'),
+    ('created', 'File Creation Date', 'created_at'),
+    ('modified', 'File Modified Date', 'modified_at'),
+    ('rating', 'Rating', 'rating'),
+    ('name', 'File Name', 'path'),
+    ('duration', 'Duration', 'duration'),
+)
+SORT_KEYS = tuple(k for k, _, _ in SORT_FIELDS)
+SORT_COLUMNS = {k: c for k, _, c in SORT_FIELDS}
+
+#: What the Library opens on. The file name, because it is the only one of the
+#: six every photo is guaranteed to have an answer for.
+SORT_DEFAULT = 'name'
 
 
-def group_bands(rows, key=None):
-    """``[(title, [index, …]), …]``. ``key=None`` is one untitled band."""
+def sort_value(row, key):
+    """What one row sorts by under *key*.
+
+    The file name sorts case-insensitively on the *basename*, because sorting a
+    Library by name and getting it by directory is not what anybody asked for;
+    everything else is the column.
+    """
+    if key == 'name':
+        return os.path.basename(row.get('path') or '').lower()
+    return row.get(SORT_COLUMNS[key])
+
+
+def sort_rows(rows, key=SORT_DEFAULT, descending=False):
+    """The guide's Sort By, ascending or descending (p. 34). A new list.
+
+    Two decisions that the guide does not make and the code has to:
+
+    * **A row with nothing to say sorts last, in both directions.** A photo with
+      no EXIF date has no place on a timeline, and a video's duration on a JPEG
+      is not nought — it is unknown. Sending the unknowns to the end of
+      *descending* as well as of *ascending* keeps them out of the way of the
+      answer rather than putting them at the top of it, which is what ``None``
+      compared as a small number would do.
+    * **Ties break on the path.** Six photos at three stars have an order
+      whatever the sort says, and if it is not stated it is whatever SQLite
+      happened to return. A grid that reshuffles its unrated half every refresh
+      is a grid nobody can click twice.
+    """
+    if key not in SORT_COLUMNS:
+        raise ValueError('no such sort: %r' % (key,))
+    ordered = sorted(
+        rows,
+        key=lambda row: (os.path.basename(row.get('path') or '').lower(),
+                         row.get('path') or ''))
+    known = [r for r in ordered if sort_value(r, key) is not None]
+    unknown = [r for r in ordered if sort_value(r, key) is None]
+    known.sort(key=lambda row: sort_value(row, key), reverse=bool(descending))
+    return known + unknown
+
+
+# -- Grouping photos, p. 35 -------------------------------------------------
+
+#: The nine the guide lists, in its order, with the label the menu shows. *None*
+#: is the tenth entry on that menu and is ``None`` here rather than a key, and
+#: *Auto* is an eleventh that resolves to one of these — see
+#: :data:`AUTO_GROUP_FOR` for what it resolves against and why that lives here
+#: rather than in the view.
+GROUP_FIELDS = (
+    ('album', 'Album'),
+    ('folder', 'Folder'),
+    ('date', 'Date Taken'),
+    ('type', 'File Type'),
+    ('rating', 'Rating'),
+    ('tag', 'Tag'),
+    ('quicktag', 'QuickTag'),
+    ('genre', 'Music Genre'),
+)
+GROUP_KEYS = tuple(k for k, _ in GROUP_FIELDS)
+
+#: *Auto* follows what is selected on the Organize tab (p. 35), and the tab's
+#: selection is the ``(what, key)`` scope pair :meth:`OrganiserView.set_scope`
+#: already keeps. So Auto is a lookup from one to the other, and it is a
+#: constant here rather than a branch in the view because it is a statement
+#: about the guide and not about a widget: choosing a folder bands by folder,
+#: choosing an album bands by album, choosing a tag bands by tag, choosing a
+#: rating bands by rating, and choosing nothing bands by nothing.
+AUTO_GROUP_FOR = {'folder': 'folder', 'album': 'album', 'tag': 'tag',
+                  'rating': 'rating'}
+
+#: What a band is called when the photo has no answer for the key. Named rather
+#: than left out, because chapter 5 sells the empty buckets as a feature — "tell
+#: the processed photos from the unprocessed ones" is the *Not tagged* band.
+GROUP_EMPTY = {
+    'album': 'Not in an album',
+    'date': 'No date',
+    'tag': 'Not tagged',
+    'quicktag': 'No quick tag',
+    'genre': 'No genre',
+    'rating': 'Not rated',
+    'folder': 'No folder',
+    'type': '?',
+}
+
+
+def group_titles(row, key):
+    """Every band this row belongs under, which for two keys is more than one.
+
+    A photo can be in several albums and carry several tags, and the guide bands
+    the grid by album and by tag — so one photo is under each album it is in. It
+    is listed in each rather than in the first, because a band called *Holiday*
+    that is missing a photo in *Holiday* is simply wrong, and the alternative
+    (one band per *combination*) is a grid with as many bands as photos.
+
+    Quick tags go the other way and share one band naming both, because there
+    are only three combinations of two bits and *Flagged, Rejected* reads
+    better than a photo appearing twice. :func:`quick_tag_title` is where that
+    choice is written down.
+    """
+    if key == 'album':
+        return tuple(row.get('albums') or ()) or (GROUP_EMPTY['album'],)
+    if key == 'tag':
+        return tuple(row.get('tag_paths') or row.get('tags') or ()) \
+            or (GROUP_EMPTY['tag'],)
+    return (group_title(row, key),)
+
+
+def group_title(row, key):
+    """The single band title for the seven keys that have exactly one."""
+    if key == 'folder':
+        return (row.get('folder_path') or os.path.dirname(row.get('path') or '')
+                or GROUP_EMPTY['folder'])
+    if key == 'date':
+        # ``taken_at`` only, and *not* ``_stamp``'s fall back to the modified
+        # time. The key is called Date Taken and Sort By reads the same column
+        # for it, so a photo with no EXIF date has to land in *No date* under
+        # both — otherwise grouping and sorting by the one key disagree, and a
+        # file with no EXIF gets banded under the day it was last written as
+        # though that were when it was shot.
+        taken = row.get('taken_at')
+        return (time.strftime('%d/%m/%Y', time.localtime(taken)) if taken
+                else GROUP_EMPTY['date'])
+    if key == 'type':
+        return (row.get('kind') or '?').upper()
+    if key == 'quicktag':
+        return quick_tag_title(row)
+    if key == 'genre':
+        return row.get('genre') or GROUP_EMPTY['genre']
+    if key == 'rating':
+        stars = int(row.get('rating') or 0)
+        return '★' * stars if stars else GROUP_EMPTY['rating']
+    raise ValueError('no such grouping: %r' % (key,))
+
+
+def band_order(title, key, rows_at=()):
+    """What a band sorts by, which is not always its title.
+
+    Three of the keys would come out wrong sorted by the words on the bar, and
+    the grid is explicitly orderable (p. 35: "ascending or descending"), so
+    sorting the bands is the feature rather than an accident of ``dict`` order:
+
+    * **Date Taken** reads ``dd/mm/yyyy``, which sorts 01/01/2014 before
+      02/02/2013. Bands by date sort by the *timestamp* of the photos in them.
+    * **Rating** reads ``★★★``, and whether three stars sort above four by
+      string comparison is a question about a glyph. They sort by the number.
+    * Every key's **empty band goes last**, whichever way the rest is pointing.
+      *Not rated* is not a rating below one star; it is the absence of one, and
+      it belongs at the end of the list rather than at the top of it.
+    """
+    empty = title == GROUP_EMPTY.get(key)
+    if key == 'date':
+        stamps = [r.get('taken_at') for r in rows_at]
+        stamps = [s for s in stamps if s is not None]
+        return (1 if empty else 0, min(stamps) if stamps else 0.0, title)
+    if key == 'rating':
+        return (1 if empty else 0, len(title), title)
+    return (1 if empty else 0, 0, title.lower())
+
+
+def group_bands(rows, key=None, descending=False):
+    """``[(title, [index, …]), …]``. ``key=None`` is one untitled band.
+
+    The bands are ordered by :func:`band_order` and reversed for *descending*,
+    and the indices *within* a band keep the order ``rows`` arrived in — which
+    is the Sort By the user chose. Grouping re-bands the grid; it does not
+    re-sort inside the bands, and the two controls are separate on the guide's
+    View menu for that reason.
+    """
     if key is None:
         return [(None, list(range(len(rows))))]
     if key not in GROUP_KEYS:
         raise ValueError('no such grouping: %r' % (key,))
     bands = {}
     for index, row in enumerate(rows):
-        bands.setdefault(group_title(row, key), []).append(index)
-    bands = sorted(bands.items())
-    if key != 'folder':
-        return bands
-    # A band is named by its folder, not by the path to it: "Harbour 2013" is
-    # what the title bar should say. Two folders with the same leaf name are a
-    # real case (2013/holiday and 2014/holiday), and they keep their full paths
-    # rather than being silently merged or silently indistinguishable.
-    leaves = [os.path.basename(path.rstrip(os.sep)) or path for path, _ in bands]
-    return [(path if leaves.count(leaf) > 1 else leaf, members)
-            for leaf, (path, members) in zip(leaves, bands)]
-
-
-def group_title(row, key):
+        for title in group_titles(row, key):
+            bands.setdefault(title, []).append(index)
     if key == 'folder':
-        return row.get('folder_path') or os.path.dirname(row.get('path') or '')
-    if key == 'date':
-        when = _stamp(row)
-        return time.strftime('%d/%m/%Y', when) if when else 'No date'
-    if key == 'type':
-        return (row.get('kind') or '?').upper()
-    stars = int(row.get('rating') or 0)
-    return '★' * stars if stars else 'Not rated'
+        bands = _folder_band_names(bands)
+    ordered = sorted(bands.items(),
+                     key=lambda pair: band_order(pair[0], key,
+                                                 [rows[i] for i in pair[1]]))
+    if descending:
+        # The empty band stays at the end rather than being flipped to the
+        # front: `band_order` puts it in its own leading rank, so the reverse is
+        # taken over the bands that have an answer and that rank is re-appended.
+        head = [b for b in ordered if b[0] != GROUP_EMPTY.get(key)]
+        tail = [b for b in ordered if b[0] == GROUP_EMPTY.get(key)]
+        ordered = list(reversed(head)) + tail
+    return ordered
+
+
+def _folder_band_names(bands):
+    """A band is named by its folder, not by the path to it.
+
+    "Harbour 2013" is what the title bar should say. Two folders with the same
+    leaf name are a real case (2013/holiday and 2014/holiday), and they keep
+    their full paths rather than being silently merged or indistinguishable.
+    """
+    paths = sorted(bands)
+    leaves = [os.path.basename(p.rstrip(os.sep)) or p for p in paths]
+    return {(path if leaves.count(leaf) > 1 else leaf): bands[path]
+            for leaf, path in zip(leaves, paths)}
+
+
+# -- Stacking photos, p. 38 -------------------------------------------------
+
+def collapse_stacks(rows, expanded=()):
+    """What the grid shows: a stack is one thumbnail unless it is expanded.
+
+    "Several thumbnails collapsed to one" is a thing the *view* does to rows the
+    catalogue hands over whole, so this is a filter over a row list and not a
+    second query: a collapsed stack is its top row, carrying ``stack_size`` so
+    the cell can say how many are behind it, and an expanded one is all of its
+    members in the order they already had.
+
+    A stack whose top is missing from *rows* — scoped out by a folder, filtered
+    out by an album — shows its first remaining member rather than disappearing.
+    A photo that is in the Library and matches the scope must appear somewhere,
+    and "behind a thumbnail that is not on screen" is nowhere.
+    """
+    expanded = set(expanded)
+    has_top = {r['stack_id'] for r in rows
+               if r.get('stack_id') is not None and r.get('stack_top')}
+    out, shown = [], set()
+    for row in rows:
+        stack_id = row.get('stack_id')
+        if stack_id is None or stack_id in expanded:
+            out.append(row)
+            continue
+        if stack_id in shown:
+            continue
+        if row.get('stack_top') or stack_id not in has_top:
+            shown.add(stack_id)
+            out.append(row)
+    return out
+
+
+def stacks_in(rows):
+    """``{stack_id: [row, …]}`` over the rows given, in their own order."""
+    out = {}
+    for row in rows:
+        if row.get('stack_id') is not None:
+            out.setdefault(row['stack_id'], []).append(row)
+    return out
 
 
 def flyout_lines(row):
@@ -3861,6 +4800,13 @@ def _build_widgets():
         #: and the Trash belong to the view, and a grid that could delete a photo
         #: on its own is a grid one stray key press from costing Jan a photograph.
         delete_requested = Signal()
+        #: A 0-5 key was pressed over the selection (p. 43). The view writes it,
+        #: for the same reason ``quick_toggled`` is a signal: the grid holds rows
+        #: and has never held a catalogue.
+        rate_requested = Signal(int)
+        #: A collapsed stack's cell was double-clicked, or an expanded one's —
+        #: ``(stack_id, wanted)``, p. 38.
+        stack_toggled = Signal(int, bool)
 
         def __init__(self, loader=None, parent=None):
             super().__init__(parent)
@@ -3870,6 +4816,10 @@ def _build_widgets():
             self.cell = 128
             self.details = set()
             self.group_key = None
+            self.group_descending = False
+            #: Which bands are rolled up, by title (p. 35) — see
+            #: :func:`library_layout` for why the title and not the position.
+            self.collapsed = set()
             self.maximised = None
             self.scroll = None
             self.loader = loader or ThumbnailLoader(self)
@@ -3935,14 +4885,122 @@ def _build_widgets():
             """The hover flyout (p. 22), as the tooltip shows it."""
             return '\n'.join(flyout_lines(self.rows[index]))
 
-        # -- grouping, enough for p. 24's double-click ----------------------
+        # -- Grouping photos, p. 35 ------------------------------------------
 
-        def set_group_key(self, key):
+        def set_group_key(self, key, descending=None):
+            """Band the grid by one of :data:`GROUP_KEYS`, or ``None`` for no bands.
+
+            Changing the key clears the collapsed set, because the titles it
+            held were the *old* key's: *Harbour* collapsed under Folder is not
+            *Harbour* collapsed under Tag, and carrying the name across would
+            roll up a band the user never touched.
+            """
+            if key is not None and key not in GROUP_KEYS:
+                raise ValueError('no such grouping: %r' % (key,))
+            if key != self.group_key:
+                self.collapsed = set()
             self.group_key = key
+            if descending is not None:
+                self.group_descending = bool(descending)
             self.relayout()
+            return self.group_key
+
+        def set_group_descending(self, descending=True):
+            self.group_descending = bool(descending)
+            self.relayout()
+            return self.group_descending
 
         def bands(self):
             return list(self._bands)
+
+        def band_titles(self):
+            return [title for title, _ in self._bands]
+
+        def band_index(self, title):
+            for n, (name, _) in enumerate(self._bands):
+                if name == title:
+                    return n
+            return None
+
+        def is_collapsed(self, n):
+            title = self._bands[n][0]
+            return title is not None and title in self.collapsed
+
+        def collapse_band(self, n, collapse=True):
+            """Roll a band up or back down (p. 35). Returns whether it is rolled up.
+
+            The selection is left alone. A collapsed band's photos are still
+            selected, still operated on by the next thing you do, and come back
+            selected when it opens — hiding a thumbnail is not deselecting it,
+            and the guide's collapse is a way to get a long grid out of the way
+            rather than a way to change what you are working on.
+            """
+            title = self._bands[n][0]
+            if title is None:
+                return False
+            self.collapsed.add(title) if collapse else self.collapsed.discard(title)
+            self.relayout()
+            return title in self.collapsed
+
+        def expand_band(self, n):
+            return self.collapse_band(n, False)
+
+        def toggle_band(self, n):
+            return self.collapse_band(n, not self.is_collapsed(n))
+
+        def collapse_all_bands(self, collapse=True):
+            self.collapsed = ({t for t, _ in self._bands if t is not None}
+                              if collapse else set())
+            self.relayout()
+            return set(self.collapsed)
+
+        def go_to_band(self, n):
+            """The previous/next arrows on a title bar (p. 35): scroll to a band.
+
+            Clamped rather than wrapped, and it returns the band it landed on so
+            a caller can tell that it did not move. Wrapping from the last band
+            to the first is how somebody loses their place in twenty thousand
+            photos.
+            """
+            if not self._bands:
+                return None
+            n = max(0, min(len(self._bands) - 1, int(n)))
+            if self.scroll is not None and n < len(self._heads):
+                bar = self.scroll.verticalScrollBar()
+                bar.setValue(max(0, self._heads[n][1] - CELL_GAP))
+            self.update()
+            return n
+
+        def band_of(self, index):
+            """Which band a photo's cell sits in — the one the arrows step from."""
+            for n, (_title, members) in enumerate(self._bands):
+                if index in members:
+                    return n
+            return None
+
+        def band_arrow_rects(self, n):
+            """``{'toggle', 'prev', 'next'}`` → rect, on band *n*'s title bar.
+
+            The chevron is on the left and the two arrows on the right, and they
+            are **separate rects from the bar itself** on purpose: p. 24 gives a
+            double-click on the bar to selecting the band, and a single click
+            anywhere on it to collapsing would mean the first half of that
+            double-click rolled the band up under the gesture. Three small
+            targets and a bar that still does what p. 24 says it does.
+            """
+            if n >= len(self._heads):
+                return {}
+            x, y, w, h = self._heads[n]
+            return {'toggle': (x + 2, y + 2, h - 4, h - 4),
+                    'prev': (x + w - 2 * h, y + 2, h - 4, h - 4),
+                    'next': (x + w - h, y + 2, h - 4, h - 4)}
+
+        def _band_arrow_at(self, pos):
+            for n in range(len(self._heads)):
+                for which, (x, y, w, h) in self.band_arrow_rects(n).items():
+                    if x <= pos.x() < x + w and y <= pos.y() < y + h:
+                        return (n, which)
+            return None
 
         # -- geometry -------------------------------------------------------
 
@@ -3960,9 +5018,16 @@ def _build_widgets():
             return self.height() or 480
 
         def relayout(self):
-            self._bands = group_bands(self.rows, self.group_key)
+            self._bands = group_bands(self.rows, self.group_key,
+                                      self.group_descending)
+            # Bands that have gone — the key changed, or the last photo in one
+            # was re-rated — stop being collapsed. Keeping the title would roll
+            # a band of the same name up again if one ever came back, which is a
+            # grid remembering something nobody asked it to.
+            self.collapsed &= {t for t, _ in self._bands if t is not None}
             self._cells, self._heads, height = library_layout(
-                self._bands, self.columns(), self.cell, len(self.details))
+                self._bands, self.columns(), self.cell, len(self.details),
+                collapsed=self.collapsed)
             self.setMinimumHeight(0 if self.maximised is not None else height)
             self.update()
 
@@ -4009,6 +5074,45 @@ def _build_widgets():
 
         def in_quick(self, index):
             return 'quick' in self.badges(index)
+
+        # -- Stacking photos, p. 38 ------------------------------------------
+        # The collapsing itself is `collapse_stacks` and the view's, because it
+        # decides *which rows exist*; what the grid owns is the cell that says a
+        # stack is there and the gesture that opens it.
+
+        def stack_at(self, index):
+            """The stack this cell belongs to, or ``None``."""
+            return self.rows[index].get('stack_id')
+
+        def stack_size(self, index):
+            """How many photos are behind this one, counting it. 0 if unstacked."""
+            return int(self.rows[index].get('stack_size') or 0)
+
+        def stack_rect(self, index):
+            """The badge that says "and n more", and the gesture that opens it.
+
+            Bottom-left, which is the one corner nothing else has claimed: the
+            Quick album has the top-left (p. 28) and the five overlay badges have
+            the top-right (p. 32). A gesture of its own rather than the cell's
+            double-click, because double-click already maximises the photo
+            (p. 23) and a stack's face is a photo somebody will want to look at.
+            """
+            x, y, _w, _h = self._cells[index]
+            step = max(12, min(20, self.cell // 7))
+            return (x + 2, y + self.cell - step - 2, step, step)
+
+        def expanded_stacks(self):
+            """Which stacks are open. The view holds the set; this reads it back.
+
+            The grid is handed whichever rows the view decided on, so "is this
+            stack expanded" is answerable off the rows themselves: a stack with
+            more than one cell on screen is open.
+            """
+            seen = {}
+            for row in self.rows:
+                if row.get('stack_id') is not None:
+                    seen[row['stack_id']] = seen.get(row['stack_id'], 0) + 1
+            return {k for k, n in seen.items() if n > 1}
 
         # -- selection, p. 24 ------------------------------------------------
 
@@ -4096,6 +5200,14 @@ def _build_widgets():
 
         def mousePressEvent(self, e):
             pos = e.position().toPoint()
+            arrow = self._band_arrow_at(pos)
+            if arrow is not None:
+                n, which = arrow
+                if which == 'toggle':
+                    self.toggle_band(n)
+                else:
+                    self.go_to_band(n + (1 if which == 'next' else -1))
+                return
             index = self._at(pos)
             if index is not None:
                 qx, qy, qw, qh = self.quick_rect(index)
@@ -4104,6 +5216,13 @@ def _build_widgets():
                     # p. 28's whole point is collecting photos as you pass them.
                     self.quick_toggled.emit(self.path(index), not self.in_quick(index))
                     return
+                stack_id = self.stack_at(index)
+                if stack_id is not None:
+                    sx, sy, sw, sh = self.stack_rect(index)
+                    if sx <= pos.x() < sx + sw and sy <= pos.y() < sy + sh:
+                        self.stack_toggled.emit(
+                            int(stack_id), stack_id not in self.expanded_stacks())
+                        return
                 for key, (bx, by, bw, bh) in self.badge_rects(index).items():
                     if key == 'geotagged' and bx <= pos.x() < bx + bw and by <= pos.y() < by + bh:
                         self.map_requested.emit(self.path(index))
@@ -4166,8 +5285,27 @@ def _build_widgets():
                 self.activated.emit(self.path(self.current))
             elif e.key() == Qt.Key_Delete and self.selection:
                 self.delete_requested.emit()
+            elif self._rating_key(e) is not None:
+                self.rate_requested.emit(self._rating_key(e))
             else:
                 super().keyPressEvent(e)
+
+        @staticmethod
+        def _rating_key(e):
+            """0-5 on the number row or the keypad, and nothing else (p. 43).
+
+            Only with no modifier: Ctrl+1 and Alt+2 belong to whatever the window
+            binds them to, and a grid that swallowed them would make the rating
+            keys the reason a shortcut elsewhere stopped working. The keypad is
+            included because a photographer going through a shoot one star at a
+            time is using the hand that is not on the mouse.
+            """
+            if e.modifiers() & ~Qt.KeypadModifier != Qt.NoModifier:
+                return None
+            for stars in range(RATING_MAX + 1):
+                if e.key() == getattr(Qt, 'Key_%d' % stars):
+                    return stars
+            return None
 
         def event(self, e):
             if e.type() == QEvent.ToolTip and self.rows:
@@ -4192,8 +5330,18 @@ def _build_widgets():
             for n, (x, y, w, h) in enumerate(self._heads):
                 p.fillRect(QRect(x, y, w, h), pal.color(QPalette.Mid))
                 p.setPen(pal.color(QPalette.WindowText))
-                p.drawText(QRect(x + 6, y, w - 12, h), Qt.AlignVCenter | Qt.AlignLeft,
-                           self._bands[n][0] or '')
+                arrows = self.band_arrow_rects(n)
+                # The title is inset past the chevron on the left and stops
+                # before the two arrows on the right, so a long folder name is
+                # elided rather than drawn under them.
+                p.drawText(QRect(x + h + 4, y, w - 3 * h - 8, h),
+                           Qt.AlignVCenter | Qt.AlignLeft,
+                           '%s  (%d)' % (self._bands[n][0] or '',
+                                         len(self._bands[n][1])))
+                for which, glyph in (('toggle', '▸' if self.is_collapsed(n) else '▾'),
+                                     ('prev', '◂'), ('next', '▸')):
+                    ax, ay, aw, ah = arrows[which]
+                    p.drawText(QRect(ax, ay, aw, ah), Qt.AlignCenter, glyph)
             for index, rect in self._cells.items():
                 self._paint_cell(p, index, rect, pal, font)
             if self._band is not None:
@@ -4230,6 +5378,16 @@ def _build_widgets():
             p.setPen(QColor(255, 255, 255, 200 if self.in_quick(index) else 110))
             p.drawText(QRect(qx, qy, qw, qh), Qt.AlignCenter,
                        '★' if self.in_quick(index) else '☆')
+            # The stack badge (p. 38): how many are behind this one, and the
+            # thing you click to see them. Drawn only when there is a stack, so
+            # an ordinary photo's bottom-left corner stays empty.
+            if self.stack_at(index) is not None:
+                sx, sy, sw, sh = self.stack_rect(index)
+                p.fillRect(QRect(sx, sy, sw, sh), QColor(0, 0, 0, 140))
+                p.setPen(QColor('#ffffff'))
+                p.drawText(QRect(sx, sy, sw, sh), Qt.AlignCenter,
+                           '▾' if self.stack_at(index) in self.expanded_stacks()
+                           else str(self.stack_size(index)))
 
         def _paint_maximised(self, p):
             path = self.path(self.maximised)
@@ -4555,12 +5713,28 @@ def _build_widgets():
             self.grid.map_requested.connect(self._map_requested)
             self.grid.quick_toggled.connect(self._quick_toggled)
             self.grid.delete_requested.connect(self.delete_selection)
+            self.grid.rate_requested.connect(self.rate_selection)
+            self.grid.stack_toggled.connect(self._stack_toggled)
             self._organize_tree = None
             self.metadata = None
-            #: ``None`` for the whole Library, else ``('folder', path)`` or
-            #: ``('album', id)`` — what the Organize tab last chose.
+            #: ``None`` for the whole Library, else ``('folder', path)``,
+            #: ``('album', id)``, ``('tag', id)`` or ``('rating', stars)`` —
+            #: what the Organize tab last chose.
             self.scope = None
             self._scoping = False
+            #: View ▸ Sort By (p. 34) and View ▸ Group By (p. 35). The sort is
+            #: applied to the rows the catalogue returns; the grouping is handed
+            #: to the grid, which bands what it is given.
+            self.sort_key = SORT_DEFAULT
+            self.sort_descending = False
+            #: ``'auto'`` is kept here as itself rather than resolved on the
+            #: spot, because *Auto* has to keep following the Organize tab as the
+            #: tab changes — resolving it once would make it "whatever was
+            #: selected when you chose Auto", which is not what p. 35 says.
+            self.group_choice = None
+            #: Which stacks are open (p. 38), by stack id.
+            self.expanded_stacks = set()
+            self._sort_actions = self._group_actions = ()
 
         # -- the catalogue behind it -----------------------------------------
 
@@ -4571,12 +5745,157 @@ def _build_widgets():
             return self.catalogue
 
         def refresh(self):
-            """Reload the grid, the Organize tab and the count from the catalogue."""
+            """Reload the grid, the Organize tab and the count from the catalogue.
+
+            The order of the three steps is the order the guide's View menu puts
+            them in, and it matters: the scope decides *which* photos (ch. 5),
+            Sort By decides their order (p. 34), stacks decide which of them are
+            a cell of their own (p. 38), and Group By bands what is left (p. 35).
+            Sorting after collapsing would sort the stack tops among themselves
+            and then have to put the expanded members back somewhere; sorting
+            first and collapsing second keeps a stack where its top sorted to.
+            """
             rows = self.scoped_rows(self.open_catalogue().library_rows())
+            rows = sort_rows(rows, self.sort_key, self.sort_descending)
+            rows = collapse_stacks(rows, self.expanded_stacks)
+            self.grid.set_group_key(self.group_key())
             self.grid.set_photos(rows)
             self.count_lbl.setText('%d photo%s' % (len(rows), '' if len(rows) == 1 else 's'))
             self._refresh_organize()
             return rows
+
+        # -- Sorting photos, p. 34 --------------------------------------------
+
+        def set_sort(self, key=None, descending=None):
+            """View ▸ Sort By. Returns ``(key, descending)`` as it now stands."""
+            if key is not None:
+                if key not in SORT_COLUMNS:
+                    raise ValueError('no such sort: %r' % (key,))
+                self.sort_key = key
+            if descending is not None:
+                self.sort_descending = bool(descending)
+            self.refresh()
+            return (self.sort_key, self.sort_descending)
+
+        def sort_menu(self, win=None):
+            """View ▸ Sort By (p. 34): the six criteria, then Ascending/Descending.
+
+            One checkable entry per criterion in the guide's order, and the
+            direction as two more at the bottom rather than as a modifier on each
+            — which is how the guide draws it, and it is also the only shape that
+            does not need twelve entries.
+            """
+            m = QMenu('&Sort By', win if win is not None else self)
+            actions = []
+            for key, label, _column in SORT_FIELDS:
+                a = m.addAction(label)
+                a.setCheckable(True)
+                a.setChecked(key == self.sort_key)
+                a.triggered.connect(lambda _on=False, k=key: self._sort_chosen(k))
+                actions.append((key, a))
+            m.addSeparator()
+            for down, label in ((False, 'Ascending'), (True, 'Descending')):
+                a = m.addAction(label)
+                a.setCheckable(True)
+                a.setChecked(down == self.sort_descending)
+                a.triggered.connect(
+                    lambda _on=False, d=down: self._sort_direction_chosen(d))
+                actions.append(('descending' if down else 'ascending', a))
+            self._sort_actions = tuple(actions)
+            return m
+
+        def _sort_chosen(self, key):
+            self.set_sort(key)
+            self._tick(self._sort_actions, key, SORT_KEYS)
+
+        def _sort_direction_chosen(self, descending):
+            self.set_sort(descending=descending)
+            self._tick(self._sort_actions, 'descending' if descending else 'ascending',
+                       ('ascending', 'descending'))
+
+        # -- Grouping photos, p. 35 -------------------------------------------
+
+        def set_group(self, choice, descending=None):
+            """View ▸ Group By: one of :data:`GROUP_KEYS`, ``None``, or ``'auto'``."""
+            if choice not in (None, 'auto') and choice not in GROUP_KEYS:
+                raise ValueError('no such grouping: %r' % (choice,))
+            self.group_choice = choice
+            if descending is not None:
+                self.grid.set_group_descending(descending)
+            self.refresh()
+            return self.group_key()
+
+        def group_key(self):
+            """What the grid should band by *now* — Auto resolved against the tab.
+
+            Resolved on every refresh rather than when Auto was chosen, which is
+            the whole of "an Auto that follows what is selected on the Organize
+            tab": choosing Auto and then clicking a folder has to band by folder,
+            and so does clicking an album after that.
+            """
+            if self.group_choice != 'auto':
+                return self.group_choice
+            if self.scope is None:
+                return None
+            return AUTO_GROUP_FOR.get(self.scope[0])
+
+        def group_menu(self, win=None):
+            """View ▸ Group By (p. 35): the nine keys, None, Auto, and a direction."""
+            m = QMenu('&Group By', win if win is not None else self)
+            actions = []
+            for key, label in GROUP_FIELDS:
+                a = m.addAction(label)
+                a.setCheckable(True)
+                a.setChecked(key == self.group_choice)
+                a.triggered.connect(lambda _on=False, k=key: self._group_chosen(k))
+                actions.append((key, a))
+            m.addSeparator()
+            for choice, label in ((None, 'None'), ('auto', 'Auto')):
+                a = m.addAction(label)
+                a.setCheckable(True)
+                a.setChecked(choice == self.group_choice)
+                a.triggered.connect(lambda _on=False, c=choice: self._group_chosen(c))
+                actions.append((choice, a))
+            m.addSeparator()
+            for down, label in ((False, 'Ascending'), (True, 'Descending')):
+                a = m.addAction(label)
+                a.setCheckable(True)
+                a.setChecked(down == self.grid.group_descending)
+                a.triggered.connect(
+                    lambda _on=False, d=down: self._group_direction_chosen(d))
+                actions.append(('descending' if down else 'ascending', a))
+            self._group_actions = tuple(actions)
+            return m
+
+        def _group_chosen(self, choice):
+            self.set_group(choice)
+            self._tick(self._group_actions, choice, GROUP_KEYS + (None, 'auto'))
+
+        def _group_direction_chosen(self, descending):
+            self.set_group(self.group_choice, descending)
+            self._tick(self._group_actions,
+                       'descending' if descending else 'ascending',
+                       ('ascending', 'descending'))
+
+        @staticmethod
+        def _tick(actions, chosen, among):
+            """Keep a set of checkable menu entries behaving as one radio group.
+
+            ``QActionGroup`` would do this, and does not: these menus are rebuilt
+            whenever the window asks for one, and an action group outliving its
+            actions is how the second menu ends up unable to tick anything.
+            """
+            for key, action in actions:
+                if key in among:
+                    action.setChecked(key == chosen)
+
+        def collapse_band(self, title=None, collapse=True):
+            """Roll a band up by *title*, or the band the current photo is in."""
+            n = (self.grid.band_of(self.grid.current) if title is None
+                 else self.grid.band_index(title))
+            if n is None:
+                return None
+            return self.grid.collapse_band(n, collapse)
 
         # -- zoom -------------------------------------------------------------
 
@@ -4690,12 +6009,39 @@ def _build_widgets():
                 head.setExpanded(True)
             tags = QTreeWidgetItem(['Tags'])
             tree.addTopLevelItem(tags)
-            for row in self.catalogue.query('SELECT name FROM tag ORDER BY name'):
-                tags.addChild(QTreeWidgetItem([row['name']]))
+            self._add_tag_items(tags, self.catalogue.tags(parent_id=None))
             tags.setExpanded(True)
+            # Ratings (p. 43), five stars and the Not rated bucket. They are on
+            # the tab because the guide's rating gesture is a drag *onto* one of
+            # them, and because *Auto* grouping follows whatever is selected
+            # here — a key it can resolve to needs a node to resolve from.
+            ratings = QTreeWidgetItem(['Ratings'])
+            tree.addTopLevelItem(ratings)
+            for stars in range(RATING_MAX, -1, -1):
+                item = QTreeWidgetItem(['★' * stars if stars
+                                        else GROUP_EMPTY['rating']])
+                item.setData(0, Qt.UserRole, ('rating', stars))
+                ratings.addChild(item)
+            ratings.setExpanded(True)
             folders.setExpanded(True)
             if chosen is not None:
                 self._select_scope(chosen)
+
+        def _add_tag_items(self, parent_item, rows):
+            """One item per tag, its children beneath it, to any depth (p. 42).
+
+            The same recursion the folders get, for the same reason: the nesting
+            is the feature, and a flat list of leaf names cannot show a tag
+            inside a tag. The full path goes on the tooltip so two *Harbour*
+            tags under different parents can be told apart.
+            """
+            for row in rows:
+                item = QTreeWidgetItem([row['name']])
+                item.setToolTip(0, self.catalogue.tag_path(row['id']))
+                item.setData(0, Qt.UserRole, ('tag', row['id']))
+                parent_item.addChild(item)
+                self._add_tag_items(item, self.catalogue.tags(row['id']))
+                item.setExpanded(True)
 
         def _add_folder_items(self, parent_item, rows):
             """One item per folder, its children beneath it, recursively.
@@ -4755,6 +6101,20 @@ def _build_widgets():
                 prefix = key.rstrip(os.sep) + os.sep
                 return [r for r in rows
                         if r['path'] == key or r['path'].startswith(prefix)]
+            if what == 'tag':
+                # The branch and not just the tag: a photo tagged
+                # Places/Harbour is a photo in Places. Chapter 5's *Filter by
+                # tag* box (p. 64) owns the Not tagged bucket, the Quick tags
+                # and how two filters compose; what is here is the node being
+                # clickable at all, which Auto grouping (p. 35) needs in order
+                # to have something to follow.
+                if self.catalogue.tag(key) is None:
+                    self.scope = None
+                    return rows
+                wanted = set(self.catalogue.photos_tagged(key))
+                return [r for r in rows if r['id'] in wanted]
+            if what == 'rating':
+                return [r for r in rows if int(r['rating'] or 0) == int(key)]
             if self.catalogue.album(key) is None:
                 # The album went while the grid was scoped to it — deleted from
                 # another window, or its catalogue replaced. Fall back to the
@@ -4811,6 +6171,35 @@ def _build_widgets():
             # on. A window-wide ``Del`` would be live in the editor too, where it
             # would offer to delete photographs while a document is open.
             m.addAction(win.act('De&lete Photos…', self.delete_selection))
+            m.addSeparator()
+            # Tagging (p. 40), rating (p. 43) and the Quick tags (p. 43), all
+            # over the selection — which is p. 24's "selection is the precursor
+            # to performing an operation" read literally.
+            m.addAction(win.act('New &Tag…', self.new_tag))
+            m.addAction(win.act('&Assign the Chosen Tag', self.tag_selection))
+            m.addAction(win.act('Detach the Chosen &Tag', self.untag_selection))
+            m.addAction(win.act('Add the Preset Action Tags', self.add_action_tags))
+            m.addSeparator()
+            rate = m.addMenu('&Rate')
+            for stars in range(RATING_MAX, -1, -1):
+                rate.addAction(win.act(
+                    '★' * stars if stars else 'Not rated',
+                    lambda s=stars: self.rate_selection(s), str(stars)))
+            flags = m.addMenu('&Quick Tags')
+            for key, _bit, on_label, off_label in QUICK_TAGS:
+                flags.addAction(win.act(on_label,
+                                        lambda k=key: self.set_quick_tag(k, True)))
+                flags.addAction(win.act(off_label,
+                                        lambda k=key: self.set_quick_tag(k, False)))
+            m.addSeparator()
+            # Stacking (p. 38). *Remove from Stack* is not *Delete*, and the
+            # entries say so by sitting beside Unstack rather than beside
+            # anything that touches a file.
+            m.addAction(win.act('&Stack the Selection', self.stack_selection))
+            m.addAction(win.act('&Unstack', self.unstack_selection))
+            m.addAction(win.act('Set Stack &Top', self.set_stack_top))
+            m.addAction(win.act('Add the Selection to the Stack', self.add_to_stack))
+            m.addAction(win.act('&Remove from Stack', self.remove_from_stack))
             m.addSeparator()
             m.addAction(win.act('Select &All', self.grid.select_all, 'Ctrl+A'))
             m.addAction(win.act('&Maximise / Restore', self.grid.toggle_maximise))
@@ -5144,6 +6533,249 @@ def _build_widgets():
                 return None
             shift = tuple(b.value() for b in boxes)
             return shift if any(shift) else None
+        # -- Tagging photos, p. 40 ----------------------------------------------
+        # Every one of these is "a drag, either way round", and the pair of
+        # directions is one method each: dragging photos onto a tag and dragging
+        # a tag onto photos say the same thing, and which way the mouse went is
+        # not a fact the catalogue should be able to tell.
+
+        def chosen_tag(self):
+            """The tag the Organize tab is on, or ``None``."""
+            if self.scope and self.scope[0] == 'tag':
+                return self.scope[1]
+            return None
+
+        def tag_selection(self, tag=None, paths=None):
+            """Assign a tag to the selected photos. *tag* may be a path."""
+            tag = self.chosen_tag() if tag is None else tag
+            if tag is None:
+                return None
+            cat = self.open_catalogue()
+            tag_id = (cat.ensure_tag_path(tag) if isinstance(tag, str)
+                      else cat.tag_id(tag))
+            paths = self.grid.selected_paths() if paths is None else paths
+            for path in paths:
+                cat.tag_photo(cat.photo_id(path), tag_id)
+            self.refresh()
+            return len(paths)
+
+        def untag_selection(self, tag=None, paths=None):
+            """Detach a tag from the selected photos. The photos stay."""
+            tag = self.chosen_tag() if tag is None else tag
+            if tag is None:
+                return None
+            cat = self.open_catalogue()
+            paths = self.grid.selected_paths() if paths is None else paths
+            gone = sum(cat.untag_photo(path, tag) for path in paths)
+            self.refresh()
+            return gone
+
+        def new_tag(self, name=None, parent=None):
+            """*New Tag* from the Organize tab, under the tag it is sitting on."""
+            parent = self.chosen_tag() if parent is None else parent
+            if name is None:
+                name = self._ask('New Tag', 'Name of the new tag:')
+            if not name:
+                return None
+            tag_id = self.open_catalogue().ensure_tag(name.strip(), parent)
+            self.refresh()
+            return tag_id
+
+        def rename_tag(self, tag=None, name=None):
+            tag = self.chosen_tag() if tag is None else tag
+            if tag is None:
+                return None
+            cat = self.open_catalogue()
+            if name is None:
+                name = self._ask('Rename Tag', 'New name:', cat.tag(tag)['name'])
+            if not name:
+                return None
+            cat.rename_tag(tag, name)
+            self.refresh()
+            return tag
+
+        def nest_tag(self, tag, parent):
+            """One tag dragged onto another (p. 42), at any depth.
+
+            A cycle is refused by the catalogue and reported on the status bar
+            rather than raised at a drop: a drag that cannot be honoured should
+            say why and leave the tree as it was.
+            """
+            try:
+                self.open_catalogue().nest_tag(tag, parent)
+            except ValueError as why:
+                return self._refuse(str(why))
+            self.refresh()
+            return tag
+
+        def promote_tag(self, tag=None, to=None):
+            """A tag dragged to a grandparent, or to the top-level *Tags* label."""
+            tag = self.chosen_tag() if tag is None else tag
+            if tag is None:
+                return None
+            try:
+                self.open_catalogue().promote_tag(tag, to)
+            except ValueError as why:
+                return self._refuse(str(why))
+            self.refresh()
+            return tag
+
+        def delete_tag(self, tag=None):
+            tag = self.chosen_tag() if tag is None else tag
+            if tag is None:
+                return None
+            gone = self.open_catalogue().delete_tag(tag)
+            if self.scope == ('tag', tag):
+                self.scope = None
+            self.refresh()
+            return gone
+
+        def add_action_tags(self):
+            """The four presets the guide ships with (p. 42)."""
+            made = self.open_catalogue().ensure_action_tags()
+            self.refresh()
+            return made
+
+        # -- the Quick tags, p. 43 ----------------------------------------------
+
+        def set_quick_tag(self, which, on=True, paths=None):
+            """Flag or reject the selection. **Rejecting deletes nothing.**
+
+            It writes one bit and refreshes. There is no file operation here and
+            there is not meant to be: the guide's Rejected is a mark you can take
+            off again, and *Deleting photos* (p. 49) is a different box with a
+            confirmation and the Trash in front of it.
+            """
+            paths = self.grid.selected_paths() if paths is None else paths
+            if not paths:
+                return 0
+            marked = self.open_catalogue().set_quick_tag(paths, which, on)
+            self.refresh()
+            return marked
+
+        def reject_selection(self, on=True):
+            return self.set_quick_tag('rejected', on)
+
+        def flag_selection(self, on=True):
+            return self.set_quick_tag('flagged', on)
+
+        # -- Rating photos, p. 43 -----------------------------------------------
+
+        def rate_selection(self, stars, paths=None):
+            """Nought to five stars over the selection — the keys and the drag.
+
+            This is what ``LibraryGrid.rate_requested`` lands in, so the number
+            keys, a drag onto a star on the Organize tab and a menu entry are all
+            one path through to the catalogue.
+            """
+            paths = self.grid.selected_paths() if paths is None else paths
+            if not paths:
+                return 0
+            rated = self.open_catalogue().set_rating(paths, stars)
+            self.refresh()
+            return rated
+
+        # -- Stacking photos, p. 38 ---------------------------------------------
+
+        def stack_selection(self, paths=None, top=None):
+            """*Stack* the selection into one thumbnail. Returns the stack's id."""
+            paths = self.grid.selected_paths() if paths is None else paths
+            try:
+                stack_id = self.open_catalogue().create_stack(paths, top)
+            except ValueError as why:
+                return self._refuse(str(why))
+            self.refresh()
+            return stack_id
+
+        def unstack_selection(self, stack_id=None):
+            """*Unstack* — the stack goes, the photos stay."""
+            stack_id = self.selected_stack() if stack_id is None else stack_id
+            if stack_id is None:
+                return None
+            gone = self.open_catalogue().unstack(stack_id)
+            self.expanded_stacks.discard(stack_id)
+            self.refresh()
+            return gone
+
+        def set_stack_top(self, path=None):
+            """*Set Stack Top* — which photo the collapsed stack shows."""
+            if path is None:
+                chosen = self.grid.selected_paths()
+                path = chosen[0] if chosen else None
+            if path is None:
+                return None
+            try:
+                stack_id = self.open_catalogue().set_stack_top(path)
+            except ValueError as why:
+                return self._refuse(str(why))
+            self.refresh()
+            return stack_id
+
+        def add_to_stack(self, stack_id=None, paths=None):
+            """Photos dragged onto a stack (p. 38)."""
+            stack_id = self.selected_stack() if stack_id is None else stack_id
+            if stack_id is None:
+                return None
+            paths = self.grid.selected_paths() if paths is None else paths
+            added = self.open_catalogue().add_to_stack(stack_id, paths)
+            self.refresh()
+            return added
+
+        def remove_from_stack(self, paths=None):
+            """*Remove from Stack* — one photo leaves, the rest stay stacked."""
+            paths = self.grid.selected_paths() if paths is None else paths
+            cat = self.open_catalogue()
+            for path in paths:
+                cat.remove_from_stack(path)
+            self.refresh()
+            return len(paths)
+
+        def selected_stack(self):
+            """The stack the selection is in, if it is all in one."""
+            stacks = {self.open_catalogue().stack_of(p)
+                      for p in self.grid.selected_paths()}
+            stacks.discard(None)
+            return stacks.pop() if len(stacks) == 1 else None
+
+        def expand_stack(self, stack_id, expand=True):
+            """Show every photo in a stack, or collapse it back to one (p. 38)."""
+            stack_id = int(stack_id)
+            if expand:
+                self.expanded_stacks.add(stack_id)
+            else:
+                self.expanded_stacks.discard(stack_id)
+            self.refresh()
+            return stack_id in self.expanded_stacks
+
+        def _stack_toggled(self, stack_id, wanted):
+            return self.expand_stack(stack_id, wanted)
+
+        def stack_with_sources(self, path, sources):
+            """A generated picture, kept with the frames it came from (p. 38).
+
+            This is the one line of section L that reaches into the editor: the
+            guide wants a stack *"for a generated panorama kept with its
+            sources"*, so ``Main`` tells the organiser what it stitched and the
+            result lands on top of its own frames rather than loose in the grid.
+
+            Two rules it is written to:
+
+            * **The result is the stack top.** It is the picture that was asked
+              for; the brackets behind it are working material.
+            * **Sources the Library has never heard of are not stacked.** A
+              panorama stitched from files outside the Library has nothing to be
+              kept *with*, and inventing rows for them would enrol folders nobody
+              included — which is the one thing p. 16 is careful about.
+            """
+            cat = self.open_catalogue()
+            known = [p for p in sources if cat.photo(p) is not None]
+            if not known:
+                return None
+            photo_id = cat.add_photo(path)
+            stack_id = cat.create_stack([photo_id] + [cat.photo_id(p) for p in known],
+                                        top=photo_id)
+            self.refresh()
+            return stack_id
 
         # -- Creating smart albums, p. 29 ---------------------------------------
 
@@ -5214,6 +6846,25 @@ def _build_widgets():
                                 lambda: self.add_to_album(album_id))
                     m.addAction('Delete the Selection from Album',
                                lambda: self.remove_from_album(album_id))
+            elif what and what[0] == 'tag':
+                tag_id = what[1]
+                m.addAction('Show the Tag', lambda: self.set_scope(('tag', tag_id)))
+                m.addAction('New Tag Inside…', lambda: self.new_tag(parent=tag_id))
+                m.addAction('Rename Tag…', lambda: self.rename_tag(tag_id))
+                m.addAction('Assign to the Selection',
+                            lambda: self.tag_selection(tag_id))
+                m.addAction('Detach from the Selection',
+                            lambda: self.untag_selection(tag_id))
+                if self.open_catalogue().tag(tag_id)['parent_id'] is not None:
+                    m.addAction('Promote to the Top Level',
+                                lambda: self.promote_tag(tag_id))
+                m.addAction('Delete Tag', lambda: self.delete_tag(tag_id))
+            elif what and what[0] == 'rating':
+                stars = what[1]
+                m.addAction('Show the Rating',
+                            lambda: self.set_scope(('rating', stars)))
+                m.addAction('Give the Selection this Rating',
+                            lambda: self.rate_selection(stars))
             else:
                 m.addAction('Show the Whole Library', lambda: self.set_scope(None))
             m.exec(tree.viewport().mapToGlobal(pos))

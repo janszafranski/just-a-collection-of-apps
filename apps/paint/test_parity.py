@@ -4357,6 +4357,62 @@ def _plain_jpeg(path, size=(16, 16)):
     return path
 
 
+def _keyworded_jpeg(path, xmp=(), iptc=(), xp=(), size=(16, 16)):
+    """A JPEG with keywords in whichever of the three places the caller names.
+
+    All three are written the way the programs that write them write them, so
+    ``organiser.read_keywords`` reads them through Pillow with nothing
+    special-cased:
+
+    * *xmp* goes into an ``rdf:Bag`` under ``dc:subject``, which is Lightroom's,
+      Bridge's and darktable's form;
+    * *iptc* goes into an IPTC-IIM 2:25 dataset inside a Photoshop ``8BIM``
+      APP13 block, which is what Photoshop CS wrote and PhotoStack's own
+      contemporaries read. Pillow cannot *write* one, so the segment is built
+      here and spliced in after the SOI -- a JPEG is a sequence of marker
+      segments and this is where a real writer puts it;
+    * *xp* goes into EXIF ``XPKeywords`` as UTF-16-LE with semicolons, which is
+      Windows Explorer's *Tags* field.
+    """
+    import struct
+    from PIL import Image
+    img = Image.new('RGB', size, (180, 140, 90))
+    exif = Image.Exif()
+    if xp:
+        exif[0x9C9E] = ';'.join(xp).encode('utf-16-le') + b'\x00\x00'
+    img.save(path, exif=exif)
+    if iptc:
+        datasets = b''.join(b'\x1c\x02\x19' + struct.pack('>H', len(k.encode()))
+                            + k.encode() for k in iptc)
+        irb = (b'8BIM' + struct.pack('>H', 0x0404) + b'\x00\x00'
+               + struct.pack('>I', len(datasets)) + datasets)
+        if len(datasets) % 2:
+            irb += b'\x00'                      # 8BIM blocks are even-padded
+        payload = b'Photoshop 3.0\x00' + irb
+        app13 = b'\xff\xed' + struct.pack('>H', len(payload) + 2) + payload
+        with open(path, 'rb') as fh:
+            raw = fh.read()
+        with open(path, 'wb') as fh:
+            fh.write(raw[:2] + app13 + raw[2:])
+    if xmp:
+        packet = (
+            '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>'
+            '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF '
+            'xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+            '<rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            '<dc:subject><rdf:Bag>%s</rdf:Bag></dc:subject>'
+            '</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="r"?>'
+            % ''.join('<rdf:li>%s</rdf:li>' % k for k in xmp)).encode('utf-8')
+        app1 = (b'\xff\xe1'
+                + struct.pack('>H', len(packet) + 2 + len(b'http://ns.adobe.com/xap/1.0/\x00'))
+                + b'http://ns.adobe.com/xap/1.0/\x00' + packet)
+        with open(path, 'rb') as fh:
+            raw = fh.read()
+        with open(path, 'wb') as fh:
+            fh.write(raw[:2] + app1 + raw[2:])
+    return path
+
+
 def _mean_luma(img):
     """Average brightness, 0--255. ``tobytes`` and not ``getdata``, which Pillow
     has deprecated and removes in 14."""
@@ -4944,9 +5000,15 @@ class TestOrganiserArchiveAndHistory(unittest.TestCase):
         Rule 2 of the design note's part 1 bought a migration path on day one
         for exactly this, and this is the first thing to walk down it. The older
         database is made by taking the current schema back apart -- dropping
-        what version 2 added and setting the version to 1 -- because that is a
-        database this build will actually meet, and a fixture checked in beside
-        it would only prove the fixture.
+        what versions 2 and 3 added and setting the version to 1 -- because that
+        is a database this build will actually meet, and a fixture checked in
+        beside it would only prove the fixture.
+
+        It is taken back to **1** and not to the version before last, which is
+        what makes this a test of the *walk*: ``_migrate`` has to apply two
+        blocks in order on one open. A catalogue on Jan's machine has been
+        through JAN-848 and nothing since, so one-version-at-a-time is exactly
+        the case that would be left untested by migrating from 2 to 3.
         """
         pics = self.dir('Pictures')
         _plain_jpeg(os.path.join(pics, 'old.jpg'))
@@ -4954,7 +5016,10 @@ class TestOrganiserArchiveAndHistory(unittest.TestCase):
 
         fresh = self.catalogue('fresh.sqlite3')
         want = self._shape(fresh)
-        self.assertEqual(fresh.schema_version, 2)
+        self.assertEqual(fresh.schema_version, self.O.SCHEMA_VERSION)
+        self.assertEqual(sorted(self.O.MIGRATIONS),
+                         list(range(2, self.O.SCHEMA_VERSION + 1)),
+                         'a version between 1 and the current one has no migration')
 
         made = self.O.Catalogue(db)
         self.O.include_folder(made, pics)
@@ -4963,17 +5028,22 @@ class TestOrganiserArchiveAndHistory(unittest.TestCase):
         old.executescript("""
             DROP INDEX archive_run_dest;  DROP TABLE archive_run;
             DROP INDEX photo_added;       ALTER TABLE photo DROP COLUMN added_at;
+            ALTER TABLE photo DROP COLUMN genre;
             DROP INDEX edit_photo;        UPDATE schema_version SET v = 1;
         """)
         old.close()
 
         migrated = self.catalogue('v1.sqlite3')
-        self.assertEqual(migrated.schema_version, 2,
-                         'a schema 1 catalogue was not brought forward')
+        self.assertEqual(migrated.schema_version, self.O.SCHEMA_VERSION,
+                         'a schema 1 catalogue was not brought all the way forward')
         self.assertEqual(self._shape(migrated), want,
-                         'the migration and the schema disagree about version 2')
+                         'the migrations and the schema disagree about the end state')
         self.assertEqual([os.path.basename(p) for p in migrated.photo_paths()],
                          ['old.jpg'], 'the migration lost the photos')
+        # the columns the two blocks added are both usable, not merely present
+        self.assertEqual(migrated.set_genre(os.path.join(pics, 'old.jpg'), 'Jazz'), 1)
+        self.assertEqual(
+            self.O.group_bands(migrated.library_rows(), 'genre')[0][0], 'Jazz')
 
         # a row from before the column existed has no arrival time, and a photo
         # of unknown vintage belongs in the backup rather than out of it
@@ -5820,6 +5890,841 @@ class TestOrganiserFoldersAndAlbums(unittest.TestCase):
             if head.text(0) == label:
                 return [head.child(i).text(0) for i in range(head.childCount())]
         raise AssertionError('the Organize tab has no %r group' % label)
+
+
+class TestOrganiserTagsRatingsAndStacks(unittest.TestCase):
+    """Chapter 3's five "drag a thing onto photos" sections, below the window.
+
+    Tagging (p. 40), rating (p. 43), stacking (p. 38), sorting (p. 34) and
+    grouping (p. 35) are all one shape in the guide and all feed chapter 5's
+    filters, so they are one class -- and every case here reads the *catalogue*
+    back rather than the widget, because what these five sections change is
+    which rows exist and what is written in them.
+
+    Two claims recur and are measured rather than asserted each time:
+
+    * **nothing here deletes anything.** Rejecting a photo, detaching a tag,
+      unstacking and unrating are all marks coming off, so the cases count the
+      files on the disk and the rows in ``photo`` on both sides of them.
+    * **a rescan does not undo them.** Rule 1 of the design note's part 1 is
+      that the catalogue is a cache of the disk *plus the facts only it holds*,
+      and a rating eaten by the next scan is the way that rule fails.
+    """
+
+    def setUp(self):
+        import organiser
+        self.O = organiser
+        self.tmp = tempfile.mkdtemp(prefix='paint-tags-')
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def dir(self, *parts):
+        path = os.path.join(self.tmp, *parts)
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def catalogue(self, name='library.sqlite3'):
+        cat = self.O.Catalogue(os.path.join(self.tmp, name))
+        self.addCleanup(cat.close)
+        return cat
+
+    def view(self, catalogue, size=(560, 420)):
+        """A real :class:`organiser.OrganiserView`, for the cases about a menu."""
+        v = self.O.OrganiserView(None, catalogue)
+        self.addCleanup(v.loader.close)
+        self.addCleanup(v.close)
+        v.resize(*size)
+        v.show()
+        v.refresh()
+        return v
+
+    @staticmethod
+    def _entry(menu, label):
+        """One action off a built menu, by the label the guide gives it."""
+        for action in menu.actions():
+            if action.text().replace('&', '') == label:
+                return action
+        raise AssertionError('%r is not on that menu; it holds %r'
+                             % (label, [a.text() for a in menu.actions()]))
+
+    @staticmethod
+    def _files(root):
+        out = []
+        for here, _dirs, names in os.walk(root):
+            out.extend(os.path.relpath(os.path.join(here, n), root) for n in names)
+        return sorted(out)
+
+    def _library(self, count=3, where='Pictures', colour=(90, 120, 160)):
+        """*count* photos in one folder, included, with a catalogue over them."""
+        pics = self.dir(where)
+        paths = [_plain_jpeg(os.path.join(pics, 'p%d.jpg' % n)) for n in range(count)]
+        cat = self.catalogue()
+        self.O.include_folder(cat, pics)
+        return cat, pics, paths
+
+    # -- Tagging photos, p. 40 ---------------------------------------------
+
+    def test_a_tag_hierarchy_nests_to_any_depth(self):
+        """"Nested to any depth", which is a claim about rows and not about a tree.
+
+        So it is measured at a depth no interface would ever draw -- twelve --
+        because "any" is the word the guide uses and a cap at three or five is
+        the kind of limit that is discovered by the person who hits it. The
+        nesting is then exercised the way p. 42 says it is made: one tag dragged
+        onto another, which is a reparent, with the branch beneath coming along.
+        """
+        cat, pics, paths = self._library(2)
+
+        # built a level at a time, as the Organize tab builds it
+        places = cat.ensure_tag('Places')
+        harbour = cat.ensure_tag('Harbour', places)
+        boats = cat.ensure_tag('Boats', harbour)
+        self.assertEqual(cat.tag_path(boats), 'Places/Harbour/Boats')
+        self.assertEqual(cat.tag_depth(boats), 3)
+        self.assertEqual([r['id'] for r in cat.tags(parent_id=None)], [places],
+                         'a nested tag was left at the top level as well')
+
+        # ...and a whole branch at once, which is how a keyword arrives
+        deep = cat.ensure_tag_path(TAG_DEPTH_PATH)
+        self.assertEqual(cat.tag_depth(deep), 12, 'the hierarchy capped its depth')
+        self.assertEqual(cat.tag_path(deep), TAG_DEPTH_PATH)
+        # the same path twice is the same branch, not a second one
+        self.assertEqual(cat.ensure_tag_path(TAG_DEPTH_PATH), deep)
+        self.assertEqual(len(cat.tags()), 3 + 12)
+
+        # two tags of the same name under different parents are two tags, and
+        # the path is what tells them apart
+        other = cat.ensure_tag('Boats', places)
+        self.assertNotEqual(other, boats)
+        self.assertEqual(cat.tag_path(other), 'Places/Boats')
+        self.assertEqual(cat.tag('Places/Boats')['id'], other)
+        self.assertEqual(cat.tag('Places/Harbour/Boats')['id'], boats)
+
+        # a photo tagged deep is in every tag above it, which is the point
+        cat.tag_photo(cat.photo_id(paths[0]), boats)
+        self.assertEqual(cat.photos_tagged(places), [cat.photo_id(paths[0])])
+        self.assertEqual(cat.photos_tagged(harbour), [cat.photo_id(paths[0])])
+        self.assertEqual(cat.photos_tagged(places, descendants=False), [],
+                         'the parent tag claimed the photo as its own row')
+        self.assertEqual(cat.tag_paths_of(paths[0]), ['Places/Harbour/Boats'])
+
+        # dragging one tag onto another moves the branch (p. 42)
+        cat.nest_tag(places, deep)
+        self.assertEqual(cat.tag_path(boats),
+                         TAG_DEPTH_PATH + '/Places/Harbour/Boats')
+        self.assertEqual(cat.tag_depth(boats), 15)
+        self.assertEqual(cat.photos_tagged(deep), [cat.photo_id(paths[0])],
+                         'the moved branch stopped answering for its photos')
+
+        # renaming a level renames one row and moves nothing: the children
+        # point at an id, which is why the hierarchy is a parent pointer
+        cat.rename_tag(harbour, 'The Harbour')
+        self.assertEqual(cat.tag_path(boats),
+                         TAG_DEPTH_PATH + '/Places/The Harbour/Boats')
+        self.assertEqual(cat.photos_tagged(deep), [cat.photo_id(paths[0])])
+
+        # the one shape a parent pointer can take that is not a tree is refused
+        with self.assertRaises(ValueError):
+            cat.nest_tag(places, boats)
+        with self.assertRaises(ValueError):
+            cat.nest_tag(places, places)
+        self.assertEqual(cat.tag_path(boats),
+                         TAG_DEPTH_PATH + '/Places/The Harbour/Boats',
+                         'a refused drag moved the branch anyway')
+
+        # deleting a tag takes its branch and no photo and no file
+        before = self._files(pics)
+        self.assertEqual(sorted(cat.delete_tag(places)),
+                         sorted([places, harbour, boats, other]))
+        self.assertIsNone(cat.tag(boats))
+        self.assertEqual(cat.tags_of(cat.photo_id(paths[0])), [])
+        self.assertEqual(cat.count_photos(), 2, 'deleting a tag deleted a photo')
+        self.assertEqual(self._files(pics), before,
+                         'deleting a tag deleted a file')
+
+    def test_dragging_a_tag_to_the_top_level_promotes_it(self):
+        """p. 42's promotion, which the guide gives two targets and one meaning.
+
+        A tag is promoted by dragging it to a *grandparent* or to the top-level
+        *Tags* label, so both are driven here -- and so is the thing that is
+        neither, because a "promotion" onto something below the tag would be a
+        demotion under the wrong name and is refused rather than silently done.
+        """
+        cat, _pics, paths = self._library(1)
+        deep = cat.ensure_tag_path('Places/Europe/England/London/Southwark')
+        southwark = deep
+        london = cat.tag('Places/Europe/England/London')['id']
+        england = cat.tag('Places/Europe/England')['id']
+        europe = cat.tag('Places/Europe')['id']
+        places = cat.tag('Places')['id']
+        cat.tag_photo(cat.photo_id(paths[0]), southwark)
+
+        # to a grandparent: two levels up, and the photo comes with it
+        cat.promote_tag(southwark, england)
+        self.assertEqual(cat.tag_path(southwark), 'Places/Europe/England/Southwark')
+        self.assertEqual(cat.photos_tagged(england), [cat.photo_id(paths[0])])
+        self.assertEqual(cat.photos_tagged(london), [],
+                         'the tag it was promoted out of kept the photo')
+
+        # to the top-level label, which is the parent being nothing at all
+        cat.promote_tag(southwark)
+        self.assertEqual(cat.tag_path(southwark), 'Southwark')
+        self.assertEqual(cat.tag_depth(southwark), 1)
+        self.assertIn(southwark, [r['id'] for r in cat.tags(parent_id=None)])
+        self.assertEqual(cat.photos_tagged(places), [],
+                         'a promoted tag left the photo behind in its old branch')
+        self.assertEqual(cat.tag_paths_of(paths[0]), ['Southwark'])
+
+        # a tag already at the top level promotes to itself rather than erroring
+        cat.promote_tag(southwark)
+        self.assertEqual(cat.tag_path(southwark), 'Southwark')
+
+        # ...and what is not above it is not a promotion
+        with self.assertRaises(ValueError):
+            cat.promote_tag(europe, southwark)
+        self.assertEqual(cat.tag_path(europe), 'Places/Europe')
+        # a branch carried up keeps its own shape under it
+        cat.promote_tag(england)
+        self.assertEqual(cat.tag_path(england), 'England')
+        self.assertEqual(cat.tag_path(london), 'England/London')
+
+    def test_tags_on_an_imported_file_arrive_as_tags(self):
+        """"Tags already on a file when it is imported arrive as tags" (p. 40).
+
+        Three programs write keywords into three different places and a real
+        collection has all three, so all three are written here and all three
+        have to arrive -- and *merged*, not first-hit, because a file that has
+        been through Lightroom and then Photoshop carries two of them that have
+        drifted apart.
+
+        The nesting survives the trip: Lightroom's ``Places|Harbour`` and
+        Explorer's ``Places/Harbour`` are the same branch on the other side,
+        which is the forum's t699 answered from the file end.
+
+        Both of the guide's two ways in are driven, because they are two
+        functions: *Include folder* (p. 16) through the scanner, and *Import*
+        (p. 13) through the copy.
+        """
+        pics = self.dir('Card')
+        lightroom = _keyworded_jpeg(os.path.join(pics, 'a-lightroom.jpg'),
+                                    xmp=['Places|Harbour', 'Boats'])
+        photoshop = _keyworded_jpeg(os.path.join(pics, 'b-photoshop.jpg'),
+                                    iptc=['Reviewed', 'Places/Hills'])
+        explorer = _keyworded_jpeg(os.path.join(pics, 'c-explorer.jpg'),
+                                   xp=['Family', 'Places/Harbour'])
+        both = _keyworded_jpeg(os.path.join(pics, 'd-both.jpg'),
+                               xmp=['Dusk'], iptc=['Harbour'], xp=['Jan'])
+        bare = _plain_jpeg(os.path.join(pics, 'e-bare.jpg'))
+
+        cat = self.catalogue()
+        result = self.O.include_folder(cat, pics)
+        self.assertEqual(result.added, 5)
+        self.assertEqual(result.tagged, 2 + 2 + 2 + 3,
+                         'the walk did not report the keywords it adopted')
+
+        self.assertEqual(cat.tag_paths_of(lightroom), ['Boats', 'Places/Harbour'])
+        self.assertEqual(cat.tag_paths_of(photoshop), ['Places/Hills', 'Reviewed'])
+        self.assertEqual(cat.tag_paths_of(explorer), ['Family', 'Places/Harbour'])
+        self.assertEqual(cat.tag_paths_of(both), ['Dusk', 'Harbour', 'Jan'],
+                         'one of the three keyword blocks won instead of merging')
+        self.assertEqual(cat.tag_paths_of(bare), [])
+
+        # the two separators are one branch, so Harbour is one tag with two photos
+        harbour = cat.tag('Places/Harbour')
+        self.assertIsNotNone(harbour, 'the nesting in the keyword was flattened')
+        self.assertEqual(cat.photos_tagged(harbour['id']),
+                         sorted([cat.photo_id(lightroom), cat.photo_id(explorer)]))
+        self.assertEqual(sorted(r['name'] for r in cat.tags(parent_id=None)),
+                         ['Boats', 'Dusk', 'Family', 'Harbour', 'Jan', 'Places',
+                          'Reviewed'])
+        self.assertEqual(sorted(r['name'] for r in cat.tags(
+            cat.tag('Places')['id'])), ['Harbour', 'Hills'])
+
+        # ...and it happens once. A rescan must not put back a tag the user has
+        # deliberately taken off, which is what reading keywords on every
+        # refresh would do -- the one way rule 1 of the design note fails here.
+        self.assertEqual(cat.untag_photo(lightroom, 'Boats'), 1)
+        os.utime(lightroom, (time.time() + 2, time.time() + 2))
+        again = cat.rescan()
+        self.assertEqual(again.refreshed, 1, 'the rescan did not see the touch')
+        self.assertEqual(again.tagged, 0, 'a refresh adopted keywords again')
+        self.assertEqual(cat.tag_paths_of(lightroom), ['Places/Harbour'],
+                         'the rescan put back a tag the user detached')
+
+        # the other way in: Import copies, and the copy arrives tagged too --
+        # with the tag-on-import tags *as well as* the file's own
+        dest = self.dir('Imported')
+        copied = self.O.import_photos(cat, [lightroom], mode='import', dest=dest,
+                                      tags=['Holiday'])
+        self.assertEqual(copied.tagged, 2, 'the import adopted no keywords')
+        self.assertEqual(cat.tag_paths_of(copied.paths[0]),
+                         ['Boats', 'Holiday', 'Places/Harbour'],
+                         'the import kept only one of the two sources of tags')
+
+    def test_rejecting_a_photo_deletes_nothing(self):
+        """p. 43 is explicit, and the claim is about the disk, so measure the disk.
+
+        Rejected is a *mark*. The guide puts it beside Flagged as a pair of
+        Quick tags precisely so that a reject can be found later and dealt with
+        -- or taken back -- and *Deleting photos* is a different section (p. 49)
+        with a confirmation and the recycle bin in front of it.
+
+        So this counts the files and the rows on both sides of a reject, takes
+        it back, and then rescans: a mark the next walk eats is a mark that was
+        not kept either.
+        """
+        cat, pics, paths = self._library(3)
+        before = self._files(pics)
+        self.assertEqual(len(before), 3)
+
+        self.assertEqual(cat.set_quick_tag(paths[0], 'rejected'), 1)
+        self.assertEqual(cat.quick_tags_of(paths[0]), ('rejected',))
+
+        # nothing went: not the file, not the row, not the thumbnail's photo
+        self.assertEqual(self._files(pics), before, 'Rejected deleted a file')
+        self.assertEqual(cat.count_photos(), 3, 'Rejected deleted a catalogue row')
+        self.assertTrue(os.path.isfile(paths[0]))
+        self.assertIn(paths[0], cat.photo_paths(),
+                      'a rejected photo left the Library')
+        self.assertEqual(len(cat.library_rows()), 3,
+                         'a rejected photo stopped being shown')
+        # ...and it has not been moved to the Trash either, which is the other
+        # way "deletes nothing" could quietly be false (p. 49 owns that path)
+        trash = os.path.join(self.tmp, 'Trash')
+        self.assertFalse(os.path.isdir(trash))
+
+        # the two bits are independent, and a photo can hold both: "I marked
+        # this to come back to, and having come back to it I am rejecting it"
+        cat.set_quick_tag(paths[0], 'flagged')
+        self.assertEqual(cat.quick_tags_of(paths[0]), ('flagged', 'rejected'))
+        self.assertEqual(cat.quick_tags_of(paths[1]), ())
+        self.assertEqual(self.O.quick_tag_title(cat.library_rows()[0]),
+                         'Flagged, Rejected')
+
+        # and it comes off again, which is the whole reason it is a mark
+        cat.set_quick_tag(paths[0], 'rejected', False)
+        self.assertEqual(cat.quick_tags_of(paths[0]), ('flagged',))
+        self.assertEqual(self._files(pics), before)
+
+        # a rescan leaves the marks alone: they are facts only the catalogue
+        # holds, like the rating, and are absent from _SCANNED_COLUMNS
+        self.assertNotIn('quick', self.O._SCANNED_COLUMNS)
+        os.utime(paths[0], (time.time() + 2, time.time() + 2))
+        self.assertEqual(cat.rescan().refreshed, 1)
+        self.assertEqual(cat.quick_tags_of(paths[0]), ('flagged',),
+                         'a rescan ate the Quick tag')
+
+        # an unknown quick tag is an error rather than a silent no-op
+        with self.assertRaises(ValueError):
+            cat.set_quick_tag(paths[0], 'starred')
+
+    # -- Rating photos, p. 43 ----------------------------------------------
+
+    def test_zero_unrates_and_lands_in_not_rated(self):
+        """0 is not "no rating written"; it is the Not rated bucket you can click.
+
+        Which makes it two claims, and the second is the one that is easy to get
+        wrong: unrating has to *move* a photo into that bucket rather than leave
+        it out of the grouping, because a band the guide names is a band a user
+        expects to find their unrated photos in.
+        """
+        cat, pics, paths = self._library(4)
+        self.assertEqual([r['rating'] for r in cat.library_rows()], [0, 0, 0, 0],
+                         'a scanned photo did not arrive unrated')
+        self.assertEqual(cat.photos_rated(0), sorted(cat.photo_id(p) for p in paths))
+
+        cat.set_rating(paths[:2], 5)
+        cat.set_rating(paths[2], 3)
+        self.assertEqual([cat.rating_of(p) for p in paths], [5, 5, 3, 0])
+        self.assertEqual(cat.photos_rated(5),
+                         sorted(cat.photo_id(p) for p in paths[:2]))
+        self.assertEqual(cat.photos_rated(0), [cat.photo_id(paths[3])])
+
+        # 0 unrates, and the photo is then in the bucket and not nowhere
+        self.assertEqual(cat.set_rating(paths[0], 0), 1)
+        self.assertEqual(cat.rating_of(paths[0]), 0)
+        bands = dict(self.O.group_bands(cat.library_rows(), 'rating'))
+        self.assertEqual(sorted(bands), ['Not rated', '★★★', '★★★★★'])
+        rows = cat.library_rows()
+        self.assertEqual(sorted(rows[i]['path'] for i in bands['Not rated']),
+                         sorted([paths[0], paths[3]]),
+                         'the unrated photos are not in the Not rated band')
+
+        # ...and the band is *last*, both ways round: "not rated" is not a
+        # rating below one star, it is the absence of one
+        self.assertEqual(
+            [t for t, _ in self.O.group_bands(rows, 'rating')],
+            ['★★★', '★★★★★', 'Not rated'])
+        self.assertEqual(
+            [t for t, _ in self.O.group_bands(rows, 'rating', descending=True)],
+            ['★★★★★', '★★★', 'Not rated'])
+
+        # a rating out of range is refused rather than clamped: a 7 quietly
+        # becoming a 5 is a rating the user did not set, and the keys above 5
+        # are how that would happen daily
+        for bad in (-1, 6, 7):
+            with self.assertRaises(ValueError):
+                cat.set_rating(paths[0], bad)
+        self.assertEqual(cat.rating_of(paths[0]), 0)
+
+        # and a rescan does not eat it, for the same reason the Quick tags
+        # survive one -- it is a fact only the catalogue holds
+        self.assertNotIn('rating', self.O._SCANNED_COLUMNS)
+        os.utime(paths[2], (time.time() + 2, time.time() + 2))
+        self.assertEqual(cat.rescan().refreshed, 1)
+        self.assertEqual(cat.rating_of(paths[2]), 3, 'a rescan ate the rating')
+        self.assertEqual(self._files(pics),
+                         sorted(os.path.basename(p) for p in paths))
+
+    # -- Stacking photos, p. 38 --------------------------------------------
+
+    def test_set_stack_top_chooses_the_face_of_the_stack(self):
+        """*Set Stack Top*: which of the brackets the collapsed cell shows.
+
+        The guide's own example is a bracketed exposure set, so that is what
+        this stacks. What it measures is the invariant the grid depends on --
+        **exactly one** member carries the flag -- through every operation the
+        section names, because a stack with two faces is a grid that draws the
+        photo twice and a stack with none is a cell that cannot be drawn at all.
+        """
+        pics = self.dir('Brackets')
+        shots = [_plain_jpeg(os.path.join(pics, 'ev%+d.jpg' % ev))
+                 for ev in (-2, 0, 2)]
+        spare = _plain_jpeg(os.path.join(pics, 'spare.jpg'))
+        cat = self.catalogue()
+        self.O.include_folder(cat, pics)
+        before = self._files(pics)
+
+        stack = cat.create_stack(shots)
+        self.assertEqual([r['path'] for r in cat.stack_members(stack)],
+                         [shots[0]] + sorted(shots[1:]),
+                         'the stack does not put its top first')
+        self.assertEqual(cat.stack_top(stack)['path'], shots[0],
+                         'the first photo given did not become the top')
+        self._one_top(cat, stack)
+
+        # the face is chosen, and only the face changes
+        self.assertEqual(cat.set_stack_top(shots[1]), stack)
+        self.assertEqual(cat.stack_top(stack)['path'], shots[1])
+        self._one_top(cat, stack)
+        self.assertEqual(sorted(r['path'] for r in cat.stack_members(stack)),
+                         sorted(shots), 'Set Stack Top changed the membership')
+
+        # adding to the stack does not steal the face
+        self.assertEqual(cat.add_to_stack(stack, spare), 1)
+        self.assertEqual(cat.stack_top(stack)['path'], shots[1])
+        self._one_top(cat, stack)
+        self.assertEqual(len(cat.stack_members(stack)), 4)
+
+        # removing the face gives the stack a new one rather than none
+        self.assertEqual(cat.remove_from_stack(shots[1]), stack)
+        self.assertIsNotNone(cat.stack_top(stack),
+                             'removing the top left the stack with no face')
+        self._one_top(cat, stack)
+        self.assertIsNone(cat.stack_of(shots[1]))
+
+        # a stack of one is not a stack, so it dissolves rather than lingering
+        self.assertEqual(len(cat.stack_members(stack)), 3)
+        cat.remove_from_stack(cat.stack_members(stack)[0]['path'])
+        self.assertEqual(len(cat.stack_members(stack)), 2)
+        cat.remove_from_stack(cat.stack_members(stack)[0]['path'])
+        self.assertEqual(cat.stack_members(stack), [],
+                         'a stack of one was left standing')
+        self.assertEqual([cat.stack_of(p) for p in shots + [spare]],
+                         [None, None, None, None])
+
+        # none of it touched a file or a row
+        self.assertEqual(self._files(pics), before)
+        self.assertEqual(cat.count_photos(), 4)
+
+        # the refusals: fewer than two, a top from outside, and an unstack of a
+        # stack that is not there
+        with self.assertRaises(ValueError):
+            cat.create_stack([shots[0]])
+        with self.assertRaises(ValueError):
+            cat.create_stack([shots[0], shots[0]])
+        with self.assertRaises(ValueError):
+            cat.create_stack(shots[:2], top=spare)
+        with self.assertRaises(ValueError):
+            cat.set_stack_top(spare)
+        with self.assertRaises(ValueError):
+            cat.add_to_stack(999, spare)
+
+        # unstack leaves every photo and every file, which is what makes it the
+        # opposite of p. 49's Delete rather than a gentler version of it
+        again = cat.create_stack(shots, top=shots[2])
+        self.assertEqual(cat.stack_top(again)['path'], shots[2])
+        self.assertEqual(cat.unstack(again), 3)
+        self.assertEqual(cat.count_photos(), 4)
+        self.assertEqual(self._files(pics), before)
+
+    def _one_top(self, cat, stack):
+        tops = [r for r in cat.stack_members(stack) if r['stack_top']]
+        self.assertEqual(len(tops), 1,
+                         'a stack with %d faces, not one' % len(tops))
+
+    # -- Sorting photos, p. 34 ---------------------------------------------
+
+    def test_the_three_dates_are_three_different_sorts(self):
+        """Why the catalogue keeps three date columns and not one.
+
+        Date Taken is the EXIF the camera wrote, File Creation Date is
+        ``st_ctime`` and File Modified Date is ``st_mtime``. The case is built
+        so the three **disagree** -- each photo is oldest by one of them and
+        newest by another -- because three sorts over three columns that happen
+        to agree would pass whichever column they all read.
+
+        That is the shape of a real collection: photos shot over a fortnight,
+        copied off the card in one go, and re-saved in a different order
+        afterwards.
+        """
+        pics = self.dir('Pictures')
+        # shot a day apart, in the order a, b, c
+        shots = {}
+        for n, name in enumerate('abc'):
+            shots[name] = _exif_jpeg(
+                os.path.join(pics, '%s.jpg' % name),
+                taken='2013:08:%02d 09:00:00' % (10 + n))
+        cat = self.catalogue()
+        self.O.include_folder(cat, pics)
+
+        # ...modified in the reverse order, c, b, a
+        now = time.time()
+        for n, name in enumerate('cba'):
+            os.utime(shots[name], (now + n, now + n))
+        cat.rescan()
+
+        # ...and given a creation order of b, c, a, which is neither. st_ctime
+        # cannot be set from userspace, so it is written to the column the
+        # scanner owns through the scanner's own writer rather than faked
+        # around it -- the column is what the sort reads either way.
+        for n, name in enumerate('bca'):
+            cat.execute('UPDATE photo SET created_at = ? WHERE path = ?',
+                        (now + 100 + n, shots[name]))
+
+        rows = cat.library_rows()
+        self.assertEqual(self._names(self.O.sort_rows(rows, 'taken')), 'abc')
+        self.assertEqual(self._names(self.O.sort_rows(rows, 'modified')), 'cba')
+        self.assertEqual(self._names(self.O.sort_rows(rows, 'created')), 'bca')
+
+        # three different answers, which is the claim
+        self.assertEqual(len({self._names(self.O.sort_rows(rows, k))
+                              for k in ('taken', 'created', 'modified')}), 3,
+                         'two of the three date sorts gave the same order')
+
+        # each reverses on its own, and reversing is not the same as another key
+        self.assertEqual(self._names(self.O.sort_rows(rows, 'taken', True)), 'cba')
+        self.assertEqual(self._names(self.O.sort_rows(rows, 'created', True)), 'acb')
+        self.assertEqual(self._names(self.O.sort_rows(rows, 'modified', True)), 'abc')
+
+        # and the three are three columns in the schema, not one read three ways
+        self.assertEqual(
+            sorted({self.O.SORT_COLUMNS[k]
+                    for k in ('taken', 'created', 'modified')}),
+            ['created_at', 'modified_at', 'taken_at'])
+        row = cat.photo(shots['a'])
+        self.assertEqual(len({row['taken_at'], row['created_at'],
+                              row['modified_at']}), 3,
+                         'one photo has the same answer to all three dates')
+
+    def test_sort_by_offers_the_guides_six_criteria(self):
+        """View ▸ Sort By, all six, each actually sorting, both directions.
+
+        The six are asserted as a *list in the guide's order* rather than as a
+        set, because the menu is the feature and the order on it is the guide's.
+        Each is then driven over rows built to make that criterion disagree with
+        the file name, so a sort that quietly fell back to the default would
+        fail rather than pass by resembling it.
+        """
+        pics = self.dir('Pictures')
+        # named z, y, x so that *every* other criterion disagrees with the name
+        paths = {}
+        for n, name in enumerate('zyx'):
+            paths[name] = _exif_jpeg(os.path.join(pics, '%s.jpg' % name),
+                                     taken='2013:08:%02d 09:00:00' % (10 + n))
+        cat = self.catalogue()
+        self.O.include_folder(cat, pics)
+        cat.set_rating(paths['z'], 1)
+        cat.set_rating(paths['y'], 3)
+        cat.set_rating(paths['x'], 5)
+        for name, seconds in (('z', 30.0), ('y', 10.0), ('x', 20.0)):
+            cat.execute('UPDATE photo SET duration = ? WHERE path = ?',
+                        (seconds, paths[name]))
+        rows = cat.library_rows()
+
+        self.assertEqual([label for _k, label, _c in self.O.SORT_FIELDS],
+                         ['Date Taken', 'File Creation Date', 'File Modified Date',
+                          'Rating', 'File Name', 'Duration'],
+                         "the Sort By menu is not the guide's six, in its order")
+        self.assertEqual(self.O.SORT_KEYS,
+                         ('taken', 'created', 'modified', 'rating', 'name',
+                          'duration'))
+
+        # every one of the six sorts, and none of them is the file name by
+        # accident: the names run z, y, x and three of the criteria run z, y, x
+        # the other way
+        self.assertEqual(self._names(self.O.sort_rows(rows, 'taken')), 'zyx')
+        self.assertEqual(self._names(self.O.sort_rows(rows, 'rating')), 'zyx')
+        self.assertEqual(self._names(self.O.sort_rows(rows, 'duration')), 'yxz')
+        self.assertEqual(self._names(self.O.sort_rows(rows, 'name')), 'xyz')
+        for key in self.O.SORT_KEYS:
+            forwards = self._names(self.O.sort_rows(rows, key))
+            self.assertEqual(self._names(self.O.sort_rows(rows, key, True)),
+                             forwards[::-1],
+                             '%s does not reverse' % key)
+            self.assertEqual(len(forwards), 3)
+
+        # a photo with nothing to say about the criterion goes last, both ways
+        # round: a JPEG has no duration, and that is not a duration of nought
+        plain = _plain_jpeg(os.path.join(pics, 'a-plain.jpg'))
+        cat.rescan()
+        rows = cat.library_rows()
+        self.assertIsNone(cat.photo(plain)['duration'])
+        self.assertEqual(self._names(self.O.sort_rows(rows, 'duration')), 'yxza')
+        self.assertEqual(self._names(self.O.sort_rows(rows, 'duration', True)),
+                         'zxya', 'the unknown duration led the descending sort')
+        self.assertEqual(self._names(self.O.sort_rows(rows, 'name')), 'axyz',
+                         'the sort it does have an answer for was disturbed')
+
+        # ties keep a stated order rather than whatever SQLite returned: four
+        # photos at the same rating must not reshuffle between two refreshes
+        cat.set_rating(list(paths.values()) + [plain], 2)
+        rows = cat.library_rows()
+        self.assertEqual(self._names(self.O.sort_rows(rows, 'rating')), 'axyz')
+        self.assertEqual(self._names(self.O.sort_rows(rows[::-1], 'rating')), 'axyz',
+                         'an all-tied sort depended on the order it was given')
+
+        # an unknown criterion is an error, not the default quietly applied
+        with self.assertRaises(ValueError):
+            self.O.sort_rows(rows, 'cleverness')
+
+        # ...and the box is about a *menu*, so the menu is driven: triggering an
+        # entry has to reorder the grid, and the six have to behave as one radio
+        # group rather than as six independent tick boxes
+        cat.set_rating(list(paths.values()) + [plain], 0)
+        cat.set_rating(paths['x'], 5)
+        view = self.view(cat)
+        menu = view.sort_menu()
+        self.assertEqual(view.sort_key, 'name', 'the Library did not open on a sort')
+        self._entry(menu, 'Rating').trigger()
+        self.assertEqual(view.sort_key, 'rating')
+        self.assertEqual(self._names(view.grid.rows)[-1], 'x',
+                         'triggering Sort By ▸ Rating did not reorder the grid')
+        self.assertTrue(self._entry(menu, 'Rating').isChecked())
+        self._entry(menu, 'File Name').trigger()
+        self.assertEqual(view.sort_key, 'name')
+        self.assertFalse(self._entry(menu, 'Rating').isChecked(),
+                         'two Sort By criteria were ticked at once')
+        self.assertEqual(self._names(view.grid.rows), 'axyz')
+        self._entry(menu, 'Descending').trigger()
+        self.assertEqual(self._names(view.grid.rows), 'zyxa',
+                         'Descending did not reverse the grid')
+        self.assertTrue(self._entry(menu, 'Descending').isChecked())
+        self.assertFalse(self._entry(menu, 'Ascending').isChecked())
+
+    # -- Grouping photos, p. 35 --------------------------------------------
+
+    def test_grouping_bands_the_grid_by_the_chosen_key(self):
+        """All nine keys of p. 35, each banding by the thing it names.
+
+        Nine keys and one case, because the claim is the *set* -- the guide
+        lists nine and JAN-849 built four of them. Each is driven over the same
+        Library, so a key that banded by something other than itself would show
+        up as the wrong band rather than as a missing one.
+
+        Two of the nine put one photo under several bands (a photo can be in
+        several albums and carry several tags) and one puts several facts under
+        one band (the Quick tags), and both of those choices are measured here
+        rather than left to the reader of ``group_titles``.
+        """
+        harbour, hills = self.dir('pics', 'harbour'), self.dir('pics', 'hills')
+        a = _exif_jpeg(os.path.join(harbour, 'a.jpg'), taken='2013:08:08 09:00:00')
+        b = _exif_jpeg(os.path.join(harbour, 'b.jpg'), taken='2013:08:09 09:00:00')
+        c = _plain_jpeg(os.path.join(hills, 'c.png').replace('.png', '.jpg'))
+        d = os.path.join(hills, 'd.png')
+        from PIL import Image
+        Image.new('RGB', (12, 12), (30, 30, 30)).save(d)
+        cat = self.catalogue()
+        self.O.include_folder(cat, self.dir('pics'))
+
+        cat.create_album('Holiday', photos=[a, b])
+        cat.create_album('Best', photos=[b])
+        cat.set_rating(a, 5)
+        cat.set_rating(b, 5)
+        cat.set_rating(c, 2)
+        cat.tag_photo(cat.photo_id(a), cat.ensure_tag_path('Places/Harbour'))
+        cat.tag_photo(cat.photo_id(a), cat.ensure_tag('Boats'))
+        cat.tag_photo(cat.photo_id(b), cat.ensure_tag_path('Places/Harbour'))
+        cat.set_quick_tag(a, 'flagged')
+        cat.set_quick_tag(b, 'flagged')
+        cat.set_quick_tag(b, 'rejected')
+        cat.set_genre([a, b], 'Jazz')
+        cat.set_genre(c, 'Folk')
+        rows = cat.library_rows()
+
+        self.assertEqual([label for _k, label in self.O.GROUP_FIELDS],
+                         ['Album', 'Folder', 'Date Taken', 'File Type', 'Rating',
+                          'Tag', 'QuickTag', 'Music Genre'],
+                         "the Group By menu is not the guide's nine keys")
+
+        def bands(key, descending=False):
+            return [(title, sorted(os.path.basename(rows[i]['path'])
+                                   for i in members))
+                    for title, members in self.O.group_bands(rows, key, descending)]
+
+        self.assertEqual(bands('folder'),
+                         [('harbour', ['a.jpg', 'b.jpg']),
+                          ('hills', ['c.jpg', 'd.png'])])
+        self.assertEqual(bands('date'),
+                         [('08/08/2013', ['a.jpg']), ('09/08/2013', ['b.jpg']),
+                          ('No date', ['c.jpg', 'd.png'])])
+        self.assertEqual(bands('type'),
+                         [('JPG', ['a.jpg', 'b.jpg', 'c.jpg']), ('PNG', ['d.png'])])
+        self.assertEqual(bands('rating'),
+                         [('★★', ['c.jpg']), ('★★★★★', ['a.jpg', 'b.jpg']),
+                          ('Not rated', ['d.png'])])
+        self.assertEqual(bands('genre'),
+                         [('Folk', ['c.jpg']), ('Jazz', ['a.jpg', 'b.jpg']),
+                          ('No genre', ['d.png'])])
+        self.assertEqual(bands('quicktag'),
+                         [('Flagged', ['a.jpg']),
+                          ('Flagged, Rejected', ['b.jpg']),
+                          ('No quick tag', ['c.jpg', 'd.png'])])
+
+        # the two multi-valued keys: a photo under each album it is in and each
+        # tag it carries, rather than under the first of them
+        self.assertEqual(bands('album'),
+                         [('Best', ['b.jpg']), ('Holiday', ['a.jpg', 'b.jpg']),
+                          ('Not in an album', ['c.jpg', 'd.png'])])
+        self.assertEqual(bands('tag'),
+                         [('Boats', ['a.jpg']),
+                          ('Places/Harbour', ['a.jpg', 'b.jpg']),
+                          ('Not tagged', ['c.jpg', 'd.png'])],
+                         'the Not tagged bucket did not sort last')
+
+        # ...and None is one band with no title at all, which is an ordinary grid
+        self.assertEqual(self.O.group_bands(rows, None),
+                         [(None, [0, 1, 2, 3])])
+
+        # ascending or descending, with the empty bucket staying at the end:
+        # "no date" is not a date before every other date
+        self.assertEqual([t for t, _ in bands('date', True)],
+                         ['09/08/2013', '08/08/2013', 'No date'])
+        self.assertEqual([t for t, _ in bands('album', True)],
+                         ['Holiday', 'Best', 'Not in an album'])
+        self.assertEqual([t for t, _ in bands('type', True)], ['PNG', 'JPG'])
+
+        # the dates band chronologically and not by the words on the bar, which
+        # is the trap in dd/mm/yyyy: 01/01/2014 sorts before 02/02/2013
+        later = _exif_jpeg(os.path.join(harbour, 'e.jpg'),
+                           taken='2014:01:01 09:00:00')
+        self.O.include_folder(cat, self.dir('pics'))
+        self.assertEqual(
+            [t for t, _ in self.O.group_bands(cat.library_rows(), 'date')],
+            ['08/08/2013', '09/08/2013', '01/01/2014', 'No date'],
+            'the date bands sorted as strings rather than as dates')
+        self.assertTrue(os.path.isfile(later))
+
+        # an unknown key is an error rather than an ungrouped grid
+        with self.assertRaises(ValueError):
+            self.O.group_bands(rows, 'vibe')
+
+    @staticmethod
+    def _names(rows):
+        """The rows' first letters, in order -- a readable way to state a sort."""
+        return ''.join(os.path.basename(r['path'])[0] for r in rows)
+
+
+#: Twelve levels, which no interface would draw and the guide's "any depth"
+#: promises anyway. Written once so the depth the case asserts and the path it
+#: builds cannot drift apart.
+TAG_DEPTH_PATH = '/'.join('L%d' % n for n in range(1, 13))
+
+
+@contextlib.contextmanager
+def _fake_stitcher(paths, overlap=8):
+    """Stand in for OpenCV's stitch, and for the file chooser, and for nothing else.
+
+    ``Main.merge_panorama`` is real code under this: it reads the files it is
+    given, checks the stitcher's status, offers Auto Min Crop, loads the result
+    as a new document and records what it came from. What is replaced is the
+    third-party stitch in the middle of that -- OpenCV is an optional
+    dependency and is absent here -- and the file dialog in front of it, which
+    is modal.
+
+    The stand-in is a real stitch of a trivial kind: the frames are laid side by
+    side with *overlap* columns dropped between them, which is what a stitcher
+    does when consecutive shots overlap and nothing has to be warped. The result
+    is fully covered, so ``_largest_content_rect`` finds no ragged border and the
+    Auto Min Crop question is never asked -- which keeps the case out of a modal
+    dialog without having to answer one.
+    """
+    import numpy as np
+    from PIL import Image
+    import paint as P
+
+    class _Stitcher:
+        @staticmethod
+        def stitch(images):
+            if len(images) < 2:
+                return (1, None)
+            kept = [images[0]] + [im[:, overlap:] for im in images[1:]]
+            height = min(im.shape[0] for im in kept)
+            return (0, np.hstack([im[:height] for im in kept]))
+
+    def _decode(buffer):
+        """Bytes to BGR, which is what ``imdecode`` is handed and hands back.
+
+        Never a zero channel: ``merge_panorama`` reads pure black as the gap a
+        warp leaves, so a genuinely black pixel would make Auto Min Crop think
+        there was a ragged border to trim.
+        """
+        with Image.open(io.BytesIO(bytes(buffer))) as img:
+            rgb = np.asarray(img.convert('RGB'), dtype=np.uint8)
+        return np.clip(rgb[:, :, ::-1], 1, 255)
+
+    class _Cv2:
+        IMREAD_COLOR = 1
+        COLOR_BGR2RGB = 4
+        Stitcher_PANORAMA = 0
+
+        @staticmethod
+        def imdecode(buffer, _flags):
+            return _decode(buffer)
+
+        @staticmethod
+        def imread(path):                               # pragma: no cover
+            with open(path, 'rb') as fh:
+                return _decode(fh.read())
+
+        @staticmethod
+        def Stitcher_create(_mode):
+            return _Stitcher()
+
+        @staticmethod
+        def cvtColor(array, _code):
+            return np.ascontiguousarray(array[:, :, ::-1])
+
+    def _chosen(*_a, **_k):
+        return (list(paths), '')
+
+    def _no_modal(*args, **_k):
+        """Any dialog this path opens is a hang, so make it a failure instead.
+
+        ``merge_panorama`` has four of them -- no OpenCV, too few photos, could
+        not read them, could not stitch -- and every one is a branch this case
+        is asserting it does *not* take. Offscreen they block for ever rather
+        than failing, which is the worst way for a suite to say so.
+        """
+        raise AssertionError('merge_panorama opened a dialog: %s'
+                             % (args[2] if len(args) > 2 else args,))
+
+    with mock.patch.object(P, '_cv2', _Cv2, create=True), \
+            mock.patch.object(P, 'HAS_CV2', True), \
+            mock.patch.object(P.QFileDialog, 'getOpenFileNames', _chosen), \
+            mock.patch.object(P.QMessageBox, 'warning', _no_modal), \
+            mock.patch.object(P.QMessageBox, 'information', _no_modal), \
+            mock.patch.object(P.QMessageBox, 'question', _no_modal):
+        yield
 
 
 def _parse_taken(stamp):
@@ -6970,6 +7875,468 @@ class TestLibraryView(unittest.TestCase):
         asked.clear()
         click(grid, self.centre(rects['tagged']))
         self.assertEqual(asked, [], 'a different badge asked for the map')
+
+    # -- Rating photos, p. 43 ----------------------------------------------
+
+    def test_the_number_keys_rate_the_selection(self):
+        """0-5 over the grid, through to the catalogue and back onto the screen.
+
+        The claim is a keystroke, so the case presses a key on the real widget
+        rather than calling the setter: the key reaches
+        ``LibraryGrid.keyPressEvent``, which emits ``rate_requested``, which the
+        view turns into a catalogue write, which the refresh reads back. If any
+        link in that chain is missing the stars do not appear.
+
+        *The selection*, plural, is the other half -- the guide's rating is an
+        operation on p. 24's selection, so a key with three thumbnails selected
+        rates three photos and not the one under the mouse.
+        """
+        pics = self.dir('pics')
+        paths = [_colour_jpeg(os.path.join(pics, 'p%d.jpg' % n), (90, 120, 160))
+                 for n in range(4)]
+        v = self.view(paths, cell=96)
+        grid, cat = v.grid, v.catalogue
+
+        # three of the four, and the fourth is the control
+        grid.select([0, 1, 2])
+        self.key(grid, Qt.Key_4)
+        self.assertEqual([cat.rating_of(p) for p in paths], [4, 4, 4, 0],
+                         'the number key did not rate the whole selection')
+        self.assertEqual([r['rating'] for r in grid.rows], [4, 4, 4, 0],
+                         'the grid did not reload the ratings it had just set')
+
+        # every one of the six keys, and 0 among them
+        for stars in (5, 3, 1, 2, 0):
+            grid.select([0])
+            self.key(grid, getattr(Qt, 'Key_%d' % stars))
+            self.assertEqual(cat.rating_of(paths[0]), stars,
+                             'the %d key did not set %d stars' % (stars, stars))
+        self.assertEqual(cat.rating_of(paths[1]), 4,
+                         'rating one photo disturbed another')
+
+        # ...and the stars are then *written on the thumbnail*, which is how
+        # the user sees that the key landed (the Rating detail of p. 32)
+        grid.select([1])
+        self.key(grid, Qt.Key_3)
+        v.grid.set_detail('rating', True)
+        self.assertEqual(v.grid.detail_lines(1), ['★★★☆☆'])
+
+        # a modified number key is somebody else's shortcut, not a rating
+        grid.select([3])
+        self.key(grid, Qt.Key_5, Qt.ControlModifier)
+        self.assertEqual(cat.rating_of(paths[3]), 0,
+                         'Ctrl+5 was swallowed as a rating')
+        # nor is a key with nothing selected a rating of everything
+        grid.select([])
+        self.key(grid, Qt.Key_5)
+        self.assertEqual([cat.rating_of(p) for p in paths],
+                         [0, 3, 4, 0],
+                         'a rating key with an empty selection rated the Library')
+
+        # the Organize tab carries the five stars and the Not rated bucket, and
+        # choosing one scopes the grid to exactly that level
+        self.organize_tab(v)
+        self.assertEqual(self._tab_group(v, 'Ratings'),
+                         ['★★★★★', '★★★★', '★★★', '★★', '★', 'Not rated'])
+        self.assertEqual([r['path'] for r in v.set_scope(('rating', 3))], [paths[1]])
+        self.assertEqual(sorted(r['path'] for r in v.set_scope(('rating', 0))),
+                         sorted([paths[0], paths[3]]))
+
+    # -- Grouping photos, p. 35 --------------------------------------------
+
+    def test_a_group_collapses_and_expands(self):
+        """A band rolls up to its title bar and back, and carries its arrows.
+
+        Collapsed means **no cells and no height**, not cells drawn somewhere
+        harmless: the point of the gesture is to get a long band out of the way,
+        so the case measures the laid-out geometry rather than a flag.
+
+        The bar stays -- it is what you click to get the band back -- and the
+        selection does not change, because hiding a thumbnail is not
+        deselecting it.
+        """
+        harbour, hills = self.dir('pics', 'harbour'), self.dir('pics', 'hills')
+        a = [_colour_jpeg(os.path.join(harbour, 'h%d.jpg' % n), (200, 90, 40))
+             for n in range(2)]
+        b = [_colour_jpeg(os.path.join(hills, 'm%d.jpg' % n), (40, 140, 90))
+             for n in range(3)]
+        v = self.view(a + b, cell=64, size=(400, 400))
+        grid = v.grid
+        v.set_group('folder')
+        self.assertEqual(grid.band_titles(), ['harbour', 'hills'])
+        self.assertEqual(len(grid.cell_rects()), 5)
+        tall = grid.minimumHeight()
+
+        # roll the second band up
+        grid.select(range(5))
+        self.assertTrue(grid.collapse_band(1))
+        self.assertTrue(grid.is_collapsed(1))
+        self.assertEqual(sorted(grid.cell_rects()), [0, 1],
+                         'a collapsed band kept its cells')
+        self.assertEqual(len(grid.head_rects()), 2,
+                         'a collapsed band lost its title bar')
+        self.assertLess(grid.minimumHeight(), tall,
+                        'a collapsed band still took its full height')
+        self.assertEqual(sorted(grid.selection), [0, 1, 2, 3, 4],
+                         'collapsing a band deselected its photos')
+
+        # ...and back down, to exactly where it was
+        self.assertFalse(grid.expand_band(1))
+        self.assertEqual(len(grid.cell_rects()), 5)
+        self.assertEqual(grid.minimumHeight(), tall)
+
+        # the chevron on the bar is the gesture, and it is *not* the bar itself:
+        # p. 24 gives a double-click on the bar to selecting the band, so a
+        # single click in the middle must still do nothing
+        grid.select([])
+        click(grid, self.centre(grid.head_rects()[1]))
+        self.assertEqual(grid.selection, set())
+        self.assertFalse(grid.is_collapsed(1),
+                         'clicking the middle of the bar collapsed the band')
+        click(grid, self.centre(grid.band_arrow_rects(1)['toggle']))
+        self.assertTrue(grid.is_collapsed(1), 'the chevron did not collapse the band')
+        click(grid, self.centre(grid.band_arrow_rects(1)['toggle']))
+        self.assertFalse(grid.is_collapsed(1), 'the chevron did not expand it again')
+
+        # ...and the double-click still selects the band it is on, collapsed or not
+        self.dclick(grid, self.centre(grid.head_rects()[1]))
+        self.assertEqual(sorted(grid.selected_paths()), sorted(b))
+
+        # the previous/next arrows step between bands rather than wrapping
+        self.assertEqual(grid.go_to_band(1), 1)
+        click(grid, self.centre(grid.band_arrow_rects(1)['next']))
+        self.assertEqual(grid.go_to_band(2), 1, 'the arrows wrapped past the last band')
+        click(grid, self.centre(grid.band_arrow_rects(0)['prev']))
+        self.assertEqual(grid.go_to_band(-1), 0)
+
+        # all of it is drawn: the bar, its chevron and its two arrows
+        self.settle(v)
+        shot = _render(grid)
+        back = QColor(shot.pixel(1, 1)).getRgb()
+        for which in ('toggle', 'prev', 'next'):
+            self.assertGreater(_ink_in(shot, grid.band_arrow_rects(1)[which], back), 0,
+                               'the %s control was not painted on the title bar' % which)
+
+        # a band that stops existing stops being collapsed, rather than rolling
+        # a later band of the same name up behind the user's back
+        grid.collapse_band(0)
+        self.assertEqual(grid.collapsed, {'harbour'})
+        v.set_group('rating')
+        self.assertEqual(grid.collapsed, set(),
+                         'the collapsed band survived a change of grouping key')
+
+    def test_auto_grouping_follows_the_organize_tab(self):
+        """*Auto* is not a key: it is "whatever is selected on the Organize tab".
+
+        So the case drives the tab -- a folder, an album, a tag, a rating, and
+        nothing -- and asks the grid what it banded by each time. Choosing Auto
+        once and then changing the selection has to keep following it, which is
+        the thing a resolve-on-choose implementation gets wrong: it would band
+        by whatever happened to be selected at the moment Auto was picked.
+        """
+        harbour = self.dir('pics', 'harbour')
+        paths = [_colour_jpeg(os.path.join(harbour, 'h%d.jpg' % n), (200, 90, 40))
+                 for n in range(3)]
+        v = self.view(paths, cell=64, size=(420, 400))
+        cat, grid = v.catalogue, v.grid
+        cat.ensure_folder(harbour)
+        album = cat.create_album('Holiday', photos=paths[:2])
+        tag = cat.ensure_tag_path('Places/Harbour')
+        cat.tag_photo(cat.photo_id(paths[0]), tag)
+        cat.set_rating(paths[0], 5)
+        v.refresh()
+
+        # Auto with nothing selected is no grouping at all
+        self.assertIsNone(v.set_group('auto'))
+        self.assertEqual(v.group_choice, 'auto')
+        self.assertIsNone(grid.group_key)
+        self.assertEqual(grid.head_rects(), [], 'Auto banded an unscoped Library')
+
+        # ...and then it follows the tab, one node at a time, with Auto never
+        # re-chosen in between
+        for scope, expected in ((('folder', harbour), 'folder'),
+                                (('album', album), 'album'),
+                                (('tag', tag), 'tag'),
+                                (('rating', 5), 'rating')):
+            v.set_scope(scope)
+            self.assertEqual(v.group_key(), expected,
+                             'Auto did not follow %r on the Organize tab' % (scope,))
+            self.assertEqual(grid.group_key, expected,
+                             'the grid was not told what Auto resolved to')
+            self.assertGreater(len(grid.head_rects()), 0,
+                               'Auto resolved to %s and drew no bands' % expected)
+        v.set_scope(None)
+        self.assertIsNone(v.group_key())
+
+        # the tab's own nodes carry what Auto reads, so the gesture is real: a
+        # tag node clicked on the tree resolves the same way the scope does
+        tree = self.organize_tab(v)
+        item = self._tree_item(tree, ('tag', tag))
+        self.assertIsNotNone(item, 'the Organize tab has no node for a tag')
+        # ...and that tag is nested, which is the hierarchy on the tab (p. 42).
+        # Read before the node is chosen, because choosing one rebuilds the tree
+        # and Qt deletes the item this name is holding.
+        self.assertEqual(item.parent().text(0), 'Places')
+        self.assertEqual(item.toolTip(0), 'Places/Harbour')
+        tree.setCurrentItem(item)
+        self.assertEqual(v.scope, ('tag', tag),
+                         'choosing a tag on the tab did not scope the grid')
+        self.assertEqual(grid.group_key, 'tag')
+
+        # an explicit key is not Auto and does not follow anything
+        v.set_group('type')
+        v.set_scope(('folder', harbour))
+        self.assertEqual(grid.group_key, 'type',
+                         'an explicitly chosen key followed the Organize tab')
+        self.assertIsNone(v.set_group(None))
+        self.assertEqual(grid.head_rects(), [])
+
+        # and a key nobody has heard of is an error rather than a quiet None
+        with self.assertRaises(ValueError):
+            v.set_group('vibe')
+
+        # the box is about View ▸ Group By, so the real menu is driven: Auto is
+        # an entry on it beside the nine keys and None, and the eleven behave as
+        # one radio group
+        menu = v.group_menu()
+        self.assertEqual([a.text().replace('&', '') for a in menu.actions()
+                          if not a.isSeparator()],
+                         ['Album', 'Folder', 'Date Taken', 'File Type', 'Rating',
+                          'Tag', 'QuickTag', 'Music Genre', 'None', 'Auto',
+                          'Ascending', 'Descending'])
+        self._entry(menu, 'Folder').trigger()
+        self.assertEqual(grid.group_key, 'folder')
+        self.assertTrue(self._entry(menu, 'Folder').isChecked())
+        self._entry(menu, 'Auto').trigger()
+        self.assertEqual(v.group_choice, 'auto')
+        self.assertFalse(self._entry(menu, 'Folder').isChecked(),
+                         'two Group By keys were ticked at once')
+        v.set_scope(('album', album))
+        self.assertEqual(grid.group_key, 'album',
+                         'Auto chosen from the menu did not follow the tab')
+        self._entry(menu, 'None').trigger()
+        self.assertIsNone(grid.group_key)
+        self.assertEqual(grid.head_rects(), [])
+
+    @staticmethod
+    def _entry(menu, label):
+        """One action off a built menu, by the label the guide gives it."""
+        for action in menu.actions():
+            if action.text().replace('&', '') == label:
+                return action
+        raise AssertionError('%r is not on that menu; it holds %r'
+                             % (label, [a.text() for a in menu.actions()]))
+
+    def organize_tab(self, view):
+        """Build and *keep* the view's docks, and hand back the Organize tree.
+
+        Kept, because ``docks`` returns two ``QDockWidget`` s that own the tree:
+        a case that drops them on the floor has the tree deleted under it by
+        Qt's ownership rather than by anything the organiser did.
+        """
+        self._docks = view.docks(_FakeWindow())
+        view.refresh()
+        return view._organize_tree
+
+    @staticmethod
+    def _tree_item(tree, data):
+        stack = [tree.topLevelItem(n) for n in range(tree.topLevelItemCount())]
+        while stack:
+            item = stack.pop()
+            if item.data(0, Qt.UserRole) == data:
+                return item
+            stack.extend(item.child(n) for n in range(item.childCount()))
+        return None
+
+    @staticmethod
+    def _tab_group(view, label):
+        tree = view._organize_tree
+        for n in range(tree.topLevelItemCount()):
+            head = tree.topLevelItem(n)
+            if head.text(0) == label:
+                return [head.child(i).text(0) for i in range(head.childCount())]
+        raise AssertionError('the Organize tab has no %r group' % label)
+
+    # -- Stacking photos, p. 38 --------------------------------------------
+
+    def test_a_stack_shows_one_thumbnail_and_expands_to_all_of_them(self):
+        """"Several thumbnails collapsed to one" -- counted as cells on screen.
+
+        A stack is a claim about the *grid*, so the measurement is the number of
+        cells laid out and which photo is in the one that is drawn, not the
+        catalogue rows behind it: every member is still in the Library and still
+        in ``photo``, and that is exactly why collapsing has to be visible
+        somewhere other than the row count.
+
+        The guide's own example is a bracketed exposure set, which is what this
+        stacks, and the badge that says how many are behind the face is the
+        gesture that opens it.
+        """
+        pics = self.dir('pics')
+        shots = [_colour_jpeg(os.path.join(pics, 'ev%d.jpg' % n), (60, 60, 60))
+                 for n in range(3)]
+        other = _colour_jpeg(os.path.join(pics, 'zz-other.jpg'), (200, 40, 40))
+        v = self.view(shots + [other], cell=96)
+        grid, cat = v.grid, v.catalogue
+        self.assertEqual(len(grid.cell_rects()), 4)
+
+        stack = v.stack_selection(shots)
+        self.assertIsNotNone(stack)
+
+        # four photos, three of them one stack, so three cells become one
+        self.assertEqual(len(grid.rows), 2, 'the stack is not collapsed to one row')
+        self.assertEqual(len(grid.cell_rects()), 2,
+                         'the stack did not collapse to one thumbnail')
+        self.assertEqual([r['path'] for r in grid.rows], [shots[0], other],
+                         'the collapsed cell is not the stack top')
+        self.assertEqual(grid.stack_size(0), 3,
+                         'the stack does not say how many are behind it')
+        self.assertIsNone(grid.stack_at(1), 'an unstacked photo joined the stack')
+        # ...and nothing left the Library to make that happen
+        self.assertEqual(cat.count_photos(), 4)
+        self.assertEqual(len(cat.library_rows()), 4)
+
+        # the badge is painted, and clicking it expands the stack to all of them
+        self.settle(v)
+        shot = _render(grid)
+        self.assertGreater(_ink_in(shot, grid.stack_rect(0), (0, 0, 0)), 0,
+                           'the stack badge was not painted')
+        click(grid, self.centre(grid.stack_rect(0)))
+        self.assertEqual(v.expanded_stacks, {stack})
+        self.assertEqual(len(grid.cell_rects()), 4,
+                         'the expanded stack did not show all of them')
+        self.assertEqual(sorted(r['path'] for r in grid.rows),
+                         sorted(shots + [other]))
+
+        # ...and collapses again, back to one
+        click(grid, self.centre(grid.stack_rect(0)))
+        self.assertEqual(v.expanded_stacks, set())
+        self.assertEqual(len(grid.cell_rects()), 2)
+
+        # Set Stack Top changes the face, and the collapsed cell follows it
+        grid.select([0])
+        v.expand_stack(stack)
+        index = [r['path'] for r in grid.rows].index(shots[2])
+        grid.select([index])
+        self.assertEqual(v.set_stack_top(), stack)
+        v.expand_stack(stack, False)
+        self.assertEqual([r['path'] for r in grid.rows], [shots[2], other],
+                         'the collapsed cell did not follow Set Stack Top')
+
+        # Remove from Stack takes one photo out and leaves it in the grid
+        v.expand_stack(stack)
+        grid.select([[r['path'] for r in grid.rows].index(shots[0])])
+        self.assertEqual(v.remove_from_stack(), 1)
+        v.expand_stack(stack, False)
+        self.assertEqual(sorted(r['path'] for r in grid.rows),
+                         sorted([shots[0], shots[2], other]),
+                         'the photo removed from the stack left the grid')
+
+        # and Unstack puts every one of them back as its own thumbnail
+        self.assertEqual(v.unstack_selection(stack), 2)
+        self.assertEqual(len(grid.cell_rects()), 4)
+        self.assertEqual(cat.count_photos(), 4)
+
+        # a stack of fewer than two is refused rather than drawn
+        grid.select([0])
+        self.assertIsNone(v.stack_selection())
+
+    def test_a_merged_panorama_is_stacked_with_its_sources(self):
+        """The one line of section L that reaches into the editor (p. 38).
+
+        The guide wants a stack *"for a generated panorama kept with its
+        sources"*, so **B**'s File ▸ Merge Photos to Panorama has to leave its
+        result on top of the frames it came from. A panorama is an unsaved
+        document until somebody saves it, so the provenance is recorded at the
+        stitch and spent at ``Main._write`` -- the first moment there is a path
+        to put in the catalogue -- and this case drives that whole route.
+
+        **What is stood in for, and why that is honest.** OpenCV is this app's
+        other optional dependency (``docs/RAW-DECODER.md`` names both), and it
+        is not on this machine, so ``Stitcher.stitch`` is replaced for the
+        length of the case. *Everything else in ``merge_panorama`` is the real
+        thing*: it reads the chosen files, checks the status, offers Auto Min
+        Crop, loads the result as a new document and records what it was
+        stitched from. The feature under test is what the app does *with* a
+        panorama, and whether OpenCV can make one is not a claim this box makes
+        -- it is **B**'s, and it is ticked there. Skipping instead would leave
+        this box held up by nothing on the machine it is ticked on.
+        """
+        import numpy as np
+        pics = self.dir('pics')
+        frames = [_colour_jpeg(os.path.join(pics, 'frame%d.jpg' % n), (60, 90, 150))
+                  for n in range(3)]
+        stray = _colour_jpeg(os.path.join(self.dir('elsewhere'), 'stray.jpg'),
+                             (10, 10, 10))
+
+        cat = self.catalogue()
+        for path in frames:
+            cat.add_photo(path)
+        win = window()
+        self.addCleanup(win._set_mode, 'edit')
+        was, win.organiser.catalogue = win.organiser.catalogue, cat
+        self.addCleanup(setattr, win.organiser, 'catalogue', was)
+        win._set_mode('organise')
+        self.assertEqual(len(win.organiser.grid.rows), 3)
+
+        with _fake_stitcher(frames):
+            win._set_mode('edit')
+            win.merge_panorama()
+        # the real merge_panorama ran: a new, unsaved document is on the canvas
+        self.assertIsNone(win.path, 'the stitch did not open as a new document')
+        self.assertEqual(win.merged_sources, frames,
+                         'the stitch did not record what it came from')
+
+        # ...and saving it is what puts it in the Library, stacked on them
+        pano = os.path.join(pics, 'panorama.png')
+        win._write(pano)
+        self.assertTrue(os.path.isfile(pano))
+        self.assertIsNone(win.merged_sources, 'the provenance was not spent')
+
+        stack = cat.stack_of(pano)
+        self.assertIsNotNone(stack, 'the saved panorama was not stacked at all')
+        self.assertEqual(sorted(r['path'] for r in cat.stack_members(stack)),
+                         sorted(frames + [pano]),
+                         'the panorama is not stacked with the frames it came from')
+        self.assertEqual(cat.stack_top(stack)['path'], pano,
+                         'the frames are the face of the stack, not the panorama')
+
+        # which the grid then shows as one thumbnail, and it is the panorama
+        win._set_mode('organise')
+        rows = win.organiser.grid.rows
+        self.assertEqual([r['path'] for r in rows], [pano],
+                         'the stack did not collapse to the panorama alone')
+        self.assertEqual(rows[0]['stack_size'], 4)
+
+        # saving it a second time does not stack it onto itself
+        win._write(pano)
+        self.assertEqual(len(cat.stack_members(stack)), 4)
+
+        # a stitch of frames the Library has never heard of is not stacked, and
+        # does not enrol the folder they were in either (p. 16 is careful here)
+        with _fake_stitcher([stray, stray]):
+            win._set_mode('edit')
+            win.merge_panorama()
+        self.assertEqual(win.merged_sources, [stray, stray])
+        loose = os.path.join(pics, 'loose.png')
+        win._write(loose)
+        self.assertIsNone(cat.stack_of(loose) if cat.photo(loose) else None,
+                          'a panorama from unknown frames was stacked anyway')
+        self.assertIsNone(cat.photo(stray),
+                          'an unknown source frame was added to the Library')
+
+        # ...and a document that arrives after a stitch is not that stitch, so
+        # saving *it* stacks nothing: the provenance belongs to one canvas
+        with _fake_stitcher(frames):
+            win._set_mode('edit')
+            win.merge_panorama()
+        self.assertTrue(win.open_path(frames[0]))
+        self.assertIsNone(win.merged_sources,
+                          'opening a document kept the stitch provenance')
+        again = os.path.join(pics, 'not-a-panorama.png')
+        win._write(again)
+        self.assertIsNone(cat.stack_of(again) if cat.photo(again) else None,
+                          'an unrelated save was stacked on the stitch frames')
 
     # -- Editing photos in Serif PhotoPlus, p. 89 --------------------------
 
