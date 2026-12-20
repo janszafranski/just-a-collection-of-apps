@@ -115,6 +115,18 @@ def _grab(widget) -> "Image.Image":
     return Image.open(str(_TMP)).convert("RGB").copy()
 
 
+#: Platform plugins with no compositor behind them, so a QWebEngineView grabs
+#: as undefined memory rather than as the page. Named rather than guessed at
+#: from $QT_QPA_PLATFORM, because the plugin Qt actually loaded is the thing
+#: that matters and app.platformName() is what reports it.
+_NO_COMPOSITOR = ("offscreen", "minimal")
+
+
+def _can_composite_web() -> bool:
+    """Whether a QWebEngineView on this platform grabs as the page it loaded."""
+    return app.platformName() not in _NO_COMPOSITOR
+
+
 def _pil(qt_obj) -> "Image.Image":
     """PIL image from a QPixmap or QImage."""
     qt_obj.save(str(_TMP), "PNG")
@@ -617,20 +629,45 @@ def _capture_device_preview(win):
         cls = getattr(PC, "DevicePreviewDialog", None)
         if cls is None:
             return None
+        # Waiting on loadFinished (below) made the *page* deterministic. It did
+        # not make the grab deterministic, because on a platform with nothing
+        # behind it there is no page in the grab at all -- the phone frame is
+        # whatever that memory happened to hold. JAN-881 measured four different
+        # figures out of one unchanged tree with no display: flat white, flat
+        # black, and two different fields of GPU noise. One figure of ninety-four,
+        # and it alone turned check-webmanual-fresh.py into a coin flip -- five
+        # reds in ten consecutive runs on one clone.
+        #
+        # Reading the frame to decide whether it painted does not help; the read
+        # is the race. The platform is what can be asked before any grab happens,
+        # and it is the thing that actually decides. On a real platform the page
+        # composites and the figure is worth having, which is the only run that
+        # ever had a picture to keep; here it would be an empty rectangle
+        # captioned as the site at phone width, so fig() gets None and degrades
+        # it to no figure at all.
+        if not _can_composite_web():
+            print("device preview: %s has no compositor for QtWebEngine, so the "
+                  "phone frame would grab as undefined memory -- omitting the "
+                  "figure rather than embedding a different one each run "
+                  "(JAN-881)" % app.platformName(), flush=True)
+            return None
         # Build a published preview file the dialog can load. It wants the same
         # thing preview_device() hands it — a plain filesystem path, which it puts
         # through QUrl.fromLocalFile itself. This passed a file:// URI instead, so
         # fromLocalFile built a nonsense URL and the page never loaded at all.
         #
         # Fixing that does NOT fill in the phone frame, and the figure in the manual
-        # is still an empty white rectangle inside real dialog chrome. That is the
+        # is still an empty rectangle inside real dialog chrome. That is the
         # offscreen platform, measured rather than assumed: the same QWebEngineView,
         # same content, same grab() gives the painted page under QT_QPA_PLATFORM=xcb
-        # and pure white under offscreen, because QtWebEngine composites through the
-        # RHI and the offscreen plugin has nothing for it to composite into. What
-        # the load does buy is determinism — the grab used to catch a few stray
-        # pixels of a half-painted page on some runs and none on others, which was
-        # the only thing that differed between two builds of the manual.
+        # and a blank frame under offscreen, because QtWebEngine composites through
+        # the RHI and the offscreen plugin has nothing for it to composite into.
+        #
+        # What the load buys is that the *page* has finished loading before the
+        # grab, which removed the half-painted frames. It did not buy determinism,
+        # and this comment used to say it did. JAN-881 measured the blank frame
+        # itself coming out white on some runs and black on others; that is
+        # settled where the grab is taken, at the end of this function.
         import tempfile
         tmp = Path(tempfile.mkdtemp())
         files = PC.publish_site(win.site, str(tmp))
