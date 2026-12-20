@@ -1148,16 +1148,31 @@ Ticks here follow the file's ordinary rule: every one names a case in
       Uncheck All, transfer options (copy to a chosen folder, rename, delete
       from the device afterwards) and tag-on-import. *Include* rather than
       *Import* leaves the files where they are and greys the transfer options,
-      which is the distinction on p. 16 — *test_import_copies_and_include_leaves_in_place*,
-      *test_import_honours_the_per_photo_include_tick*.
-- [ ] **Adding and watching folders** (p. 16). *Include folder* does two things:
+      which is the distinction on p. 16 — `test_import_copies_and_include_leaves_in_place`,
+      `test_import_honours_the_per_photo_include_tick`.
+      **Half built** (JAN-848): all of the behaviour above is in
+      `organiser.py` and under those two cases — the grid is `ImportSelection`,
+      the tick and Check All / Uncheck All are its methods, the transfer options
+      are `import_photos`, and Include *refuses* them rather than greying them,
+      because a destination silently ignored is how a user comes to believe
+      their photos were copied. What is missing is the window over it: the
+      device picker and the grid as chrome, which is the one part of chapter 2
+      that needs the organiser view JAN-849 builds —
+      *test_the_import_dialog_picks_a_device_and_greys_the_transfer_options*.
+      The box stays open until that lands, because a ticked box whose dialog
+      does not exist is exactly what this file is written to make impossible.
+- [x] **Adding and watching folders** (p. 16). *Include folder* does two things:
       every photo in it joins the Library, and the folder is watched, so
       anything added later appears "as soon as they appear". How that is noticed
       on Linux — and why a `QFileSystemWatcher` on its own is not enough — is
       the third part of `docs/ORGANISER-DESIGN.md` —
-      *test_including_a_folder_adds_its_photos*,
-      *test_a_watched_folder_notices_a_file_added_while_the_app_is_open*,
-      *test_a_rescan_notices_a_file_added_while_the_app_was_closed*.
+      `test_including_a_folder_adds_its_photos`,
+      `test_a_watched_folder_notices_a_file_added_while_the_app_is_open`,
+      `test_a_rescan_notices_a_file_added_while_the_app_was_closed`.
+      The last two are separate cases on purpose, and the separation is
+      measured rather than asserted: disconnecting `directoryChanged` fails the
+      first and leaves the second passing, and emptying `Catalogue.rescan`
+      does the reverse (JAN-848).
 
 ### Chapter 3 — Organizing: the core of the thing
 
