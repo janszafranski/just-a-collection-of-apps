@@ -136,6 +136,27 @@ def has_action(win, needle, where=None):
     return any(needle.lower() in a.lower() for a in pool)
 
 
+@contextlib.contextmanager
+def scratch_settings(win):
+    """Hand ``win`` an empty QSettings of its own for the duration.
+
+    The customise-the-rail and save-a-workspace cases write preferences, and the
+    one window the suite builds is wired to the real ``QSettings(ORG, 'PAINT')`` --
+    Jan's own. Without this they would read his arrangement in (so the suite's
+    answer would depend on how he last left the app) and write theirs out over it.
+    Removed on the way out, failure or not.
+    """
+    real = win.settings
+    scratch = QSettings(P.ORG, 'PAINT-test-jan792')
+    scratch.clear()
+    win.settings = scratch
+    try:
+        yield scratch
+    finally:
+        scratch.clear()
+        win.settings = real
+
+
 def solid(w=8, h=8, rgb=(128, 128, 128)):
     """A flat ARGB32 image. The input to most of the adjustment cases."""
     im = QImage(w, h, QImage.Format_ARGB32)
@@ -603,6 +624,174 @@ class TestWindow(unittest.TestCase):
         names = [a.lower() for a in action_names(menu(window(), 'View'))]
         self.assertTrue(any('appearance' in n or 'theme' in n or 'dark' in n
                             for n in names), names)
+
+    def test_the_tools_own_controls_appear_with_the_tool(self):
+        """The top bar carries a group of controls per tool -- the wand's tolerance,
+        Smart Mask's scribble mode, the Crop group -- and each is supposed to appear
+        with its tool and go when the tool does.
+
+        None of them did. A widget on a QToolBar is shown and hidden by the
+        ``QWidgetAction`` ``addWidget`` returns, not by the widget, because
+        ``QToolBarLayout`` copies the action's visibility onto the widget on every
+        relayout; every group here called ``widget.setVisible()`` and was undone by
+        the next layout. The result in the running app was the wand, Smart Mask and
+        shape controls sitting on the bar whatever tool was in hand, and the Crop
+        group never appearing at all -- which is how a control nobody could see went
+        unnoticed. Found photographing JAN-792's crop definitions, which land in
+        that Crop group, and this is the floor under the fix.
+
+        Asserted on ``isHidden()`` after a real ``set_tool`` and a real layout pass,
+        because that is the question the bug was hiding behind: the widget happily
+        reported the visibility it had been *told*, and showed the other one. The
+        window is shown for the duration -- offscreen, so nothing lands on a screen
+        -- because ``QToolBarLayout`` only reconciles widget to action when the bar
+        is visible, and a bar that never lays out cannot be asked this at all.
+        """
+        win = window()
+        was = win.canvas.tool
+        win.show()
+        self.addCleanup(win.hide)
+        # A bar with no room puts its overflow behind a chevron, where a widget is
+        # hidden for a reason that is not this one. The widest group (Crop) wants
+        # ~1010px, so ask at the window's own default width rather than at whatever
+        # width an earlier case left behind.
+        was_size = win.size()
+        win.resize(1180, 820)
+        self.addCleanup(lambda: win.resize(was_size))
+        APP.processEvents()
+        groups = {'crop': ('crop_lbl', 'crop_def_cb', 'crop_w', 'crop_apply_btn'),
+                  'straighten': ('straight_lbl', 'straight_axis_cb'),
+                  'wand': ('wand_lbl', 'wand_spin', 'wand_cb'),
+                  'smartmask': ('sm_lbl', 'sm_mode_cb', 'sm_apply_btn'),
+                  'eraser': ('eraser_lbl', 'eraser_mode_cb', 'eraser_tol_spin'),
+                  'sponge': ('sponge_lbl', 'sponge_mode_cb', 'sponge_flow_spin'),
+                  'heal': ('heal_lbl', 'heal_spin'),
+                  'gradient': ('grad_lbl', 'grad_a_btn', 'grad_b_btn')}
+        try:
+            for tool, names in groups.items():
+                win.set_tool(tool)
+                APP.processEvents()
+                for other, theirs in groups.items():
+                    want = (other == tool)
+                    for n in theirs:
+                        self.assertEqual(not getattr(win, n).isHidden(), want,
+                                         f'with {tool} in hand, {n} is '
+                                         f'{"hidden" if want else "on the bar"}')
+            # ...and a tool with no group of its own leaves the bar clear.
+            win.set_tool('brush')
+            APP.processEvents()
+            for names in groups.values():
+                for n in names:
+                    self.assertTrue(getattr(win, n).isHidden(),
+                                    f'{n} stayed on the bar for the Brush')
+        finally:
+            win.set_tool(was)
+
+    def test_the_tool_rail_and_the_palettes_are_the_users_to_change(self):
+        """Guide p. 7's customisable toolbars and palettes, and the half of the
+        forum's t707 that is real: a user distressed at losing "my keyboard
+        shortcuts and toolbar modifications" is a user whose toolbar had
+        modifications in it. Before JAN-792 the docks moved and pinned but which
+        *controls* sat on them was fixed -- ``Main.TOOLS`` was walked literally.
+
+        Driven through the real window, not through the settings: the assertion is
+        on the actions actually on the rail widget and the palettes actually in the
+        window, which is the only way to tell a stored preference from an applied
+        one.
+
+        The last part is the upgrade case, and it is the reason the rail keeps two
+        lists instead of one. A tool the user took *off* the rail must stay off
+        when a later release adds a tool; a tool they have never seen must appear.
+        One list cannot say both -- it cannot tell "absent because removed" from
+        "absent because it did not exist yet".
+        """
+        win = window()
+        with scratch_settings(win):
+            all_ids = [t[0] for t in P.Main.TOOLS]
+            self.assertEqual([a.text() for a in win.tool_bar.actions()],
+                             [t[1] for t in P.Main.TOOLS],
+                             'the rail does not open as the app ships it')
+
+            win.set_tool_rail(['crop', 'brush', 'straighten'])
+            self.assertEqual([a.text().split(' —')[0] for a in win.tool_bar.actions()],
+                             ['Crop', 'Brush', 'Straighten'],
+                             'the rail kept tools the user took off it, or lost the order')
+            # Off the rail is not out of the app: every tool still has its action,
+            # so the menus and set_tool() still reach the ones not on display.
+            self.assertEqual(sorted(win.tool_actions), sorted(all_ids))
+            win.set_tool('wand')
+            self.assertEqual(win.canvas.tool, 'wand',
+                             'a tool taken off the rail became unreachable')
+
+            was = win.visible_panels()
+            win.set_visible_panels(['Layers', 'Colour'])
+            self.assertEqual(sorted(t for t, d in win.panels.items() if not d.isHidden()),
+                             ['Colour', 'Layers'],
+                             'the palettes the user switched off are still in the window')
+            # ...but not to the point of a window with no studio in it at all.
+            win.set_visible_panels([])
+            self.assertEqual(sorted(win.visible_panels()), ['Colour', 'Layers'],
+                             'an empty palette set was accepted')
+
+            real = P.Main.TOOLS
+            try:
+                P.Main.TOOLS = real + [('jan792probe', 'Probe', '?')]
+                self.assertEqual(win.tool_rail(),
+                                 ['crop', 'brush', 'straighten', 'jan792probe'],
+                                 'a release that adds a tool either hid it or '
+                                 'undid the user’s own rail')
+            finally:
+                P.Main.TOOLS = real
+            win.set_visible_panels(was)
+            win.reset_workspace()
+
+    def test_a_workspace_is_saved_and_restored_by_name(self):
+        """A Studio-style workspace preset, which the four workspace tours show as a
+        named drop-down with a Reset Workspace Tabs beside it. JAN-741 already kept
+        *one* unnamed arrangement across a quit; what was missing is a second one.
+
+        The case is deliberately about the two arrangements being distinguishable:
+        save one, change everything, save that as a second name, then come back to
+        the first and the first has to be what returns. A preset that only ever
+        reproduces the last thing you did is not a preset.
+        """
+        win = window()
+        # Restoring a workspace restores the window size with it, which is the
+        # point -- but the suite shares one window, so put it back.
+        was_size = win.size()
+        self.addCleanup(lambda: win.resize(was_size))
+        with scratch_settings(win):
+            win.set_tool_rail(['brush', 'eraser'])
+            win.set_visible_panels(['Layers'])
+            self.assertEqual(win.save_workspace('Retouch'), 'Retouch')
+
+            win.set_tool_rail(['text', 'shape', 'node'])
+            win.set_visible_panels(['Character', 'Shapes'])
+            self.assertEqual(win.save_workspace('Lettering'), 'Lettering')
+            self.assertEqual(win.workspace_names(), ['Retouch', 'Lettering'])
+
+            self.assertTrue(win.restore_workspace('Retouch'))
+            self.assertEqual([a.text().split(' —')[0] for a in win.tool_bar.actions()],
+                             ['Brush', 'Eraser'],
+                             'the restored workspace is not the one that was asked for')
+            self.assertEqual(win.visible_panels(), ['Layers'])
+
+            # The drop-down the tours show is the drop-down that is there.
+            labels = [win.workspace_cb.itemText(i) for i in range(win.workspace_cb.count())]
+            self.assertEqual(labels, ['Default workspace', 'Retouch', 'Lettering'])
+            self.assertTrue(has_action(win, 'Reset Workspace Tabs', 'View'))
+            self.assertTrue(has_action(win, 'Save Workspace', 'View'))
+
+            # Reset is the way back out, and it is the shipped arrangement rather
+            # than the last saved one.
+            win.reset_workspace()
+            self.assertEqual(len(win.tool_bar.actions()), len(P.Main.TOOLS))
+            self.assertEqual(sorted(win.visible_panels()), sorted(win.panels))
+
+            self.assertTrue(win.delete_workspace('Lettering'))
+            self.assertEqual(win.workspace_names(), ['Retouch'])
+            self.assertFalse(win.restore_workspace('Lettering'),
+                             'a deleted workspace still restored')
 
 
 # --------------------------------------------------------------------------
@@ -1924,6 +2113,157 @@ class TestManipulate(unittest.TestCase):
         c = fresh_doc(window(), 32, 32)
         c.straighten(5.0)
         self.assertGreater(c.doc_w(), 0)
+
+    def test_straighten_against_a_drawn_reference_line(self):
+        """Guide p. 68 straightens against a line dragged along something that
+        should be level -- a horizon, a window frame -- and reads the angle off it.
+        ``straighten(angle)`` only ever took the number. Where a typed angle appears
+        in the guide at all it is offered *beside* the line, not instead of it, so
+        both are in the Image menu and the line is a tool on the rail.
+
+        Two halves. First the arithmetic, which is where the sign errors live: a
+        line sloping down to the right is straightened anticlockwise, the same line
+        dragged backwards gives the same answer rather than turning the picture
+        upside down, and auto picks horizontal or vertical from whichever the line
+        is already nearer.
+
+        Then the gesture, end to end through the real handlers. A level black band
+        is tilted by rotating the whole document 6 degrees, and the line is dragged
+        along the band as it now lies; straightening has to put it back. The
+        measurement is the band's own vertical centre of mass down each of two
+        columns well apart: level means those two agree, and nothing but a correct
+        rotation makes them agree again.
+        """
+        win = window()
+        sa = P.Canvas.straighten_angle
+        self.assertAlmostEqual(sa(QPoint(0, 0), QPoint(100, 10)), -5.7106, places=3)
+        self.assertAlmostEqual(sa(QPoint(100, 10), QPoint(0, 0)), -5.7106, places=3,
+                               msg='the same line drawn backwards gave a different answer')
+        self.assertAlmostEqual(sa(QPoint(0, 0), QPoint(100, -10)), 5.7106, places=3)
+        self.assertAlmostEqual(sa(QPoint(0, 0), QPoint(10, 100)), 5.7106, places=3,
+                               msg='a near-upright line was not read as an upright')
+        self.assertAlmostEqual(sa(QPoint(0, 0), QPoint(100, 10), 'vertical'), 84.2894,
+                               places=3, msg='the forced axis was ignored')
+        self.assertEqual(sa(QPoint(5, 5), QPoint(5, 5)), 0.0)
+        self.assertTrue(has_action(win, 'Straighten to a Reference Line', 'Image'))
+        self.assertIn('straighten', [t[0] for t in P.Main.TOOLS])
+
+        def band_centre(c, x):
+            """Where the dark band sits down column ``x``, as the middle of the dark
+            pixels in it. Opacity is part of the test, not a detail: rotating inside
+            the old frame leaves transparent wedges at the corners, and a plain
+            value() reads a transparent pixel as black -- which would make the
+            measurement answer about the wedges rather than about the band."""
+            ys = [y for y in range(c.doc_h())
+                  if c.layers[0].img.pixelColor(x, y).alpha() > 128
+                  and c.layers[0].img.pixelColor(x, y).value() < 128]
+            return (sum(ys) / len(ys)) if ys else None
+
+        c = fresh_doc(win, 160, 160, (255, 255, 255))
+        p = QPainter(c.layers[0].img)
+        p.fillRect(0, 76, 160, 8, QColor(0, 0, 0))
+        p.end()
+        c.straighten(10.0)                      # tilt it, so there is something to fix
+        tilted = (band_centre(c, 40), band_centre(c, 120))
+        self.assertGreater(abs(tilted[0] - tilted[1]), 6.0,
+                           f'the fixture is not actually tilted: {tilted}')
+
+        win.set_tool('straighten')
+        c.straight_axis = 'auto'
+        drag(c, (40, round(tilted[0])), (120, round(tilted[1])))
+        self.assertIsNone(c.straight_line, 'the reference line outlived the gesture')
+        back = (band_centre(c, 40), band_centre(c, 120))
+        self.assertLess(abs(back[0] - back[1]), 1.5,
+                        f'the band is still tilted after straightening to the line '
+                        f'drawn along it: {back}')
+
+        # A tap is not a reference line: two adjacent pixels make an angle, and
+        # rotating a photograph by it is not what a misclick asked for.
+        was = [band_centre(c, x) for x in (40, 120)]
+        drag(c, (10, 10), (12, 13))
+        self.assertIsNone(c.straight_line)
+        self.assertEqual([band_centre(c, x) for x in (40, 120)], was,
+                         'a two-pixel tap rotated the picture')
+
+    def test_a_crop_definition_constrains_the_drag_to_a_stored_aspect(self):
+        """Guide p. 71, and one of X8's own new features: a *named* crop definition
+        with a stored aspect, which the older tutorials show as the preset list it
+        comes from -- 7x5, an 8x10 chosen to match a picture frame, a print-size
+        drop-down. The crop tool here was free-form with handles and there was no
+        list at all.
+
+        Driven as the user drives it: choose the definition in the drop-down, drag
+        on the canvas through the real handlers, and read the live crop rect. The
+        reshaped box is the largest of the right shape that fits inside the dragged
+        one, so the pointer stays inside its own frame, and one of the two edges
+        keeps the length the drag gave it -- which is what lets a 7:5 come out
+        exactly 7:5 rather than within a pixel of it.
+
+        The last part is the half of "named" that a shipped list cannot supply: a
+        definition the user names themselves, stored with the aspect *and* the pixel
+        size of the box they named it from, and back in the list afterwards.
+        """
+        win = window()
+        with scratch_settings(win):
+            win.refresh_crop_definitions()
+            names = [win.crop_def_cb.itemData(i) for i in range(win.crop_def_cb.count())]
+            self.assertEqual(names[0], 'Freeform',
+                             'the tool no longer opens on a free drag')
+            for wanted in ('7 × 5', '8 × 10 (frame)', 'Square 1:1'):
+                self.assertIn(wanted, names, 'the print preset list is incomplete')
+
+            c = fresh_doc(win, 200, 200)
+            win.set_tool('crop')
+
+            # Freeform first: the shape of the box is still whatever was dragged.
+            win.crop_def_cb.setCurrentIndex(names.index('Freeform'))
+            drag(c, (10, 10), (109, 49))
+            self.assertEqual((c.crop['rect'].width(), c.crop['rect'].height()), (100, 40),
+                             'Freeform reshaped a free drag')
+
+            win.crop_def_cb.setCurrentIndex(names.index('7 × 5'))
+            # Choosing a definition reshapes the box already on screen, so the
+            # choice is visible before the next drag rather than after it.
+            r = c.crop['rect']
+            self.assertEqual((r.width(), r.height()), (56, 40))
+            c.crop = None
+            drag(c, (10, 10), (109, 49))
+            r = c.crop['rect']
+            self.assertEqual((r.width(), r.height()), (56, 40),
+                             'the drag was not constrained to the stored 7:5')
+            self.assertEqual((r.x(), r.y()), (10, 10),
+                             'the corner the drag started from moved')
+
+            # ...and the typed W/H cannot type it out of shape either.
+            win.crop_w.setValue(70); win.crop_h.setValue(70)
+            win._crop_spin_changed()
+            r = c.crop['rect']
+            self.assertEqual((r.width(), r.height()), (70, 50),
+                             'a typed size escaped the definition')
+
+            # A print definition stores no output size, so applying it crops and
+            # resamples nothing: the document is the box.
+            c.crop_apply()
+            self.assertEqual((c.doc_w(), c.doc_h()), (70, 50),
+                             'the crop did not land on the box the definition made')
+
+            # The user's own definition, named and stored with both numbers.
+            c = fresh_doc(win, 200, 200)
+            win.set_tool('crop')
+            win.crop_def_cb.setCurrentIndex(names.index('Freeform'))
+            drag(c, (0, 0), (89, 29))
+            with mock.patch.object(P.QInputDialog, 'getText',
+                                   return_value=('Banner strip', True)):
+                win.save_crop_definition()
+            mine = [d for d in win.user_crop_definitions() if d.name == 'Banner strip']
+            self.assertEqual(len(mine), 1, 'the named definition was not saved')
+            self.assertEqual(mine[0].aspect, (3, 1), 'the aspect was not reduced and stored')
+            self.assertEqual(mine[0].out, (90, 30), 'the output size was not stored')
+            self.assertIn('Banner strip',
+                          [win.crop_def_cb.itemData(i)
+                           for i in range(win.crop_def_cb.count())],
+                          'the saved definition is not in the list it was saved into')
+            win.refresh_crop_definitions()
 
     def test_cutout_studio_reachable(self):
         """Guide p. 77 'Using Cutout Studio'."""
@@ -3694,6 +4034,54 @@ class TestX8NewFeatures(unittest.TestCase):
     def test_supplementary_photos_into_an_open_document(self):
         self.assertTrue(has_action(window(), 'Add Overlay', 'Image'))
 
+    def test_a_web_crop_definition_crops_to_its_stored_output_size(self):
+        """X8's own "web-oriented crop with a defined crop definition", and the half
+        of a definition that section F's print presets do not exercise: a stored
+        *output size*. The promo is specific -- cropping to specific pixel sizes as
+        well as aspect ratios -- and a share card that is 1200 x 630 or it is not a
+        share card is what a web crop means by defined.
+
+        Three things have to be true at once and the case asserts all three, because
+        any two of them can be had without the third. The drag is constrained to the
+        definition's shape; the document that comes out is exactly the stored size,
+        not approximately it and not the dragged size; and it took one undo step,
+        not two, because crop-then-resample as two operations is a Ctrl-Z that
+        leaves the user looking at a resize of a crop they have never seen.
+
+        And the print definitions must *not* resample, which is the same machinery
+        answering the opposite way -- a 7x5 is a 7x5 at whatever size the photo can
+        afford, and a definition that quietly rescaled it would soften every print
+        crop in the app. That half is in section F's case.
+        """
+        win = window()
+        with scratch_settings(win):
+            win.refresh_crop_definitions()
+            names = [win.crop_def_cb.itemData(i) for i in range(win.crop_def_cb.count())]
+            self.assertIn('Web — 1200 × 630 share card', names,
+                          'there is no web-oriented crop definition')
+            defn = [d for d in P.CROP_DEFINITIONS
+                    if d.name == 'Web — 1200 × 630 share card'][0]
+            self.assertEqual(defn.out, (1200, 630), 'the output size is not stored')
+            self.assertEqual(defn.aspect, (1200, 630),
+                             'the aspect was stored apart from the size it came from')
+
+            c = fresh_doc(win, 900, 900)
+            win.set_tool('crop')
+            win.crop_def_cb.setCurrentIndex(names.index('Web — 1200 × 630 share card'))
+            drag(c, (50, 50), (849, 849))
+            r = c.crop['rect']
+            self.assertEqual((r.width(), r.height()), (800, 420),
+                             'the drag was not constrained to the web shape')
+            undos = len(c.undo)
+            c.crop_apply()
+            self.assertEqual((c.doc_w(), c.doc_h()), (1200, 630),
+                             'the crop did not land on the definition’s output size')
+            self.assertEqual(len(c.undo) - undos, 1,
+                             'crop-and-size cost two undo steps instead of one')
+            c.do_undo()
+            self.assertEqual((c.doc_w(), c.doc_h()), (900, 900),
+                             'one undo did not put the whole document back')
+
     def test_hsl_add_and_subtract_colour(self):
         """X8 gains Add Colour / Subtract Colour on the HSL adjustment."""
         self.assertTrue(has_action(window(), 'HSL Add / Subtract', 'Adjust'))
@@ -3705,26 +4093,37 @@ class TestX8NewFeatures(unittest.TestCase):
     def test_hsl_shift_leaves_other_colours_alone(self):
         """The point of the dropper, and the only thing that separates it from
         a plain HSL slider: it moves the hue band you picked and nothing else.
-        Pick red, shift hard, and a blue pixel must come out where it started.
+        Pick red, shift hard, and a blue pixel must come out *exactly* where it
+        started.
 
-        **Within one level, not exactly** -- and that tolerance is a measured
-        defect, not slack. ``adj_hsl_shift`` works in Pillow's 8-bit ``HSV``
-        space, so every pixel makes an RGB->HSV->RGB round trip whether the hue
-        band selected it or not. At ``band == 0`` the shift itself contributes
-        nothing, but the round trip still quantises: a blue pixel comes back
-        ``(21, 21, 220)`` from ``(20, 20, 220)``. One level is invisible, but it
-        means the adjustment is not a true no-op outside its band, so it cannot
-        be stacked repeatedly without drift. Register section J carries this as
-        an open box.
+        **Exactly, and the exactness is the case.** This used to assert a bound
+        of one level, because it had to: ``adj_hsl_shift`` works in Pillow's
+        8-bit ``HSV`` space and every pixel made an RGB->HSV->RGB round trip
+        whether the hue band selected it or not, so an unselected
+        ``(20, 20, 220)`` came back ``(21, 21, 220)``. At ``band == 0`` the
+        shift contributes nothing and the whole of that difference was
+        quantisation. One level is invisible once and visible stacked, which is
+        what made it worth fixing rather than documenting: JAN-792 carries the
+        unpicked pixels through from the original RGB, so the equality below is
+        now the real behaviour and a regression to the round trip fails it.
+
+        The second half is the reason the first half matters. Twenty passes of
+        the same adjustment over the same unselected blue, which under the old
+        arithmetic was twenty chances to drift, and the pixel has to be the
+        pixel it started as. A no-op that is only nearly a no-op does not
+        survive being stacked, and stacking is exactly what an adjustment on a
+        layer invites.
         """
-        out = run(P.adj_hsl_shift(QColor(220, 20, 20), l=40, tol=20, mode='add'),
-                  solid(8, 8, (20, 20, 220)))
-        r, g, b, _ = px(out, 4, 4)
-        for got, want, ch in ((r, 20, 'red'), (g, 20, 'green'), (b, 220, 'blue')):
-            self.assertLessEqual(
-                abs(got - want), 1,
-                f'the HSL dropper moved the {ch} channel of a colour it had '
-                f'not picked by more than the round-trip can explain')
+        shift = P.adj_hsl_shift(QColor(220, 20, 20), l=40, tol=20, mode='add')
+        out = run(shift, solid(8, 8, (20, 20, 220)))
+        self.assertEqual(px(out, 4, 4)[:3], (20, 20, 220),
+                         'the HSL dropper moved a colour it had not picked')
+
+        img = solid(8, 8, (20, 20, 220))
+        for _ in range(20):
+            img = run(shift, img)
+        self.assertEqual(px(img, 4, 4)[:3], (20, 20, 220),
+                         'the HSL dropper drifted an unpicked colour when stacked')
 
     def test_linear_burn_and_linear_light(self):
         self.assertIn('linear-burn', P.BLEND_NAMES)
