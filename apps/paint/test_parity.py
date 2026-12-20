@@ -4317,6 +4317,11 @@ def _exif_jpeg(path, taken='2013:08:08 14:30:00', size=(64, 48), gps=True):
     ``organiser.read_metadata`` reads it through ``Image.getexif`` with nothing
     special-cased for the test. The GPS block is the three-rationals-and-a-
     hemisphere-letter form the guide's p. 54 geo-tag actually arrives in.
+
+    The shoot details go into the **Exif sub-IFD** and the rest into IFD0, which
+    is where a camera puts each of them: JAN-852's *More Exif* expander shows the
+    file's directories kept apart, so a fixture that flattened them into one
+    would be a fixture no camera ever wrote.
     """
     from PIL import Image
     from PIL.ExifTags import GPS, Base
@@ -4326,13 +4331,15 @@ def _exif_jpeg(path, taken='2013:08:08 14:30:00', size=(64, 48), gps=True):
     exif[Base.Artist.value] = 'Jan Szafranski'
     exif[Base.Copyright.value] = '(c) Jan Szafranski'
     exif[Base.ImageDescription.value] = 'the harbour at dusk'
-    exif[Base.DateTimeOriginal.value] = taken
-    exif[Base.ISOSpeedRatings.value] = 400
-    exif[Base.FNumber.value] = 2.8
-    exif[Base.ExposureTime.value] = 1 / 125
-    exif[Base.FocalLength.value] = 35.0
-    exif[Base.Flash.value] = 1
-    exif[Base.WhiteBalance.value] = 0
+    shot = exif.get_ifd(Base.ExifOffset.value)
+    shot[Base.DateTimeOriginal.value] = taken
+    shot[Base.ISOSpeedRatings.value] = 400
+    shot[Base.FNumber.value] = 2.8
+    shot[Base.ExposureTime.value] = 1 / 125
+    shot[Base.FocalLength.value] = 35.0
+    shot[Base.ExposureBiasValue.value] = 0.5
+    shot[Base.Flash.value] = 1
+    shot[Base.WhiteBalance.value] = 0
     if gps:
         exif[Base.GPSInfo.value] = {
             GPS.GPSLatitudeRef.value: 'N',
@@ -5820,6 +5827,596 @@ def _parse_taken(stamp):
     return time.mktime(time.strptime(stamp, '%Y:%m:%d %H:%M:%S'))
 
 
+def _add_iptc(path, datasets):
+    """Put an IPTC-NAA record into a JPEG, built here rather than by the module.
+
+    ``datasets`` is ``[(record, dataset, value), …]``. The bytes are assembled
+    from the specification in this file and not by ``organiser``, because the
+    case that reads IPTC off a file has to be reading a file somebody *else*
+    wrote -- a reader checked against its own writer agrees with itself and
+    proves nothing about the format.
+    """
+    body = bytearray()
+    for record, dataset, value in datasets:
+        raw = value if isinstance(value, bytes) else value.encode('utf-8')
+        body += struct.pack('>BBBH', 0x1C, record, dataset, len(raw)) + raw
+    irb = bytearray(b'Photoshop 3.0\x00')
+    irb += b'8BIM' + struct.pack('>H', 0x0404) + b'\x00\x00'
+    irb += struct.pack('>I', len(body)) + bytes(body)
+    if len(body) % 2:
+        irb += b'\x00'
+    with open(path, 'rb') as fh:
+        data = fh.read()
+    # Straight after SOI, which is a legal place for APP13 and keeps this helper
+    # from having to understand the rest of the file.
+    segment = b'\xff\xed' + struct.pack('>H', len(irb) + 2) + bytes(irb)
+    with open(path, 'wb') as fh:
+        fh.write(data[:2] + segment + data[2:])
+    return path
+
+
+class TestOrganiserMetadataAndDates(unittest.TestCase):
+    """Chapter 3's three boxes that touch the files and not the catalogue.
+
+    *Viewing and adding metadata* (p. 49), *Changing date and time* (p. 45) and
+    *Deleting photos* (p. 49) -- JAN-852. What they have in common is the line
+    each of them has about what reaches the disk, so every case below reads the
+    **file** back rather than the catalogue row: the EXIF with Pillow, the IPTC
+    off the APP13 segment, the compressed scan as bytes, and the Trash as
+    directory entries.
+    """
+
+    def setUp(self):
+        import organiser
+        self.O = organiser
+        self.tmp = tempfile.mkdtemp(prefix='paint-metadata-')
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        # Both of this suite's writes to a shared directory go somewhere
+        # temporary: the Trash, which these cases fill, and the thumbnail cache,
+        # which `delete_photos` invalidates out of.
+        self.home = os.path.join(self.tmp, 'xdg-data')
+        patch = mock.patch.dict(os.environ, {
+            'XDG_DATA_HOME': self.home,
+            'XDG_CACHE_HOME': os.path.join(self.tmp, 'xdg-cache')})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    # -- drivers -----------------------------------------------------------
+
+    def catalogue(self):
+        cat = self.O.Catalogue(os.path.join(self.tmp, 'library.sqlite3'))
+        self.addCleanup(cat.close)
+        return cat
+
+    def shot(self, name='DSC_0001.jpg', taken='2013:08:08 14:30:00'):
+        return _exif_jpeg(os.path.join(self.tmp, name), taken=taken)
+
+    @staticmethod
+    def exif_of(path, which='Exif'):
+        """One of the file's EXIF directories, by name, read with Pillow."""
+        from PIL import Image
+        from PIL.ExifTags import Base, TAGS
+        with Image.open(path) as img:
+            exif = img.getexif()
+            ifd = (exif if which == 'Image'
+                   else exif.get_ifd(Base.ExifOffset.value))
+            return {TAGS.get(k, k): v for k, v in ifd.items()}
+
+    @staticmethod
+    def iptc_of(path):
+        """The file's IPTC record, read with Pillow and keyed by dataset pair."""
+        from PIL import Image, IptcImagePlugin
+        with Image.open(path) as img:
+            got = IptcImagePlugin.getiptcinfo(img) or {}
+        return {k: ([b.decode('utf-8') for b in v] if isinstance(v, list)
+                    else v.decode('utf-8')) for k, v in got.items()}
+
+    @staticmethod
+    def scan_of(path):
+        """A JPEG's compressed image data -- everything from SOS on."""
+        with open(path, 'rb') as fh:
+            data = fh.read()
+        return data[data.index(b'\xff\xda'):]
+
+    def panel(self, cat, photo):
+        """A real :class:`organiser.MetadataPanel` pointed at one photo."""
+        widget = self.O.MetadataPanel(None, cat)
+        self.addCleanup(widget.close)
+        widget.show_photo(cat.photo_id(photo))
+        return widget
+
+    # -- Viewing and adding metadata, p. 49 --------------------------------
+
+    def test_the_metadata_panel_reads_exif_and_iptc_off_a_real_file(self):
+        """The guide's tab *is* EXIF and IPTC, so the panel reads the photo.
+
+        Not the catalogue row: the rows are a cache the scanner may rebuild, and
+        a panel that showed one would be the single place in the app where "the
+        file is the record" stopped being true. The fixture carries EXIF a camera
+        writes *and* an IPTC record written by the helper above rather than by
+        ``organiser``, and every row the guide names is asserted -- including
+        that the sixteen uneditable ones are greyed and the six are not.
+        """
+        path = self.shot()
+        _add_iptc(path, [(2, 120, 'the harbour at dusk'),
+                         (2, 80, 'Jan Szafranski'),
+                         (2, 25, 'Holiday'), (2, 25, 'Holiday/Harbour')])
+        cat = self.catalogue()
+        cat.add_photo(path)
+        fields = {f.key: f for f in self.O.metadata_panel(cat, path)}
+
+        # every row the guide's p. 49 names, with the value off the file
+        self.assertEqual(fields['name'].text, 'DSC_0001.jpg')
+        self.assertEqual(fields['taken_at'].text, '2013-08-08 14:30:00')
+        self.assertEqual(fields['caption'].text, 'the harbour at dusk')
+        self.assertEqual(fields['author'].text, 'Jan Szafranski')
+        self.assertEqual(fields['copyright'].text, '(c) Jan Szafranski')
+        self.assertEqual(fields['camera_make'].text, 'Serif')
+        self.assertEqual(fields['camera_model'].text, 'PhotoStack X8')
+        self.assertEqual(fields['iso'].text, '400')
+        self.assertEqual(fields['focal_len'].text, '35 mm')
+        self.assertEqual(fields['aperture'].text, 'f/2.8')
+        self.assertEqual(fields['exposure'].text, '1/125')
+        # Shutter Speed and Exposure are two rows because they are two numbers:
+        # the time the shutter was open, and the compensation dialled on top.
+        self.assertEqual(fields['exposure_bias'].text, '+0.5 EV')
+        self.assertEqual(fields['flash'].text, 'Fired')
+        self.assertEqual(fields['white_balance'].text, 'Auto')
+        self.assertEqual(fields['dimensions'].text, '64 × 48')
+        self.assertEqual(fields['kind'].text, 'JPG')
+        self.assertEqual(fields['rating'].text, '☆☆☆☆☆', 'unrated is five hollow stars')
+
+        # the IPTC the helper wrote arrived, hierarchy and all, through the panel
+        self.assertEqual(self.iptc_of(path)[(2, 25)], ['Holiday', 'Holiday/Harbour'])
+
+        # "uneditable fields are greyed out" -- six are not, and they are *these*
+        self.assertEqual(sorted(k for k, f in fields.items() if f.editable),
+                         sorted(('taken_at', 'caption', 'tags', 'rating',
+                                 'author', 'copyright')))
+        self.assertEqual(len(fields), len(self.O.METADATA_FIELDS))
+
+        # and the real widget greys them the way the list says: a QLabel for a
+        # read-only row, a live editor for an editable one.
+        widget = self.panel(cat, path)
+        self.assertEqual(sorted(widget.editors),
+                         sorted(('taken_at', 'caption', 'tags', 'rating',
+                                 'author', 'copyright')))
+        self.assertTrue(all(e.isEnabled() for e in widget.editors.values()),
+                        'an editable field came up disabled on a JPEG')
+        self.assertEqual(widget.labels['camera_make'].text(), 'Serif')
+        self.assertEqual(sorted(widget.labels) + sorted(widget.editors),
+                         sorted(k for k, _l, _g, e in self.O.METADATA_FIELDS if not e)
+                         + sorted(self.O.EDITABLE_FIELDS),
+                         'the widget does not hold a row per field in the list')
+        self.assertEqual(widget.editors['caption'].text(), 'the harbour at dusk')
+        self.assertEqual(widget.editors['rating'].value(), 0)
+
+        # a format with nowhere to keep any of it greys the six as well, rather
+        # than taking an edit the file could never hold
+        bmp = os.path.join(self.tmp, 'scan.bmp')
+        from PIL import Image
+        Image.new('RGB', (8, 8), (1, 2, 3)).save(bmp)
+        cat.add_photo(bmp)
+        self.assertEqual([f.key for f in self.O.metadata_panel(cat, bmp)
+                          if f.editable], [])
+
+        # and building the panel does not *open* a catalogue. It is built while
+        # Main.__init__ is still running, so a panel that asked for one would
+        # have every launch of the editor create a photo catalogue it never
+        # looks at -- which is what it did, until the suite caught the
+        # connection it left behind.
+        view = self.O.OrganiserView(None, None)
+        self.addCleanup(view.close)
+        self.addCleanup(view.loader.close)
+        idle = self.O.MetadataPanel(view)
+        self.addCleanup(idle.close)
+        self.assertIsNone(view.catalogue, 'the Metadata tab opened the catalogue')
+        self.assertEqual(idle.fields(), [])
+        self.assertEqual(idle.heading.text(), '—')
+
+    def test_the_six_editable_fields_write_back_to_the_file(self):
+        """Typing in one of the six writes EXIF and IPTC -- the forum's t699.
+
+        "Is the tag hierarchy a file you can carry to a new PC?" It is, because
+        it is in the JPEG: the keywords go into IPTC 2:25 with the hierarchy as a
+        slash path, which is what every other photo manager reads one out of. The
+        case drives the **real panel's editors**, re-opens the file with Pillow,
+        and asserts all six landed -- and that the compressed image data did not
+        change by one byte, because a caption must not cost picture quality.
+        """
+        path = self.shot()
+        cat = self.catalogue()
+        photo_id = cat.add_photo(path)
+        widget = self.panel(cat, path)
+        scan_before = self.scan_of(path)
+        mtime_before = os.stat(path).st_mtime
+
+        widget.editors['caption'].setText('the harbour, fixed')
+        widget.editors['author'].setText('J. Szafranski')
+        widget.editors['copyright'].setText('(c) 2026 Jan Szafranski')
+        widget.editors['taken_at'].setText('2013-08-08 15:45:30')
+        widget.editors['rating'].setValue(4)
+        widget.editors['tags'].setText('Boats, Holiday/Harbour')
+        written = widget.apply()
+        self.assertEqual(written.skipped, [], 'a JPEG could not hold one of the six')
+        self.assertEqual(sorted(written.written), sorted(self.O.EDITABLE_FIELDS))
+
+        # the file, re-opened: EXIF for the dates and the text, IPTC for both
+        ifd0, sub = self.exif_of(path, 'Image'), self.exif_of(path)
+        self.assertEqual(sub['DateTimeOriginal'], '2013:08:08 15:45:30')
+        self.assertEqual(ifd0['ImageDescription'], 'the harbour, fixed')
+        self.assertEqual(ifd0['Artist'], 'J. Szafranski')
+        self.assertEqual(ifd0['Copyright'], '(c) 2026 Jan Szafranski')
+        self.assertEqual(int(ifd0['Rating']), 4)
+        iptc = self.iptc_of(path)
+        self.assertEqual(iptc[(2, 120)], 'the harbour, fixed')
+        self.assertEqual(iptc[(2, 80)], 'J. Szafranski')
+        self.assertEqual(iptc[(2, 116)], '(c) 2026 Jan Szafranski')
+        self.assertEqual(iptc[(2, 25)], ['Boats', 'Holiday/Harbour'],
+                         'the tag hierarchy did not reach IPTC 2:25 (t699)')
+
+        # the pixels are untouched, and so is File Modified Date
+        self.assertEqual(self.scan_of(path), scan_before,
+                         'the image data was re-encoded by a metadata edit')
+        self.assertEqual(os.stat(path).st_mtime, mtime_before,
+                         'a caption moved the file’s modification time')
+
+        # the geo-tag a camera put there survived a write this app made
+        self.assertEqual(self.exif_of(path, 'Image').get('Make'), 'Serif')
+        row = cat.photo(path)
+        self.assertAlmostEqual(row['lat'], 51.455, places=2)
+
+        # ...and the catalogue agrees, because it was re-read from the photo
+        self.assertEqual((row['caption'], row['author'], row['copyright']),
+                         ('the harbour, fixed', 'J. Szafranski',
+                          '(c) 2026 Jan Szafranski'))
+        self.assertEqual(row['rating'], 4)
+        self.assertEqual(row['taken_at'], _parse_taken('2013:08:08 15:45:30'))
+        self.assertEqual(cat.tag_paths_of(photo_id), ['Boats', 'Holiday/Harbour'])
+
+        # the hierarchy is a hierarchy and not two flat strings with a slash in
+        child = cat.query("SELECT id, parent_id FROM tag WHERE name = 'Harbour'")[0]
+        self.assertIsNotNone(child['parent_id'])
+        self.assertEqual(cat.tag_path(child['id']), 'Holiday/Harbour')
+
+        # clearing a field clears it in the file too, rather than leaving the old
+        # value behind for the next reader to find
+        widget.editors['caption'].setText('')
+        widget.apply()
+        self.assertNotIn('ImageDescription', self.exif_of(path, 'Image'))
+        self.assertIsNone(cat.photo(path)['caption'])
+
+        # and a field outside the six is refused rather than silently dropped
+        with self.assertRaises(ValueError):
+            self.O.write_metadata(path, {'camera_make': 'Nikon'})
+
+        # a PNG has an eXIf chunk and nowhere at all for IPTC, so five of the six
+        # reach the file and the tags are reported as the Library's alone --
+        # which is the difference between "nothing to write it to" and a silence
+        png = os.path.join(self.tmp, 'scan.png')
+        from PIL import Image
+        Image.new('RGB', (12, 9), (4, 5, 6)).save(png)
+        cat.add_photo(png)
+        wrote = self.O.set_metadata(cat, png, caption='a scan', rating=2,
+                                    tags=['Prints'])
+        self.assertEqual((wrote.container, wrote.written, wrote.skipped),
+                         ('exif', ['caption', 'rating'], ['tags']))
+        self.assertEqual(self.exif_of(png, 'Image')['ImageDescription'], 'a scan')
+        self.assertEqual(cat.photo(png)['caption'], 'a scan')
+        self.assertEqual(cat.tag_paths_of(cat.photo_id(png)), ['Prints'])
+        with Image.open(png) as img:
+            self.assertEqual(img.size, (12, 9), 'the re-save changed the picture')
+
+    def test_more_exif_and_more_iptc_expand_to_the_raw_structure(self):
+        """Two expanders, and *structure* is the word the guide uses.
+
+        The file's own directories kept apart -- IFD0, the Exif sub-IFD a camera
+        writes the shoot details into, and the GPS block -- not one flat list,
+        because the structure is what the expander is for. Driven through the
+        real panel: both trees are empty until their button is pressed, and a tag
+        the panel above has no row for is in them, which is where such a tag goes.
+        """
+        path = self.shot()
+        _add_iptc(path, [(2, 105, 'Harbour at dusk'), (2, 90, 'Lewisham'),
+                         (2, 25, 'Holiday')])
+        cat = self.catalogue()
+        cat.add_photo(path)
+        raw = self.O.raw_metadata(path)
+
+        self.assertEqual(sorted(raw['exif']), ['Exif', 'GPSInfo', 'Image'])
+        self.assertEqual(raw['exif']['Image']['Make'], 'Serif')
+        self.assertEqual(raw['exif']['Exif']['DateTimeOriginal'],
+                         '2013:08:08 14:30:00')
+        self.assertEqual(raw['exif']['GPSInfo']['GPSLatitudeRef'], 'N')
+        # the pointer to a sub-directory is plumbing, and is not shown as a field
+        self.assertNotIn('ExifOffset', raw['exif']['Image'])
+        # a dataset the panel above has no row for still appears, under its name
+        self.assertEqual(raw['iptc']['Headline'], 'Harbour at dusk')
+        self.assertEqual(raw['iptc']['City'], 'Lewisham')
+        self.assertEqual(raw['iptc']['Keywords'], ['Holiday'])
+
+        widget = self.panel(cat, path)
+        self.assertEqual(widget.exif_tree.topLevelItemCount(), 0,
+                         'More Exif was expanded before it was asked for')
+        self.assertTrue(widget.exif_tree.isHidden() and widget.iptc_tree.isHidden())
+
+        widget.exif_btn.setChecked(True)
+        self.assertFalse(widget.exif_tree.isHidden())
+        branches = {widget.exif_tree.topLevelItem(n).text(0): widget.exif_tree.topLevelItem(n)
+                    for n in range(widget.exif_tree.topLevelItemCount())}
+        self.assertEqual(sorted(branches), ['Exif', 'GPSInfo', 'Image'],
+                         'More Exif flattened the file’s directories together')
+        rows = [branches['Exif'].child(n).text(0)
+                for n in range(branches['Exif'].childCount())]
+        self.assertIn('DateTimeOriginal: 2013:08:08 14:30:00', rows)
+
+        widget.iptc_btn.setChecked(True)
+        iptc_rows = [widget.iptc_tree.topLevelItem(n).text(0)
+                     for n in range(widget.iptc_tree.topLevelItemCount())]
+        self.assertIn('Headline: Harbour at dusk', iptc_rows)
+        self.assertIn('Keywords: Holiday', iptc_rows)
+
+        # collapsing drops the rows again -- an expander that is shut costs no read
+        widget.exif_btn.setChecked(False)
+        widget.iptc_btn.setChecked(False)
+        self.assertEqual(widget.exif_tree.topLevelItemCount(), 0)
+        self.assertEqual(widget.iptc_tree.topLevelItemCount(), 0)
+
+    # -- Changing date and time, p. 45 -------------------------------------
+
+    def test_a_relative_time_shift_preserves_the_gaps_between_shots(self):
+        """"Preserving the differences between shots", which is the whole point.
+
+        A morning's photographs off a camera whose clock was an hour out are an
+        hour out *together*, and the sequence between them is the only record of
+        what happened when. So the case measures the gaps before and after and
+        they are identical to the second, and it does it through the real
+        ``Edit ▸ Time Zone`` entry point rather than the store function, over all
+        three of the dates p. 45 offers.
+        """
+        shots = [self.shot('DSC_%04d.jpg' % n, taken=t) for n, t in enumerate(
+            ('2013:08:08 14:30:00', '2013:08:08 14:30:25', '2013:08:08 14:41:00'))]
+        cat = self.catalogue()
+        for path in shots:
+            cat.add_photo(path)
+        view = self.O.OrganiserView(None, cat)
+        self.addCleanup(view.loader.close)
+        self.addCleanup(view.close)
+        view.refresh()
+        view.grid.select_all()
+
+        before = [cat.photo(p)['taken_at'] for p in shots]
+        gaps = [b - a for a, b in zip(before, before[1:])]
+        self.assertEqual(gaps, [25.0, 635.0], 'the fixture is not three shots apart')
+
+        change = view.change_time(amount=(0, -1, 5))      # a day, an hour, a minute
+        self.assertEqual(len(change), 3)
+        self.assertEqual(change.gaps(), gaps,
+                         'a relative shift did not keep the gaps between the shots')
+        after = [cat.photo(p)['taken_at'] for p in shots]
+        self.assertEqual(after, [b - 3300.0 for b in before])
+        self.assertEqual(self.exif_of(shots[0])['DateTimeOriginal'],
+                         '2013:08:08 13:35:00')
+
+        # days and hours, not only minutes: the dialog has three boxes because a
+        # clock three days out is a real thing and 4,320 minutes is arithmetic
+        # the user should not be doing.
+        view.change_time(amount=(-2, 0, 0))
+        self.assertEqual(self.exif_of(shots[0])['DateTimeOriginal'],
+                         '2013:08:06 13:35:00')
+
+        # the other two dates shift the same way, and each lands in its own place
+        view.change_time(field='created_at', amount=(1, 0, 0))
+        self.assertEqual(
+            self.exif_of(shots[0])['DateTimeDigitized'][:10],
+            time.strftime('%Y:%m:%d', time.localtime(time.time() + 86400)),
+            'File Creation Date did not reach the file')
+        stamps = [os.stat(p).st_mtime for p in shots]
+        view.change_time(field='modified_at', amount=(0, -3, 0))
+        self.assertEqual([round(os.stat(p).st_mtime) for p in shots],
+                         [round(s - 10800) for s in stamps],
+                         'File Modified Date is the file’s own mtime, and did not move')
+
+        # a photo with no date in the chosen field is left alone, not dragged to
+        # 1970: nothing plus an hour is still nothing
+        blank = _plain_jpeg(os.path.join(self.tmp, 'noexif.jpg'))
+        cat.add_photo(blank)
+        quiet = self.O.shift_time(cat, [blank], hours=1)
+        self.assertEqual(quiet.moved, [(blank, None, None)])
+        self.assertIsNone(cat.photo(blank)['taken_at'])
+
+        # and a field that is not one of the three is an error
+        with self.assertRaises(ValueError):
+            self.O.shift_time(cat, shots, field='added_at', hours=1)
+
+    def test_a_specific_date_sets_them_all_to_one_instant(self):
+        """The other half of p. 45, which destroys the sequence on purpose.
+
+        It is beside the relative shift in the guide's own dialog, and it is for
+        the box of scanned prints that has no sequence to destroy. So the case
+        asserts the thing the relative half must never do: three photographs
+        taken eleven minutes apart all land on one second, in the catalogue
+        *and* in the files.
+        """
+        shots = [self.shot('DSC_%04d.jpg' % n, taken=t) for n, t in enumerate(
+            ('2013:08:08 14:30:00', '2013:08:08 14:30:25', '2013:08:08 14:41:00'))]
+        cat = self.catalogue()
+        for path in shots:
+            cat.add_photo(path)
+        self.assertEqual(len({cat.photo(p)['taken_at'] for p in shots}), 3)
+
+        change = self.O.set_time(cat, shots, '2019-01-02 03:04:05')
+        self.assertEqual(len(change), 3)
+        self.assertEqual(change.gaps(), [0.0, 0.0])
+        self.assertEqual({cat.photo(p)['taken_at'] for p in shots},
+                         {_parse_taken('2019:01:02 03:04:05')})
+        self.assertEqual([self.exif_of(p)['DateTimeOriginal'] for p in shots],
+                         ['2019:01:02 03:04:05'] * 3,
+                         'a specific date stopped at the catalogue')
+        # before and after are both reported, so an undo could be built on it
+        self.assertEqual([b for _p, b, _a in change.moved],
+                         sorted(_parse_taken(t) for t in
+                                ('2013:08:08 14:30:00', '2013:08:08 14:30:25',
+                                 '2013:08:08 14:41:00')))
+        # EXIF's own spelling is accepted as well as ISO's: it is what the panel
+        # shows back and what a user copies out of More Exif.
+        self.O.set_time(cat, shots[:1], '2020:03:04 05:06:07')
+        self.assertEqual(self.exif_of(shots[0])['DateTimeOriginal'],
+                         '2020:03:04 05:06:07')
+        with self.assertRaises(ValueError):
+            self.O.set_time(cat, shots[:1], 'the day before yesterday')
+
+    def test_changing_date_taken_writes_the_exif_not_just_the_catalogue(self):
+        """"The change is permanent", says the guide -- so it survives the catalogue.
+
+        The measurement is the one that matters and the one a catalogue-only
+        implementation fails: change the date, throw the catalogue away, scan the
+        folder into a brand new one, and the new catalogue reads the new date --
+        because it came off the file. The rescan is the source of truth
+        (``docs/ORGANISER-DESIGN.md`` part 3), so anything the rescan cannot see
+        is not permanent however permanent the first catalogue looked.
+        """
+        path = self.shot()
+        cat = self.catalogue()
+        cat.add_photo(path)
+        self.assertEqual(cat.photo(path)['taken_at'],
+                         _parse_taken('2013:08:08 14:30:00'))
+        scan_before = self.scan_of(path)
+
+        self.O.set_metadata(cat, path, taken_at='2011:06:05 09:08:07')
+        self.assertEqual(cat.photo(path)['taken_at'],
+                         _parse_taken('2011:06:05 09:08:07'))
+
+        # the catalogue is thrown away and the folder walked into a new one
+        fresh = self.O.Catalogue(os.path.join(self.tmp, 'rebuilt.sqlite3'))
+        self.addCleanup(fresh.close)
+        self.O.include_folder(fresh, self.tmp)
+        self.assertEqual(fresh.photo(path)['taken_at'],
+                         _parse_taken('2011:06:05 09:08:07'),
+                         'the new date was only ever in the old catalogue')
+        self.assertEqual(self.exif_of(path)['DateTimeOriginal'],
+                         '2011:06:05 09:08:07')
+        self.assertEqual(self.scan_of(path), scan_before,
+                         'the date change re-encoded the picture')
+
+    # -- Deleting photos, p. 49 --------------------------------------------
+
+    def test_deleting_a_photo_trashes_it_rather_than_unlinking_it(self):
+        """"Click Yes to send the photo to the recycle bin" -- *to*, not *away*.
+
+        On this desktop that is the XDG trash specification, and the half of it
+        that matters is the ``.trashinfo``: a file sitting in ``Trash/files``
+        with nothing in ``Trash/info`` cannot be restored and cannot even be
+        named by the file manager, so "it went to the Trash" would be true and
+        useless. The case drives the real **Delete key** through the real grid,
+        answers the real dialog, and then reads the Trash as directory entries.
+        """
+        path = self.shot()
+        cat = self.catalogue()
+        cat.add_photo(path)
+        view = self.O.OrganiserView(None, cat)
+        self.addCleanup(view.loader.close)
+        self.addCleanup(view.close)
+        view.refresh()
+        view.grid.select([0])
+
+        # the Delete key asks, through the real handler and the real signal, and
+        # asking is all it does: the grid cannot delete a photo on its own.
+        from PySide6.QtGui import QKeyEvent
+        asked = []
+        # The disconnect is itself the assertion that the view is on the other
+        # end of the signal -- Qt raises if it is not -- and it keeps the key
+        # press below out of a modal dialog no offscreen case could answer.
+        view.grid.delete_requested.disconnect(view.delete_selection)
+        view.grid.delete_requested.connect(lambda: asked.append(True))
+        view.grid.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Delete,
+                                          Qt.NoModifier))
+        self.assertEqual(asked, [True], 'the Delete key did not reach the view')
+        view.grid.select([])
+        view.grid.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Delete,
+                                          Qt.NoModifier))
+        self.assertEqual(asked, [True], 'Delete with nothing selected still asked')
+        view.grid.select([0])
+
+        # ...and the dialog answered No deletes nothing. The default button is No.
+        result = view.delete_selection(confirmed=False)
+        self.assertIsNone(result, 'answering No deleted something')
+        self.assertTrue(os.path.isfile(path), 'No still sent the photo to the Trash')
+
+        result = view.delete_selection(confirmed=True)
+        self.assertFalse(os.path.exists(path), 'the photo is still where it was')
+        trashed = result.trashed[0][1]
+        self.assertEqual(os.path.dirname(trashed),
+                         os.path.join(self.home, 'Trash', 'files'),
+                         'the photo did not go to the desktop’s Trash')
+        self.assertTrue(os.path.isfile(trashed))
+        info = os.path.join(self.home, 'Trash', 'info',
+                            os.path.basename(trashed) + '.trashinfo')
+        self.assertTrue(os.path.isfile(info),
+                        'no .trashinfo, so “restore from there” cannot work')
+        with open(info, encoding='utf-8') as fh:
+            written = fh.read()
+        self.assertIn('[Trash Info]', written)
+        self.assertIn('Path=%s' % path, written)
+        self.assertIn('DeletionDate=', written)
+
+        # restoring it by hand, as the file manager would, puts the photo back
+        shutil.move(trashed, path)
+        self.assertTrue(os.path.isfile(path))
+
+        # and nothing in this box unlinks: a caller that has not asked the user
+        # is refused outright rather than trusted
+        cat.add_photo(path)
+        with self.assertRaises(ValueError):
+            self.O.delete_photos(cat, [path])
+        self.assertTrue(os.path.isfile(path), 'an unconfirmed delete ran anyway')
+
+    def test_deleting_a_photo_removes_its_catalogue_row(self):
+        """The row goes with the file, and the ones around it do not.
+
+        A photo deleted out of the Library has to leave the grid, leave its
+        albums and leave its tags -- and the photos it shared them with have to
+        stay exactly where they were, which is the half that a ``DELETE`` with a
+        wrong ``WHERE`` passes the first assertion and fails.
+        """
+        kept = self.shot('keep.jpg')
+        going = self.shot('going.jpg')
+        cat = self.catalogue()
+        kept_id, going_id = cat.add_photo(kept), cat.add_photo(going)
+        album = cat.create_album('Harbour', photos=[kept_id, going_id])
+        cat.set_tags(kept_id, ['Holiday/Harbour'])
+        cat.set_tags(going_id, ['Holiday/Harbour', 'Boats'])
+        cat.set_rating(kept_id, 5)
+        self.assertEqual(cat.count_photos(), 2)
+
+        result = self.O.delete_photos(cat, [going], confirmed=True)
+        self.assertEqual(result.rows, 1)
+        self.assertIsNone(cat.photo(going), 'the row outlived the photo')
+        self.assertEqual(cat.photo_paths(), [kept])
+        self.assertEqual([r['path'] for r in cat.library_rows()], [kept],
+                         'the deleted photo is still in the grid')
+
+        # the album and the tags lost the one photo and kept the other
+        self.assertEqual([r['path'] for r in cat.album_photos(album)], [kept])
+        self.assertEqual(cat.tag_paths_of(kept_id), ['Holiday/Harbour'])
+        self.assertEqual(cat.query(
+            'SELECT COUNT(*) AS n FROM photo_tag WHERE photo_id = ?',
+            (going_id,))[0]['n'], 0, 'photo_tag kept a row for a deleted photo')
+        self.assertEqual(cat.photo(kept)['rating'], 5)
+
+        # the tag itself stays: a hierarchy that deleted its own branches as the
+        # last photo left them would be unbuildable
+        self.assertEqual(sorted(r['name'] for r in cat.query('SELECT name FROM tag')),
+                         ['Boats', 'Harbour', 'Holiday'])
+
+        # a row whose file has already gone still loses its row -- otherwise the
+        # Library would be stuck pointing at it
+        os.unlink(kept)
+        gone = self.O.delete_photos(cat, [kept], confirmed=True)
+        self.assertEqual((gone.trashed, gone.missing, gone.rows), ([], [kept], 1))
+        self.assertEqual(cat.count_photos(), 0)
+
+
 class _FakeWindow:
     """Just enough of ``Main`` for ``OrganiserView.docks`` to build its panels.
 
@@ -6416,6 +7013,14 @@ class TestLibraryView(unittest.TestCase):
         for stays in ('File', 'Edit', 'View', 'Help'):
             self.assertTrue(menu(win, stays).menuAction().isVisible(),
                             '%s left the bar, and the note says it stays put' % stays)
+        # ...and *inside* Edit, the two entries the guide puts there (p. 45) come
+        # and go with the mode: the editor must not carry a live "shift every
+        # selected photo's EXIF date" while a document is open (JAN-852).
+        self.assertEqual([_plain(a.text()) for a in win._organise_actions],
+                         ['Time Zone…', 'Set Date and Time…'])
+        self.assertTrue(all(a.isVisible() for a in win._organise_actions),
+                        'Edit ▸ Time Zone is missing in the organiser')
+        self.assertIn('Time Zone…', action_names(menu(win, 'Edit')))
         self.assertEqual([r['path'] for r in win.organiser.grid.rows], [path])
 
         # the hand-off itself, through the grid's own gesture
@@ -6432,6 +7037,8 @@ class TestLibraryView(unittest.TestCase):
         for bar in win._edit_bars:
             self.assertFalse(bar.isHidden(), 'the editor came back without its bars')
         self.assertFalse(win.library_menu.menuAction().isVisible())
+        self.assertFalse(any(a.isVisible() for a in win._organise_actions),
+                         'Edit ▸ Time Zone stayed live over the open document')
 
         # ...and back again
         self.assertEqual(win._set_mode('organise'), 'organise')
