@@ -16507,16 +16507,52 @@ class MainWindow(QMainWindow):
         """Lay a row of widgets inside a horizontal scroll area flanked by a '<' button
         on the LEFT and a '>' button on the RIGHT. The words keep their full text; when
         they don't all fit, clicking (or holding) an arrow scrolls the row. Arrows grey
-        out at each end. Returns a container widget to drop into a layout."""
+        out at each end. Returns a container widget to drop into a layout.
+
+        Its height is the row's OWN, read off the widgets in it, and that is the whole
+        of JAN-865. A plain QScrollArea's `minimumSizeHint()` is
+        `verticalScrollBar().sizeHint().height() + horizontalScrollBar().sizeHint().height()`
+        -- two scroll bars' worth of room, reserved even though both bars are
+        `ScrollBarAlwaysOff` here and neither is ever drawn. That is a 56px layout item
+        around a 25px row, and worse, it is not a constant: the bars only shrink to
+        `FLAT_SCROLL_W` once `flat_scroll()`'s application-wide sheet has polished them,
+        and `main()` sets that sheet AFTER `show()`. Whichever of the two bars had been
+        re-polished when the layout first asked decided the answer -- 42+14 = 56 on most
+        runs, 54+8 = 62 on about one in six. Everything below the row moved 6px and the
+        buttons, centred in the taller box, moved 3, which is the 1.1% of
+        `docs/assets/screenshot.png` that made a fresh shot read as STALE against the
+        committed one with nothing in the app changed.
+
+        Overriding both hints settles it at the source rather than by waiting longer: no
+        scroll-bar metric reaches either hint at all, so there is no moment at which the
+        answer can be read early. `tools/check-row-height.py` is the guard."""
         from PySide6.QtWidgets import QScrollArea
+
+        class HScrollRow(QScrollArea):
+            """As tall as the words in it, never as tall as the bars it does not show."""
+            def _row_height(self):
+                w = self.widget()
+                return w.sizeHint().height() if w is not None else 0
+            def sizeHint(self):
+                s = QScrollArea.sizeHint(self); s.setHeight(self._row_height()); return s
+            def minimumSizeHint(self):
+                # 0 wide, not "two scroll bars wide": the row is BUILT to be squeezed --
+                # the arrows are what answers a narrow panel -- and the base class's width
+                # is the same coin flip as its height was (56 or 68, by whichever bar had
+                # been polished), which made the Assets panel's real floor 104 or 112
+                # against the 104 it declares. The panel's own setMinimumWidth is the floor.
+                return QSize(0, self._row_height())
+
         inner = QWidget(); il = QHBoxLayout(inner); il.setContentsMargins(0, 0, 0, 0); il.setSpacing(spacing)
         for w in widgets: il.addWidget(w)
         il.addStretch()
-        area = QScrollArea(); area.setWidgetResizable(True); area.setFrameShape(QScrollArea.NoFrame)
+        area = HScrollRow(); area.setWidgetResizable(True); area.setFrameShape(QScrollArea.NoFrame)
         area.setWidget(inner)
         area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         area.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        area.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+        # Fixed rather than Maximum: the height is the row's own now, and a layout with
+        # spare space must not stretch it back into the band this card is about.
+        area.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         sb = area.horizontalScrollBar()
         left = self._triangle_button(False); right = self._triangle_button(True)
         left.clicked.connect(lambda: sb.setValue(sb.value() - step))

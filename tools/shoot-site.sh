@@ -117,16 +117,23 @@
 # staleness from `git log` on the matching `apps/` directory instead; it does
 # not any more.
 #
-# Two caveats, both measured, neither of them hypothetical:
+# One caveat, measured, and it is not hypothetical:
 #
-#   * `screenshot.png` -- WEBcreator's Assets panel header renders 3px taller in
-#     about one run in six, which shifts every thumbnail below it. Both states
-#     are stable, so no settle loop can reach it; it is a bistable layout in the
-#     app. A one-off "STALE" on this file alone is probably that. Shoot it twice
-#     before believing it.
 #   * the pointer, the scheme and the installed build are all the SESSION's. A
 #     diff run against a different build is answering a different question, so
 #     reinstall first if you are asking whether docs/ matches main.
+#
+# `screenshot.png` carried a second caveat until JAN-865 -- WEBcreator's Assets
+# panel header rendered 3px taller in about one run in six, which shifted every
+# thumbnail below it, so a lone "STALE" on that one file had to be shot twice
+# before it was believed. It was a bistable layout in the app and not a shooter
+# fault: `_hscroll_row()` left the row's height to QScrollArea, whose
+# minimumSizeHint() is two scroll bars' sizeHint added together, and
+# `flat_scroll()`'s sheet lands after show() so one bar could be re-polished and
+# the other not. Both states were stable, which is why no settle loop could ever
+# reach it. The helper now holds its own height; `tools/check-row-height.py` is
+# the guard, and 24 consecutive runs of this script came back to one md5. A
+# "STALE" here means stale.
 #
 # The update badge, which is why JUSTAPPS_NO_UPDATE_CHECK is set below
 # ---------------------------------------------------------------------
