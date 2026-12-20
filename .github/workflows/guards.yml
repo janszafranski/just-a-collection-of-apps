@@ -10,13 +10,19 @@ name: Guards
 # the job name below is load-bearing: branch protection names the context
 # `tools/check-all.py`, so renaming the job silently stops requiring it.
 #
-# Required here does not mean impassable. `enforce_admins` is deliberately
-# false so Jan is never locked out of his own repository, and janszafranski is
-# the only account with push -- the agents push as him too -- so the bypass is
-# in reach of everyone who can push. What it buys is that passing it is now a
-# deliberate act that git reports as "Bypassed rule violations" rather than
-# silence: the same admitted escape hatch as `git push --no-verify`. Twelve
-# pull requests were merged over a red run before it existed (JAN-841).
+# Required here does not mean impassable, and the shape of the escape changed
+# on 20 December 2026: `main` is now governed by the repository ruleset
+# "main: required checks (JAN-863)" and classic branch protection is gone
+# (`branches/main/protection` answers 404). Its bypass_actors is RepositoryRole
+# 5 at bypass_mode "always", and janszafranski is the whole access list with the
+# agents pushing as him, so the bypass is still in reach of everyone who can
+# push. What the ruleset adds over the classic protection JAN-842 set up is a
+# server-side record -- `rulesets/rule-suites?ref=refs/heads/main` lists one
+# row per push with a `result` -- where classic protection printed "Bypassed
+# rule violations" to the pusher's terminal and kept nothing. Nothing has
+# bypassed it yet, so the six rows there all read `pass`; the ledger exists and
+# has not been exercised. Twelve pull requests were merged over a red run before
+# any of this existed (JAN-841).
 #
 # The authoritative gate is still the pre-push hook in tools/hooks/pre-push,
 # which runs the same runner on the machine that produced the artefacts --
@@ -156,7 +162,7 @@ jobs:
         # are not faults -- measured, see tools/hooks/README.md -- and a pull
         # request that is red by construction is a pull request nobody reads the
         # check on. They are named in the log on the way past and they are
-        # covered by the pre-push hook, which runs all sixteen.
+        # covered by the pre-push hook, which runs every guard.
         #
         # --timeout 180: the slowest guard that runs here took 23s, and a guard
         # that hangs on a runner should cost three minutes rather than the ten
