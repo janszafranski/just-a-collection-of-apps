@@ -19,15 +19,29 @@ way to know is to run it: this check fails on a crash exactly as it fails on a
 stale page, and a run that cannot produce the artefacts is reported as a crash
 rather than as a mysterious diff.
 
-What makes this simple is that the generator is deterministic. Two consecutive
-runs produce byte-identical manual.html and quickstart.html, every one of the
-93 embedded screenshots included, so the comparison is a byte comparison and
-there is no tolerance to tune. That was measured, twice, not assumed -- and it
-only became true once JAN-418 fixed the device-preview capture, which used to
-race Chromium and land on a different frame each run. If a future change makes
-some capture non-deterministic again, this check will say so loudly and
-immediately, which is the right outcome: an artefact nobody can reproduce is
-not an artefact anybody can review.
+What makes this simple is that the generator is deterministic: two runs produce
+byte-identical manual.html and quickstart.html, every one of the 93 embedded
+screenshots included, so the comparison is a byte comparison and there is no
+tolerance to tune.
+
+*That claim was wrong for a month, and how it was wrong is worth keeping.* It
+used to read "measured, twice, not assumed". Two runs is not a measurement of
+determinism. JAN-418 had fixed the device-preview capture's worst race and this
+file then checked the fix by running the generator twice and seeing the same
+bytes -- but what remained was a coin flip, so two runs agreed half the time,
+and the paragraph saying so was written on one of those halves. JAN-881
+measured ten consecutive runs on one clone with no display and got five reds,
+always this one figure of ninety-four, always the same 1172 bytes; a wider
+sweep got four different figures out of the same unchanged tree. The capture
+is omitted on a platform that cannot composite it now (build-webmanual.py's
+_can_composite_web), so the claim above is true again -- but it is only ever
+worth as many runs as somebody actually ran. Eight, here, and eight identical.
+
+If a future change makes some capture non-deterministic again, this check will
+say so loudly -- but, as JAN-881 showed, it will say so on *some* runs, which
+reads as a flaky guard rather than as a non-reproducible artefact. Read an
+intermittent red here as the latter until you have ruled it out: run it ten
+times, not twice.
 
 Three things to know about the comparison:
 
@@ -107,8 +121,15 @@ def load_generator():
     return module
 
 
-def regenerate(into: Path, verbose: bool):
-    """Rebuild the manual and the quick start into `into`."""
+def regenerate(into: Path, verbose: bool) -> str:
+    """Rebuild the manual and the quick start into `into`.
+
+    Returns the Qt platform plugin the rebuild ran under, which both messages
+    this check prints then name. That is not decoration: every figure in the
+    guides is a grab of a live widget, so this comparison is only meaningful
+    between two runs on the same platform, and a verdict that does not say
+    which one it is cannot be checked by the person reading it (JAN-881).
+    """
     into.mkdir(parents=True, exist_ok=True)
 
     generator = load_generator()
@@ -125,6 +146,7 @@ def regenerate(into: Path, verbose: bool):
         else contextlib.redirect_stdout(chatter)
     with quiet:
         generator.main()
+    return generator.app.platformName()
 
 
 def normalise(text: str, counts: dict) -> str:
@@ -271,7 +293,7 @@ def check(verbose: bool):
 
     with tempfile.TemporaryDirectory(prefix="check-webmanual-fresh-") as tmp:
         built_root = Path(tmp) / "webcreator"
-        regenerate(built_root, verbose)
+        platform = regenerate(built_root, verbose)
 
         for name in COMPARED:
             rebuilt = built_root / name
@@ -296,7 +318,7 @@ def check(verbose: bool):
                 f"build-webmanual.py stopped stamping the date there or the "
                 f"wording around it changed; until DATE_PATTERNS in this file is "
                 f"updated, the manual will look stale a day after it is built")
-    return problems, counts
+    return problems, counts, platform
 
 
 def main() -> int:
@@ -333,7 +355,7 @@ def main() -> int:
               % (where, ", ".join(GUIDES)))
         return 0
 
-    problems, counts = check(args.verbose)
+    problems, counts, platform = check(args.verbose)
     if problems:
         print("webmanual-fresh: %d problem(s) -- on main, refresh with "
               "`python3 tools/build-webmanual.py --publish` and commit "
@@ -343,12 +365,21 @@ def main() -> int:
               "build/webcreator/ (JAN-715)" % len(problems), file=sys.stderr)
         for p in problems:
             print(f"  {p}", file=sys.stderr)
+        # Which platform rendered the comparison is part of the verdict. Every
+        # figure is a grab of a live widget, so a rebuild on one platform and a
+        # committed guide published from another differ for a reason that has
+        # nothing to do with freshness -- and the reader cannot tell which they
+        # are looking at unless the check says (JAN-881).
+        print("  this answer is about the '%s' Qt platform, which is what "
+              "rendered the rebuild. The committed guides are only comparable "
+              "against a run on the platform they were published from" %
+              platform, file=sys.stderr)
         return 1
     stamps = ", ".join(f"{n} {name}" for name, n in sorted(counts.items()))
     print("webmanual-fresh: OK -- manual.html and quickstart.html match a fresh "
-          "run of build-webmanual.py; build dates normalised: %s; "
-          "manual.pdf and quickstart.pdf present (see --help for why their "
-          "bytes are not compared)" % stamps)
+          "run of build-webmanual.py on the '%s' Qt platform; build dates "
+          "normalised: %s; manual.pdf and quickstart.pdf present (see --help "
+          "for why their bytes are not compared)" % (platform, stamps))
     return 0
 
 
