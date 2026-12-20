@@ -49,7 +49,9 @@ The three pieces, in the order the guide introduces them:
 """
 
 import contextlib
+import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -621,6 +623,157 @@ def read_metadata(path):
 
 
 # --------------------------------------------------------------------------
+# Chapter 4 — Map boundaries (p. 57): the geometry, which needs no map
+# --------------------------------------------------------------------------
+#
+# "Draw a boundary segment by segment and close it on its first point, name it,
+# and an album can be *photos taken on Paradise Island*." Strip the map off that
+# sentence and what is left is a named list of latitude/longitude vertices and
+# the question *is this photo inside it*, which is arithmetic over two numbers a
+# column already holds. That is where this box's weight is, and it is why none of
+# the three functions here knows what a tile is.
+#
+# Three decisions, each of which could have been made the easy and wrong way:
+#
+# 1. **A point exactly on the outline is inside.** A user who drew the line
+#    through a harbour wall meant the harbour wall. Ray casting on its own gives
+#    whichever answer the floating-point lands on, which is the one kind of
+#    answer a boundary must not give — so the edge is tested for first and
+#    answered explicitly.
+# 2. **A polygon is closed by the *drawing*, not by the data.** The guide closes
+#    one by clicking its first point again, so the gesture naturally produces a
+#    list whose last vertex repeats its first. :func:`close_polygon` drops that
+#    repeat rather than storing it: a ring is implicitly closed, and a stored
+#    duplicate is a zero-length edge that every consumer then has to skip.
+# 3. **Longitude is unwrapped before anything is compared.** A boundary drawn
+#    across the 180th meridian arrives as vertices at +179 and −179, and a naive
+#    ray cast reads that as a polygon stretching the whole way round the world
+#    the other way — so the Fiji case would hold every photo on Earth except the
+#    ones actually in it. Both the polygon and the point being tested are shifted
+#    onto one continuous run of longitude first. Latitude needs none of this:
+#    there is no wrap at a pole, only a limit.
+
+#: Beyond this and a point is at a pole, where a boundary has no inside.
+MAX_LATITUDE = 90.0
+
+
+def close_polygon(points):
+    """The vertex ring for a boundary drawn segment by segment, p. 57.
+
+    Takes ``(lat, lon)`` pairs in the order they were clicked and returns them as
+    a list of ``[lat, lon]`` floats with the closing click — a repeat of the
+    first point — and any other consecutive repeat removed. Fewer than three
+    distinct vertices is an error: two points are a line, and a line has no
+    inside, so a boundary made of one would be a smart album that is empty for a
+    reason nobody could see.
+    """
+    ring = []
+    for point in points:
+        lat, lon = (float(v) for v in point)
+        if not -MAX_LATITUDE <= lat <= MAX_LATITUDE:
+            raise ValueError('latitude is −90 to 90, not %r' % (lat,))
+        if not -180.0 <= lon <= 180.0:
+            raise ValueError('longitude is −180 to 180, not %r' % (lon,))
+        if ring and ring[-1] == [lat, lon]:
+            continue
+        ring.append([lat, lon])
+    # The closing click, which is the gesture and not a vertex.
+    while len(ring) > 1 and ring[0] == ring[-1]:
+        ring.pop()
+    if len(ring) < 3:
+        raise ValueError('a boundary is at least three points, got %d' % len(ring))
+    return ring
+
+
+def _unwrapped(ring):
+    """*ring*'s longitudes on one continuous run — decision 3 above.
+
+    A polygon whose longitudes span more than half the world is read as one that
+    crosses the 180th meridian rather than one that wraps the long way round, and
+    its western vertices are shifted up by a full turn. Returns
+    ``(ring, shifted)`` so the point being tested can be shifted to match.
+    """
+    lons = [lon for _lat, lon in ring]
+    if not lons or max(lons) - min(lons) <= 180.0:
+        return (ring, False)
+    return ([[lat, lon + 360.0 if lon < 0 else lon] for lat, lon in ring], True)
+
+
+def point_in_polygon(lat, lon, polygon):
+    """Is ``(lat, lon)`` inside *polygon*? A vertex or an edge counts as inside.
+
+    *polygon* is a ring of ``(lat, lon)`` pairs or the JSON text of one, which is
+    the form :class:`Catalogue` stores. Ray casting, horizontally, counting the
+    edges the ray crosses — the standard algorithm, with decision 1's explicit
+    on-the-line test in front of it because the standard algorithm has no opinion
+    there.
+    """
+    if isinstance(polygon, (str, bytes)):
+        polygon = json.loads(polygon)
+    ring = [[float(a), float(b)] for a, b in polygon]
+    if len(ring) < 3:
+        return False
+    ring, shifted = _unwrapped(ring)
+    lat, lon = float(lat), float(lon)
+    if shifted and lon < 0:
+        lon += 360.0
+    inside = False
+    for n in range(len(ring)):
+        y1, x1 = ring[n - 1]
+        y2, x2 = ring[n]
+        if _on_segment(lat, lon, y1, x1, y2, x2):
+            return True
+        if (y1 > lat) != (y2 > lat):
+            # Where this edge crosses the latitude of the point. ``y2 != y1``
+            # here by the test above, so the division is safe.
+            at = x1 + (lat - y1) * (x2 - x1) / (y2 - y1)
+            if lon < at:
+                inside = not inside
+    return inside
+
+
+def _on_segment(lat, lon, y1, x1, y2, x2):
+    """Is the point on the segment, to within a tolerance a drag can hit?
+
+    ``1e-9`` degrees is a tenth of a millimetre at the equator: far below
+    anything a geo-tag means, and far above the error of the cross product below
+    on coordinates of this size.
+    """
+    cross = (x2 - x1) * (lat - y1) - (y2 - y1) * (lon - x1)
+    if abs(cross) > 1e-9:
+        return False
+    return (min(x1, x2) - 1e-9 <= lon <= max(x1, x2) + 1e-9
+            and min(y1, y2) - 1e-9 <= lat <= max(y1, y2) + 1e-9)
+
+
+#: Parsed rings by the JSON they came from, so the SQL function below parses one
+#: boundary once per query rather than once per photo. Bounded, because the
+#: alternative is a cache that grows with every boundary ever queried in a
+#: session; a dozen is more boundaries than the guide's own example needs.
+_RING_CACHE = {}
+
+
+def _inside_boundary(lat, lon, polygon):
+    """The SQLite function behind the ``boundary`` condition. ``1``/``0``.
+
+    Registered on the connection rather than spelled out of SQL arithmetic: a
+    ray cast is a loop over the vertices, and SQLite has no loop. Photos with no
+    geo-tag never reach this — the condition's own ``IS NOT NULL`` guard stops
+    them — and a boundary row that has gone is ``0`` rather than an error,
+    because a query is not the place to discover a deleted boundary.
+    :meth:`Catalogue.delete_boundary` is, and it refuses.
+    """
+    if lat is None or lon is None or not polygon:
+        return 0
+    ring = _RING_CACHE.get(polygon)
+    if ring is None:
+        if len(_RING_CACHE) > 12:
+            _RING_CACHE.clear()
+        ring = _RING_CACHE[polygon] = json.loads(polygon)
+    return 1 if point_in_polygon(lat, lon, ring) else 0
+
+
+# --------------------------------------------------------------------------
 # Smart albums — chapter 3, p. 29: a saved search, not a list
 # --------------------------------------------------------------------------
 #
@@ -646,12 +799,14 @@ def read_metadata(path):
 #    is measured from *now* every time the album is read. An album that says
 #    "the last thirty days" and means "after 20 November 2026" is not a smart
 #    album.
-# 3. **The map boundary is a slot, not a stub.** ``boundary`` is a known field
-#    with no builder yet — the polygon test is the *Mapping* box's (p. 53), and
-#    it fills the slot by adding one key to :data:`CONDITION_SQL`. Until then
-#    asking for one raises rather than silently matching nothing, because a smart
-#    album that quietly returns no photos is indistinguishable from one that
-#    correctly returns no photos.
+# 3. **The map boundary was a slot, not a stub**, and JAN-854 filled it: the
+#    ``boundary`` field has a builder now, :func:`_boundary_condition`, and
+#    nothing else about smart albums changed for it — one key in
+#    :data:`CONDITION_SQL` and one function on the connection, exactly as this
+#    paragraph promised. :func:`smart_where` still raises for a field that is in
+#    :data:`CONDITION_FIELDS` and absent from :data:`CONDITION_SQL`, because a
+#    smart album that quietly returns no photos is indistinguishable from one
+#    that correctly returns no photos.
 
 #: ``field: (operators, …)`` — the conditions the guide's dialog offers, p. 29.
 CONDITION_FIELDS = {
@@ -848,10 +1003,36 @@ def _rating_condition(op, value):
     return (sql, [int(value)])
 
 
+def _boundary_condition(op, value):
+    """*inside* / *outside* a named map boundary — p. 57's smart-album condition.
+
+    The polygon is **not** bound into the statement; the boundary's row is joined
+    to and read at query time, so redrawing the outline of Paradise Island
+    changes which photos the album holds without the album being touched. That is
+    the whole claim of a smart album — it is a query and not a list.
+
+    *value* is the boundary's ``id``, which is what the dialog writes, because a
+    boundary somebody renames must not empty the album that uses it. A name is
+    accepted too, for a query written by hand or carried in from elsewhere.
+
+    **A photo with no geo-tag is neither inside nor outside.** It is nowhere, and
+    the same three-valued-logic rule the date condition states applies: an
+    un-tagged photo matches no boundary condition in either direction, rather
+    than falling into *outside* and quietly making "everywhere but the island"
+    mean "everything I never geo-tagged".
+    """
+    column = 'b.id = ?' if isinstance(value, int) and not isinstance(value, bool) else 'b.name = ?'
+    found = ('EXISTS(SELECT 1 FROM boundary b WHERE %s '
+             'AND inside_boundary(p.lat, p.lon, b.polygon))' % column)
+    tagged = 'p.lat IS NOT NULL AND p.lon IS NOT NULL'
+    return ('%s AND %s%s' % (tagged, '' if op == 'inside' else 'NOT ', found),
+            [value])
+
+
 #: ``field: builder`` — one fragment builder per condition field. A dict and not
-#: an ``if`` chain because the *Mapping* box (p. 53) fills the ``boundary`` slot
-#: by adding a key here, and nothing else about smart albums has to change for
-#: it. :func:`smart_where` raises for a field that is in
+#: an ``if`` chain because the *Mapping* box (p. 53) filled the ``boundary`` slot
+#: by adding a key here, and nothing else about smart albums had to change for
+#: it (JAN-854). :func:`smart_where` raises for a field that is in
 #: :data:`CONDITION_FIELDS` and absent from this.
 CONDITION_SQL = {
     'date': _date_condition,
@@ -859,6 +1040,7 @@ CONDITION_SQL = {
     'name': _name_condition,
     'tag': _tag_condition,
     'rating': _rating_condition,
+    'boundary': _boundary_condition,
 }
 
 
@@ -906,6 +1088,11 @@ class Catalogue:
             # by ``café``. ``str.casefold`` is Unicode's own answer and costs
             # one more registration.
             self.db.create_function('casefold', 1, _casefold, deterministic=True)
+            # A map boundary's condition (p. 57) is a ray cast over the ring's
+            # vertices, and SQLite has no loop to do it with. Same mechanism and
+            # same reason as the three above.
+            self.db.create_function('inside_boundary', 3, _inside_boundary,
+                                    deterministic=True)
             self._migrate()
 
     # -- lifecycle ---------------------------------------------------------
@@ -2030,6 +2217,117 @@ class Catalogue:
         return [r['id'] for r in self.query(
             'SELECT p.id FROM photo p WHERE %s ORDER BY p.path'
             % ' AND '.join(parts), params)]
+
+    # -- map boundaries (p. 57) -------------------------------------------
+
+    def create_boundary(self, name, points):
+        """Store a named polygon. Returns its id.
+
+        *points* are the vertices in the order they were clicked, closing repeat
+        and all: :func:`close_polygon` is what turns a drawing into a ring, and
+        it is called here rather than by the caller so a boundary written by the
+        Map view and one written by a test go through the same door.
+        """
+        name = str(name).strip()
+        if not name:
+            raise ValueError('a boundary needs a name')
+        ring = close_polygon(points)
+        with self._lock:
+            if self.db.execute('SELECT 1 FROM boundary WHERE name = ?',
+                               (name,)).fetchone():
+                raise ValueError('there is already a boundary called %r' % name)
+            cur = self.db.execute(
+                'INSERT INTO boundary (name, polygon) VALUES (?, ?)',
+                (name, json.dumps(ring)))
+            self.db.commit()
+            return cur.lastrowid
+
+    def boundary(self, boundary):
+        """One boundary row by id or by name, or ``None``."""
+        column = 'id' if isinstance(boundary, int) and not isinstance(boundary, bool) else 'name'
+        rows = self.query('SELECT * FROM boundary WHERE %s = ?' % column, (boundary,))
+        return rows[0] if rows else None
+
+    def boundaries(self):
+        """Every boundary, in name order — the Map view's own list."""
+        return self.query('SELECT * FROM boundary ORDER BY name')
+
+    def boundary_id(self, boundary):
+        row = self.boundary(boundary)
+        if row is None:
+            raise KeyError('no such map boundary: %r' % (boundary,))
+        return row['id']
+
+    def boundary_ring(self, boundary):
+        """The vertex ring, as a list of ``[lat, lon]``."""
+        row = self.boundary(boundary)
+        if row is None:
+            raise KeyError('no such map boundary: %r' % (boundary,))
+        return json.loads(row['polygon'])
+
+    def set_boundary_ring(self, boundary, points):
+        """Redraw one. Every album conditioned on it answers differently at once."""
+        ring = close_polygon(points)
+        with self._lock:
+            self.db.execute('UPDATE boundary SET polygon = ? WHERE id = ?',
+                            (json.dumps(ring), self.boundary_id(boundary)))
+            self.db.commit()
+        return ring
+
+    def rename_boundary(self, boundary, name):
+        name = str(name).strip()
+        if not name:
+            raise ValueError('a boundary needs a name')
+        boundary_id = self.boundary_id(boundary)
+        with self._lock:
+            clash = self.db.execute(
+                'SELECT 1 FROM boundary WHERE name = ? AND id <> ?',
+                (name, boundary_id)).fetchone()
+            if clash:
+                raise ValueError('there is already a boundary called %r' % name)
+            self.db.execute('UPDATE boundary SET name = ? WHERE id = ?',
+                            (name, boundary_id))
+            self.db.commit()
+        return name
+
+    def albums_using_boundary(self, boundary):
+        """The smart albums whose search names this boundary, by name.
+
+        A condition stores the boundary's ``id``; a hand-written one may store
+        the name. Both are looked for, because both are things
+        :func:`_boundary_condition` will happily run.
+        """
+        row = self.boundary(boundary)
+        if row is None:
+            raise KeyError('no such map boundary: %r' % (boundary,))
+        wanted = (row['id'], row['name'])
+        out = []
+        for album in self.albums('smart'):
+            for condition in self.smart_conditions(album['id']):
+                if condition['field'] == 'boundary' and condition['value'] in wanted:
+                    out.append(album['name'])
+                    break
+        return sorted(out)
+
+    def delete_boundary(self, boundary, force=False):
+        """Forget a boundary. **Refuses while a smart album is conditioned on it.**
+
+        Deleting it out from under one would leave an album that returns nothing
+        and says nothing, which is the failure the whole ``boundary`` slot was
+        written to avoid. *force* is for a caller that has already told the user
+        which albums it will empty.
+        """
+        row = self.boundary(boundary)
+        if row is None:
+            raise KeyError('no such map boundary: %r' % (boundary,))
+        using = self.albums_using_boundary(row['id'])
+        if using and not force:
+            raise ValueError('%r is the boundary of %s'
+                             % (row['name'], ', '.join(repr(n) for n in using)))
+        with self._lock:
+            self.db.execute('DELETE FROM boundary WHERE id = ?', (row['id'],))
+            self.db.commit()
+        return using
 
     # -- what the Library grid reads --------------------------------------
 
@@ -3612,6 +3910,194 @@ def delete_photos(catalogue, photos, confirmed=False):
 
 
 # --------------------------------------------------------------------------
+# Chapter 4 — Geo-Tagging (p. 54), which writes the file
+# --------------------------------------------------------------------------
+#
+# The reading half has been here since the first commit: ``read_metadata`` pulls
+# GPSLatitude/GPSLongitude out of the EXIF GPS IFD and the scanner writes them
+# into ``photo.lat`` / ``photo.lon``, which is why the Library grid has had a 📍
+# badge since JAN-849. This section is the *writing* half — placing a photo on
+# the map, dragging its pin, and *Delete Geo-Tag* — and it obeys the same rule
+# the metadata panel does: **the file is the record.**
+#
+# That rule is not decoration here. A geo-tag is a fact only the user holds: the
+# camera did not know where it was, so nothing in the catalogue can be
+# re-derived by a rescan, and a geo-tag that lived only in ``library.sqlite3``
+# would be gone with it. It is also the field with the most obvious reason to
+# travel — a photo mailed to somebody, or opened in any other viewer, carries
+# where it was taken with it or does not.
+#
+# Three decisions:
+#
+# 1. **The GPS block is a third IFD, and it is edited rather than replaced.** A
+#    camera that wrote a position also wrote GPSVersionID, a timestamp, an
+#    altitude and sometimes a satellite count, and a drag of the pin is not a
+#    reason to lose any of them. :func:`_exif_bytes_with_gps` reads the existing
+#    directory through ``Image.Exif.get_ifd`` and puts four tags into it.
+# 2. **Deleting a geo-tag empties the block rather than leaving a blank one.**
+#    A GPSLatitude of 0°0′0″ N is the Gulf of Guinea, not "nowhere", and that is
+#    exactly the bug that puts a holiday snap on Null Island in every other
+#    program that reads the file. *Delete Geo-Tag* removes the four tags and the
+#    pointer to the directory that held them.
+# 3. **The modification time is put back**, as the metadata panel's writes do
+#    and for the same reason: the pixels did not change, so the thumbnail the
+#    rest of the desktop has cached is still true.
+#
+# Degrees arrive as a float — that is what a drag on a map produces and what the
+# catalogue stores — and leave as EXIF's three rationals and a hemisphere letter.
+# The conversion goes through integer thousandths of a second of arc rather than
+# a chain of floating-point multiplications, so a position written and read back
+# is the same position to about a centimetre rather than to whatever the last
+# rounding left.
+
+
+class GeoWrite:
+    """Where a geo-tag reached, per photo — the same honesty as a metadata write.
+
+    ``written`` are the photos whose own file now carries the position;
+    ``skipped`` are the ones whose format has nowhere to put it, and for those
+    the catalogue holds it alone. ``cleared`` is the delete half.
+    """
+
+    __slots__ = ('written', 'skipped', 'cleared')
+
+    def __init__(self):
+        self.written, self.skipped, self.cleared = [], [], []
+
+    def __len__(self):
+        return len(self.written) + len(self.skipped)
+
+    def __bool__(self):
+        return bool(self.written or self.skipped)
+
+    def __repr__(self):
+        return ('<GeoWrite written=%d skipped=%d cleared=%d>'
+                % (len(self.written), len(self.skipped), len(self.cleared)))
+
+
+def _gps_rationals(degrees):
+    """One coordinate as EXIF's three rationals: degrees, minutes, seconds.
+
+    Through integer thousandths of a second of arc, so the three values are exact
+    rather than a float's best effort and a round trip through
+    :func:`_gps_degrees` lands within about a centimetre. The sign is the
+    hemisphere letter's business, not these three numbers'.
+    """
+    from PIL.TiffImagePlugin import IFDRational
+    total = int(round(abs(float(degrees)) * 3600000))
+    deg, rest = divmod(total, 3600000)
+    minutes, thousandths = divmod(rest, 60000)
+    return (IFDRational(deg, 1), IFDRational(minutes, 1),
+            IFDRational(thousandths, 1000))
+
+
+def _exif_bytes_with_gps(path, lat, lon):
+    """This file's EXIF with the GPS directory written, or emptied for ``None``.
+
+    Like :func:`_exif_bytes_with`, the existing block is read and edited: the
+    maker note, the camera's own fields and the dates are not this function's to
+    drop. Decision 2 above is the ``else`` branch — the four tags and the pointer
+    both go, rather than being set to zero.
+    """
+    from PIL import Image
+    from PIL.ExifTags import GPS, Base
+    exif = Image.Exif()
+    try:
+        with Image.open(path) as img:
+            exif = img.getexif() or exif
+    except Exception:                                           # pragma: no cover
+        pass
+    gps = exif.get_ifd(Base.GPSInfo.value)
+    if lat is None or lon is None:
+        # The version id goes with them: it says which revision of the GPS tag
+        # set the position was written against, and there is no position left for
+        # it to be about.
+        for tag in (GPS.GPSVersionID, GPS.GPSLatitudeRef, GPS.GPSLatitude,
+                    GPS.GPSLongitudeRef, GPS.GPSLongitude):
+            gps.pop(tag.value, None)
+        if not gps:
+            # Nothing else in the directory, so the directory goes too. A JPEG
+            # left carrying an empty GPS IFD reads as "geo-tagged, somehow" to
+            # anything that tests the pointer rather than the tags.
+            gps.clear()
+            exif.pop(Base.GPSInfo.value, None)
+    else:
+        gps[GPS.GPSVersionID.value] = b'\x02\x03\x00\x00'
+        gps[GPS.GPSLatitudeRef.value] = 'N' if lat >= 0 else 'S'
+        gps[GPS.GPSLatitude.value] = _gps_rationals(lat)
+        gps[GPS.GPSLongitudeRef.value] = 'E' if lon >= 0 else 'W'
+        gps[GPS.GPSLongitude.value] = _gps_rationals(lon)
+    return exif.tobytes()
+
+
+def set_geotag(catalogue, photos, lat, lon):
+    """Place one or more photos at ``(lat, lon)``, writing the files. p. 54.
+
+    This is *Place on map* — a drag from the Photos pane — and a pin dragged to a
+    new position; both are the same write. ``None, None`` is *Delete Geo-Tag*,
+    which :func:`clear_geotag` spells out.
+
+    The file is written first and the row is then **refreshed from it**, so the
+    catalogue cannot disagree with the photo: what the Library shows is what
+    another program reading the JPEG would show. For a format with nowhere to put
+    it the row is written on its own and the photo is reported in ``skipped``.
+    """
+    if lat is not None or lon is not None:
+        if lat is None or lon is None:
+            raise ValueError('a geo-tag is a latitude and a longitude, not one')
+        lat, lon = float(lat), float(lon)
+        # A drag that left the map, or a typed coordinate with the two swapped.
+        if not -MAX_LATITUDE <= lat <= MAX_LATITUDE:
+            raise ValueError('latitude is −90 to 90, not %r' % (lat,))
+        if not -180.0 <= lon <= 180.0:
+            raise ValueError('longitude is −180 to 180, not %r' % (lon,))
+    out = GeoWrite()
+    for photo in ([photos] if isinstance(photos, (str, int)) else list(photos)):
+        photo_id = catalogue.photo_id(photo)
+        path = catalogue.query('SELECT path FROM photo WHERE id = ?',
+                               (photo_id,))[0]['path']
+        container = metadata_container(path)
+        if container:
+            st = os.stat(path)
+            exif_bytes = _exif_bytes_with_gps(path, lat, lon)
+            if container == 'exif+iptc':
+                # A position is EXIF's; IPTC's own location datasets are a city
+                # and a country typed by hand, which is a different field.
+                _rewrite_jpeg(path, exif_bytes)
+            else:
+                _resave_with_exif(path, exif_bytes)
+            # Decision 3, to the nanosecond: a stamp put back as a float second
+            # is a stamp moved, and the thumbnail cache compares whole seconds
+            # but an incremental archive compares `st_mtime_ns`.
+            os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+            out.written.append(path)
+        else:
+            out.skipped.append(path)
+        with catalogue._lock:
+            catalogue._write_scanned(photo_id, read_metadata(path))
+            if not container:
+                catalogue.db.execute(
+                    'UPDATE photo SET lat = ?, lon = ? WHERE id = ?',
+                    (lat, lon, photo_id))
+            catalogue.db.commit()
+        if lat is None:
+            out.cleared.append(path)
+    return out
+
+
+def clear_geotag(catalogue, photos):
+    """*Delete Geo-Tag* (p. 54) — from the pin's bubble or a thumbnail's menu."""
+    return set_geotag(catalogue, photos, None, None)
+
+
+def geotagged_rows(catalogue):
+    """Every photo the map has a pin for, in path order."""
+    return catalogue.query(
+        'SELECT * FROM photo WHERE lat IS NOT NULL AND lon IS NOT NULL '
+        'ORDER BY path')
+
+
+# --------------------------------------------------------------------------
 # Archive the collection — chapter 1's Key Features, p. 6
 # --------------------------------------------------------------------------
 #
@@ -4752,12 +5238,16 @@ THUMB_SIZES = {'normal': 128, 'large': 256}
 LARGE_PX = THUMB_SIZES['large']
 
 
+def cache_dir_root():
+    """``$XDG_CACHE_HOME``, or the specification's default for it."""
+    return os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache')
+
+
 def cache_dir(size='normal'):
     """``$XDG_CACHE_HOME/thumbnails/<size>``, shared with the whole desktop."""
     if size not in THUMB_SIZES:
         raise ValueError('no such thumbnail size: %r' % (size,))
-    base = os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache')
-    return os.path.join(base, 'thumbnails', size)
+    return os.path.join(cache_dir_root(), 'thumbnails', size)
 
 
 def file_uri(path):
@@ -5623,6 +6113,384 @@ def flyout_lines(row):
 
 
 # --------------------------------------------------------------------------
+# Chapter 4 — Mapping (p. 53): the arithmetic a map view is made of
+# --------------------------------------------------------------------------
+#
+# **The tile source, decided on JAN-854.** The guide's map is an embedded Google
+# map with a Street View tool, and the register declines that as written: the
+# 2013 path needs an API key and carries terms this app cannot take on, and
+# Street View needs an account. What the register leaves open is "a map view over
+# a tile source that does not", and this is where that choice is written down.
+#
+# *PAINTcanvas ships with no tile source configured.* The Map view opens on a
+# graticule — a latitude/longitude grid drawn by this app, over which the pins
+# and everything the box actually asks for work exactly as they would over
+# photographs of the ground. Nothing is fetched, no key exists to be missing, no
+# terms are accepted on Jan's behalf, and the view is useful offline, which for a
+# photo library that lives on one laptop is not a consolation prize: the question
+# it answers is *where are these photos relative to each other and to a
+# coordinate*, and a grid answers it.
+#
+# A tile source is then a URL template the user turns on in the type toolbar —
+# :data:`MAP_TYPES`, which is the *map type* control p. 53 names. One preset is
+# offered, OpenStreetMap's standard layer, because it needs no key and no
+# account; choosing it is the user's acceptance of its tile usage policy, and
+# when it is on the view draws the attribution the policy requires and sends an
+# identifying User-Agent. A tile is fetched once and cached on disk, so panning
+# back over ground already seen costs nothing. "Custom" takes any ``{z}/{x}/{y}``
+# template, which is what makes this work with a local set of tiles on a drive —
+# the fully offline map, for which the fetcher accepts ``file://``.
+#
+# Why that is a decision and not a question for Jan: the default takes on no
+# terms, no key and no network at all, so there is nothing here that costs him
+# money, data or a commitment. Turning a source on is one click, reversible, and
+# his to make when he wants a map under the pins.
+#
+# The projection is **Web Mercator** (EPSG:3857), because that is what every
+# ``{z}/{x}/{y}`` tile set on Earth is drawn in, including a local one. The
+# functions below are all pure: a pin's position, the tiles a viewport covers and
+# which pins group into one are arithmetic over two floats, and the register's
+# cases for them touch no Qt.
+
+#: What a drag out of the Photos pane carries (p. 54). A private type as well as
+#: ``text/uri-list``, so a drop from the grid is told apart from a drop of files
+#: off the desktop even though both name paths.
+PHOTO_MIME = 'application/x-paintcanvas-photos'
+
+#: One tile, in pixels. 256 is the size every slippy-map tile set uses.
+TILE_PX = 256
+
+#: Zoom levels the view offers. 0 is the whole world in one tile; 19 is a street.
+MAP_ZOOM_MIN, MAP_ZOOM_MAX = 0, 19
+
+#: The latitude Web Mercator stops at — the projection sends a pole to infinity,
+#: so every tile set in this projection is cut here, at ±85.0511°.
+MERCATOR_LIMIT = 85.05112878
+
+#: Two pins closer than this on screen are drawn as one grouped pin. 28 px is a
+#: little wider than the pin glyph, so pins that would overlap group and pins
+#: that merely sit near each other do not.
+PIN_GROUP_PX = 28
+
+#: The type toolbar's entries (p. 53): ``(key, label, url template,
+#: attribution)``. The first is the default and fetches nothing. *Custom* takes
+#: its template from the ``map/tiles`` setting, which is how a local tile set on
+#: a drive is used — :func:`tile_url` accepts ``file://`` for exactly that.
+MAP_TYPES = (
+    ('grid', 'No Map (grid)', None, None),
+    ('osm', 'Street Map', 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+     '© OpenStreetMap contributors'),
+    ('custom', 'Custom Tiles…', None, None),
+)
+
+#: Sent with every tile request. The OpenStreetMap tile usage policy asks for a
+#: User-Agent that identifies the application and can be contacted, and a request
+#: that does not carry one is refused outright.
+TILE_USER_AGENT = ('PAINTcanvas/1.0 (just-a-collection-of-apps; '
+                   'https://github.com/janszafranski/just-a-collection-of-apps)')
+
+
+def clamp_latitude(lat):
+    """Latitude as Web Mercator can draw it — see :data:`MERCATOR_LIMIT`."""
+    return max(-MERCATOR_LIMIT, min(MERCATOR_LIMIT, float(lat)))
+
+
+def wrap_longitude(lon):
+    """Longitude back into −180…180, because panning east does not stop."""
+    lon = math.fmod(float(lon) + 180.0, 360.0)
+    return (lon + 360.0 if lon < 0 else lon) - 180.0
+
+
+def project(lat, lon, zoom):
+    """``(lat, lon)`` to pixels from the top-left of the world at this zoom.
+
+    The standard Web Mercator forward transform. The world at zoom *z* is
+    ``256 × 2**z`` pixels square, which is what makes a tile's own pixel offset
+    a division and the whole view a translation.
+    """
+    scale = float(TILE_PX << int(zoom))
+    lat = clamp_latitude(lat)
+    x = (wrap_longitude(lon) + 180.0) / 360.0 * scale
+    sin = math.sin(math.radians(lat))
+    y = (0.5 - math.log((1 + sin) / (1 - sin)) / (4 * math.pi)) * scale
+    return (x, y)
+
+
+def unproject(x, y, zoom):
+    """World pixels back to ``(lat, lon)`` — what a drop on the map means."""
+    scale = float(TILE_PX << int(zoom))
+    lon = wrap_longitude(x / scale * 360.0 - 180.0)
+    lat = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / scale))))
+    return (lat, lon)
+
+
+def clamp_map_zoom(zoom):
+    return max(MAP_ZOOM_MIN, min(MAP_ZOOM_MAX, int(zoom)))
+
+
+def map_origin(centre, zoom, size):
+    """The world pixel at the viewport's top-left corner.
+
+    *centre* is ``(lat, lon)`` and *size* is ``(width, height)``. Every other
+    function here is this subtraction, which is why it is written once.
+    """
+    width, height = size
+    cx, cy = project(centre[0], centre[1], zoom)
+    return (cx - width / 2.0, cy - height / 2.0)
+
+
+def tiles_for(centre, zoom, size):
+    """``(z, x, y, px, py)`` per tile the viewport covers, in draw order.
+
+    ``px``/``py`` are where the tile's top-left corner lands in the widget. Tiles
+    off the top or bottom of the world are dropped — there is nothing above the
+    north pole to draw — and columns wrap, because panning east past the 180th
+    meridian arrives in the Pacific rather than at a wall.
+    """
+    zoom = clamp_map_zoom(zoom)
+    width, height = size
+    ox, oy = map_origin(centre, zoom, size)
+    span = 1 << zoom
+    first_x, first_y = math.floor(ox / TILE_PX), math.floor(oy / TILE_PX)
+    out = []
+    for ty in range(first_y, math.floor((oy + height) / TILE_PX) + 1):
+        if ty < 0 or ty >= span:
+            continue
+        for tx in range(first_x, math.floor((ox + width) / TILE_PX) + 1):
+            out.append((zoom, tx % span, ty,
+                        int(round(tx * TILE_PX - ox)), int(round(ty * TILE_PX - oy))))
+    return out
+
+
+def tile_url(template, z, x, y):
+    """One tile's URL from a ``{z}/{x}/{y}`` template, or ``None`` for no source."""
+    if not template:
+        return None
+    return (template.replace('{z}', str(z)).replace('{x}', str(x))
+            .replace('{y}', str(y)))
+
+
+def tile_cache_path(template, z, x, y):
+    """Where a fetched tile is kept — one directory per source, keyed by its URL.
+
+    Under the app's own cache rather than the shared thumbnail cache: a map tile
+    is not a thumbnail of anything, and nothing else on the desktop wants it.
+    """
+    digest = hashlib.md5((template or '').encode('utf-8')).hexdigest()[:12]
+    return os.path.join(cache_dir_root(), 'justapps', 'paint', 'tiles',
+                        digest, str(z), str(x), '%d.png' % y)
+
+
+def custom_tile_template():
+    """The user's own ``{z}/{x}/{y}`` template, from settings or the environment.
+
+    ``QSettings`` is where the Map view writes it, but this module may not import
+    Qt, so the environment is read first and is also what makes a local tile set
+    usable from a script. Either may be ``file://``, which is the fully offline
+    map: a directory of tiles on a drive, no network at all.
+    """
+    from_env = os.environ.get('PAINT_MAP_TILES')
+    if from_env:
+        return from_env.strip() or None
+    try:                                                    # pragma: no cover
+        from PySide6.QtCore import QSettings
+    except ImportError:
+        return None
+    value = QSettings('justapps', 'paint').value('map/tiles')   # pragma: no cover
+    return (str(value).strip() or None) if value else None      # pragma: no cover
+
+
+def fetch_tile(template, z, x, y, timeout=8.0):
+    """Fetch one tile into the cache if it is not there, and return its path.
+
+    ``None`` if there is no source or the fetch failed, which the canvas draws as
+    a hole — never as a crash and never as a retry on every paint;
+    :class:`TileLoader` remembers the failure.
+
+    ``urllib`` and not a new dependency: the install list is PySide6, Pillow and
+    NumPy and the organiser is forbidden from adding a sixth. It also means
+    ``file://`` works, which is what makes a local tile set on a drive — the
+    fully offline map — the same code path as a remote one.
+    """
+    url = tile_url(template, z, x, y)
+    if not url:
+        return None
+    path = tile_cache_path(template, z, x, y)
+    if os.path.exists(path):
+        return path
+    import urllib.error
+    import urllib.request
+    request = urllib.request.Request(url, headers={'User-Agent': TILE_USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            payload = response.read()
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    if not payload:
+        return None
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    # Through a scratch name, so a tile half written by an interrupted fetch is
+    # never read back as a tile.
+    scratch = path + '.part'
+    with open(scratch, 'wb') as fh:
+        fh.write(payload)
+    os.replace(scratch, path)
+    return path
+
+
+def map_pins(rows, centre, zoom, size, group_px=PIN_GROUP_PX, margin=64):
+    """One pin per geo-tagged photo, pins that would overlap drawn as one.
+
+    Returns a list of dicts: ``x``, ``y`` (the pin's point, in widget pixels),
+    ``lat``, ``lon``, ``paths`` and ``rows``. A pin with more than one path is a
+    **grouped** pin, and p. 54 is explicit that a grouped pin is not dragged to a
+    new position — several photos do not share one place to be moved to. The view
+    reads ``len(paths) == 1`` for that, which is why the grouping happens here
+    and not in the paint handler.
+
+    Pins more than *margin* outside the viewport are dropped: a library with
+    twenty thousand photos in it has twenty thousand candidate pins and the three
+    on screen are the ones worth drawing.
+    """
+    width, height = size
+    ox, oy = map_origin(centre, zoom, size)
+    span = float(TILE_PX << clamp_map_zoom(zoom))
+    placed = []
+    for row in rows:
+        lat, lon = row.get('lat'), row.get('lon')
+        if lat is None or lon is None:
+            continue
+        wx, wy = project(lat, lon, zoom)
+        # The same place is reachable at ±360° of longitude once the view has
+        # been panned round the world, so the copy nearest the *viewport* is the
+        # one drawn — nearest the viewport and not nearest zero, which would put
+        # a pin off the left edge of a view that had been panned east.
+        x = wx - ox
+        middle = width / 2.0
+        while x - middle > span / 2:
+            x -= span
+        while middle - x > span / 2:
+            x += span
+        y = wy - oy
+        if not (-margin <= x <= width + margin and -margin <= y <= height + margin):
+            continue
+        for pin in placed:
+            if abs(pin['x'] - x) <= group_px and abs(pin['y'] - y) <= group_px:
+                pin['paths'].append(row['path'])
+                pin['rows'].append(row)
+                break
+        else:
+            placed.append({'x': x, 'y': y, 'lat': lat, 'lon': lon,
+                           'paths': [row['path']], 'rows': [row]})
+    return placed
+
+
+def pin_at(point, pins, radius=PIN_GROUP_PX):
+    """The pin under a click, or ``None`` — the topmost, which is the last drawn."""
+    x, y = point
+    for pin in reversed(pins):
+        if abs(pin['x'] - x) <= radius and abs(pin['y'] - y) <= radius:
+            return pin
+    return None
+
+
+def graticule_lines(centre, zoom, size):
+    """``('lat'|'lon', degrees, pixel)`` per grid line across the viewport.
+
+    The default map: a latitude/longitude grid, at a spacing that keeps roughly
+    four to eight lines on screen whatever the zoom, so the view reads as a map
+    of somewhere rather than as graph paper.
+    """
+    width, height = size
+    ox, oy = map_origin(centre, zoom, size)
+    step = graticule_step(zoom)
+    out = []
+    # Longitudes: the projection is linear in longitude, so these are even.
+    left = unproject(ox, oy, zoom)[1]
+    right = unproject(ox + width, oy, zoom)[1]
+    if right < left:                       # the viewport crosses the meridian
+        right += 360.0
+    span = float(TILE_PX << clamp_map_zoom(zoom))
+    degrees = math.floor(left / step) * step
+    while degrees <= right:
+        # The copy of this meridian that falls in the viewport, the same way a
+        # pin is placed: a view straddling the 180th has lines on both sides of
+        # it, and projecting the wrapped degrees alone would put every line past
+        # the dateline a world away and drop it.
+        base = project(0, wrap_longitude(degrees), zoom)[0] - ox
+        for x in (base, base + span, base - span):
+            if -1 <= x <= width + 1:
+                out.append(('lon', wrap_longitude(degrees), int(round(x))))
+                break
+        degrees += step
+    # Latitudes are not linear, so each is projected rather than interpolated.
+    top = unproject(ox, oy, zoom)[0]
+    bottom = unproject(ox, oy + height, zoom)[0]
+    degrees = math.ceil(bottom / step) * step
+    while degrees <= top + step:
+        if -MERCATOR_LIMIT <= degrees <= MERCATOR_LIMIT:
+            y = project(degrees, 0, zoom)[1] - oy
+            if -1 <= y <= height + 1:
+                out.append(('lat', degrees, int(round(y))))
+        degrees += step
+    return out
+
+
+#: Degrees between graticule lines, by zoom. Halving at every second zoom rather
+#: than at every one, because the eye reads 10°, 5°, 1° as round numbers and
+#: 11.25° as noise.
+_GRATICULE_STEPS = (60, 30, 20, 10, 10, 5, 2, 1, 0.5, 0.2, 0.1,
+                    0.05, 0.02, 0.01, 0.005, 0.002, 0.001,
+                    0.0005, 0.0002, 0.0001)
+
+
+def graticule_step(zoom):
+    return _GRATICULE_STEPS[clamp_map_zoom(zoom)]
+
+
+def format_position(lat, lon):
+    """A position as the pin bubble and the status bar write it, p. 54."""
+    return ('%.5f°%s, %.5f°%s'
+            % (abs(lat), 'N' if lat >= 0 else 'S',
+               abs(lon), 'E' if lon >= 0 else 'W'))
+
+
+def bounds_of(rows):
+    """``(south, west, north, east)`` around every geo-tagged row, or ``None``.
+
+    What *Zoom to fit* needs, and what the Map view opens on the first time:
+    somewhere the photos actually are rather than the Atlantic off Africa, which
+    is where a map centred on ``0, 0`` always opens.
+    """
+    points = [(r['lat'], r['lon']) for r in rows
+              if r.get('lat') is not None and r.get('lon') is not None]
+    if not points:
+        return None
+    lats = [p[0] for p in points]
+    lons = [p[1] for p in points]
+    return (min(lats), min(lons), max(lats), max(lons))
+
+
+def fit_bounds(bounds, size, padding=48):
+    """``(centre, zoom)`` that puts *bounds* inside *size*. The opposite of panning.
+
+    The largest zoom at which the whole span still fits, which is the answer to
+    "show me my photos": one photo gets a street, a holiday gets a coastline, and
+    a lifetime gets the world.
+    """
+    south, west, north, east = bounds
+    centre = ((south + north) / 2.0, (west + east) / 2.0)
+    width = max(1, size[0] - 2 * padding)
+    height = max(1, size[1] - 2 * padding)
+    for zoom in range(MAP_ZOOM_MAX, MAP_ZOOM_MIN, -1):
+        x1, y1 = project(north, west, zoom)
+        x2, y2 = project(south, east, zoom)
+        if abs(x2 - x1) <= width and abs(y2 - y1) <= height:
+            return (centre, zoom)
+    return (centre, MAP_ZOOM_MIN)
+
+
+# --------------------------------------------------------------------------
 # The Library view — guide ch. 3 pp. 22-32, and chapter 6's hand-off
 # --------------------------------------------------------------------------
 # These are the only things in this module that are Qt, and they are built on
@@ -5639,8 +6507,9 @@ def flyout_lines(row):
 # without a window and the painting is arithmetic somebody else already checked.
 
 _WIDGETS = {}
-_WIDGET_NAMES = ('ThumbnailLoader', 'LibraryGrid', 'MetadataPanel', 'Slideshow',
-                 'ShareDialog', 'OrganiserView')
+_WIDGET_NAMES = ('ThumbnailLoader', 'LibraryGrid', 'TileLoader', 'MapCanvas',
+                 'MapView', 'MetadataPanel', 'Slideshow', 'ShareDialog',
+                 'OrganiserView')
 
 
 def __getattr__(name):                                      # PEP 562
@@ -5652,18 +6521,32 @@ def __getattr__(name):                                      # PEP 562
 
 
 def _build_widgets():
-    from PySide6.QtCore import (QEvent, QObject, QRect, QRunnable, Qt, QThreadPool,
-                                QTimer, Signal)
-    from PySide6.QtGui import (QColor, QFont, QImage, QPainter, QPalette, QPen,
-                               QPixmap, QPixmapCache)
-    from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog,
-                                   QDialogButtonBox, QFormLayout, QGroupBox,
-                                   QHBoxLayout, QLabel, QLineEdit, QListWidget,
-                                   QListWidgetItem, QMenu, QMessageBox,
-                                   QPushButton, QRadioButton, QScrollArea,
-                                   QSizePolicy, QSlider, QSpinBox, QTabWidget,
+    from PySide6.QtCore import (QEvent, QMimeData, QObject, QPoint, QRect,
+                                QRunnable, Qt, QThreadPool, QTimer, QUrl, Signal)
+    from PySide6.QtGui import (QBrush, QColor, QDrag, QFont, QImage, QPainter,
+                               QPalette, QPen, QPixmap, QPixmapCache,
+                               QPolygonF)
+    from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox,
+                                   QDialog, QDialogButtonBox, QFormLayout,
+                                   QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+                                   QListWidget, QListWidgetItem, QMenu,
+                                   QMessageBox, QPushButton, QRadioButton,
+                                   QScrollArea, QSizePolicy, QSlider, QSpinBox,
+                                   QSplitter, QStackedWidget, QTabWidget,
                                    QToolButton, QToolTip, QTreeWidget,
                                    QTreeWidgetItem, QVBoxLayout, QWidget)
+
+    def palette_mix(base, toward, t):
+        """*t* of the way from one palette colour to another.
+
+        The map's grid lines have to read on a light theme and a dark one, and
+        the only honest source for "a faint line on this window" is the window's
+        own palette. ``paint.flat_step`` does the same arithmetic for the editor,
+        but importing ``paint`` from here would make the module boundary the
+        design note's part 5 exists for into a circle.
+        """
+        return QColor(*[int(round(a + t * (b - a)))
+                        for a, b in zip(base.getRgb()[:3], toward.getRgb()[:3])])
 
     class _Job(QRunnable):
         def __init__(self, fn):
@@ -5830,9 +6713,16 @@ def _build_widgets():
             self._cells, self._heads, self._bands = {}, [], []
             self._band = None
             self._press = None
+            #: Where a press landed on a thumbnail, so a drag off it can start
+            #: (p. 54: a photo is placed on the map by dragging it out of here).
+            self._drag_from = None
             self.setMouseTracking(True)
             self.setFocusPolicy(Qt.StrongFocus)
             self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            # The thumbnail's own context menu, which p. 54 puts *Delete
+            # Geo-Tag* on. The menu itself is the view's — it needs the
+            # catalogue — so the grid only reports the gesture.
+            self.setContextMenuPolicy(Qt.CustomContextMenu)
             self.relayout()
 
         # -- what is in it -------------------------------------------------
@@ -6238,6 +7128,7 @@ def _build_widgets():
                 else:
                     self.select([index])
                 self._press = None
+                self._drag_from = (pos.x(), pos.y())
             else:
                 # Not on a thumbnail: this is the start of a rubber band (p. 24).
                 self._press = (pos.x(), pos.y())
@@ -6252,12 +7143,43 @@ def _build_widgets():
                 self._band = (min(x0, pos.x()), min(y0, pos.y()),
                               abs(pos.x() - x0), abs(pos.y() - y0))
                 self.select(rects_touching(self._band, self._cells))
+            elif self._drag_from is not None and (e.buttons() & Qt.LeftButton):
+                pos = e.position().toPoint()
+                x0, y0 = self._drag_from
+                if (abs(pos.x() - x0) + abs(pos.y() - y0)
+                        >= QApplication.startDragDistance()):
+                    self._drag_from = None
+                    self.start_drag()
+                    return
             super().mouseMoveEvent(e)
+
+        def start_drag(self):
+            """Carry the selected photos out of the grid as a Qt drag.
+
+            The Map view is the only thing that takes the drop so far (p. 54,
+            *placing a photo on the map*), and the payload is the selection and
+            not the one thumbnail under the cursor: dragging four photos onto one
+            place is the guide's own gesture for a day on one beach.
+            """
+            paths = self.selected_paths()
+            if not paths:
+                return None
+            data = QMimeData()
+            data.setData(PHOTO_MIME, '\n'.join(paths).encode('utf-8'))
+            data.setUrls([QUrl.fromLocalFile(p) for p in paths])
+            drag = QDrag(self)
+            drag.setMimeData(data)
+            pm = self.loader.cached(paths[0], self.cell)
+            if pm is not None:
+                drag.setPixmap(pm.scaled(64, 64, Qt.KeepAspectRatio,
+                                         Qt.SmoothTransformation))
+            drag.exec(Qt.CopyAction)
+            return paths
 
         def mouseReleaseEvent(self, e):
             if self._band is not None:
                 self.select(rects_touching(self._band, self._cells))
-            self._band = self._press = None
+            self._band = self._press = self._drag_from = None
             self.update()
             super().mouseReleaseEvent(e)
 
@@ -6403,6 +7325,587 @@ def _build_widgets():
             tw, th = fit_within(pm.width(), pm.height(), min(box.width(), box.height()))
             p.drawPixmap(QRect(box.x() + (box.width() - tw) // 2,
                                box.y() + (box.height() - th) // 2, tw, th), pm)
+
+    class TileLoader(QObject):
+        """Map tiles off the GUI thread, cached on disk, fetched at most once.
+
+        The same shape as :class:`ThumbnailLoader` and for the same reasons: a
+        bounded pool, a bounded set of pending jobs, a ``QPixmapCache`` in front
+        of the disk, and **the GUI thread never decodes and never waits on the
+        network**. What it adds is that a tile which is not on disk is fetched,
+        and that a fetch which fails is remembered as failed so panning over a
+        hole does not re-ask for it on every paint.
+
+        With no template — the shipped default — nothing is fetched at all and
+        :meth:`pixmap` always answers ``None``, which the canvas draws as the
+        graticule. That is the decision at the head of the Mapping section, as
+        machinery: no key, no terms, no network.
+        """
+
+        decoded = Signal()
+        _loaded = Signal(str, QImage)
+
+        def __init__(self, parent=None, template=None, max_threads=2,
+                     max_pending=24, timeout=8.0):
+            super().__init__(parent)
+            self._pool = QThreadPool()
+            self._pool.setMaxThreadCount(max(1, int(max_threads)))
+            self._max_pending = max(1, int(max_pending))
+            self._pending = set()
+            self._failed = set()
+            self._stop = threading.Event()
+            self._template = template or None
+            self._timeout = float(timeout)
+            self._loaded.connect(self._store)
+
+        @property
+        def template(self):
+            return self._template
+
+        def set_template(self, template):
+            """Change the tile source. Drops what the old one had pending."""
+            self._template = template or None
+            self._pending.clear()
+            self._failed.clear()
+            return self._template
+
+        @staticmethod
+        def key(template, z, x, y):
+            return 'paint-tiles:%s:%d/%d/%d' % (template or '', z, x, y)
+
+        def cached(self, z, x, y):
+            return QPixmapCache.find(self.key(self._template, z, x, y))
+
+        def pixmap(self, z, x, y):
+            """This tile if it is in memory, else ``None`` and a job queued."""
+            if not self._template:
+                return None
+            pm = self.cached(z, x, y)
+            if pm is not None:
+                return pm
+            self.request(z, x, y)
+            return None
+
+        def request(self, z, x, y):
+            job = (self._template, z, x, y)
+            if (self._stop.is_set() or not self._template or job in self._pending
+                    or job in self._failed
+                    or len(self._pending) >= self._max_pending):
+                return False
+            self._pending.add(job)
+            template = self._template
+            self._pool.start(_Job(lambda: self._work(template, z, x, y)))
+            return True
+
+        def _work(self, template, z, x, y):
+            if self._stop.is_set():
+                return
+            path = fetch_tile(template, z, x, y, timeout=self._timeout)
+            self._loaded.emit(self.key(template, z, x, y),
+                              QImage(path) if path else QImage())
+
+        def _store(self, key, image):
+            for job in [j for j in self._pending if self.key(*j) == key]:
+                self._pending.discard(job)
+                if image.isNull():
+                    self._failed.add(job)
+            if not image.isNull():
+                QPixmapCache.insert(key, QPixmap.fromImage(image))
+            self.decoded.emit()
+
+        def close(self, timeout_ms=5000):
+            self._stop.set()
+            return self._pool.waitForDone(timeout_ms)
+
+    class MapCanvas(QWidget):
+        """The map itself: tiles or a graticule, the pins, panning and zoom.
+
+        Every number it draws with is one of the pure functions in the Mapping
+        section above — where a pin lands, which tiles a viewport covers, where
+        a grid line falls, what a drop means in degrees — so the hard half of
+        this view is tested with no window and this class is a paint handler and
+        four mouse events.
+
+        The gestures, in the guide's own words (pp. 53-54): drag to pan, the
+        wheel to zoom, drag a photo out of the Photos pane to place it, drag a
+        **single** pin to move it, and click a pin for its bubble. A *grouped*
+        pin does not move: several photos do not share one place to be moved to,
+        and the guide says so.
+        """
+
+        #: A pin was clicked — ``(x, y)`` in this widget, for the bubble.
+        pin_clicked = Signal(int, int)
+        #: Photos were dropped on the map at a position: ``(paths, lat, lon)``.
+        photos_placed = Signal(list, float, float)
+        #: A single pin was dragged to a new position: ``(paths, lat, lon)``.
+        pin_moved = Signal(list, float, float)
+        #: *Draw Boundary* was closed on its first point (p. 57).
+        boundary_closed = Signal()
+        #: The view moved or zoomed, so the status bar can say where it is.
+        view_changed = Signal()
+
+        def __init__(self, loader=None, parent=None):
+            super().__init__(parent)
+            self.rows = []
+            self.centre = (51.5, -0.1)
+            self.zoom = 3
+            self.map_type = MAP_TYPES[0][0]
+            self.loader = loader or TileLoader(self)
+            self.loader.decoded.connect(self.update)
+            self.pins = []
+            #: ``(name, ring)`` per saved boundary, drawn behind the pins. A
+            #: boundary that vanished the moment it was named would be a shape
+            #: nobody could check against the photographs it is meant to hold.
+            self.boundaries = []
+            #: The ring being drawn, if *Draw Boundary* is on (p. 57).
+            self.drawing = None
+            self._pan = None
+            self._dragging = None
+            self._drag_to = None
+            self._pressed_pin = None
+            self.setMinimumHeight(160)
+            self.setAcceptDrops(True)
+            self.setFocusPolicy(Qt.StrongFocus)
+            self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            self.setContextMenuPolicy(Qt.CustomContextMenu)
+
+        # -- what is on it ---------------------------------------------------
+
+        def set_photos(self, rows):
+            self.rows = list(rows)
+            self.relayout()
+
+        def set_boundaries(self, rows):
+            """The saved outlines, as ``{'name', 'polygon'}`` rows or pairs."""
+            self.boundaries = [
+                (row['name'], json.loads(row['polygon']))
+                if isinstance(row, dict) else (row[0], list(row[1]))
+                for row in rows]
+            self.update()
+            return self.boundaries
+
+        def size_tuple(self):
+            return (max(1, self.width()), max(1, self.height()))
+
+        def relayout(self):
+            self.pins = map_pins(self.rows, self.centre, self.zoom,
+                                 self.size_tuple())
+            self.update()
+
+        def set_centre(self, lat, lon):
+            self.centre = (clamp_latitude(lat), wrap_longitude(lon))
+            self.relayout()
+            self.view_changed.emit()
+            return self.centre
+
+        def set_zoom(self, zoom):
+            self.zoom = clamp_map_zoom(zoom)
+            self.relayout()
+            self.view_changed.emit()
+            return self.zoom
+
+        def zoom_in(self):
+            return self.set_zoom(self.zoom + 1)
+
+        def zoom_out(self):
+            return self.set_zoom(self.zoom - 1)
+
+        def zoom_to_photos(self):
+            """*Show me my photos* — the view the Map opens on. ``False`` if none."""
+            bounds = bounds_of(self.rows)
+            if bounds is None:
+                return False
+            (lat, lon), zoom = fit_bounds(bounds, self.size_tuple())
+            self.centre, self.zoom = (clamp_latitude(lat), wrap_longitude(lon)), zoom
+            self.relayout()
+            self.view_changed.emit()
+            return True
+
+        def set_map_type(self, key):
+            """The type toolbar, p. 53. Returns the template now in force."""
+            template = None
+            for name, _label, url, _credit in MAP_TYPES:
+                if name == key:
+                    self.map_type = key
+                    template = url
+                    break
+            else:
+                raise ValueError('no such map type: %r' % (key,))
+            if key == 'custom':
+                template = custom_tile_template()
+            self.loader.set_template(template)
+            self.update()
+            return template
+
+        def attribution(self):
+            """What the source asks to be shown, drawn whenever its tiles are."""
+            if not self.loader.template:
+                return None
+            for name, _label, _url, credit in MAP_TYPES:
+                if name == self.map_type:
+                    return credit or self.loader.template
+            return None                                     # pragma: no cover
+
+        # -- coordinates ------------------------------------------------------
+
+        def position_at(self, point):
+            """``(lat, lon)`` under a point in this widget — what a drop means."""
+            ox, oy = map_origin(self.centre, self.zoom, self.size_tuple())
+            return unproject(ox + point[0], oy + point[1], self.zoom)
+
+        def point_for(self, lat, lon):
+            ox, oy = map_origin(self.centre, self.zoom, self.size_tuple())
+            x, y = project(lat, lon, self.zoom)
+            return (int(round(x - ox)), int(round(y - oy)))
+
+        def pin_under(self, point):
+            return pin_at(point, self.pins)
+
+        # -- panning, zooming, and the two drags ------------------------------
+
+        def mousePressEvent(self, e):
+            pos = e.position().toPoint()
+            pin = self.pin_under((pos.x(), pos.y()))
+            if self.drawing is not None and e.button() == Qt.LeftButton:
+                self.add_vertex(self.position_at((pos.x(), pos.y())))
+                return
+            if pin is not None and e.button() == Qt.LeftButton:
+                # p. 54: a single pin is dragged, a grouped pin is not. The
+                # bubble opens on *release*, not here: a press that both starts
+                # a drag and puts a modal menu over the map is a press after
+                # which the drag can no longer happen.
+                self._dragging = pin if len(pin['paths']) == 1 else None
+                self._pressed_pin = pin
+                self._drag_to = None
+                return
+            if e.button() == Qt.LeftButton:
+                self._pan = (pos.x(), pos.y(), self.centre)
+            super().mousePressEvent(e)
+
+        def mouseMoveEvent(self, e):
+            pos = e.position().toPoint()
+            if self._dragging is not None and (e.buttons() & Qt.LeftButton):
+                self._drag_to = (pos.x(), pos.y())
+                self.update()
+                return
+            if self._pan is not None and (e.buttons() & Qt.LeftButton):
+                x0, y0, centre = self._pan
+                ox, oy = map_origin(centre, self.zoom, self.size_tuple())
+                lat, lon = unproject(ox - (pos.x() - x0) + self.width() / 2.0,
+                                     oy - (pos.y() - y0) + self.height() / 2.0,
+                                     self.zoom)
+                self.centre = (clamp_latitude(lat), wrap_longitude(lon))
+                self.relayout()
+                self.view_changed.emit()
+                return
+            super().mouseMoveEvent(e)
+
+        def mouseReleaseEvent(self, e):
+            if self._dragging is not None and self._drag_to is not None:
+                lat, lon = self.position_at(self._drag_to)
+                paths = list(self._dragging['paths'])
+                self._dragging = self._drag_to = self._pressed_pin = None
+                self.pin_moved.emit(paths, lat, lon)
+                return
+            pressed = self._pressed_pin
+            self._dragging = self._drag_to = self._pan = None
+            self._pressed_pin = None
+            if pressed is not None:
+                # Pressed on a pin and let go without moving: that is a click,
+                # and a click on a pin is its bubble (p. 57).
+                pos = e.position().toPoint()
+                self.pin_clicked.emit(pos.x(), pos.y())
+                return
+            super().mouseReleaseEvent(e)
+
+        def wheelEvent(self, e):
+            steps = e.angleDelta().y()
+            if steps:
+                # Zoom about the cursor, not about the middle: zooming in on a
+                # pin should keep that pin under the pointer, which is what
+                # every map does and the only thing that makes the wheel usable.
+                pos = e.position().toPoint()
+                before = self.position_at((pos.x(), pos.y()))
+                self.zoom = clamp_map_zoom(self.zoom + (1 if steps > 0 else -1))
+                after = self.position_at((pos.x(), pos.y()))
+                self.centre = (clamp_latitude(self.centre[0] + before[0] - after[0]),
+                               wrap_longitude(self.centre[1] + before[1] - after[1]))
+                self.relayout()
+                self.view_changed.emit()
+                e.accept()
+                return
+            super().wheelEvent(e)                           # pragma: no cover
+
+        def resizeEvent(self, e):
+            self.relayout()
+            super().resizeEvent(e)
+
+        # -- the drop that places a photo, p. 54 -------------------------------
+
+        def dragEnterEvent(self, e):
+            if e.mimeData().hasFormat(PHOTO_MIME):
+                e.acceptProposedAction()
+            else:                                           # pragma: no cover
+                super().dragEnterEvent(e)
+
+        def dragMoveEvent(self, e):
+            if e.mimeData().hasFormat(PHOTO_MIME):
+                e.acceptProposedAction()
+            else:                                           # pragma: no cover
+                super().dragMoveEvent(e)
+
+        def dropEvent(self, e):
+            data = e.mimeData()
+            if not data.hasFormat(PHOTO_MIME):
+                return super().dropEvent(e)                 # pragma: no cover
+            paths = [p for p in bytes(data.data(PHOTO_MIME)).decode('utf-8').split('\n') if p]
+            pos = e.position().toPoint()
+            lat, lon = self.position_at((pos.x(), pos.y()))
+            e.acceptProposedAction()
+            self.photos_placed.emit(paths, lat, lon)
+            return None
+
+        # -- Draw Boundary, p. 57 ----------------------------------------------
+
+        def start_drawing(self):
+            """Begin a boundary. Each click adds a segment; the first closes it."""
+            self.drawing = []
+            self.update()
+            return self.drawing
+
+        def add_vertex(self, point):
+            """One click of *Draw Boundary*. Returns ``True`` once it has closed.
+
+            Clicking the first point again is what closes the ring, which is the
+            guide's own gesture; on screen "the first point again" is within a
+            pin's width of it, because nobody hits one pixel twice.
+            """
+            if self.drawing is None:
+                raise RuntimeError('no boundary is being drawn')
+            lat, lon = (float(point[0]), float(point[1]))
+            if len(self.drawing) >= 3:
+                first = self.point_for(*self.drawing[0])
+                here = self.point_for(lat, lon)
+                if (abs(first[0] - here[0]) <= PIN_GROUP_PX // 2
+                        and abs(first[1] - here[1]) <= PIN_GROUP_PX // 2):
+                    self.update()
+                    self.boundary_closed.emit()
+                    return True
+            self.drawing.append((lat, lon))
+            self.update()
+            return False
+
+        def cancel_drawing(self):
+            self.drawing = None
+            self.update()
+
+        # -- painting -----------------------------------------------------------
+
+        def paintEvent(self, _e):
+            p = QPainter(self)
+            size = self.size_tuple()
+            palette = self.palette()
+            p.fillRect(self.rect(), palette.color(QPalette.Base))
+            drew_tiles = self._paint_tiles(p, size)
+            if not drew_tiles:
+                self._paint_graticule(p, size)
+            self._paint_boundaries(p)
+            self._paint_pins(p)
+            if drew_tiles:
+                self._paint_attribution(p)
+
+        def _paint_tiles(self, p, size):
+            """Returns whether anything was drawn — a hole is not a map."""
+            if not self.loader.template:
+                return False
+            drawn = 0
+            for z, x, y, px, py in tiles_for(self.centre, self.zoom, size):
+                pm = self.loader.pixmap(z, x, y)
+                if pm is not None and not pm.isNull():
+                    p.drawPixmap(px, py, pm)
+                    drawn += 1
+            return drawn > 0
+
+        def _paint_graticule(self, p, size):
+            """The default map: the grid, labelled, in the window's own palette."""
+            line = QColor(palette_mix(self.palette().color(QPalette.Base),
+                                      self.palette().color(QPalette.Text), 0.18))
+            p.setPen(QPen(line, 1))
+            font = QFont(p.font())
+            font.setPointSizeF(max(6.5, font.pointSizeF() - 2))
+            for kind, degrees, at in graticule_lines(self.centre, self.zoom, size):
+                if kind == 'lon':
+                    p.drawLine(at, 0, at, size[1])
+                else:
+                    p.drawLine(0, at, size[0], at)
+            p.setFont(font)
+            p.setPen(QPen(palette_mix(self.palette().color(QPalette.Base),
+                                      self.palette().color(QPalette.Text), 0.55)))
+            for kind, degrees, at in graticule_lines(self.centre, self.zoom, size):
+                text = '%g°%s' % (abs(degrees),
+                                  ('N' if degrees >= 0 else 'S') if kind == 'lat'
+                                  else ('E' if degrees >= 0 else 'W'))
+                if kind == 'lon':
+                    p.drawText(QRect(at + 3, size[1] - 16, 70, 14),
+                               Qt.AlignLeft | Qt.AlignVCenter, text)
+                else:
+                    p.drawText(QRect(3, at - 15, 70, 14),
+                               Qt.AlignLeft | Qt.AlignBottom, text)
+
+        def _paint_boundaries(self, p):
+            # The saved outlines first, in a quieter ink than the one being
+            # drawn: they are context, and the one under the cursor is the work.
+            for name, ring in self.boundaries:
+                points = [QPoint(*self.point_for(lat, lon)) for lat, lon in ring]
+                if len(points) < 3:
+                    continue                                # pragma: no cover
+                p.setPen(QPen(QColor(120, 140, 170, 200), 1, Qt.DashLine))
+                p.setBrush(QBrush(QColor(120, 140, 170, 28)))
+                p.drawPolygon(QPolygonF([q.toPointF() for q in points]))
+                p.setPen(QPen(QColor(90, 105, 130)))
+                top = min(points, key=lambda q: q.y())
+                p.drawText(QRect(top.x() - 80, top.y() - 18, 160, 14),
+                           Qt.AlignHCenter | Qt.AlignVCenter, name)
+            if not self.drawing:
+                return
+            points = [QPoint(*self.point_for(lat, lon)) for lat, lon in self.drawing]
+            p.setPen(QPen(QColor('#d08030'), 2))
+            p.setBrush(QBrush(QColor(208, 128, 48, 40)))
+            if len(points) >= 3:
+                p.drawPolygon(QPolygonF([q.toPointF() for q in points]))
+            elif len(points) == 2:
+                p.drawLine(points[0], points[1])
+            p.setBrush(QBrush(QColor('#d08030')))
+            for n, q in enumerate(points):
+                r = 5 if n == 0 else 3        # the first is the one that closes it
+                p.drawEllipse(q, r, r)
+
+        def _paint_pins(self, p):
+            """One pin per group, with the count on a grouped one (p. 54)."""
+            p.setRenderHint(QPainter.Antialiasing, True)
+            for pin in self.pins:
+                x, y = int(round(pin['x'])), int(round(pin['y']))
+                if pin is self._dragging and self._drag_to is not None:
+                    x, y = self._drag_to
+                grouped = len(pin['paths']) > 1
+                p.setPen(QPen(QColor('#ffffff'), 1))
+                p.setBrush(QBrush(QColor('#c03a2b' if not grouped else '#2b6cc0')))
+                # A teardrop: the circle is the head and the triangle its point,
+                # which is the pixel that is actually at the coordinate.
+                p.drawPolygon(QPolygonF([QPoint(x, y).toPointF(),
+                                         QPoint(x - 6, y - 10).toPointF(),
+                                         QPoint(x + 6, y - 10).toPointF()]))
+                p.drawEllipse(QPoint(x, y - 16), 8, 8)
+                if grouped:
+                    p.setPen(QPen(QColor('#ffffff')))
+                    f = QFont(p.font())
+                    f.setPointSizeF(max(6.0, f.pointSizeF() - 2.5))
+                    p.setFont(f)
+                    p.drawText(QRect(x - 10, y - 24, 20, 16), Qt.AlignCenter,
+                               str(len(pin['paths'])))
+            p.setRenderHint(QPainter.Antialiasing, False)
+
+        def _paint_attribution(self, p):
+            text = self.attribution()
+            if not text:
+                return                                      # pragma: no cover
+            f = QFont(p.font())
+            f.setPointSizeF(max(6.5, f.pointSizeF() - 2))
+            p.setFont(f)
+            box = QRect(0, self.height() - 16, self.width() - 4, 14)
+            p.fillRect(QRect(self.width() - p.fontMetrics().horizontalAdvance(text) - 10,
+                             self.height() - 16,
+                             p.fontMetrics().horizontalAdvance(text) + 10, 15),
+                       QColor(255, 255, 255, 170))
+            p.setPen(QPen(QColor('#303030')))
+            p.drawText(box, Qt.AlignRight | Qt.AlignVCenter, text)
+
+    class MapView(QWidget):
+        """Chapter 4's whole view: the type toolbar, the map, the Photos pane.
+
+        *"A Map view beside the Library"* (p. 53) — so this is the second page of
+        the organiser's own stack, not a second window and not a second mode of
+        ``Main``. The Library and the Map are two views of one mode of one
+        window, and the window's menu bar, docks, geometry and theme are the same
+        in both.
+
+        The Photos pane beneath is **the same** :class:`LibraryGrid` class the
+        Library is, sharing the same :class:`ThumbnailLoader`: a photo dragged
+        out of it onto the map is the gesture p. 54 describes, and a second grid
+        implementation would have been a second set of bugs.
+        """
+
+        def __init__(self, view=None, parent=None):
+            super().__init__(parent if parent is not None else view)
+            self.view = view
+            loader = view.loader if view is not None else None
+            root = QVBoxLayout(self)
+            root.setContentsMargins(0, 0, 0, 0)
+            root.setSpacing(0)
+
+            bar = QHBoxLayout()
+            bar.setContentsMargins(8, 6, 8, 6)
+            self.type_box = QComboBox()
+            self.type_box.setToolTip(
+                'Which tiles the map is drawn on. PAINTcanvas ships with none: '
+                'the grid needs no account, no key and no network')
+            for key, label, _url, _credit in MAP_TYPES:
+                self.type_box.addItem(label, key)
+            self.type_box.currentIndexChanged.connect(self._type_chosen)
+            bar.addWidget(QLabel('Map:'))
+            bar.addWidget(self.type_box)
+            self.where_lbl = QLabel('')
+            bar.addWidget(self.where_lbl)
+            bar.addStretch(1)
+            self.fit_btn = QPushButton('Zoom to Photos')
+            self.fit_btn.setToolTip('Move the map to where the geo-tagged photos are')
+            bar.addWidget(self.fit_btn)
+            self.zoom_out_btn = QToolButton()
+            self.zoom_out_btn.setText('−')
+            self.zoom_out_btn.setToolTip('Zoom Out — more of the world')
+            bar.addWidget(self.zoom_out_btn)
+            self.zoom_in_btn = QToolButton()
+            self.zoom_in_btn.setText('+')
+            self.zoom_in_btn.setToolTip('Zoom In — closer to the ground')
+            bar.addWidget(self.zoom_in_btn)
+            root.addLayout(bar)
+
+            self.canvas = MapCanvas(TileLoader(self), self)
+            #: The Photos pane beneath (p. 53), in a splitter so it can be made
+            #: as tall as the user wants without the map disappearing.
+            self.pane = LibraryGrid(loader, self)
+            self.pane.set_cell(96)
+            pane_area = QScrollArea()
+            pane_area.setWidgetResizable(True)
+            pane_area.setWidget(self.pane)
+            self.pane.scroll = pane_area
+            self.splitter = QSplitter(Qt.Vertical)
+            self.splitter.addWidget(self.canvas)
+            self.splitter.addWidget(pane_area)
+            self.splitter.setStretchFactor(0, 3)
+            self.splitter.setStretchFactor(1, 1)
+            root.addWidget(self.splitter, 1)
+
+            self.fit_btn.clicked.connect(self.canvas.zoom_to_photos)
+            self.zoom_in_btn.clicked.connect(self.canvas.zoom_in)
+            self.zoom_out_btn.clicked.connect(self.canvas.zoom_out)
+            self.canvas.view_changed.connect(self._say_where)
+            self._say_where()
+
+        def _type_chosen(self, index):
+            self.canvas.set_map_type(self.type_box.itemData(index))
+
+        def _say_where(self):
+            self.where_lbl.setText('%s  ·  z%d'
+                                   % (format_position(*self.canvas.centre),
+                                      self.canvas.zoom))
+
+        def set_photos(self, rows, boundaries=()):
+            """The same rows in both halves: the pins, and the pane they come from."""
+            self.canvas.set_photos(rows)
+            self.canvas.set_boundaries(boundaries)
+            self.pane.set_photos(rows)
+            return rows
 
     class MetadataPanel(QWidget):
         """The Metadata tab (p. 49) — a view of the file, six rows of it typed in.
@@ -7184,10 +8687,18 @@ def _build_widgets():
         """The organiser mode's whole central widget — index 1 of ``Main``'s stack.
 
         It owns the grid, the magnification slider with Zoom In / Zoom Out either
-        side of it (p. 23), the two docks the mode swaps in, and the two menus
-        the mode swaps in. It reaches the editor through ``Main``'s public
-        methods only — ``open_in_editor`` and ``_set_mode`` — which is the module
-        boundary the design note's part 5 is there to hold in place.
+        side of it (p. 23), the Map view beside it (p. 53), the two docks the
+        mode swaps in, and the two menus the mode swaps in. It reaches the editor
+        through ``Main``'s public methods only — ``open_in_editor`` and
+        ``_set_mode`` — which is the module boundary the design note's part 5 is
+        there to hold in place.
+
+        **The Library and the Map are two views of this one widget**, on a stack
+        of its own (``self.views``), which is the shape p. 53 asks for: *"a Map
+        view beside the Library"*. Not a second window and not a second mode of
+        ``Main`` — the menu bar, the docks, the geometry, the theme and the
+        selection are the same in both, and switching costs a
+        ``setCurrentIndex``.
         """
 
         def __init__(self, win=None, catalogue=None, parent=None):
@@ -7232,11 +8743,32 @@ def _build_widgets():
             self.search_box = QLineEdit()
             self.search_box.setPlaceholderText('Search names, captions and tags')
             self.search_box.setClearButtonEnabled(True)
-            self.search_box.setFixedWidth(220)
+            # A range and not a fixed width. Three cards have each added a
+            # control to this bar, and a bar made of fixed widths sets a floor
+            # under the whole window: at JAN-854 the organiser could not be
+            # narrower than 582 px, which is a window Jan cannot have. The
+            # register's own paging case is what noticed.
+            self.search_box.setMinimumWidth(110)
+            self.search_box.setMaximumWidth(220)
             self.search_box.setToolTip(
                 'Smart search — key words over file names, captions and tags')
             self.search_box.textChanged.connect(self.set_search)
             bar.addWidget(self.search_box)
+            # Library / Map, in the guide's own order. Two buttons and not a
+            # combo box, because there are two and both should be one click.
+            self.library_btn = QToolButton()
+            self.library_btn.setText('Library')
+            self.library_btn.setCheckable(True)
+            self.library_btn.setChecked(True)
+            self.library_btn.setToolTip('The thumbnail grid')
+            self.library_btn.clicked.connect(lambda: self.set_view('library'))
+            bar.addWidget(self.library_btn)
+            self.map_btn = QToolButton()
+            self.map_btn.setText('Map')
+            self.map_btn.setCheckable(True)
+            self.map_btn.setToolTip('Where the geo-tagged photos were taken')
+            self.map_btn.clicked.connect(lambda: self.set_view('map'))
+            bar.addWidget(self.map_btn)
             # Zoom Out, the slider, Zoom In — in the guide's own order, which is
             # why these are three controls and not a combo box.
             self.zoom_out_btn = QToolButton()
@@ -7248,7 +8780,8 @@ def _build_widgets():
             self.zoom.setRange(ZOOM_MIN, ZOOM_MAX)
             self.zoom.setSingleStep(ZOOM_STEP)
             self.zoom.setPageStep(ZOOM_STEP * 2)
-            self.zoom.setFixedWidth(160)
+            self.zoom.setMinimumWidth(80)
+            self.zoom.setMaximumWidth(160)
             self.zoom.setToolTip('Magnification — how big each thumbnail is drawn')
             self.zoom.valueChanged.connect(self.grid.set_cell)
             bar.addWidget(self.zoom)
@@ -7263,16 +8796,33 @@ def _build_widgets():
             self.area.setWidgetResizable(True)
             self.area.setWidget(self.grid)
             self.grid.scroll = self.area
-            root.addWidget(self.area, 1)
+
+            # Index 0 the Library, index 1 the Map — p. 53's "beside".
+            self.views = QStackedWidget()
+            self.views.addWidget(self.area)
+            self.map = MapView(self)
+            self.views.addWidget(self.map)
+            root.addWidget(self.views, 1)
+            #: ``'library'`` or ``'map'``.
+            self.view_mode = 'library'
+            self._map_fitted = False
 
             self.zoom.setValue(self.grid.cell)
-            self.grid.activated.connect(self.open_in_editor)
-            self.grid.selection_changed.connect(self._refresh_metadata)
-            self.grid.map_requested.connect(self._map_requested)
-            self.grid.quick_toggled.connect(self._quick_toggled)
+            for grid in (self.grid, self.map.pane):
+                grid.activated.connect(self.open_in_editor)
+                grid.selection_changed.connect(self._refresh_metadata)
+                grid.map_requested.connect(self._map_requested)
+                grid.quick_toggled.connect(self._quick_toggled)
+                grid.customContextMenuRequested.connect(
+                    lambda pos, g=grid: self._photo_menu(g, pos))
             self.grid.delete_requested.connect(self.delete_selection)
             self.grid.rate_requested.connect(self.rate_selection)
             self.grid.stack_toggled.connect(self._stack_toggled)
+            self.map.pane.delete_requested.connect(self.delete_selection)
+            self.map.canvas.photos_placed.connect(self.place_on_map)
+            self.map.canvas.pin_moved.connect(self.place_on_map)
+            self.map.canvas.pin_clicked.connect(self._pin_clicked)
+            self.map.canvas.boundary_closed.connect(self.finish_boundary)
             self._organize_tree = None
             self.metadata = None
             #: ``None``, else ``('folder', path)``, ``('album', id)``,
@@ -7320,7 +8870,7 @@ def _build_widgets():
             return self.catalogue
 
         def refresh(self):
-            """Reload the grid, the Organize tab and the count from the catalogue.
+            """Reload both views, the Organize tab and the count from the catalogue.
 
             The order of the three steps is the order the guide's View menu puts
             them in, and it matters: the filters decide *which* photos (ch. 5),
@@ -7330,12 +8880,20 @@ def _build_widgets():
             and then have to put the expanded members back somewhere; sorting
             first and collapsing second keeps a stack where its top sorted to.
             """
-            rows = self.scoped_rows(self.open_catalogue().library_rows())
+            cat = self.open_catalogue()
+            rows = self.scoped_rows(cat.library_rows())
             rows = sort_rows(rows, self.sort_key, self.sort_descending)
             rows = collapse_stacks(rows, self.expanded_stacks)
             self.grid.set_group_key(self.group_key())
             self.grid.set_photos(rows)
-            self.count_lbl.setText('%d photo%s' % (len(rows), '' if len(rows) == 1 else 's'))
+            # The Map's pins and its Photos pane are the same rows under the same
+            # scope: a folder chosen on the Organize tab narrows the map too, or
+            # the two views would be showing two different libraries.
+            self.map.set_photos(rows, cat.boundaries())
+            pinned = sum(1 for r in rows if r.get('lat') is not None)
+            self.count_lbl.setText(
+                '%d photo%s%s' % (len(rows), '' if len(rows) == 1 else 's',
+                                  ', %d on the map' % pinned if pinned else ''))
             self._refresh_organize()
             return rows
 
@@ -7472,6 +9030,59 @@ def _build_widgets():
                 return None
             return self.grid.collapse_band(n, collapse)
 
+        # -- Library / Map, two views of one window (p. 53) -------------------
+
+        def set_view(self, which):
+            """Show the Library grid or the Map. Returns the view now showing."""
+            which = 'map' if which == 'map' else 'library'
+            self.view_mode = which
+            self.views.setCurrentIndex(1 if which == 'map' else 0)
+            self.library_btn.setChecked(which == 'library')
+            self.map_btn.setChecked(which == 'map')
+            # The magnification slider is the grid's, and the Map has a zoom of
+            # its own on its own bar; leaving a dead slider on the bar is the
+            # kind of control JAN-724 is about.
+            for widget in (self.zoom, self.zoom_in_btn, self.zoom_out_btn):
+                widget.setVisible(which == 'library')
+            # The first time the Map is opened it goes to where the photos are.
+            # After that it stays where the user left it: a view that re-fitted
+            # every time would undo the pan they just made.
+            if which == 'map' and not self._map_fitted:
+                self._map_fitted = self.map.canvas.zoom_to_photos()
+            return which
+
+        def show_on_map(self, path=None):
+            """Switch to the Map and centre it on one photo. ``False`` if un-tagged."""
+            if path is None:
+                chosen = self.selected_paths()
+                path = chosen[0] if chosen else None
+            row = None
+            for candidate in self.map.canvas.rows:
+                if candidate['path'] == path:
+                    row = candidate
+                    break
+            self.set_view('map')
+            if row is None or row.get('lat') is None:
+                return False
+            self.map.canvas.set_centre(row['lat'], row['lon'])
+            if self.map.canvas.zoom < 10:
+                self.map.canvas.set_zoom(12)
+            return True
+
+        def active_grid(self):
+            """Whichever thumbnail grid the user is looking at.
+
+            Every operation in chapters 3 to 7 is over *the selection* (p. 24),
+            and the Map's Photos pane is a selection too — a photo picked there
+            and sent to the editor, tagged or deleted must mean the same thing it
+            does in the Library. One accessor rather than twenty call sites that
+            each have to remember which view is up.
+            """
+            return self.map.pane if self.view_mode == 'map' else self.grid
+
+        def selected_paths(self):
+            return self.active_grid().selected_paths()
+
         # -- zoom -------------------------------------------------------------
 
         def zoom_in(self):
@@ -7493,7 +9104,7 @@ def _build_widgets():
             shape Jan chose on JAN-793.
             """
             if path is None:
-                chosen = self.grid.selected_paths()
+                chosen = self.selected_paths()
                 path = chosen[0] if chosen else None
             if not path or self.win is None:
                 return False
@@ -7506,10 +9117,197 @@ def _build_widgets():
             return gone
 
         def _map_requested(self, path):
+            """The 📍 badge on a thumbnail (p. 32) — show me where that was."""
+            self.show_on_map(path)
+
+        # -- chapter 4: geo-tagging (p. 54) ------------------------------------
+
+        def place_on_map(self, paths, lat, lon):
+            """A photo dropped on the map, or a pin dragged. Writes the files.
+
+            Both gestures are this one call, because both mean the same thing:
+            *this photo was taken here*. What comes back says what reached the
+            disk, and a format that cannot carry a position says so rather than
+            leaving the Library quietly disagreeing with the photo.
+            """
+            cat = self.open_catalogue()
+            known = {row['path'] for row in self.map.canvas.rows}
+            paths = [p for p in paths if p in known]
+            if not paths:
+                return None
+            result = set_geotag(cat, paths, lat, lon)
+            self.refresh()
+            if self.win is not None:
+                note = '%s placed at %s' % (
+                    os.path.basename(paths[0]) if len(paths) == 1
+                    else '%d photos' % len(paths), format_position(lat, lon))
+                if result.skipped:
+                    note += (' — %d could not carry it in the file, so the '
+                             'Library holds it alone' % len(result.skipped))
+                self.win.statusBar().showMessage(note, 6000)
+            return result
+
+        def delete_geotag(self, paths=None):
+            """*Delete Geo-Tag* (p. 54) — the pin's bubble and the thumbnail menu."""
+            paths = self.selected_paths() if paths is None else list(paths)
+            tagged = {row['path'] for row in self.map.canvas.rows
+                      if row.get('lat') is not None}
+            paths = [p for p in paths if p in tagged]
+            if not paths:
+                return None
+            result = clear_geotag(self.open_catalogue(), paths)
+            self.refresh()
             if self.win is not None:
                 self.win.statusBar().showMessage(
-                    'Map view is not built yet — %s is geo-tagged.'
-                    % os.path.basename(path), 4000)
+                    'Geo-tag deleted from %s'
+                    % (os.path.basename(paths[0]) if len(paths) == 1
+                       else '%d photos' % len(paths)), 4000)
+            return result
+
+        def _pin_clicked(self, x, y):
+            pin = self.map.canvas.pin_under((x, y))
+            if pin is None:
+                return                                      # pragma: no cover
+            self.pin_menu(pin).exec(self.map.canvas.mapToGlobal(QPoint(x, y)))
+
+        def pin_menu(self, pin):
+            """The pin's bubble (p. 57), as a menu rather than a floating card.
+
+            The guide gives the bubble *view slideshow* and *Delete Geo-Tag*;
+            both are here, and the slideshow is chapter 7's own
+            :meth:`slideshow` called with the pin's list rather than a second
+            one — which is what that method's docstring already said this would
+            do. The hand-off to the editor is the third entry, because every
+            other thumbnail in the app has it.
+            """
+            paths = list(pin['paths'])
+            menu = QMenu(self.map.canvas)
+            header = menu.addAction(
+                os.path.basename(paths[0]) if len(paths) == 1
+                else '%d photos here' % len(paths))
+            header.setEnabled(False)
+            where = menu.addAction(format_position(pin['lat'], pin['lon']))
+            where.setEnabled(False)
+            menu.addSeparator()
+            if len(paths) == 1:
+                menu.addAction('Open in the &Editor',
+                               lambda: self.open_in_editor(paths[0]))
+            menu.addAction('&View Slideshow', lambda: self.slideshow(paths))
+            menu.addAction('&Delete Geo-Tag', lambda: self.delete_geotag(paths))
+            if len(paths) > 1:
+                # p. 54 is explicit: a grouped pin is not dragged. Saying so is
+                # better than a drag that silently does nothing.
+                note = menu.addAction('Grouped pins cannot be dragged — zoom in')
+                note.setEnabled(False)
+            return menu
+
+        def photo_menu(self, grid, index):
+            """A thumbnail's own context menu, which p. 54 puts Delete Geo-Tag on.
+
+            Built and returned rather than shown: the gesture that pops it is
+            :meth:`_photo_menu` below, and keeping the two apart is what lets the
+            register's cases read the entries and fire them without a modal menu
+            standing in front of the suite.
+            """
+            if index not in grid.selection:
+                grid.select([index])
+            paths = grid.selected_paths()
+            row = grid.row(index)
+            tagged = {r['path'] for r in grid.rows if r.get('lat') is not None}
+            menu = QMenu(grid)
+            menu.addAction('Open in the &Editor', lambda: self.open_in_editor(paths[0]))
+            menu.addSeparator()
+            show = menu.addAction('Show on the &Map', lambda: self.show_on_map(paths[0]))
+            show.setEnabled(row.get('lat') is not None)
+            drop = menu.addAction('&Delete Geo-Tag', lambda: self.delete_geotag(paths))
+            drop.setEnabled(bool(tagged.intersection(paths)))
+            menu.addSeparator()
+            menu.addAction('&Delete Photos…', lambda: self.delete_selection(paths))
+            self._hint(menu)
+            return menu
+
+        def _photo_menu(self, grid, pos):
+            index = grid._at(pos)
+            if index is None:
+                return None
+            menu = self.photo_menu(grid, index)
+            menu.exec(grid.mapToGlobal(pos))
+            return menu
+
+        # -- chapter 4: map boundaries (p. 57) ---------------------------------
+
+        def draw_boundary(self, points=None, name=None):
+            """*Draw Boundary*: start the gesture, or take a ring and name it.
+
+            With no *points* this arms the canvas and returns — the user then
+            clicks a vertex at a time and closes the ring on its first point,
+            and :meth:`finish_boundary` is what the closing click reaches. With
+            *points* it is the whole thing at once, which is how a test and a
+            later import both drive it.
+            """
+            if points is None:
+                self.set_view('map')
+                self.map.canvas.start_drawing()
+                if self.win is not None:
+                    self.win.statusBar().showMessage(
+                        'Click a corner at a time, and close the boundary on its '
+                        'first point.', 8000)
+                return None
+            return self.finish_boundary(points, name)
+
+        def finish_boundary(self, points=None, name=None):
+            """Name and store the ring that has just been closed. Returns its id."""
+            ring = self.map.canvas.drawing if points is None else list(points)
+            self.map.canvas.cancel_drawing()
+            if not ring:
+                return None
+            if name is None:
+                name = self._ask('Name the boundary',
+                                 'A smart album can then hold the photos inside it:')
+            if not name:
+                return None
+            try:
+                boundary_id = self.open_catalogue().create_boundary(name, ring)
+            except ValueError as exc:
+                self._refuse(str(exc))
+                return None
+            self.refresh()          # the new outline joins the ones on the map
+            if self.win is not None:
+                self.win.statusBar().showMessage(
+                    '“%s” saved — %d corners. Use it as a smart album condition.'
+                    % (name, len(ring)), 6000)
+            return boundary_id
+
+        def album_from_boundary(self, boundary=None, name=None):
+            """The guide's own example: *photos taken on Paradise Island* (p. 57)."""
+            cat = self.open_catalogue()
+            rows = cat.boundaries()
+            if not rows:
+                self._refuse('There are no map boundaries yet. Draw one on the '
+                             'Map view first.')
+                return None
+            if boundary is None:
+                boundary = self._ask(
+                    'Album from a boundary',
+                    'Which boundary? (%s)' % ', '.join(r['name'] for r in rows),
+                    rows[0]['name'])
+                if not boundary:
+                    return None
+            row = cat.boundary(boundary)
+            if row is None:
+                self._refuse('There is no boundary called “%s”.' % boundary)
+                return None
+            if name is None:
+                name = self._ask('Album from a boundary', 'Name the album:',
+                                 'Photos taken on %s' % row['name'])
+            if not name:
+                return None
+            album_id = cat.create_album(
+                name, kind='smart',
+                conditions=[{'field': 'boundary', 'op': 'inside',
+                             'value': row['id']}])
+            self.refresh()
+            return album_id
 
         # -- the two docks the mode swaps in -----------------------------------
 
@@ -7891,6 +9689,14 @@ def _build_widgets():
             m.addAction(win.act('Add the Selection to the Stack', self.add_to_stack))
             m.addAction(win.act('&Remove from Stack', self.remove_from_stack))
             m.addSeparator()
+            # Chapter 4 — the Map view, the geo-tag and the boundary (pp. 53-57).
+            m.addAction(win.act('&Library View', lambda: self.set_view('library')))
+            m.addAction(win.act('Ma&p View', lambda: self.set_view('map')))
+            m.addAction(win.act('Show on the Ma&p', self.show_on_map))
+            m.addAction(win.act('Delete &Geo-Tag', self.delete_geotag))
+            m.addAction(win.act('Draw a Map &Boundary', self.draw_boundary))
+            m.addAction(win.act('Album from a Bo&undary…', self.album_from_boundary))
+            m.addSeparator()
             m.addAction(win.act('Select &All', self.grid.select_all, 'Ctrl+A'))
             m.addAction(win.act('&Maximise / Restore', self.grid.toggle_maximise))
             m.addSeparator()
@@ -8019,7 +9825,7 @@ def _build_widgets():
 
         def move_to_folder(self, dest, paths=None):
             """Photos dragged from the grid onto a folder (p. 21)."""
-            paths = self.grid.selected_paths() if paths is None else paths
+            paths = self.selected_paths() if paths is None else paths
             moved = move_photos(self.open_catalogue(), paths, dest)
             self.refresh()
             return moved
@@ -8038,7 +9844,7 @@ def _build_widgets():
             if not name:
                 return None
             cat = self.open_catalogue()
-            album_id = (album_from_selection(cat, name, self.grid.selected_paths())
+            album_id = (album_from_selection(cat, name, self.selected_paths())
                         if from_selection else cat.create_album(name))
             self.refresh()
             return album_id
@@ -8088,7 +9894,7 @@ def _build_widgets():
             return row['id']
 
         def add_to_album(self, album, paths=None):
-            paths = self.grid.selected_paths() if paths is None else paths
+            paths = self.selected_paths() if paths is None else paths
             cat = self.open_catalogue()
             album_id = cat.album_id(album)
             for path in paths:
@@ -8101,7 +9907,7 @@ def _build_widgets():
             album = self.chosen_album() if album is None else album
             if album is None:
                 return None
-            paths = self.grid.selected_paths() if paths is None else paths
+            paths = self.selected_paths() if paths is None else paths
             cat = self.open_catalogue()
             for path in paths:
                 cat.remove_from_album(album, path)
@@ -8109,7 +9915,7 @@ def _build_widgets():
             return len(paths)
 
         def add_to_quick(self, paths=None):
-            paths = self.grid.selected_paths() if paths is None else paths
+            paths = self.selected_paths() if paths is None else paths
             cat = self.open_catalogue()
             for path in paths:
                 set_quick(cat, path, True)
@@ -8243,7 +10049,7 @@ def _build_widgets():
             text says where the photos are going, because "deleted" and "in the
             Trash, restorable" are two different promises.
             """
-            paths = self.grid.selected_paths() if paths is None else paths
+            paths = self.selected_paths() if paths is None else paths
             if not paths:
                 return None
             if confirmed is None:
@@ -8282,7 +10088,7 @@ def _build_widgets():
             half is the default because it is the one that keeps the morning in
             order.
             """
-            paths = self.grid.selected_paths() if paths is None else paths
+            paths = self.selected_paths() if paths is None else paths
             if not paths:
                 return self._refuse('Select the photos whose date is to change.')
             if amount is None:
@@ -8621,6 +10427,22 @@ def _build_widgets():
                                           ops, 0, False)
             if not ok:
                 return None
+            if field == 'boundary':
+                # A boundary is picked from the ones that exist and stored by
+                # id, because a boundary somebody renames must not empty the
+                # album that uses it (see `_boundary_condition`).
+                rows = self.open_catalogue().boundaries()
+                if not rows:
+                    self._refuse('There are no map boundaries yet. Draw one on '
+                                 'the Map view first.')
+                    return None
+                names = [r['name'] for r in rows]
+                chosen, ok = QInputDialog.getItem(self, 'Condition', 'Boundary:',
+                                                  names, 0, False)
+                if not ok:
+                    return None
+                return [{'field': field, 'op': op,
+                         'value': rows[names.index(chosen)]['id']}]
             value, ok = QInputDialog.getText(self, 'Condition', 'Value:')
             if not ok:
                 return None
@@ -8706,6 +10528,7 @@ def _build_widgets():
 
         def shutdown(self):
             self.loader.close()
+            self.map.canvas.loader.close()      # the tile pool is joined too
             if self.catalogue is not None:
                 self.catalogue.close()
 
