@@ -1148,16 +1148,31 @@ Ticks here follow the file's ordinary rule: every one names a case in
       Uncheck All, transfer options (copy to a chosen folder, rename, delete
       from the device afterwards) and tag-on-import. *Include* rather than
       *Import* leaves the files where they are and greys the transfer options,
-      which is the distinction on p. 16 — *test_import_copies_and_include_leaves_in_place*,
-      *test_import_honours_the_per_photo_include_tick*.
-- [ ] **Adding and watching folders** (p. 16). *Include folder* does two things:
+      which is the distinction on p. 16 — `test_import_copies_and_include_leaves_in_place`,
+      `test_import_honours_the_per_photo_include_tick`.
+      **Half built** (JAN-848): all of the behaviour above is in
+      `organiser.py` and under those two cases — the grid is `ImportSelection`,
+      the tick and Check All / Uncheck All are its methods, the transfer options
+      are `import_photos`, and Include *refuses* them rather than greying them,
+      because a destination silently ignored is how a user comes to believe
+      their photos were copied. What is missing is the window over it: the
+      device picker and the grid as chrome, which is the one part of chapter 2
+      that needs the organiser view JAN-849 builds —
+      *test_the_import_dialog_picks_a_device_and_greys_the_transfer_options*.
+      The box stays open until that lands, because a ticked box whose dialog
+      does not exist is exactly what this file is written to make impossible.
+- [x] **Adding and watching folders** (p. 16). *Include folder* does two things:
       every photo in it joins the Library, and the folder is watched, so
       anything added later appears "as soon as they appear". How that is noticed
       on Linux — and why a `QFileSystemWatcher` on its own is not enough — is
       the third part of `docs/ORGANISER-DESIGN.md` —
-      *test_including_a_folder_adds_its_photos*,
-      *test_a_watched_folder_notices_a_file_added_while_the_app_is_open*,
-      *test_a_rescan_notices_a_file_added_while_the_app_was_closed*.
+      `test_including_a_folder_adds_its_photos`,
+      `test_a_watched_folder_notices_a_file_added_while_the_app_is_open`,
+      `test_a_rescan_notices_a_file_added_while_the_app_was_closed`.
+      The last two are separate cases on purpose, and the separation is
+      measured rather than asserted: disconnecting `directoryChanged` fails the
+      first and leaves the second passing, and emptying `Catalogue.rescan`
+      does the reverse (JAN-848).
 
 ### Chapter 3 — Organizing: the core of the thing
 
@@ -1486,26 +1501,47 @@ bullet, with three exceptions. They are boxes rather than prose because a
 capability named only on a marketing page is exactly the kind of thing a
 register loses.
 
-- [ ] **Archive the collection** (p. 6). "Back up your collection to an external
+- [x] **Archive the collection** (p. 6). "Back up your collection to an external
       drive or other media with a simple process for your whole collection, or
       just new photos added since your last back up." The incremental half is the
       interesting one and the catalogue is what makes it cheap — it already knows
       what arrived when. Nothing in `paint.py` writes anything anywhere but the
-      file you saved — *test_an_archive_run_copies_only_what_is_new_since_the_last_one*.
+      file you saved — `test_an_archive_run_copies_only_what_is_new_since_the_last_one`.
+      `organiser.archive` is both halves: `photo.added_at` narrows an incremental
+      run to what has arrived since the last **complete** run *to that
+      destination*, and each candidate is then decided against the copy already
+      on the drive, so a watermark that is too old costs a `stat` and never a
+      wrong answer. It is interruptible for the same reason the scanner is, and
+      it reports what it did *not* do — a row whose file has gone, and a copy it
+      could not write — because a run with a hole in it must not become the next
+      watermark. The column and the `archive_run` table were the first things to
+      use the migration path rule 2 of the design note bought on day one, which
+      is its own case: `test_the_catalogue_migrates_a_schema_1_library_rather_than_losing_it`
+      (JAN-856).
 - [ ] **Smart search** (p. 5). A keyword box that searches the collection,
       distinct from chapter 5's click-a-thing-to-narrow filters: "key words
       helping you drill down". Chapter 5 filters by things you clicked;
       this is typing. Over the catalogue it is one query —
       *test_typing_a_word_searches_names_captions_and_tags*.
-- [ ] **Lifelong edit history** (p. 6). "Make as many changes as you like without
+- [x] **Lifelong edit history** (p. 6). "Make as many changes as you like without
       original photos being overwritten. All edits are permanently available in a
       History, beyond your current editing session." This app's History dock is
       per-session undo and its adjustment layers are non-destructive *within a
       document*; neither survives closing the file, and an organiser that edits
       the photos in place needs something that does. The `edit` table in
       `docs/ORGANISER-DESIGN.md` is where it goes —
-      *test_an_edit_made_yesterday_is_still_in_the_history_today*,
-      *test_developing_a_photo_never_overwrites_the_original_file*.
+      `test_an_edit_made_yesterday_is_still_in_the_history_today`,
+      `test_developing_a_photo_never_overwrites_the_original_file`.
+      `Catalogue.record_edit` and `Catalogue.edits_of` are the History, and the
+      first case ends the session the way the app ends it — it closes the
+      catalogue and opens a new one over the same file. `organiser.develop` is
+      the second half, and it is the harder one: it reads the original, writes
+      the development to a free name beside it through a `.part` and an
+      `os.replace`, and files the edit against **the original's** row, because
+      the promise is about the photo you edited and not about the copy that came
+      out. The case hashes the original either side of six developments, and
+      then does one more with the original read-only, which is the strongest
+      statement available that nothing in there opens it for writing (JAN-856).
 
 ### The forum's PhotoStack topics, now in scope
 
