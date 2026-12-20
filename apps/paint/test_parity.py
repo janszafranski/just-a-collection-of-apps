@@ -4761,6 +4761,681 @@ class TestOrganiserArchiveAndHistory(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------
+# L. The Library view  (PhotoStack guide ch. 3, pp. 22-32, and ch. 6 p. 89)
+# --------------------------------------------------------------------------
+
+def _colour_jpeg(path, rgb, size=(64, 48), taken='2013:08:08 14:30:00'):
+    """A real JPEG of one flat colour, carrying a real Date Taken.
+
+    One colour per photo is what lets a case say *which* thumbnail landed in
+    which cell: render the grid, read the pixel at the middle of a cell, and the
+    answer names the file. A grid that drew the same photo nine times, or drew
+    them in the wrong order, passes nothing below.
+    """
+    from PIL import Image
+    from PIL.ExifTags import Base
+    exif = Image.Exif()
+    exif[Base.DateTimeOriginal.value] = taken
+    exif[Base.Make.value] = 'Serif'
+    exif[Base.Model.value] = 'PhotoStack X8'
+    Image.new('RGB', size, rgb).save(path, exif=exif, quality=95, subsampling=0)
+    return path
+
+
+def _render(widget):
+    """What the widget actually paints, as a ``QImage`` a case can read."""
+    img = QImage(max(1, widget.width()), max(1, widget.height()),
+                 QImage.Format_ARGB32)
+    img.fill(QColor('#000000'))
+    widget.render(img)
+    return img
+
+
+def _near(got, want, tol=14):
+    return all(abs(a - b) <= tol for a, b in zip(got[:3], want[:3]))
+
+
+def _ink_in(image, rect, background):
+    """How many pixels inside ``rect`` differ from ``background``."""
+    x, y, w, h = rect
+    n = 0
+    for yy in range(max(0, y), min(image.height(), y + h)):
+        for xx in range(max(0, x), min(image.width(), x + w)):
+            if not _near(QColor(image.pixel(xx, yy)).getRgb(), background, 6):
+                n += 1
+    return n
+
+
+def _average(png):
+    """The mean colour of a thumbnail on disk -- "is this the picture it is of"."""
+    from PIL import Image
+    with Image.open(png) as img:
+        rgb = img.convert('RGB')
+        pixels = list(rgb.getdata())
+    n = float(len(pixels))
+    return tuple(int(sum(c[i] for c in pixels) / n) for i in range(3))
+
+
+class TestLibraryView(unittest.TestCase):
+    """Chapter 3's view half, and chapter 6's hand-off (JAN-849).
+
+    Every case here drives the real widgets: the grid lays itself out, asks the
+    real :class:`organiser.ThumbnailLoader` for real thumbnails out of a real
+    freedesktop cache, and paints. Where a claim is about pixels -- a thumbnail
+    is there, its aspect ratio is kept, a detail is written on it, a badge is
+    drawn -- the case reads them back out of a render rather than asking the
+    widget what it meant to draw.
+
+    The thumbnail cache is redirected into a temporary ``XDG_CACHE_HOME``. The
+    real one at ``~/.cache/thumbnails`` is shared with the whole desktop and a
+    test suite has no business writing into it.
+    """
+
+    def setUp(self):
+        import organiser
+        self.O = organiser
+        self.tmp = tempfile.mkdtemp(prefix='paint-library-')
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        patch = mock.patch.dict(
+            os.environ, {'XDG_CACHE_HOME': os.path.join(self.tmp, 'cache')})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    # -- drivers -----------------------------------------------------------
+
+    def dir(self, *parts):
+        path = os.path.join(self.tmp, *parts)
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def catalogue(self):
+        cat = self.O.Catalogue(os.path.join(self.tmp, 'library.sqlite3'))
+        self.addCleanup(cat.close)
+        return cat
+
+    def view(self, paths, cell=128, size=(560, 420), catalogue=None):
+        """A real :class:`organiser.OrganiserView` over a real catalogue."""
+        cat = catalogue or self.catalogue()
+        for path in paths:
+            cat.add_photo(path)
+        v = self.O.OrganiserView(None, cat)
+        self.addCleanup(v.loader.close)
+        self.addCleanup(v.close)
+        # Shown, because the grid lays itself out against the scroll area's
+        # viewport and an unshown widget has no viewport to speak of. Offscreen
+        # that costs nothing and the layout is the real one.
+        v.resize(*size)
+        v.show()
+        v.zoom.setValue(cell)
+        v.refresh()
+        return v
+
+    def settle(self, view, boxes=None):
+        """Run the event loop until every visible thumbnail has been decoded.
+
+        The whole point of the loader is that the GUI thread does not decode, so
+        a case that asserts immediately after a repaint asserts nothing. This
+        waits for the pool the way the running app waits for it.
+        """
+        box = view.grid.cell if boxes is None else boxes
+        paths = [r['path'] for r in view.grid.rows]
+        for path in paths:
+            view.loader.pixmap(path, box)
+        got = _spin(lambda: all(view.loader.cached(p, box) is not None for p in paths))
+        self.assertTrue(got, 'the thumbnail pool never delivered')
+        return got
+
+    def key(self, widget, code, mods=Qt.NoModifier):
+        from PySide6.QtGui import QKeyEvent
+        widget.keyPressEvent(QKeyEvent(QEvent.KeyPress, code, mods))
+
+    def dclick(self, widget, at):
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QMouseEvent
+        widget.mouseDoubleClickEvent(QMouseEvent(
+            QEvent.MouseButtonDblClick, QPointF(float(at[0]), float(at[1])),
+            Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+
+    @staticmethod
+    def centre(rect):
+        return (rect[0] + rect[2] // 2, rect[1] + rect[3] // 2)
+
+    # -- Viewing photos in the Library, p. 22 ------------------------------
+
+    def test_the_library_grid_shows_a_thumbnail_per_photo(self):
+        """One cell per photo, each holding *that* photo, out of the shared cache.
+
+        Three claims in one, because separating them would let two of them pass
+        on a grid that is wrong: the grid has three cells, each cell has the
+        pixels of its own file in it, and the thumbnail it drew came from (and
+        was written into) the freedesktop cache at
+        ``$XDG_CACHE_HOME/thumbnails/large/<md5 of the file:// URI>.png``,
+        carrying the ``Thumb::URI`` and ``Thumb::MTime`` the standard requires.
+
+        The staleness rule is checked here too, and it is checked the way the
+        standard words it -- ``Thumb::MTime`` does not match the file's -- and
+        not as "the thumbnail is older than the file", which gets a restored
+        backup wrong.
+        """
+        colours = [(200, 30, 40), (30, 170, 60), (40, 60, 210)]
+        paths = [_colour_jpeg(os.path.join(self.dir('pics'), 'p%d.jpg' % n), rgb)
+                 for n, rgb in enumerate(colours)]
+        v = self.view(paths, cell=128)
+
+        self.assertEqual(len(v.grid.cell_rects()), 3,
+                         'the grid did not lay out one cell per photo')
+        self.assertEqual(v.count_lbl.text(), '3 photos')
+        self.settle(v)
+        shot = _render(v.grid)
+        for index, rgb in enumerate(colours):
+            cx, cy = self.centre(v.grid.thumb_rect(index))
+            got = QColor(shot.pixel(cx, cy)).getRgb()
+            self.assertTrue(_near(got, rgb),
+                            'cell %d drew %s, not the photo whose colour is %s'
+                            % (index, got[:3], rgb))
+
+        # the shared cache, by the standard's own naming
+        thumb = self.O.thumbnail_path(paths[0], 'large')
+        self.assertTrue(os.path.isfile(thumb), 'nothing was written to the shared cache')
+        self.assertEqual(os.path.dirname(thumb),
+                         os.path.join(os.environ['XDG_CACHE_HOME'], 'thumbnails', 'large'))
+        tags = self.O.thumbnail_tags(thumb)
+        self.assertEqual(tags.get('Thumb::URI'), self.O.file_uri(paths[0]))
+        self.assertEqual(tags.get('Thumb::MTime'), str(int(os.stat(paths[0]).st_mtime)))
+        self.assertFalse(self.O.thumbnail_is_stale(paths[0], thumb, 'large'))
+
+        # stale is exactly "Thumb::MTime does not match", in both directions
+        stamp = os.stat(paths[0]).st_mtime
+        os.utime(paths[0], (stamp + 60, stamp + 60))
+        self.assertTrue(self.O.thumbnail_is_stale(paths[0], thumb, 'large'),
+                        'a file edited after its thumbnail was not seen as stale')
+        os.utime(paths[0], (stamp - 60, stamp - 60))
+        self.assertTrue(self.O.thumbnail_is_stale(paths[0], thumb, 'large'),
+                        'a restored older file was not seen as stale either')
+        os.utime(paths[0], (stamp, stamp))
+        self.assertFalse(self.O.thumbnail_is_stale(paths[0], thumb, 'large'))
+
+        # and the hover flyout carries the file's metadata (p. 22)
+        flyout = v.grid.flyout_text(0)
+        self.assertIn('p0.jpg', flyout)
+        self.assertIn('Serif PhotoStack X8', flyout)
+        self.assertIn('08/08/2013', flyout)
+        self.assertIn('64 × 48', flyout)
+
+    def test_the_magnification_slider_keeps_each_thumbnails_aspect(self):
+        """p. 23: the slider resizes the cells; the pictures keep their shape.
+
+        A landscape photo and a portrait one, at five magnifications from the
+        slider's bottom to its top, and at every one of them the drawn rectangle
+        has the file's own aspect ratio and fits inside the cell. The last
+        assertion is on the render rather than on the geometry, because a
+        ``thumb_rect`` nobody paints into is arithmetic, not a thumbnail.
+        """
+        pics = self.dir('pics')
+        wide = _colour_jpeg(os.path.join(pics, 'wide.jpg'), (220, 40, 40), size=(64, 48))
+        tall = _colour_jpeg(os.path.join(pics, 'tall.jpg'), (40, 60, 220), size=(48, 64))
+        v = self.view([tall, wide], cell=128)      # ordered by path: tall, wide
+        shapes = {'tall.jpg': 48 / 64.0, 'wide.jpg': 64 / 48.0}
+
+        for cell in (self.O.ZOOM_MIN, 96, 128, 256, self.O.ZOOM_MAX):
+            v.zoom.setValue(cell)
+            self.assertEqual(v.grid.cell, cell, 'the slider did not resize the cells')
+            for index in range(2):
+                name = os.path.basename(v.grid.path(index))
+                x, y, w, h = v.grid.thumb_rect(index)
+                cx, cy, cw, _ch = v.grid.cell_rects()[index]
+                self.assertEqual(max(w, h), cell,
+                                 '%s at %d px does not fill its cell' % (name, cell))
+                self.assertAlmostEqual(w / float(h), shapes[name], delta=0.03,
+                                       msg='%s was stretched at %d px' % (name, cell))
+                self.assertTrue(cx <= x and x + w <= cx + cw,
+                                '%s overflowed its cell at %d px' % (name, cell))
+                self.assertTrue(cy <= y and y + h <= cy + cell)
+
+        # the drawn pixels, not just the geometry: at 256 px the tall photo's
+        # ink is 192 wide and 256 high, and nothing outside that rectangle.
+        v.zoom.setValue(256)
+        self.settle(v)
+        shot = _render(v.grid)
+        x, y, w, h = v.grid.thumb_rect(0)
+        painted = _ink_in(shot, (x, y, w, h), (40, 60, 220))
+        self.assertEqual(painted, 0, 'the portrait photo was not drawn where it said')
+        self.assertEqual(_ink_in(shot, (x - 6, y, 6, h), (40, 60, 220)), 6 * h,
+                         'the portrait photo was stretched across its cell')
+
+        # Zoom In and Zoom Out sit either side of the slider and move it
+        self.assertEqual(v.zoom_in(), 256 + self.O.ZOOM_STEP)
+        self.assertEqual(v.zoom_out(), 256)
+        v.zoom.setValue(self.O.ZOOM_MAX)
+        self.assertEqual(v.zoom_in(), self.O.ZOOM_MAX, 'Zoom In went past the top')
+        v.zoom.setValue(self.O.ZOOM_MIN)
+        self.assertEqual(v.zoom_out(), self.O.ZOOM_MIN, 'Zoom Out went past the bottom')
+
+    def test_page_down_walks_the_library_and_the_maximised_view(self):
+        """p. 23: one key, two behaviours, which is what the guide describes.
+
+        In the grid a page is a viewport's worth of rows and the view scrolls to
+        it. Maximised there is one photo on screen, so a page *is* the next
+        photo -- and a second double-click comes back to the grid where it was.
+        """
+        pics = self.dir('pics')
+        paths = [_colour_jpeg(os.path.join(pics, 'p%02d.jpg' % n),
+                              (20 + n * 5, 90, 160)) for n in range(40)]
+        v = self.view(paths, cell=64, size=(360, 200))
+        grid = v.grid
+        per_page = grid.columns() * self.O.rows_per_page(
+            v.area.viewport().height(), grid.cell)
+        self.assertGreater(per_page, 1, 'a page of this grid is one thumbnail')
+        self.assertLess(per_page * 2, 40, 'the whole library fits on two pages')
+
+        self.assertEqual(grid.current, 0)
+        self.key(grid, Qt.Key_PageDown)
+        self.assertEqual(grid.current, per_page,
+                         'Page Down did not move a page through the grid')
+        self.assertGreater(v.area.verticalScrollBar().value(), 0,
+                           'Page Down moved the cursor but not the view')
+        self.key(grid, Qt.Key_PageDown)
+        self.assertEqual(grid.current, 2 * per_page)
+        self.key(grid, Qt.Key_PageUp)
+        self.assertEqual(grid.current, per_page)
+        self.key(grid, Qt.Key_PageUp)
+        self.assertEqual(grid.current, 0)
+        self.assertEqual(v.area.verticalScrollBar().value(), 0,
+                         'Page Up did not bring the view back to the top')
+        self.key(grid, Qt.Key_PageUp)
+        self.assertEqual(grid.current, 0, 'Page Up walked off the top')
+
+        # double-click maximises within the Library (p. 23)
+        self.dclick(grid, self.centre(grid.cell_rects()[3]))
+        self.assertEqual(grid.maximised, 3)
+        self.settle(v, boxes=self.O.ZOOM_MAX + 1)
+        shot = _render(grid)
+        mid = (grid.width() // 2, grid.height() // 2)
+        want = (20 + 3 * 5, 90, 160)
+        self.assertTrue(_near(QColor(shot.pixel(*mid)).getRgb(), want),
+                        'the maximised view is not showing the photo double-clicked')
+        self.assertTrue(_near(QColor(shot.pixel(mid[0] + grid.cell, mid[1])).getRgb(),
+                              want),
+                        'the maximised view drew no more than a thumbnail')
+
+        # ...and Page Down there is the next photo, not the next page
+        self.key(grid, Qt.Key_PageDown)
+        self.assertEqual(grid.maximised, 4)
+        self.key(grid, Qt.Key_PageUp)
+        self.assertEqual(grid.maximised, 3)
+        for _ in range(3):
+            self.key(grid, Qt.Key_PageUp)
+        self.assertEqual(grid.maximised, 0, 'Page Up walked off the first photo')
+
+        # and again to come back
+        self.dclick(grid, (grid.width() // 2, grid.height() // 2))
+        self.assertIsNone(grid.maximised, 'a second double-click did not come back')
+        self.assertEqual(len(grid.cell_rects()), 40, 'the grid did not come back')
+
+    # -- Selecting photos, p. 24 -------------------------------------------
+
+    def test_a_rubber_band_drag_selects_the_thumbnails_it_covers(self):
+        """p. 24, and everything in chapters 3-7 is written against it.
+
+        A band covers a thumbnail when it touches it, which is PhotoStack's
+        behaviour and not containment: a short drag that clips two corners
+        selects two photos. Click and Ctrl+A are here too, because the box is
+        one box and a selection that cannot be cleared is not a selection.
+        """
+        pics = self.dir('pics')
+        paths = [_colour_jpeg(os.path.join(pics, 'p%d.jpg' % n), (60, 60 + n * 20, 90))
+                 for n in range(6)]
+        v = self.view(paths, cell=64, size=(400, 300))
+        grid = v.grid
+        rects = grid.cell_rects()
+        self.assertGreaterEqual(grid.columns(), 3, 'the grid is too narrow to test')
+
+        heard = []
+        grid.selection_changed.connect(lambda: heard.append(sorted(grid.selection)))
+
+        # a band from the empty margin across the first two cells, stopping
+        # short of the third
+        end = (rects[1][0] + 8, rects[1][1] + rects[1][3] // 2)
+        drag(grid, (2, 2), end)
+        self.assertEqual(sorted(grid.selection), [0, 1],
+                         'the rubber band did not select what it covered')
+        self.assertEqual(grid.selected_paths(), [paths[0], paths[1]])
+        self.assertTrue(heard, 'the selection changed without saying so')
+
+        # a band that touches nothing clears it
+        drag(grid, (2, 2), (4, 4))
+        self.assertEqual(grid.selection, set())
+
+        # a band down the first column takes the column and not the row
+        last_row = max(r[1] for r in rects.values())
+        drag(grid, (2, 2), (rects[0][0] + 4, last_row + rects[0][3]))
+        self.assertEqual(sorted(grid.selection),
+                         sorted(i for i, r in rects.items() if r[0] == rects[0][0]))
+
+        # a plain click is one photo; Ctrl-click adds a second
+        click(grid, self.centre(rects[4]))
+        self.assertEqual(sorted(grid.selection), [4])
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QMouseEvent
+        pos = self.centre(rects[2])
+        grid.mousePressEvent(QMouseEvent(
+            QEvent.MouseButtonPress, QPointF(*map(float, pos)), Qt.LeftButton,
+            Qt.LeftButton, Qt.ControlModifier))
+        self.assertEqual(sorted(grid.selection), [2, 4])
+
+        # Ctrl+A is "everything displayed"
+        self.key(grid, Qt.Key_A, Qt.ControlModifier)
+        self.assertEqual(sorted(grid.selection), list(range(6)))
+        self.assertEqual(grid.selected_paths(), paths)
+
+    def test_double_clicking_a_group_title_selects_that_group(self):
+        """p. 24's last gesture, which needs p. 35's bands to exist to be made.
+
+        Grouping itself -- the other keys, the collapse, the arrows, the Auto
+        that follows the Organize tab -- is its own box and its own card. What
+        is asserted here is that the grid breaks into bands under grey title
+        bars, and that a double-click on one takes that band and nothing else.
+        """
+        harbour, hills = self.dir('pics', 'harbour'), self.dir('pics', 'hills')
+        a = [_colour_jpeg(os.path.join(harbour, 'h%d.jpg' % n), (200, 90, 40))
+             for n in range(2)]
+        b = [_colour_jpeg(os.path.join(hills, 'm%d.jpg' % n), (40, 140, 90))
+             for n in range(3)]
+        v = self.view(a + b, cell=64, size=(400, 400))
+        grid = v.grid
+
+        self.assertEqual(grid.head_rects(), [],
+                         'an ungrouped Library drew a title bar')
+        grid.set_group_key('folder')
+        bands = grid.bands()
+        self.assertEqual([title for title, _ in bands], ['harbour', 'hills'],
+                         'a band is named by the path to it, not by the folder')
+        self.assertEqual(len(grid.head_rects()), 2, 'the bands have no title bars')
+        # ...and two folders of the same name keep their paths rather than
+        # being merged, or being two bands nobody can tell apart
+        same = [os.path.join(self.dir('pics', y, 'holiday'), 'x.jpg')
+                for y in ('2013', '2014')]
+        for one in same:
+            _colour_jpeg(one, (90, 90, 90))
+        self.assertEqual(
+            [t for t, _ in self.O.group_bands(
+                [{'folder_path': os.path.dirname(p)} for p in same], 'folder')],
+            [os.path.dirname(p) for p in same])
+
+        # a single click on the bar is not the gesture the guide names
+        click(grid, self.centre(grid.head_rects()[1]))
+        self.assertEqual(grid.selection, set(),
+                         'a single click on a title bar selected the group')
+
+        self.dclick(grid, self.centre(grid.head_rects()[1]))
+        self.assertEqual(sorted(grid.selected_paths()), sorted(b),
+                         'double-clicking the title bar did not select that group')
+        self.dclick(grid, self.centre(grid.head_rects()[0]))
+        self.assertEqual(sorted(grid.selected_paths()), sorted(a))
+        self.assertIsNone(grid.maximised,
+                          'double-clicking a title bar maximised a photo')
+
+        # the bars are drawn, and the cells sit below the bar they belong to
+        shot = _render(grid)
+        for head in grid.head_rects():
+            self.assertGreater(_ink_in(shot, head, QColor(shot.pixel(1, 1)).getRgb()), 0,
+                               'the group title bar was not painted')
+        for title, members in bands:
+            top = min(grid.cell_rects()[i][1] for i in members)
+            bar = [h for h in grid.head_rects()][bands.index((title, members))]
+            self.assertGreater(top, bar[1], '%s sits above its own title bar' % title)
+
+    # -- Changing thumbnail display, p. 32 ---------------------------------
+
+    def test_photo_details_write_the_chosen_fields_on_the_thumbnail(self):
+        """View ▸ Photo Details, per detail and an All (p. 32).
+
+        Driven through the real menu the window builds, not through the grid's
+        setter, because the box is about the menu entry. A detail that is on
+        makes the cell one line taller and puts text in that line -- which is
+        asserted on the render, so a detail that is computed and never drawn
+        fails here.
+        """
+        path = _colour_jpeg(os.path.join(self.dir('pics'), 'harbour.jpg'),
+                            (210, 120, 50))
+        v = self.view([path], cell=128)
+        cat, grid = v.catalogue, v.grid
+        cat.execute('UPDATE photo SET rating = 4 WHERE path = ?', (path,))
+        v.refresh()
+
+        self.assertEqual(grid.detail_lines(0), [], 'details were on by default')
+        plain_height = grid.cell_rects()[0][3]
+        self.assertEqual(plain_height, grid.cell)
+
+        self.assertTrue(has_action(window(), 'Photo Details', 'View'),
+                        'the window has no View ▸ Photo Details')
+        details = v.details_menu()
+        labels = {a.text(): a for a in details.actions() if a.isCheckable()}
+        self.assertEqual([k for k, _ in self.O.DETAIL_FIELDS],
+                         list(self.O.DETAIL_KEYS))
+        for _key, label in self.O.DETAIL_FIELDS:
+            self.assertIn(label, labels, 'View ▸ Photo Details has no %r' % label)
+        self.assertIn('All', labels)
+
+        labels['Date Taken'].setChecked(True)
+        labels['File Name'].setChecked(True)
+        self.assertEqual(grid.details, {'date_taken', 'name'})
+        self.assertEqual(grid.detail_lines(0), ['08/08/2013', 'harbour.jpg'])
+        self.assertEqual(grid.cell_rects()[0][3], plain_height + 2 * self.O.DETAIL_LINE,
+                         'the chosen details took no room on the thumbnail')
+
+        self.settle(v)
+        shot = _render(grid)
+        x, y, w, _h = grid.cell_rects()[0]
+        strip = (x, y + grid.cell, w, 2 * self.O.DETAIL_LINE)
+        background = QColor(shot.pixel(1, 1)).getRgb()
+        self.assertGreater(_ink_in(shot, strip, background), 20,
+                           'nothing was written under the thumbnail')
+
+        labels['Date Taken'].setChecked(False)
+        labels['File Name'].setChecked(False)
+        self.assertEqual(grid.details, set())
+        shot = _render(grid)
+        self.assertEqual(_ink_in(shot, strip, background), 0,
+                         'the details stayed on the thumbnail after being switched off')
+
+        # ...and All is every one of them, with the rating written as stars
+        labels['All'].setChecked(True)
+        self.assertEqual(grid.details, set(self.O.DETAIL_KEYS))
+        lines = grid.detail_lines(0)
+        self.assertEqual(len(lines), len(self.O.DETAIL_KEYS))
+        self.assertEqual(lines[0], '★★★★☆')
+        self.assertIn('64 × 48', lines)
+        self.assertIn('Serif PhotoStack X8', lines)
+        labels['All'].setChecked(False)
+        self.assertEqual(grid.details, set())
+
+    def test_the_badges_say_tagged_album_geotagged_edited_and_quick(self):
+        """The five overlay badges of p. 32, as five independent facts.
+
+        Each is read off the catalogue by itself, so a photo can carry one and
+        not the others -- which is what makes this the *mechanism* the later
+        cards light up rather than five hard-coded corners. The geo-tag badge
+        is also the way p. 32 reaches chapter 4, so clicking it asks for the map.
+        """
+        pics = self.dir('pics')
+        bare = _colour_jpeg(os.path.join(pics, 'a-bare.jpg'), (120, 120, 120))
+        full = _exif_jpeg(os.path.join(pics, 'b-full.jpg'))      # carries GPS
+        v = self.view([bare, full], cell=128)
+        cat, grid = v.catalogue, v.grid
+
+        self.assertEqual(grid.badges(0), (), 'a bare photo carried a badge')
+        self.assertEqual(grid.badges(1), ('geotagged',),
+                         'the EXIF geo-tag did not light the badge on its own')
+
+        photo = cat.photo(full)['id']
+        cat.tag_photo(photo, cat.ensure_tag('Harbour'))
+        cat.add_to_album(cat.ensure_album('Holiday'), photo)
+        cat.add_to_album(cat.ensure_album('Quick album', 'quick'), photo)
+        cat.record_edit(photo, 'develop')
+        v.refresh()
+        self.assertEqual(grid.badges(1), self.O.BADGE_KEYS)
+        self.assertEqual(self.O.BADGE_KEYS,
+                         ('tagged', 'album', 'geotagged', 'edited', 'quick'))
+        self.assertEqual(grid.badges(0), (), 'the other photo caught the badges too')
+
+        # each one is drawn, in its own corner box
+        self.settle(v)
+        shot = _render(grid)
+        rects = grid.badge_rects(1)
+        self.assertEqual(sorted(rects), sorted(self.O.BADGE_KEYS))
+        for name, rect in rects.items():
+            self.assertGreater(_ink_in(shot, rect, (0, 0, 0)), 0,
+                               'the %s badge was not painted' % name)
+            self.assertEqual(len(_ink.__name__), 4)     # (keeps the helper honest)
+
+        # clicking the geo-tag badge is how chapter 4 is reached from chapter 3
+        asked = []
+        grid.map_requested.connect(asked.append)
+        click(grid, self.centre(rects['geotagged']))
+        self.assertEqual(asked, [full], 'the geo-tag badge did not ask for the map')
+        asked.clear()
+        click(grid, self.centre(rects['tagged']))
+        self.assertEqual(asked, [], 'a different badge asked for the map')
+
+    # -- Editing photos in Serif PhotoPlus, p. 89 --------------------------
+
+    def test_the_organiser_opens_a_photo_in_the_editor_and_comes_back(self):
+        """p. 89 under JAN-793's answer: a method call, not another program.
+
+        The real window, both ways round. Going in: the stack flips to the
+        organiser, the editor's docks and its document menus go away, the
+        organiser's arrive, and the mode is written to ``QSettings`` so the app
+        reopens where it was left. Coming out: ``open_in_editor`` puts the
+        photo's own pixels on the canvas and flips back. And in again, because
+        "and comes back" is the half that a one-way switch would still pass.
+        """
+        win = window()
+        self.addCleanup(win._set_mode, 'edit')
+        self.assertEqual(win.stack.count(), 2, 'the central widget is not a two-mode stack')
+        self.assertIs(win.stack.widget(1), win.organiser)
+        self.assertIs(win.stack.widget(0), win.scroll)
+
+        path = _colour_jpeg(os.path.join(self.dir('pics'), 'quay.jpg'), (30, 200, 120))
+        cat = self.catalogue()
+        cat.add_photo(path)
+        was, win.organiser.catalogue = win.organiser.catalogue, cat
+        self.addCleanup(setattr, win.organiser, 'catalogue', was)
+
+        self.assertEqual(win._set_mode('organise'), 'organise')
+        self.assertEqual(win.stack.currentIndex(), 1)
+        self.assertEqual(win.settings.value('mode'), 'organise')
+        self.assertTrue(win.d_layers.isHidden() and win.d_colour.isHidden(),
+                        "the editor's docks stayed up in the organiser")
+        for bar in win._edit_bars:
+            self.assertTrue(bar.isHidden(),
+                            'the %s bar stayed up over the Library -- a brush size '
+                            'over a grid of photographs is noise' % bar.objectName())
+        self.assertFalse(win.d_organize.isHidden() or win.d_metadata.isHidden(),
+                         "the organiser's docks were not shown")
+        self.assertTrue(win.library_menu.menuAction().isVisible())
+        for m in win._edit_menus:
+            self.assertFalse(m.menuAction().isVisible(),
+                             '%s stayed on the bar in the organiser' % m.title())
+        for stays in ('File', 'Edit', 'View', 'Help'):
+            self.assertTrue(menu(win, stays).menuAction().isVisible(),
+                            '%s left the bar, and the note says it stays put' % stays)
+        self.assertEqual([r['path'] for r in win.organiser.grid.rows], [path])
+
+        # the hand-off itself, through the grid's own gesture
+        win.organiser.grid.select([0])
+        self.assertTrue(win.organiser.open_in_editor(),
+                        'the organiser could not open its photo in the editor')
+        self.assertEqual(win.stack.currentIndex(), 0)
+        self.assertEqual(win.mode, 'edit')
+        self.assertEqual(win.path, path)
+        self.assertTrue(_near(px(win.canvas.composited(), 4, 4), (30, 200, 120)),
+                        'the editor did not get the photo the organiser handed it')
+        self.assertTrue(win.d_organize.isHidden(),
+                        "the organiser's docks stayed up in the editor")
+        for bar in win._edit_bars:
+            self.assertFalse(bar.isHidden(), 'the editor came back without its bars')
+        self.assertFalse(win.library_menu.menuAction().isVisible())
+
+        # ...and back again
+        self.assertEqual(win._set_mode('organise'), 'organise')
+        self.assertEqual(win.stack.currentIndex(), 1)
+
+        # a file that will not open leaves the mode where it was. The warning
+        # it puts up is modal, so it is stubbed -- what is under test is that
+        # the mode did not move, not that Qt can draw a message box.
+        with mock.patch.object(P.QMessageBox, 'warning', return_value=None) as said:
+            self.assertFalse(win.open_in_editor(os.path.join(self.tmp, 'nope.jpg')))
+        self.assertTrue(said.called, 'a file that would not open said nothing')
+        self.assertEqual(win.mode, 'organise',
+                         'a failed open dropped the user into an empty editor')
+
+        # the Startup Assistant's way in (docs/ORGANISER-DESIGN.md part 4)
+        dlg = P.StartupAssistant(win)
+        self.addCleanup(dlg.deleteLater)
+        entries = [dlg.nav.item(n).text() for n in range(dlg.nav.count())]
+        self.assertIn('Browse your photos', entries)
+        self.assertEqual(dlg.nav.count(), dlg.stack.count())
+        dlg._organise()
+        self.assertTrue(dlg.result_organise)
+
+    def test_saving_in_the_editor_refreshes_the_organisers_thumbnail(self):
+        """The other half of p. 89: the Library shows what was just saved.
+
+        PhotoStack waits for another program to exit and then refreshes. Here
+        the save *is* in this process, so ``Main._write`` drops the photo's
+        thumbnail -- from the ``QPixmapCache`` and from the shared disk cache
+        both -- and the next paint renders it again from the new pixels.
+
+        Invalidation and not staleness is the mechanism on purpose: a save
+        inside the same second as the original write leaves ``Thumb::MTime``
+        matching, so a Library that relied on the stale check alone would show
+        the old picture. That case is the assertion at the end.
+        """
+        win = window()
+        self.addCleanup(win._set_mode, 'edit')
+        path = os.path.join(self.dir('pics'), 'sunset.png')
+        from PIL import Image
+        Image.new('RGB', (64, 48), (220, 60, 40)).save(path)
+
+        cat = self.catalogue()
+        cat.add_photo(path)
+        was, win.organiser.catalogue = win.organiser.catalogue, cat
+        self.addCleanup(setattr, win.organiser, 'catalogue', was)
+        win._set_mode('organise')
+        grid = win.organiser.grid
+
+        thumb = self.O.ensure_thumbnail(path, 'large')
+        self.assertTrue(thumb and os.path.isfile(thumb))
+        self.assertTrue(_near(_average(thumb), (220, 60, 40)),
+                        'the first thumbnail is not the photo')
+        win.organiser.loader.pixmap(path, grid.cell)
+        self.assertTrue(_spin(lambda: win.organiser.loader.cached(path, grid.cell)
+                              is not None),
+                        'the grid never cached a pixmap to invalidate')
+
+        # into the editor, repaint the picture, save it back
+        self.assertTrue(win.open_in_editor(path))
+        fresh_doc(win, 64, 48, (20, 90, 220))
+        win._write(path)
+
+        self.assertFalse(os.path.exists(thumb),
+                         'the saved-over photo kept its stale thumbnail on disk')
+        self.assertIsNone(win.organiser.loader.cached(path, grid.cell),
+                          'the saved-over photo kept its pixmap in memory')
+
+        again = self.O.ensure_thumbnail(path, 'large')
+        self.assertTrue(again and os.path.isfile(again))
+        self.assertTrue(_near(_average(again), (20, 90, 220), 20),
+                        'the Library still shows the picture as it was opened')
+
+        # the stale check alone would not have caught it: same second, same size
+        stamp = int(os.stat(path).st_mtime)
+        self.assertEqual(self.O.thumbnail_tags(again).get('Thumb::MTime'), str(stamp))
+        self.assertFalse(self.O.thumbnail_is_stale(path, again, 'large'))
+
+
+# --------------------------------------------------------------------------
 # The register's own integrity
 # --------------------------------------------------------------------------
 
