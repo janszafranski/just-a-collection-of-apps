@@ -2518,11 +2518,13 @@ def _flat_dock_icon(kind, px=FLAT_DOCK_BTN, colour=None):
     elif kind == 'dock':                # a pane pinned to one side: it goes back
         p.drawRect(a, a, b - a, b - a)
         p.fillRect(a, a, (b - a) * 0.34, b - a, fg)
-    elif kind == 'tabs':                # a pane with two tabs, the left one current
-        top = a + (b - a) * 0.34
-        p.drawRect(a, top, b - a, b - top)
-        p.fillRect(a, a, (b - a) * 0.42, top - a + 1, fg)
-        p.drawRect(a + (b - a) * 0.52, a, (b - a) * 0.42, top - a)
+    elif kind == 'tabs':                # a tab sitting over a pane: which group
+        # The tab is clear of the pane rather than welded to it. Drawn joined --
+        # a filled block across the top of a rectangle -- it reads as a floppy
+        # disk at 18px, which in a row of three is a save button nobody meant.
+        w = b - a
+        p.fillRect(a, a, w * 0.46, max(1.0, px * 0.09), fg)
+        p.drawRect(a, a + px * 0.16, w, w - px * 0.16)
     p.end()
     return _FQIcon(pm)
 
@@ -2698,10 +2700,19 @@ def flat_dock_titlebar(dock, title, win=None, level=1, show_title=True):
 
     The features are set here and not left to the caller because the three
     buttons are only as true as the flags behind them: `setFloating` on a dock
-    without `DockWidgetFloatable` is a no-op that looks like a dead button, and
-    GRAPHICartist, PAINTcanvas and MOVIEeditor all pinned their panels to
-    `DockWidgetMovable` alone. Setting them is therefore the whole of what makes
-    the float and close buttons real in three of the five apps.
+    without `DockWidgetFloatable` is a no-op that looks exactly like a working
+    button the user is pressing wrong, and `close()` on one without
+    `DockWidgetClosable` is ignored outright -- which is what GRAPHICartist,
+    PAINTcanvas and MOVIEeditor had, all three pinning their panels to
+    `DockWidgetMovable` alone.
+
+    Qt's own default already carries all three, and those `setFeatures` calls
+    are gone from the call sites, so **this line changes nothing today** -- it is
+    here against the next one. `setFeatures(DockWidgetMovable)` is an easy and
+    reasonable-looking line to write beside a `setAllowedAreas`, it is precisely
+    what these three apps wrote, and it silently kills two of the three buttons
+    without touching the strip they sit on. `tools/check-dock-chrome.py --live`
+    is what notices if one is written after this one.
 
     `title` is the panel's name -- see `_FlatDockBar` for why it is a parameter
     and not `dock.windowTitle()`. It is also recorded on the dock, so that the
