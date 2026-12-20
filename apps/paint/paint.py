@@ -3599,6 +3599,47 @@ CONTROL_HINTS = {
                       'folder, so anything put there later appears too',
     'rescan library': 'Walk the watched folders again and bring the Library up to '
                       'date with what is on the disk now',
+    # Managing folders (p. 21) — these move real files, and the hint says so,
+    # because the guide's own point is that this is the folder on the disk and
+    # not a view of it (JAN-850).
+    'new folder': 'Make a folder inside the one you have picked, on the disk as '
+                  'well as in the Library',
+    'rename folder': 'Rename the folder you have picked — on the disk too, and '
+                     'every photo in it keeps its rating, tags and albums',
+    'remove folder from the library': 'Stop the Library watching this folder. The '
+                                      'photos stay on the disk unless you ask for '
+                                      'them to go to the Trash',
+    # Albums (p. 25), the Quick album (p. 28), smart albums (p. 29).
+    'new album': 'Make an empty album to drop photos into — a photo can be in '
+                 'several at once and is never copied',
+    'new album from selection': 'Make an album holding the photos you have picked, '
+                                'leaving them where they are',
+    'new album from the quick album': 'Turn everything you have starred into an '
+                                      'album of its own',
+    'new smart album': 'Make an album that is a saved search — photos join it by '
+                       'themselves whenever they match',
+    'add to the quick album': 'Star the photos you have picked, so you can gather '
+                              'them up as you go and make an album of them later',
+    'delete from album': 'Take the picked photos out of this album. Neither the '
+                         'photos nor their files are deleted',
+    'show the whole library': 'Stop showing one folder or album and show every '
+                              'photo in the Library again',
+    # ...and the same operations again off the Organize tab's right-click menu,
+    # where the thing being acted on is the row under the pointer.
+    'open folder': 'Show only the photos in this folder and the folders under it',
+    'open album': 'Show only the photos in this album',
+    'rename album': 'Give this album another name. Nothing about the photos in it '
+                    'changes',
+    'delete album': 'Throw away the album. Every photo that was in it stays in the '
+                    'Library',
+    'remove from the library': 'Stop the Library watching this folder. The photos '
+                               'stay on the disk unless you ask for them to go to '
+                               'the Trash',
+    'add the selection': 'Put the photos you have picked into this album as well — '
+                         'they are not moved or copied',
+    'delete the selection from album': 'Take the picked photos out of this album. '
+                                       'Neither the photos nor their files are '
+                                       'deleted',
     'maximise / restore': 'Show the selected photo as big as the window, and again '
                           'to come back to the grid',
     'edit photo in paintcanvas': 'Open the selected photo in the editor, with '
