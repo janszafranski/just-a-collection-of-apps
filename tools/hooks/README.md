@@ -328,7 +328,11 @@ $ gh api 'repos/.../rulesets/rule-suites?ref=refs/heads/main' \
 
 That field's documented values include `bypass`, and nothing has bypassed the
 ruleset since the swap, so this repository has not yet produced one to look at
-— the record exists and has not been exercised. Claim no more than that.
+— the record exists and has not been exercised. Claim no more than that. A
+record nobody queries is the same silence in a different place, so the daily
+board sweep reads `rule_suite_result=bypass` for all three repositories and
+reports any row with its actor, timestamp and sha: pagedesigner's
+`tools/bypass-sweep.py`, added by JAN-876.
 
 What has *not* changed: `bypass_actors` is `RepositoryRole 5` (admin) at
 `bypass_mode: always`, so `current_user_can_bypass` reads `always` for the only
