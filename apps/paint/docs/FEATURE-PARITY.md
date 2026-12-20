@@ -1439,12 +1439,14 @@ Ticks here follow the file's ordinary rule: every one names a case in
       matching leaving by itself. An album with no conditions matches *nothing*
       rather than everything. Two decisions worth reading in `organiser.py`:
       `since` is relative and measured at every read, which is why the guide
-      lists it beside the absolute `after`; and the **map boundary is a slot,
-      not a stub** — `boundary` is in `CONDITION_FIELDS`, absent from
-      `CONDITION_SQL`, normalises and saves so an album written by a build with
-      the Map view survives one without it, and *raises* rather than matching
-      nothing when asked to run. The *Mapping* box below fills it by adding one
-      key.
+      lists it beside the absolute `after`; and the **map boundary was a slot,
+      not a stub** — `boundary` was in `CONDITION_FIELDS` and absent from
+      `CONDITION_SQL`, normalised and saved so an album written by a build with
+      the Map view survived one without it, and *raised* rather than matching
+      nothing when asked to run. `L-22` has since filled it with one key and one
+      function on the connection, exactly as this paragraph promised; the guard
+      that tells "a field with no builder" apart from "no such field" is still
+      live, and the case drives it by taking the builder back out.
 - [x] `L-11` **Changing thumbnail display** (p. 32). View ▸ Photo Details, per detail
       and an All: Rating, Date Taken, Time Taken and the rest written on the
       thumbnail, plus the overlay badges that say a photo is tagged, in an
@@ -1640,31 +1642,70 @@ Ticks here follow the file's ordinary rule: every one names a case in
 
 ### Chapter 4 — Mapping
 
-- [ ] `L-20` **Mapping** (p. 53). A Map view beside the Library, with pan, zoom, a type
+- [x] `L-20` **Mapping** (p. 53). A Map view beside the Library, with pan, zoom, a type
       toolbar, pins for geo-tagged photos and a Photos pane beneath. The guide's
       map is a Google™ map and its Street View tool; **declined as written** —
       the 2013 embedded-Google-Maps path needs a key and terms this app cannot
-      take on, and Street View needs an account — and **open as a map view over
-      a tile source that does not**. The pins, the panning, the zoom and the
-      Photos pane are the same work whatever renders the tiles, and the offline
-      half (where a photo *is*) is section **L**'s next box —
-      *test_map_view_places_a_pin_per_geotagged_photo*,
-      *test_map_view_and_library_view_are_two_modes_of_one_window*.
-- [ ] `L-21` **Geo-Tagging** (p. 54). Latitude and longitude read out of the photo's own
+      take on, and Street View needs an account — and **built over a tile source
+      that does not**. The pins, the panning, the zoom and the Photos pane are
+      the same work whatever renders the tiles —
+      `test_map_view_places_a_pin_per_geotagged_photo`,
+      `test_map_view_and_library_view_are_two_modes_of_one_window`,
+      `test_the_map_projects_and_unprojects_a_position`,
+      `test_the_map_draws_tiles_from_the_configured_source_and_its_attribution`.
+      **The tile source was the choice this box was left open for, and JAN-854
+      took it**: PAINTcanvas ships with *no tile source at all*. The Map opens
+      on a latitude/longitude graticule this app draws, over which the pins, the
+      panning, the zoom and the Photos pane work exactly as they would over
+      photographs of the ground — no key, no account, no terms taken on, and
+      useful with the network down, which for a library that lives on one laptop
+      is not a consolation prize. A source is then a `{z}/{x}/{y}` template the
+      user turns on in the type toolbar, with OpenStreetMap's standard layer
+      offered as the one preset (it needs no key; choosing it is the user's
+      acceptance of its tile policy, and the view then draws the attribution the
+      policy asks for and sends an identifying User-Agent) and *Custom* taking
+      any template — including a `file://` one, which is a local tile set on a
+      drive and a wholly offline map. The reasoning is part 6 of
+      `docs/ORGANISER-DESIGN.md`. Street View stays declined: it needs an
+      account, and there is no keyless equivalent to put in its place.
+- [x] `L-21` **Geo-Tagging** (p. 54). Latitude and longitude read out of the photo's own
       Exif, photos placed on the map by dragging from the Photos pane, a single
       pin repositioned by dragging (a grouped pin not), and Delete Geo-Tag from
       either the pin's bubble or the thumbnail's context menu. The Exif half
-      needs no network and no tiles at all, which is why it leads —
-      *test_a_geotag_is_read_out_of_the_files_own_exif*,
-      *test_placing_a_photo_on_the_map_writes_the_geotag_back_to_the_file*,
-      *test_deleting_a_geotag_clears_it_in_the_file*.
-- [ ] `L-22` **Map boundaries** (p. 57). A named polygon drawn segment by segment and
+      needs no network and no tiles at all, which is why it led —
+      `test_a_geotag_is_read_out_of_the_files_own_exif`,
+      `test_placing_a_photo_on_the_map_writes_the_geotag_back_to_the_file`,
+      `test_deleting_a_geotag_clears_it_in_the_file`,
+      `test_a_grouped_pin_is_not_dragged_but_a_single_one_is`.
+      Placing and deleting **write the file**, as the metadata panel's six do
+      (p. 49): a position is a fact only the user holds, so a geo-tag that lived
+      in `library.sqlite3` alone would be gone with it. A JPEG is rewritten
+      segment by segment, the modification time is put back, and *Delete
+      Geo-Tag* empties the GPS directory and drops the pointer to it rather than
+      writing 0°0′0″ — which is the Gulf of Guinea and not "nowhere", and is how
+      a holiday snap ends up on Null Island in every program that reads the file
+      afterwards. The pin's bubble carries the guide's own two entries —
+      *view slideshow* and *Delete Geo-Tag* — and the slideshow is `L-44`'s own
+      `OrganiserView.slideshow` called with the pin's list rather than a second
+      implementation of it, which is what that method's docstring says it is
+      there for.
+- [x] `L-22` **Map boundaries** (p. 57). A named polygon drawn segment by segment and
       closed on its first point, then used as a smart-album condition so an album
       can be "photos taken on Paradise Island". The geometry — point in polygon,
       over the catalogue's latitude and longitude — needs no map to test and is
       where this box's weight is —
-      *test_a_map_boundary_is_a_named_polygon*,
-      *test_a_smart_album_restricted_to_a_boundary_holds_only_photos_inside_it*.
+      `test_a_map_boundary_is_a_named_polygon`,
+      `test_a_smart_album_restricted_to_a_boundary_holds_only_photos_inside_it`.
+      This is the `boundary` slot `L-10` left open, filled the way that box
+      promised: one key in `organiser.CONDITION_SQL` and one function on the
+      connection, and nothing else about smart albums changed. The polygon is
+      read at **query** time rather than bound into the album when it was saved,
+      so redrawing the outline changes which photos the album holds; the
+      condition stores the boundary's id, so renaming it does not empty the
+      album; a point on the line the user drew counts as inside; a boundary
+      across the 180th meridian is not read as one wrapped the long way round
+      the world; and a photo with **no** geo-tag is neither inside nor outside,
+      which is the same rule about NULL the date condition states.
 
 ### Chapter 5 — Filtering
 
