@@ -7,7 +7,7 @@ name: Guards
 # for what it runs and why.
 #
 # This job is a required status check on `main` as of JAN-842, which is why
-# the job name below is load-bearing: branch protection names the context
+# the job name below is load-bearing: the ruleset names the context
 # `tools/check-all.py`, so renaming the job silently stops requiring it.
 #
 # Required here does not mean impassable, and the shape of the escape changed
@@ -22,7 +22,10 @@ name: Guards
 # rule violations" to the pusher's terminal and kept nothing. Nothing has
 # bypassed it yet, so the six rows there all read `pass`; the ledger exists and
 # has not been exercised. Twelve pull requests were merged over a red run before
-# any of this existed (JAN-841).
+# any of this existed (JAN-841). A record nobody reads is the same silence in a
+# different place, so the daily board sweep now runs
+# `rule_suite_result=bypass` against all three repositories -- pagedesigner's
+# `tools/bypass-sweep.py` (JAN-876) -- and reports any row to the board.
 #
 # The authoritative gate is still the pre-push hook in tools/hooks/pre-push,
 # which runs the same runner on the machine that produced the artefacts --
