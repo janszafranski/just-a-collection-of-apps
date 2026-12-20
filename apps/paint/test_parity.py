@@ -229,15 +229,57 @@ def fresh_doc(win, w=32, h=32, rgb=(128, 128, 128)):
 
     Cases that mutate the stack call this first, so case order cannot matter --
     which is the only reason one shared window is safe.
+
+    The layer is a **standard** layer, and from JAN-845 it is named like one. It
+    always was one -- nothing in paint.py read the name -- but it used to be
+    called 'Background', and once this app grew X8's real Background layer
+    (opaque, guide p. 22, docs/BACKGROUND-LAYER.md) that name was a claim the
+    layer did not back. The cases below paint, erase and mask on layers[0] and
+    are testing standard-layer behaviour, correctly; they now say so. For a
+    genuine Background layer, use fresh_bg_doc.
     """
     c = win.canvas
-    c.layers = [P.Layer(solid(w, h, rgb), 'Background')]
+    c.layers = [P.Layer(solid(w, h, rgb), 'Layer 1')]
     c.active = 0
     c.sel = None
     c.samplers = []
     c.undo, c.redo = [], []
     c.undo_labels = []
     c.tool = 'brush'
+    c._fit()
+    win.refresh_layers()
+    return c
+
+
+def fresh_bg_doc(win, w=32, h=32, rgb=(128, 128, 128)):
+    """fresh_doc's counterpart: a document whose bottom layer really is X8's
+    **Background** layer (guide p. 22) -- opaque, named 'Background', carrying
+    ``Layer.background``.
+
+    It is built by calling the real ``Canvas.new_image``, not by assembling a
+    ``Layer`` by hand, because the question the Background-layer cases are
+    answering is whether *File > New* produces one. A fixture that set the flag
+    itself would prove only that the flag can be set.
+    """
+    c = win.canvas
+    c.space, c.depth = 'rgb', 8
+    c.new_image(w, h, QColor(*rgb))
+    c.sel = None
+    c.samplers = []
+    c.undo, c.redo = [], []
+    c.undo_labels = []
+    c.tool = 'brush'
+    # Unlike fresh_doc this also resets the brush and the eraser mode, because the
+    # cases below are about which *layer* a stroke lands on and must not inherit
+    # whichever preset the shared window was last left holding. Measured, not
+    # guessed: test_brush_spacing_changes_the_stroke leaves spacing at 400% of the
+    # tip, which on a 24 px segment emits no dab at all, and the first version of
+    # the Background-layer eraser case passed alone and failed in the class for
+    # exactly that reason.
+    c.brush = P.brush_defaults()
+    c.eraser_mode = 'normal'
+    c._dab_carry = None
+    c._pressure = 1.0
     c._fit()
     win.refresh_layers()
     return c
@@ -1955,12 +1997,75 @@ class TestPaintDrawText(unittest.TestCase):
                         'the brush stroke left no paint')
 
     def test_an_eraser_stroke_takes_paint_off(self):
+        """Guide p. 83, second half: "On other layers, they expose transparency."
+
+        The document is a standard layer -- fresh_doc's is, and says so since
+        JAN-845. The Background-layer half of the same sentence is the case
+        below. The assertion here is the one this case has always made.
+        """
         c = fresh_doc(window(), 32, 32, (255, 0, 0))
+        self.assertFalse(c.layers[0].background, 'fresh_doc is meant to be a standard layer')
         c.tool = 'eraser'
         c.size = 8
         c._stroke(QPoint(4, 16), QPoint(28, 16))
         row = [px(c.layers[0].img, x, 16)[3] for x in range(5, 28)]
         self.assertTrue(any(a < 255 for a in row), 'the eraser erased nothing')
+
+    def test_erasing_on_the_background_layer_exposes_the_background_colour(self):
+        """Guide p. 83, first half: "On the Background layer, erased pixels expose
+        the current background colour."
+
+        The other half of the sentence the case above proves. Same stroke, same
+        reads, the only difference being which kind of layer it lands on -- which
+        is the whole content of the claim.
+        """
+        win = window()
+        was_bg = QColor(win.canvas.bg_color)
+        try:
+            c = fresh_bg_doc(win, 32, 32, (255, 0, 0))
+            self.assertTrue(c.layers[0].background, 'File ▸ New did not make a Background layer')
+            win.set_bg_color(QColor(0, 0, 255))
+            c.tool = 'eraser'
+            c.size = 8
+            c._stroke(QPoint(4, 16), QPoint(28, 16))
+            mid = [px(c.layers[0].img, x, 16) for x in range(8, 25)]
+            self.assertTrue(all(p[3] == 255 for p in mid),
+                            'the Background layer stopped being opaque')
+            self.assertTrue(any(p[2] > 200 and p[0] < 60 for p in mid),
+                            f'erasing did not expose the background colour: {mid[:4]}')
+            # ...and away from the stroke the paint is untouched, so this is an eraser
+            # and not a fill.
+            self.assertEqual(px(c.layers[0].img, 1, 1)[:3], (255, 0, 0))
+        finally:
+            win.set_bg_color(was_bg)
+            fresh_doc(win)
+
+    def test_the_tolerance_erasers_promote_the_background_layer_instead(self):
+        """Guide pp. 83-84, the sentence both of them carry: "If you use the tool on
+        the Background layer, it's promoted to a standard layer."
+
+        This is the distinction an eraser-only reading of the box could not have
+        made: only the *Standard* Eraser paints the background colour. These two
+        erase by colour similarity across a region, and they take the layer's
+        opacity claim away rather than honouring it.
+        """
+        if not P.HAS_PIL:
+            self.skipTest('the tolerance erasers need Pillow/NumPy')
+        for mode, run in (('background', lambda c: c._stroke(QPoint(4, 16), QPoint(28, 16))),
+                          ('flood', lambda c: c._flood_erase(QPoint(16, 16)))):
+            with self.subTest(eraser=mode):
+                c = fresh_bg_doc(window(), 32, 32, (255, 0, 0))
+                self.assertTrue(c.layers[0].background)
+                c.tool = 'eraser'; c.eraser_mode = mode; c.size = 8; c.eraser_tol = 40
+                self.addCleanup(setattr, c, 'eraser_mode', 'normal')
+                run(c)
+                self.assertFalse(c.layers[0].background,
+                                 f'the {mode} eraser left the layer claiming to be opaque')
+                self.assertEqual(c.layers[0].name, 'Layer 1',
+                                 'p. 25: the name changes from "Background" to "Layer <number>"')
+                row = [px(c.layers[0].img, x, 16)[3] for x in range(8, 25)]
+                self.assertTrue(any(a == 0 for a in row),
+                                f'the {mode} eraser exposed no transparency')
 
     def test_flood_fill_fills_a_region(self):
         """Guide p. 84 'Filling a region'."""
@@ -3006,6 +3111,159 @@ class TestColourTab(unittest.TestCase):
         finally:
             win.set_color(was_fg)
             win.set_bg_color(was_bg)
+            fresh_doc(win)
+
+    # ---- the Background layer itself (guide pp. 22-25; docs/BACKGROUND-LAYER.md) ----
+    def test_file_new_makes_a_background_layer_but_transparent_does_not(self):
+        """Guide p. 13's Background drop-down is White / Background Colour /
+        Transparent, and p. 22 defines the Background layer as an *opaque*
+        surface. So the third entry is a different document, not a different
+        fill: a transparent bottom layer cannot be that surface, and X8 has
+        transparent-bottomed documents too (p. 13, "When creating an animation,
+        Transparent is often ideal").
+
+        This is the half the old register read as a conflict with this app's
+        eraser, and it is not one."""
+        win = window()
+        try:
+            win.new_in_mode(24, 18, QColor('#ffffff'), 'rgb', 8)
+            self.assertTrue(win.canvas.layers[0].background,
+                            'a white File ▸ New gave no Background layer')
+            self.assertEqual(win.canvas.layers[0].name, 'Background')
+            win.new_in_mode(24, 18, Qt.transparent, 'rgb', 8)
+            self.assertFalse(win.canvas.layers[0].background,
+                             'File ▸ New ▸ Transparent made an "opaque" layer with alpha 0')
+            self.assertEqual(win.canvas.layers[0].name, 'Layer 1',
+                             'a standard layer should not be called Background')
+            self.assertEqual(px(win.canvas.layers[0].img, 4, 4)[3], 0)
+        finally:
+            fresh_doc(win)
+
+    def test_promote_to_layer_and_layer_to_background_round_trip(self):
+        """Guide p. 25's pair, in both directions: Promote to Layer renames
+        "Background" to "Layer <number>" and makes it hold transparency; Layer to
+        Background takes it back, filling what it held with the background
+        colour, because that is the whole of what the flag claims."""
+        win = window()
+        was_bg = QColor(win.canvas.bg_color)
+        try:
+            c = fresh_bg_doc(win, 16, 16, (255, 0, 0))
+            win.set_bg_color(QColor(0, 255, 0))
+            self.assertTrue(c.promote_background(), 'nothing was promoted')
+            self.assertFalse(c.layers[0].background)
+            self.assertEqual(c.layers[0].name, 'Layer 1')
+            # it really holds transparency now
+            c.tool = 'eraser'; c.size = 8
+            c._stroke(QPoint(2, 8), QPoint(14, 8))
+            self.assertTrue(any(px(c.layers[0].img, x, 8)[3] < 255 for x in range(4, 13)),
+                            'the promoted layer still refuses transparency')
+            self.assertTrue(c.layer_to_background(), 'nothing was converted back')
+            self.assertTrue(c.layers[0].background)
+            self.assertEqual(c.layers[0].name, 'Background')
+            row = [px(c.layers[0].img, x, 8) for x in range(4, 13)]
+            self.assertTrue(all(p[3] == 255 for p in row),
+                            'Layer to Background left transparency behind')
+            self.assertTrue(any(p[1] > 200 and p[0] < 60 for p in row),
+                            f'the hole was not filled with the background colour: {row[:3]}')
+        finally:
+            win.set_bg_color(was_bg)
+            fresh_doc(win)
+
+    def test_the_background_layer_refuses_a_mask_and_effects(self):
+        """Guide p. 25 qualifies Add Layer Mask and Add Layer Effects with "(not a
+        Background layer)" each. Both are transparency features, which is the one
+        thing p. 22's surface promises not to hold -- so this is the layer model
+        agreeing with itself, not three unrelated greyed-out buttons.
+
+        Add Layer Depth Map, the third of p. 25's three, is not here: this app has
+        no depth maps, so there is nothing to gate (docs/BACKGROUND-LAYER.md)."""
+        win = window()
+        try:
+            c = fresh_bg_doc(win, 16, 16, (255, 0, 0))
+            c.add_mask(False)
+            self.assertIsNone(c.layers[0].mask, 'the Background layer took a mask')
+            self.assertFalse(c.edit_mask)
+            win.refresh_layers()
+            self.assertFalse(win.add_mask_btn.isEnabled(),
+                             'Add Mask is live on a Background layer')
+            self.assertFalse(win.add_mask_sel_btn.isEnabled())
+            # ...and it comes back the moment the layer is promoted
+            c.promote_background()
+            self.assertTrue(win.add_mask_btn.isEnabled(),
+                            'Add Mask stayed dead on a promoted layer')
+            c.add_mask(False)
+            self.assertIsNotNone(c.layers[0].mask)
+        finally:
+            fresh_doc(win)
+
+    def test_growing_the_canvas_fills_the_background_layer_with_the_colour(self):
+        """Guide p. 68: "If the canvas size is increased, the new canvas area is
+        filled (on the Background layer) with the current background colour and
+        (on standard layers) with transparency." Both halves, one document."""
+        win = window()
+        was_bg = QColor(win.canvas.bg_color)
+        try:
+            c = fresh_bg_doc(win, 16, 16, (255, 0, 0))
+            win.set_bg_color(QColor(0, 0, 255))
+            c.add_layer()                       # a standard layer above it
+            c.set_canvas_size(32, 32)
+            grown = px(c.layers[0].img, 28, 28)
+            self.assertEqual(grown[3], 255, 'the grown Background area is transparent')
+            self.assertEqual(grown[:3], (0, 0, 255),
+                             f'the grown area is not the background colour: {grown}')
+            self.assertEqual(px(c.layers[0].img, 4, 4)[:3], (255, 0, 0),
+                             'growing the canvas repainted the old pixels')
+            self.assertEqual(px(c.layers[1].img, 28, 28)[3], 0,
+                             'the standard layer grew opaque instead of transparent')
+        finally:
+            win.set_bg_color(was_bg)
+            fresh_doc(win)
+
+    def test_the_background_flag_survives_a_project_round_trip(self):
+        """A .pcanvas reopens as the document it was saved as -- otherwise the
+        eraser would change behaviour across a save, which is the kind of thing
+        a flag that is not serialised does. A pre-1.36 file carries no such key
+        and loads with it clear, which is honestly what those documents were."""
+        win = window()
+        try:
+            c = fresh_bg_doc(win, 8, 8, (255, 0, 0))
+            c.add_layer()
+            blob = c.serialize_project()
+            self.assertTrue(blob['layers'][0].get('background'),
+                            'the Background layer did not serialise its flag')
+            self.assertNotIn('background', blob['layers'][1],
+                             'a standard layer wrote the key, so old files are not unchanged')
+            fresh_doc(win)                      # wipe it, then read it back
+            self.assertTrue(c.load_project_data(blob))
+            self.assertTrue(c.layers[0].background, 'the flag was lost on reload')
+            self.assertFalse(c.layers[1].background)
+            # a file written before this existed loads as a standard layer
+            legacy = {k: v for k, v in blob.items()}
+            legacy['layers'] = [{k: v for k, v in L.items() if k != 'background'}
+                                for L in blob['layers']]
+            self.assertTrue(c.load_project_data(legacy))
+            self.assertFalse(c.layers[0].background,
+                             'a pre-1.36 file was given a Background layer it never had')
+        finally:
+            fresh_doc(win)
+
+    def test_an_undo_keeps_the_background_flag_and_the_effect_stack(self):
+        """A 'full' undo entry is a deep copy of the stack, and it copies every
+        field by keyword. It used to copy by position and the list was one short
+        of the signature -- so an effect stack landed in ``shape`` and the layer
+        came back off the undo stack with no effects at all, a re-editable effect
+        lost by pressing Ctrl+Z. Measured and fixed with the flag that would have
+        inherited the same trap (JAN-845)."""
+        win = window()
+        try:
+            c = fresh_bg_doc(win, 8, 8, (255, 0, 0))
+            c.layers[0].effects = [{'kind': 'dropshadow', 'params': {}, 'on': False}]
+            copied = c._copy_layers()[0]
+            self.assertTrue(copied.background, 'the undo copy dropped the Background flag')
+            self.assertEqual(len(copied.effects), 1,
+                             'the undo copy dropped the effect stack')
+            self.assertIsNone(copied.shape, 'effects were copied into shape')
+        finally:
             fresh_doc(win)
 
 
