@@ -1337,14 +1337,29 @@ Ticks here follow the file's ordinary rule: every one names a case in
 
 ### Chapter 3 — Organizing: the core of the thing
 
-- [ ] `L-06` **Managing folders** (p. 21). Create, rename, open, and remove a folder
+- [x] `L-06` **Managing folders** (p. 21). Create, rename, open, and remove a folder
       from the Organize tab, with photos dragged between them — and the guide is
       explicit that this is the *real* folder hierarchy, not a view of it:
       "Rename Folder: Changes the folder's name in PhotoStack and Windows", and
       Remove optionally deletes the contents off the disk. A rename that moves a
       file must move the catalogue row with it rather than orphaning it —
-      *test_renaming_a_folder_renames_it_on_disk_and_keeps_the_rows*,
-      *test_removing_a_folder_from_the_library_leaves_the_files_alone_by_default*.
+      `test_renaming_a_folder_renames_it_on_disk_and_keeps_the_rows`,
+      `test_removing_a_folder_from_the_library_leaves_the_files_alone_by_default`.
+      Both halves of every operation: the disk *and* the catalogue, with the
+      order chosen so a failure leaves the Library still describing the disk —
+      rename moves the files first, remove forgets the rows first (JAN-850).
+      `Catalogue.move_rows` carries every row under the folder across keeping
+      the photo ids, so the rating, the tags, the captions and the album
+      memberships survive a rename; the first case asserts all four back, and
+      asserts a rescan of the renamed tree then has nothing to do. The
+      destructive half of Remove is asked for by name and goes to the XDG
+      Trash **whole**, with the `.trashinfo` that makes *Restore* work, rather
+      than walking the tree and unlinking. *What this tick does not cover*: the
+      drag between folders is `organiser.move_photos`, and a tree that accepts
+      a **drop** is still to come — the Organize tab reaches all four operations
+      from its context menu and from the Library menu, and the photos it moves
+      take their rows with them, but the gesture that starts the move is a menu
+      entry rather than a drag.
 - [x] `L-07` **Viewing photos in the Library** (p. 22). The thumbnail grid itself: a
       hover flyout carrying the file's metadata, double-click to maximise within
       the Library and again to come back, Page Up / Page Down through the grid
@@ -1368,23 +1383,52 @@ Ticks here follow the file's ordinary rule: every one names a case in
       here only as far as the title-bar gesture needs it — grouping by folder,
       date, file type and rating. The *Grouping photos* box below owns the other
       keys, the collapse, the arrows and the Auto, and is not ticked by this one.
-- [ ] `L-09` **Creating albums** (p. 25). Named albums that are independent of folder,
+- [x] `L-09` **Creating albums** (p. 25). Named albums that are independent of folder,
       date, tag and rating, with a photo free to be in several of them without
       being copied; create empty, from the selection, or from the Quick album;
       rename and delete; populate by dragging either way round; *Delete from
       Album* without deleting the photo. Plus the **Quick album** (p. 28), which
       is a fixed album that cannot be renamed or deleted, filled by clicking the
-      corner of a thumbnail — *test_a_photo_can_sit_in_two_albums_without_being_copied*,
-      *test_removing_from_an_album_keeps_the_photo*,
-      *test_the_quick_album_cannot_be_renamed_or_deleted*.
-- [ ] `L-10` **Creating smart albums** (p. 29). A saved search, not a list: conditions
+      corner of a thumbnail — `test_a_photo_can_sit_in_two_albums_without_being_copied`,
+      `test_removing_from_an_album_keeps_the_photo`,
+      `test_the_quick_album_cannot_be_renamed_or_deleted`.
+      "Without being copied" is a claim about files, so the first case counts
+      the files on the disk either side of a photo joining three albums
+      (JAN-850). The Quick album's two refusals are refusals and not silence:
+      `rename_album` and `delete_album` raise for it, `create_album` refuses to
+      make a second one, and the same two gestures on an ordinary album do not
+      refuse — which is what makes the refusal about the Quick album rather than
+      about albums. The corner (p. 28) is driven through the grid's own mouse
+      handler, in the cell's **top-left** so it cannot land on the badge that
+      reports it, and it deliberately does not select: p. 28 is collecting
+      photos as you pass them. *What this tick does not cover*: the populate
+      gesture is *Add the Selection* on the Organize tab's context menu rather
+      than a drop on the tree, as in **L-06**.
+- [x] `L-10` **Creating smart albums** (p. 29). A saved search, not a list: conditions
       over Date Taken (on / before / after / between / since), File Format, Name,
       Tag, Rating and map boundary (p. 57), combined with AND or OR, re-evaluated
       so that a photo imported later and matching joins the album by itself.
       Editable afterwards, condition by condition. This is the box the catalogue's
-      schema exists for — *test_a_smart_album_is_a_query_not_a_list*,
-      *test_a_photo_imported_later_joins_a_smart_album_it_matches*,
-      *test_smart_album_conditions_combine_with_and_and_or*.
+      schema exists for — `test_a_smart_album_is_a_query_not_a_list`,
+      `test_a_photo_imported_later_joins_a_smart_album_it_matches`,
+      `test_smart_album_conditions_combine_with_and_and_or`.
+      `album_photo` holds **nothing** for a smart album and the cases assert
+      that table is empty throughout, because a saved search that quietly
+      materialises itself is the one thing that would make "joins by itself"
+      false (JAN-850). The second case drives all three routes a photo takes
+      into the catalogue — import, *Include folder*, and the rescan that notices
+      a file written while the app was closed — because each is a different code
+      path and a hook-based implementation would pass for whichever one somebody
+      remembered; it also asserts the other direction, a photo that stops
+      matching leaving by itself. An album with no conditions matches *nothing*
+      rather than everything. Two decisions worth reading in `organiser.py`:
+      `since` is relative and measured at every read, which is why the guide
+      lists it beside the absolute `after`; and the **map boundary is a slot,
+      not a stub** — `boundary` is in `CONDITION_FIELDS`, absent from
+      `CONDITION_SQL`, normalises and saves so an album written by a build with
+      the Map view survives one without it, and *raises* rather than matching
+      nothing when asked to run. The *Mapping* box below fills it by adding one
+      key.
 - [x] `L-11` **Changing thumbnail display** (p. 32). View ▸ Photo Details, per detail
       and an All: Rating, Date Taken, Time Taken and the rest written on the
       thumbnail, plus the overlay badges that say a photo is tagged, in an
