@@ -861,6 +861,35 @@ def capture(full=True):
     except Exception as e:
         print("library picker capture failed:", e)
 
+    # Import Raw — there is no camera raw file on this machine (the sweep is in
+    # apps/paint/docs/RAW-DECODER.md), so the capture develops the parity suite's
+    # synthesised Bayer DNG rather than a vendor sample: `_dng_bytes()` writes the
+    # ~25 TIFF tags LibRaw sniffs, through exactly the recognition a Canon .cr2
+    # goes through. Bigger than the suite's 64×48 only because a figure is looked
+    # at rather than asserted against. test_parity imports `paint`, which this
+    # script has already loaded by path — hand it that same module rather than let
+    # it load a second copy.
+    #
+    # The develop needs rawpy, which is optional (install.sh adds it best-effort,
+    # like OpenCV). Without it there is nothing to develop and no figure: the
+    # section is written to stand on its own, and fig(None) is the empty string.
+    try:
+        if not PC.HAS_RAWPY:
+            raise RuntimeError("no raw decoder installed — Import Raw figure skipped")
+        import tempfile as _tf3
+        sys.modules.setdefault("paint", PC)
+        sys.path.insert(0, str(ROOT / "apps" / "paint"))
+        import test_parity as _TP
+        _rawdir = _tf3.mkdtemp(prefix="paintmanual_raw_")
+        _rawfile = os.path.join(_rawdir, "sensor-reading.dng")
+        with open(_rawfile, "wb") as _fh:
+            _fh.write(_TP._dng_bytes(w=480, h=320))
+        # The real open path, so the dialog is built the way Jan's is. Its exec()
+        # is the captured one, which answers "cancelled" — no document is opened.
+        drive(w2.open_raw_path, _rawfile)
+    except Exception as e:
+        print("import raw capture failed:", e)
+
     # --- What's New (Nov 2026) dialogs: drive the real commands so the new
     # chapter can illustrate a few headline features. Reseed the photographic
     # scene first so the live previews have a real picture to work on.
@@ -1074,6 +1103,84 @@ and open a photo straight into PAINTcanvas — no hunting through folders.</p>
 {fig(dlg('Open from Library'), 'The Image Library picker: browse your stock-photo collections by category and click a thumbnail to open it.')}
 {note('Thumbnails are decoded small and fast, so even a library of thousands of high-resolution photos scrolls smoothly. The library is read straight from disk — nothing is copied until you edit and save.')}
 {tip('No library yet? The same dialog has a <b>Browse for an image…</b> button to open any image file on your computer.')}"""),
+      ("Opening a camera raw file", f"""
+<p>A <b>camera raw</b> file — a <code>.dng</code>, <code>.cr2</code>, <code>.nef</code>,
+<code>.arw</code> and a couple of dozen more — is not a picture yet. It is the sensor's own
+reading: one brightness per pixel, behind a grid of red, green and blue filters, with none of the
+decisions a JPEG has already had taken for it. Turning that reading into a picture is called
+<b>developing</b> it, and <i>every</i> choice in the develop is still yours — how white is white,
+how bright the shot is, what to do with a blown sky. That is why a raw file does not drop straight
+onto the canvas: <b>File ▸ Import Raw…</b> shows you the develop first, and the canvas gets its
+result.</p>
+{fig(dlg('Import Raw — sensor-reading.dng'),
+     'The Import Raw dialog: the developing picture, its histogram and the clipping figure on the left; the five filters and the Output format section on the right.')}
+{proc('develop and open a raw file',
+  'Choose <b>File ▸ Import Raw…</b> and pick the file. (<b>File ▸ Open…</b> arrives at the same dialog — Import Raw simply filters the chooser down to the formats the decoder reads.)',
+  'Watch the <b>preview</b> on the left: it re-develops itself every time you change a setting.',
+  'Switch on the <b>filters</b> you need in the right-hand column and adjust them — they are described in the next section.',
+  'Set <b>Output format</b> ▸ <b>Bit depth</b> and <b>Colour space</b>.',
+  'Click <b>Open</b>. The developed picture arrives as a new document on a single <b>Background</b> layer.')}
+<p>The document keeps the raw file's name, but never its file: <b>Save</b> on a developed raw
+behaves as <b>Save As…</b>, so your PNG or JPEG goes somewhere new and the sensor reading is left
+exactly as the camera wrote it.</p>
+{tip('The preview develops at half size, which is what makes it answerable at all on a 24-megapixel file; <b>Open</b> then develops once more at full size with the settings you left. So judge colour and exposure from the preview, but not fine detail or noise at 100%.')}
+{note('Import Raw needs a raw decoder (LibRaw, through <i>rawpy</i>) — exactly like Photo Merge and OpenCV above. The installer adds it automatically; if it is somehow missing, Import Raw says in one line what to install, and a raw file opened with <b>File ▸ Open…</b> still opens wherever your system can read the format — undeveloped, at the decoder’s own defaults, with none of this dialog — and the status bar says so once.')}"""),
+      ("The Import Raw filters", f"""
+<p>Down the right of the dialog are five filters, in the order the develop applies them. Each has
+<b>two separate controls in its title bar</b>, and they do different things:</p>
+<ul>
+<li>the <b>tick box</b> on the title <b>enables</b> the filter. Unticked, its settings grey out and
+the decoder is told nothing at all about it — so its own default stands. An enabled filter sitting
+at its default is <i>not</i> the same thing: the first is a choice, the second is a default;</li>
+<li>the <b>arrow</b> at the right-hand end of the row <b>collapses</b> the filter, hiding its
+settings to make room on screen. A collapsed filter is still switched on and still applied — that
+is the point of having both controls.</li>
+</ul>
+<p>The five filters:</p>
+<ul>
+<li><b>White balance</b> — what the develop should treat as neutral. <b>Source</b> offers
+<i>As shot</i> (the multipliers the camera recorded, and the default), <i>Auto</i> (let the decoder
+work one out), <i>Daylight</i>, and <i>Custom</i> — which is when the <b>Temperature</b> and
+<b>Tint</b> sliders take over, warm to the right, green–magenta on tint.</li>
+<li><b>Lighting</b> — exposure and brightness. <b>Auto level</b> is on by default and sets sensible
+levels before you touch anything; <b>Exposure</b> runs in stops, as a photographer counts them,
+from −2 to +3; <b>Brightness</b> scales the result afterwards.</li>
+<li><b>Highlight recovery</b> — what to do where the sensor ran out of range. <b>Mode</b> is
+<i>Clip</i> (throw it away, the decoder's default), <i>Ignore</i>, <i>Blend</i> or
+<i>Reconstruct</i>, in increasing order of effort, and <b>Preserve</b> pulls the brightest tones
+down to make room for what is recovered.</li>
+<li><b>Noise reduction</b> — <b>Before demosaic</b> (<i>Off</i>, <i>Light</i>, <i>Full</i>) works on
+the sensor reading itself, where the noise actually is, which no filter applied to the finished
+picture can do. <b>Wavelet threshold</b> is a second, gentler denoise over the same reading, and
+<b>Median passes</b> clean up the colour speckle the demosaic itself leaves behind.</li>
+<li><b>Chromatic aberration</b> — the coloured fringing a lens leaves on hard edges, corrected by
+rescaling the red and blue channels a fraction against green. The two sliders move by thousandths;
+nudge them while watching a high-contrast edge in the preview.</li>
+</ul>
+<p><b>Output format</b> sits under the filters. <b>Bit depth</b> is 16 bits/channel by default,
+which keeps the most colour information for the develop to work with, or 8 if you prefer; <b>Colour
+space</b> offers <b>sRGB</b> (right for screens and the web, and the default), <b>AdobeRGB</b>,
+<b>ProPhoto</b> and <b>WideGamut</b> — the larger spaces hold more colours and are for
+colour-managed, professional work, where everything downstream knows which space it is being
+handed.</p>
+{note('The develop runs at the depth you ask for, and the histogram and the clipping figure are read off that — but the picture that lands on the canvas is 8 bits per channel. PAINTcanvas does have 16-bit documents (<b>Image ▸ Colour Mode</b>); a develop is not yet handed straight to one, and when a 16-bit develop is brought down for the document the status bar says so rather than claiming a depth the document has not got.')}
+<p><b>The histogram and the clipping figure.</b> Under the preview is a live histogram of the
+developed picture — a count of how many pixels sit at each brightness, dark on the left, bright on
+the right — with a drop-down to show <i>Luminosity</i>, all of <i>RGB</i> at once, or one channel
+alone. Under that is a line giving the picture's size, the sensor's colour filter array, the depth
+it was developed at, and the figure that matters most — <b>the percentage of pixels clipped at the
+top of the range</b>, which the dialog states outright rather than leaving you to read it off the
+shape of a graph.</p>
+<p>Clipped means <i>ran out of range</i> — pure white, with no detail left in it. A percent or two
+on a specular highlight (a glint off chrome, the sun on water) is normal and nothing to fix. A
+large figure means the shot is overexposed, and the brightest areas of this develop hold nothing
+to recover later, however you adjust them afterwards.</p>
+{proc('bring a high clipping figure down',
+  'Turn on <b>Highlight recovery</b> and try <b>Blend</b>, then <b>Reconstruct</b> — the sensor often holds detail the default <i>Clip</i> mode throws away.',
+  'Raise <b>Preserve</b> to pull the brightest tones down into range.',
+  'Lower <b>Exposure</b> in <b>Lighting</b>, by a third of a stop at a time, watching the figure.',
+  'If it will not come down, the highlights are genuinely blown in the original — develop for the rest of the picture instead.')}
+{tip('Switch the histogram to <b>RGB</b> if the figure is high but the picture looks fine: it is often one channel alone — a saturated red flower, a blue sky — that has run out, and a touch of <b>White balance</b> fixes that where exposure would only make the whole picture darker.')}"""),
       ("Merging photos to a panorama", f"""
 <p>When you have several overlapping photos of a wide scene — a landscape, a street, a room — <b>File ▸ Merge
 Photos to Panorama…</b> stitches them into one wide picture automatically, in the spirit of Serif’s
@@ -2187,7 +2294,8 @@ behind to the largest clean rectangle automatically — so a stitched panorama i
     ch.append(("Appendix A — Menu Reference", "<p class='lede'>Every menu and what each command does.</p>", [
       ("File and Edit", """<table class="ref"><tr><th>Command</th><th>What it does</th></tr>
 <tr><td>File ▸ New…</td><td>Start a new picture — size preset, background colour or transparent</td></tr>
-<tr><td>File ▸ Open…</td><td>Open a PNG, JPEG, BMP, GIF or WebP</td></tr>
+<tr><td>File ▸ Open…</td><td>Open a PNG, JPEG, BMP, GIF or WebP — or a camera raw file, through Import Raw</td></tr>
+<tr><td>File ▸ Import Raw…</td><td>Develop a camera raw file — white balance, lighting, highlight recovery, noise reduction, chromatic aberration, bit depth and colour space — and open the result</td></tr>
 <tr><td>File ▸ Save / Save As…</td><td>Save as PNG (keeps transparency) or JPEG</td></tr>
 <tr><td>File ▸ Export…</td><td>Export as PNG / JPEG / WEBP / GIF / BMP with a quality slider and transparency toggle</td></tr>
 <tr><td>File ▸ Reduce File Size (optimise)…</td><td>Save-for-web: AVIF / WebP / JPEG / PNG, target size or quality, optional downscale, strip metadata</td></tr>
@@ -2329,7 +2437,9 @@ Colour</b> and <b>Gradient Map</b>, plus <b>15 more blend modes</b>.</li>
 <p>Everything new is explained in the User Guide's <b>What's New — November 2026</b> chapter.</p>"""))
     S.append(("Start a picture", f"""
 <p>Choose <b>File ▸ New…</b> and pick a size — or tick <b>Transparent background</b> for a logo or cut-out.
-Or <b>File ▸ Open…</b> an existing photo.</p>
+Or <b>File ▸ Open…</b> an existing photo. A <b>camera raw</b> file goes through <b>File ▸ Import Raw…</b>,
+which develops it — white balance, exposure, highlight recovery — before it reaches the canvas; the User
+Guide has the whole dialog.</p>
 {f('workspace', 'The workspace: tools on the left, the paint toolbar on top, Layers on the right.')}"""))
     S.append(("Meet the tools", f"""
 <p>The vertical <b>tool palette</b> holds every tool — brush, eraser, shapes, fill, gradient, the
@@ -2554,6 +2664,8 @@ def build_index(numbered):
     TERMS = ["brush", "eraser", "line", "rectangle", "ellipse", "fill", "gradient", "pick colour",
              "text", "clone", "red-eye", "dodge", "burn", "oil brush", "smudge", "palette knife",
              "wet-on-wet", "natural media", "panorama", "stitch",
+             "camera raw", "develop", "white balance", "highlight recovery", "noise reduction",
+             "chromatic aberration", "histogram", "clipping", "bit depth", "colour space",
              "selection", "marquee", "cutout",
              "cutout studio", "smart mask", "scribble", "feather", "grabcut", "transparency",
              "layer", "opacity", "blend", "merge", "flatten",
