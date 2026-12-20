@@ -534,27 +534,49 @@ def theme_desktop_polarity():
 
 
 def theme_repolish():
-    """Re-parse every stylesheet that names a palette role, after a scheme change.
+    """Re-apply every scheme-dependent stylesheet in the app, in this turn.
 
-    Measured on JAN-206, and it is the half of cfa119f nobody had seen yet: Qt
-    resolves `palette(mid)` inside a stylesheet when the *sheet* is parsed and
-    then keeps the colour. Changing the application palette afterwards does not
-    reach it. So GRAPHICartist's canvas desk --
-    `QScrollArea{background:palette(mid)}` -- stayed on the dark scheme's
-    #47464f with a light window behind it, while everything Qt draws itself had
-    already repainted.
+    Two jobs, and the suite needs both on the *first* switch rather than the next
+    one.
 
-    Setting the same string again is enough to make Qt re-resolve it. One walk
-    here fixes every such sheet in the app at once, which is the alternative to
-    routing a hundred call sites through `flat_restyle` for a colour that was
-    never computed in the first place.
+    **Re-parse the sheets that name a palette role.** Measured on JAN-206, and it
+    is the half of cfa119f nobody had seen yet: Qt resolves `palette(mid)` inside
+    a stylesheet when the *sheet* is parsed and then keeps the colour. Changing
+    the application palette afterwards does not reach it. So GRAPHICartist's
+    canvas desk -- `QScrollArea{background:palette(mid)}` -- stayed on the dark
+    scheme's #47464f with a light window behind it, while everything Qt draws
+    itself had already repainted. Setting the same string again is enough to make
+    Qt re-resolve it.
+
+    **Re-run every recorded `flat_restyle`, whether or not its widget heard
+    anything.** This is JAN-751, and it is why a tab bar was a style behind. A
+    widget wearing a stylesheet has the sheet's own colours written into its
+    palette by `QStyleSheetStyle::polish()`, so its resolved palette never moves
+    and Qt sends it no palette event at all -- measured, a styled QTabBar heard
+    zero events across an `app.setPalette()` where a plain QLabel beside it heard
+    PaletteChange. With the filter mute, a kit surface used to be rebuilt only as
+    a side effect of the walk above re-setting its sheet, which reaches it *only*
+    if the sheet happens to name a role; `flat_menubar` and `flat_scroll` resolve
+    every colour and name none, so those two waited for the posted
+    ApplicationPaletteChange on their top-level anchor and arrived a turn late.
+    Driving the restyles from here instead puts the whole app on the new scheme
+    before this function returns.
+
+    Order matters: the restyle recomputes the tones and sets the sheet, and only a
+    sheet it did *not* rewrite still needs re-parsing for its `palette(...)`
+    references -- so doing it second and skipping what already moved keeps this
+    walk at roughly the cost it had.
     """
     for w in _TApp.allWidgets():
         try:
+            before = w.styleSheet()
+            restyle = getattr(w, '_flat_restyle', None)
+            if restyle is not None:
+                restyle()                   # the filter is mute; this is the path
             sheet = w.styleSheet()
         except RuntimeError:
             continue                        # deleted underneath us mid-walk
-        if sheet and 'palette(' in sheet:
+        if sheet and sheet == before and 'palette(' in sheet:
             w.setStyleSheet(sheet)
 
 
@@ -756,10 +778,14 @@ class _ThemeFollower(_TObject):
         first = self._wearing is None
         self._wearing = mark
         self._app.setPalette(pal)
-        # setPalette delivers ApplicationPaletteChange synchronously, so every
-        # flat_restyle() has already rebuilt its computed tones by here; this
-        # picks up the sheets that only *name* a role. Not on the first apply:
-        # that one runs before any window exists.
+        # ApplicationPaletteChange is *posted*, not sent: measured on JAN-751,
+        # nothing at all had heard it by the line below and everything arrived on
+        # the next turn of the event loop. The comment that used to sit here said
+        # the opposite and left this walk mopping up after rebuilds that had not
+        # happened yet, which is why a switch landed a turn -- or, for a widget
+        # whose sheet pins its palette, a whole switch -- late. So this is not a
+        # follow-up to the event; it is the apply, and it does the work itself.
+        # Not on the first one: that runs before any window exists.
         if not first:
             theme_repolish()
 
@@ -1095,7 +1121,7 @@ def calls(text, name):
 #: does not need a compositor. The thing offscreen cannot do -- see the desktop
 #: at all -- is why JAN-206's own verification was done under wayland.
 PROBE = r'''
-import importlib.util, json, os, shutil, sys, tempfile, time
+import importlib.util, json, os, re, shutil, sys, tempfile, time
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ['JUSTA_THEME'] = 'auto'
 from PySide6.QtWidgets import QApplication
@@ -1307,6 +1333,67 @@ install(dark_fx)
 settle(hexof(dark, 'surfaceContainer'), 'second scheme change (the rename a path watch misses)')
 install(light_fx)
 settle(hexof(light, 'surfaceContainer'), 'third scheme change')
+
+# 5b. JAN-751: the surfaces the *kit* paints have to follow on the **first**
+#     switch, not the one after it. Case 5a covers a sheet that only names a
+#     role, and `theme_repolish` re-parses those. These are the ones it cannot
+#     reach that way: a kit surface resolves its tone to a literal, and the
+#     sheet carrying that literal is what pins the widget's palette, so the
+#     widget's resolved palette never moves and Qt sends it no palette event at
+#     all -- a styled QTabBar heard zero events across an app.setPalette() where
+#     a plain QLabel beside it heard PaletteChange. Its `_FlatRestyler` is
+#     therefore mute and `theme_repolish` has to drive the restyle itself.
+#
+#     Jan reported both halves of that on 18 December: the tab bar boxes keeping
+#     the old colour and then taking it up on the next switch, and a desk that
+#     never moved at all -- `flat_desk` reads `w.palette()`, which its own last
+#     sheet had pinned, so it recomputed the previous desk for ever.
+#
+#     Nothing is processed between `settle` returning and the assertions, which
+#     is the "same event loop turn" half: settle stops on the turn the palette
+#     moved, so anything still stale here is a switch behind.
+from PySide6.QtWidgets import QMainWindow, QDockWidget, QLabel, QTabBar
+from PySide6.QtCore import Qt
+kitwin = QMainWindow()
+dock_a = QDockWidget('Swatches', kitwin); dock_a.setWidget(QLabel('a'))
+dock_b = QDockWidget('Layers', kitwin); dock_b.setWidget(QLabel('b'))
+kitwin.addDockWidget(Qt.RightDockWidgetArea, dock_a)
+kitwin.addDockWidget(Qt.RightDockWidgetArea, dock_b)
+kitwin.tabifyDockWidget(dock_a, dock_b)
+stage = QScrollArea()
+kitwin.setCentralWidget(stage)
+kitwin.resize(400, 300)
+kitwin.show()
+app.processEvents()
+tabbars = kitwin.findChildren(QTabBar)
+assert tabbars, 'no tabified dock tab bar to measure the switch on'
+tabbar = tabbars[0]
+mod.flat_tabs(tabbar)
+mod.flat_desk(stage)
+
+def kit_wants():
+    """The tab-bar fill and the desk the kit resolves off the palette in force."""
+    return (mod.flat_tone(0), mod.flat_desk_colour(None).name())
+
+def kit_wears():
+    """What those two surfaces are actually wearing, read out of their sheets."""
+    fill = re.search(r'QTabBar\{background:(#[0-9a-f]{6})', tabbar.styleSheet())
+    desk = re.search(r'background:(#[0-9a-f]{6})', stage.styleSheet())
+    assert fill and desk, (f'the kit sheets are unreadable: tab bar '
+                           f'{tabbar.styleSheet()!r}, desk {stage.styleSheet()!r}')
+    return (fill.group(1), desk.group(1))
+
+assert kit_wears() == kit_wants(), \
+    f'the kit surfaces came up wearing {kit_wears()}, not {kit_wants()}'
+for fixture, which, nth in ((dark_fx, dark, 'first'), (light_fx, light, 'second'),
+                            (dark_fx, dark, 'third')):
+    was = kit_wears()
+    install(fixture)
+    settle(hexof(which, 'surfaceContainer'), f'{nth} kit switch')
+    assert kit_wears() == kit_wants(), (
+        f'the {nth} switch left the tab bar and the desk wearing {kit_wears()} '
+        f'(they were {was}) where the kit now resolves {kit_wants()} -- a switch '
+        f'behind, which is JAN-751')
 
 # 6. The menu is three modes, exclusive, with Follow desktop ticked by default.
 menu = mod.theme_menu()
