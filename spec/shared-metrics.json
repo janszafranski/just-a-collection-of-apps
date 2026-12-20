@@ -3,7 +3,8 @@
   "$why": [
     "The colour half of JAN-204 converged and the metrics did not come with it. Each",
     "build had grown its own radius scale: the same button was 6px round in the Python",
-    "suite, 3px in PAGEdesigner and 4px in GRAPHICartist, and a dialog was 6, 6 and 8.",
+    "suite, 3px in PAGEdesigner and 4px in just a... GRAPHICartist, and a dialog was 6,",
+    "6 and 8.",
     "Three green guards in three repositories is how that survived, so the values now",
     "live in ONE file that is committed byte-identical to all three repositories, and",
     "each build's own guard reads this file rather than restating the numbers.",
@@ -24,8 +25,8 @@
     "",
     "Each repository also holds itself against it on its own, with no sibling checkout",
     "needed: tools/check-metrics.py here (which tools/check-all.py globs),",
-    "tools/check-metrics.mjs in GRAPHICartist (which tools/run-app.sh runs), and",
-    "tst_theme's theThreeBuildsShareOneRadiusVocabulary in PAGEdesigner.",
+    "tools/check-metrics.mjs in just a... GRAPHICartist (which tools/run-app.sh runs),",
+    "and tst_theme's theThreeBuildsShareOneRadiusVocabulary in PAGEdesigner.",
     "",
     "A local check passing in all three does NOT mean they agree: all three pass if",
     "somebody edits this table in one repository and that build's tokens in the same",
@@ -51,7 +52,7 @@
     },
     "radius-pill": {
       "px": 999,
-      "what": "as round as the box goes. 999 is the CSS idiom and Qt does NOT clamp it — it drops the rounding entirely — so every build turns this into min(999, box / 2) before Qt sees it: flat_pill() in the Python suite, Flat::pill() in PAGEdesigner, Tokens::pill() and the %{pill-*} substitution in GRAPHICartist."
+      "what": "as round as the box goes. 999 is the CSS idiom and Qt does NOT clamp it — it drops the rounding entirely — so every build turns this into min(999, box / 2) before Qt sees it: flat_pill() in the Python suite, Flat::pill() in PAGEdesigner, Tokens::pill() and the %{pill-*} substitution in just a... GRAPHICartist."
     },
     "scrollbar-room": {
       "px": 8,
@@ -117,9 +118,10 @@
     "narrower is the direction of Jan's ask on 5 December across all three code bases:",
     "'The scroll bars throughout the new apps seems too wide. Make them narrower",
     "(possibly practically just lines that grow when hovered over).' And both numbers",
-    "are even, where an inset of 3 is odd — GRAPHICartist's own DESIGN-TOKENS.md §1",
-    "principle 5 requires every metric token to be divisible by 2 so that 150% scaling",
-    "lands on a half pixel at worst, and --scrollbar-inset: 3 was in breach of it.",
+    "are even, where an inset of 3 is odd — just a... GRAPHICartist's own",
+    "DESIGN-TOKENS.md §1 principle 5 requires every metric token to be divisible by 2",
+    "so that 150% scaling lands on a half pixel at worst, and --scrollbar-inset: 3 was",
+    "in breach of it.",
     "",
     "Against: 8 is the smaller hover target. It is still the bar's full width that",
     "fires the hover and not the 4px thumb, so the target is 8px and not 4, and Jan",
