@@ -1182,11 +1182,18 @@ def theme_corner_button(menubar, parent=None):
 # So every tone here is a *relative* step off the live palette, taken in the
 # direction of the text colour: lighter on a dark scheme, darker on Jan's light
 # one. Never a literal, which is what `tools/check-theme.py` is watching for.
-from PySide6.QtCore import QEvent as _FQEvent, QObject as _FQObject, Qt as _FQt
-from PySide6.QtGui import QColor as _FQColor, QPalette as _FQPalette
+from PySide6.QtCore import (QEvent as _FQEvent, QObject as _FQObject,
+                            QSize as _FQSize, Qt as _FQt)
+from PySide6.QtGui import (QColor as _FQColor, QIcon as _FQIcon,
+                           QPainter as _FQPainter, QPalette as _FQPalette,
+                           QPen as _FQPen, QPixmap as _FQPixmap)
 from PySide6.QtWidgets import (QAbstractScrollArea as _FQScrollArea,
-                               QApplication as _FQApp, QFrame as _FQFrame,
-                               QSizePolicy as _FQSizePolicy)
+                               QApplication as _FQApp,
+                               QDockWidget as _FQDock, QFrame as _FQFrame,
+                               QHBoxLayout as _FQHBox, QMenu as _FQMenu,
+                               QSizePolicy as _FQSizePolicy,
+                               QToolButton as _FQToolButton,
+                               QWidget as _FQWidget)
 
 #: Three radii and no others. Flush for anything full-bleed -- panels, docks, list
 #: rows, bars; card for what sits on top of something -- cards, fields, bubbles,
@@ -2271,6 +2278,421 @@ def flat_scroll(w, level=1, extra=''):
 
     flat_restyle(w, sheet)
     return w
+
+
+# --------------------------------------------------------------- dock chrome
+# Jan, 18 December 2026, on WEBcreator: *"The boxes don't have small icons to
+# float them, resize them, swap tabs, etc."* (JAN-752). He reported it on one
+# app; it was true of all five that have docks.
+#
+# The cause was not an omission. Every one of those apps calls
+# `setTitleBarWidget(QWidget())` on its panels on purpose -- the comments say
+# so: "no float diamond or close button -- those let panels accidentally pop
+# into a floating window", and, for the tabified groups, "the tab above it
+# already names the panel, so the in-panel title is redundant" and the strip
+# "wasted height the thumbnail list can use". Both arguments were about Qt's
+# *native* title bar, which is a full text row with Fusion's own buttons on it.
+#
+# **The measurement that settles what this cost.** An empty `QWidget()` title
+# bar is not a thin title bar, it is `0px` tall -- so there was nothing to grab
+# either. Driven through QtTest on a bare QMainWindow, pressing the title area
+# and dragging 260px moves a dock with a populated bar out to a floating window
+# and does *nothing at all* to a dock with the empty one. PAGEdesigner and
+# WEBcreator were carrying `Closable|Movable|Floatable` on all fourteen panels
+# the whole time; the features were there and the chrome that reaches them was
+# not. So "swap tabs, float, resize" was unreachable by any route except the tab
+# bar, and a panel that is not in a tab group had no route at all.
+#
+# So this is the thin strip the two arguments above were asking for: the buttons
+# and no text row. Height comes from the buttons, the title is *painted* rather
+# than put in a QLabel (a label's sizeHint is a floor under the whole dock, and
+# PAGEdesigner/WEBcreator spend real effort getting their docks down to 150px),
+# and it is only drawn when the dock is NOT in a tab group -- when it is, the tab
+# immediately above already says the name, which was the original complaint.
+
+#: One title-bar button, square, in px. Matched to the 18px studio tab icons the
+#: suite already draws rather than to Fusion's title buttons, which are the
+#: chrome this look replaced.
+FLAT_DOCK_BTN = 18
+
+#: The dock separator and the splitter handle, in px. Qt's own is 4 and the
+#: style's grab zone is narrower still, which is the "resize them" half of Jan's
+#: sentence. MOVIEeditor had already answered this for its own splitter with 7px
+#: and a hover tone, before this card existed; that is the figure, and this is
+#: that fix made general.
+FLAT_DOCK_GRIP = 7
+
+#: Which tone rung the grip is. 2 reads as a grip BETWEEN panels -- one step
+#: clear of the list inside them. MOVIEeditor's preview/timeline groove wants
+#: the desk rung instead (-1), because there it is a gap in the window and not
+#: a divider between two surfaces; it passes `rung` to say so rather than
+#: keeping the hand-written copy of this that it had before.
+FLAT_DOCK_GRIP_RUNG = 2
+
+
+def _flat_dock_icon(kind, px=FLAT_DOCK_BTN, colour=None):
+    """One title-bar glyph, drawn rather than typed.
+
+    Procedural for the same reason `_studio_tab_icon` and `_dock_glyph_pixmap`
+    already are in this suite: these land in an 18px box, and a character like
+    U+29C9 is at the mercy of whichever fallback font the session resolves it
+    to -- the apps' one existing typed glyph, the pin on the View toolbars, is
+    an emoji codepoint and lands differently on every machine. Drawn, these are
+    the same shape everywhere, and they take the text colour out of the live
+    palette, so they follow the scheme like the rest of the kit.
+    """
+    pal = _FQApp.palette()
+    fg = _FQColor(colour) if colour is not None else pal.color(_FQPalette.WindowText)
+    pm = _FQPixmap(px, px)
+    pm.fill(_FQt.transparent)
+    p = _FQPainter(pm)
+    p.setRenderHint(_FQPainter.Antialiasing)
+    p.setPen(_FQPen(fg, 1.2))
+    p.setBrush(_FQt.NoBrush)
+    m = px * 0.26                       # the glyph sits in the middle ~half
+    a, b = m, px - m
+    if kind == 'close':                 # an X
+        p.drawLine(a, a, b, b)
+        p.drawLine(b, a, a, b)
+    elif kind == 'float':               # two offset panes: it comes off the edge
+        d = (b - a) * 0.3
+        p.drawRect(a, a + d, b - a - d, b - a - d)
+        p.drawRect(a + d, a, b - a - d, b - a - d)
+    elif kind == 'dock':                # a pane pinned to one side: it goes back
+        p.drawRect(a, a, b - a, b - a)
+        p.fillRect(a, a, (b - a) * 0.34, b - a, fg)
+    elif kind == 'tabs':                # a tab sitting over a pane: which group
+        # The tab is clear of the pane rather than welded to it. Drawn joined --
+        # a filled block across the top of a rectangle -- it reads as a floppy
+        # disk at 18px, which in a row of three is a save button nobody meant.
+        w = b - a
+        p.fillRect(a, a, w * 0.46, max(1.0, px * 0.09), fg)
+        p.drawRect(a, a + px * 0.16, w, w - px * 0.16)
+    p.end()
+    return _FQIcon(pm)
+
+
+class _FlatDockBar(_FQWidget):
+    """The title strip a dock panel wears: tab-group, float and close, and the
+    panel's name when there is no tab above it already saying so.
+
+    `title` is passed in and kept here rather than read back off
+    `dock.windowTitle()`, and that is not belt-and-braces. GRAPHICartist and
+    PAINTcanvas use `windowTitle` as the *transport* for their adaptive tab
+    labels -- `_relabel_tabbar` sets it to `''` on every panel when the tabs
+    collapse to icons, because "Qt re-copies each dock's windowTitle into its
+    tab on every dock layout pass". Twelve of GRAPHICartist's fifteen panels and
+    ten of PAINTcanvas's twelve are sitting on an empty windowTitle in a window
+    that has only just opened. A bar reading that property would be blank on
+    almost every panel in two of the five apps.
+    """
+
+    def __init__(self, dock, title, win, show_title=True):
+        super().__init__(dock)
+        self._dock, self._title, self._win = dock, title, win
+        #: Assets and Colour in PAGEdesigner/WEBcreator draw their own heading
+        #: inside the panel, which is why their strip was taken away in the first
+        #: place ("that strip only left 'Assets' stranded below it"). They still
+        #: get the buttons; they just do not get the name twice. The title is
+        #: recorded on the dock either way, so the *other* panels' tab-group
+        #: menus can still offer "Tab with Assets".
+        self._show_title = show_title
+        row = _FQHBox(self)
+        row.setContentsMargins(6, 0, 1, 0)
+        row.setSpacing(0)
+        row.addStretch(1)
+        self._tabs = self._button('tabs', 'Move this panel to another tab group')
+        self._tabs.setPopupMode(_FQToolButton.InstantPopup)
+        self._menu = _FQMenu(self._tabs)
+        self._menu.aboutToShow.connect(self._fill_menu)
+        self._tabs.setMenu(self._menu)
+        self._float = self._button('float', '')
+        self._float.clicked.connect(
+            lambda: dock.setFloating(not dock.isFloating()))
+        self._shut = self._button('close', 'Close this panel')
+        self._shut.clicked.connect(dock.close)
+        for b in (self._tabs, self._float, self._shut):
+            row.addWidget(b)
+        # A dock is told it has been re-tabbed, re-docked or raised by these
+        # three between them; there is no tabify signal, and the title has to
+        # appear the moment the panel stops having a tab over it.
+        dock.topLevelChanged.connect(self._sync)
+        dock.dockLocationChanged.connect(self._sync)
+        dock.visibilityChanged.connect(self._sync)
+        self._sync()
+
+    def _button(self, kind, tip):
+        b = _FQToolButton(self)
+        b.setAutoRaise(True)
+        b.setFocusPolicy(_FQt.NoFocus)
+        b.setIconSize(_FQSize(FLAT_DOCK_BTN, FLAT_DOCK_BTN))
+        b.setFixedSize(FLAT_DOCK_BTN + 4, FLAT_DOCK_BTN + 2)
+        b.setIcon(_flat_dock_icon(kind))
+        b._flat_kind = kind
+        if tip:
+            b.setToolTip(tip)
+        return b
+
+    def _sync(self, *_):
+        """Follow the dock: the float button flips, and the painted title is for
+        a panel with no tab above it."""
+        floating = self._dock.isFloating()
+        self._float._flat_kind = 'dock' if floating else 'float'
+        self._float.setIcon(_flat_dock_icon(self._float._flat_kind))
+        self._float.setToolTip('Dock this panel back' if floating
+                               else 'Float this panel off the window')
+        self.update()
+
+    def _tabbed(self):
+        win = self._win
+        if win is None or self._dock.isFloating():
+            return False
+        try:
+            return bool(win.tabifiedDockWidgets(self._dock))
+        except (AttributeError, RuntimeError):
+            return False
+
+    def _groups(self):
+        """The window's tab groups, as [(label, [docks])], this panel's own left
+        out. A group is labelled by the first panel in it that has a name, which
+        is the one `flat_dock_titlebar` was given -- see the class docstring for
+        why `windowTitle` is not it."""
+        win, me = self._win, self._dock
+        if win is None:
+            return []
+        out, seen = [], set()
+        for d in win.findChildren(_FQDock):
+            if d in seen or d.isFloating() or not d.isVisible():
+                continue
+            try:
+                group = [d] + list(win.tabifiedDockWidgets(d))
+            except (AttributeError, RuntimeError):
+                continue
+            seen.update(group)
+            if me in group:
+                continue
+            names = [n for n in (x.property('flatDockTitle') for x in group) if n]
+            if names:
+                out.append((names[0], group))
+        return out
+
+    def _fill_menu(self):
+        """Rebuilt on every open: the arrangement it offers is the one the user
+        is looking at, not the one the window started with."""
+        menu, me = self._menu, self._dock
+        menu.clear()
+        for label, group in self._groups():
+            act = menu.addAction(f'Tab with {label}')
+            act.triggered.connect(
+                lambda _=False, lead=group[0]: self._join(lead))
+        areas = (('Move to the left side', _FQt.LeftDockWidgetArea),
+                 ('Move to the right side', _FQt.RightDockWidgetArea),
+                 ('Move to the top', _FQt.TopDockWidgetArea),
+                 ('Move to the bottom', _FQt.BottomDockWidgetArea))
+        allowed = [(t, a) for t, a in areas if me.allowedAreas() & a]
+        if allowed and not menu.isEmpty():
+            menu.addSeparator()
+        here = self._win.dockWidgetArea(me) if self._win is not None else None
+        for text, area in allowed:
+            act = menu.addAction(text)
+            # Already there and on its own is the one case the entry does
+            # nothing; out of a tab group it is still a move.
+            act.setEnabled(area != here or self._tabbed() or me.isFloating())
+            act.triggered.connect(lambda _=False, ar=area: self._move(ar))
+
+    def _join(self, lead):
+        self._dock.setFloating(False)
+        self._win.tabifyDockWidget(lead, self._dock)
+        self._dock.raise_()
+        self._dock.show()
+
+    def _move(self, area):
+        self._dock.setFloating(False)
+        self._win.addDockWidget(area, self._dock)
+        self._dock.show()
+
+    def paintEvent(self, e):
+        """The panel's name, painted and elided, left of the buttons.
+
+        Painted rather than a QLabel because a label's sizeHint becomes a floor
+        under the dock's width, and these apps narrow their docks to 150px on
+        purpose (`resizeDocks`, and `widget.setMinimumWidth(min(..., 150))` in
+        PAGEdesigner's and WEBcreator's `dock()`). A long panel name must cost
+        the dock nothing, so it elides instead.
+        """
+        if self._tabbed() or not self._show_title:
+            return
+        p = _FQPainter(self)
+        p.setPen(self.palette().color(_FQPalette.WindowText))
+        left = self.contentsMargins().left()
+        right = min((b.x() for b in (self._tabs, self._float, self._shut)),
+                    default=self.width())
+        box = self.rect().adjusted(left, 0, right - self.width() - 4, 0)
+        if box.width() > 8:
+            fm = p.fontMetrics()
+            p.drawText(box, _FQt.AlignVCenter | _FQt.AlignLeft,
+                       fm.elidedText(self._title, _FQt.ElideRight, box.width()))
+        p.end()
+
+    def sizeHint(self):
+        return _FQSize(0, FLAT_DOCK_BTN + 2)
+
+
+def flat_dock_titlebar(dock, title, win=None, level=1, show_title=True):
+    """Give `dock` the suite's title strip, and the features it needs to work.
+
+    The features are set here and not left to the caller because the three
+    buttons are only as true as the flags behind them: `setFloating` on a dock
+    without `DockWidgetFloatable` is a no-op that looks exactly like a working
+    button the user is pressing wrong, and `close()` on one without
+    `DockWidgetClosable` is ignored outright -- which is what GRAPHICartist,
+    PAINTcanvas and MOVIEeditor had, all three pinning their panels to
+    `DockWidgetMovable` alone.
+
+    Qt's own default already carries all three, and those `setFeatures` calls
+    are gone from the call sites, so **this line changes nothing today** -- it is
+    here against the next one. `setFeatures(DockWidgetMovable)` is an easy and
+    reasonable-looking line to write beside a `setAllowedAreas`, it is precisely
+    what these three apps wrote, and it silently kills two of the three buttons
+    without touching the strip they sit on. `tools/check-dock-chrome.py --live`
+    is what notices if one is written after this one.
+
+    `title` is the panel's name -- see `_FlatDockBar` for why it is a parameter
+    and not `dock.windowTitle()`. It is also recorded on the dock, so that the
+    *other* panels' tab-group menus can name this one.
+
+    `show_title=False` keeps the name off the strip for a panel that already
+    draws its own heading -- see `_FlatDockBar.__init__`. The buttons are the
+    point of this card and every panel gets them regardless.
+    """
+    dock.setProperty('flatDockTitle', title)
+    dock.setFeatures(dock.features()
+                     | _FQDock.DockWidgetFloatable | _FQDock.DockWidgetClosable
+                     | _FQDock.DockWidgetMovable)
+    bar = _FlatDockBar(dock, title, win if win is not None else dock.parent(),
+                       show_title)
+    name = _flat_id(bar, 'flatdockbar')
+
+    def sheet(b):
+        # The strip is the panel's own tone, so it reads as the top of the panel
+        # rather than as a bar sitting on it; the buttons only appear under the
+        # pointer, which is how this look does hover everywhere else.
+        return (f'#{name}{{background:{flat_tone(level - 1)};border:none;}}'
+                f'#{name} QToolButton{{background:transparent;border:none;'
+                f'border-radius:{FLAT_R_CARD}px;}}'
+                f'#{name} QToolButton:hover{{background:{flat_tone(level + 1)};}}'
+                f'#{name} QToolButton:pressed{{background:{flat_tone(level + 2)};}}'
+                f'#{name} QToolButton::menu-indicator{{image:none;width:0;}}')
+
+    flat_restyle(bar, sheet, anchor=dock)
+    # The glyphs are painted in the text colour, so they are stale the moment the
+    # scheme moves. flat_restyle only rebuilds the sheet, hence this.
+    base = bar._flat_restyle
+
+    def restyle():
+        base()
+        for b in (bar._tabs, bar._float, bar._shut):
+            b.setIcon(_flat_dock_icon(b._flat_kind))
+
+    bar._flat_restyle = restyle
+    dock.setTitleBarWidget(bar)
+    return dock
+
+
+def flat_dock_panel_menu(win, menu, docks=None):
+    """Fill `menu` with a show/hide entry for every panel in `win`.
+
+    The other half of a close button, and not an optional one: a panel you can
+    shut from its own title bar and cannot get back is a worse bug than the
+    missing button was. GRAPHICartist, PAINTcanvas and MOVIEeditor had no
+    per-panel View entry at all -- twenty-seven panels between them with no way
+    back. PAGEdesigner and WEBcreator did have one, hand-written and complete
+    (PAGEdesigner's in two halves, nine in `build_studio` and the five x9 tabs
+    appended by `build_x9_studio` once they exist). Generating it off the live
+    window replaces those two lists with one mechanism and means a panel added
+    later is on the menu the day it is added rather than the day someone
+    remembers.
+
+    `toggleViewAction` is Qt's own and stays checked/unchecked in step with the
+    dock, including when the dock is closed from the strip above.
+
+    **The labels are re-applied every time the menu opens, and that is not
+    belt-and-braces either.** Qt re-copies the dock's `windowTitle` into that
+    action whenever the title changes, so a one-shot `setText` is undone by
+    GRAPHICartist's and PAINTcanvas's `_relabel_tabbar`, which blanks
+    `windowTitle` on a 0ms timer to drive the collapsed tab icons -- measured:
+    `setText('Layers')` then `setWindowTitle('')` leaves the action reading `''`.
+    Thirteen of GRAPHICartist's fifteen entries and eleven of PAINTcanvas's
+    twelve came out blank before this hung the relabel off `aboutToShow`.
+
+    `docks` defaults to every panel the window owns, in the order Qt hands them
+    back, which is the order they were built in.
+    """
+    if docks is None:
+        docks = win.findChildren(_FQDock)
+    pairs = [(d, str(d.property('flatDockTitle') or d.windowTitle()
+                     or d.objectName())) for d in docks]
+
+    def relabel():
+        for d, label in pairs:
+            d.toggleViewAction().setText(label)
+
+    for d, _label in pairs:
+        menu.addAction(d.toggleViewAction())
+    menu.aboutToShow.connect(relabel)
+    relabel()
+    return menu
+
+
+def flat_dock_separators(win, rung=FLAT_DOCK_GRIP_RUNG, extra=''):
+    """Make the dock resize edges visible and grabbable.
+
+    Jan asked for "a visible grip on the splitter, not a 2-pixel hot zone". The
+    grip is a tone band, not dots: a stylesheet can only take an image from a
+    file or a resource, so dots would mean shipping an asset per scheme, and
+    tone is in any case how this look separates every other surface (spec 2.1,
+    "told apart by tone alone"). `FLAT_DOCK_GRIP` px of it, one rung off the
+    panels it divides, and it takes the highlight under the pointer so the edge
+    answers before you press.
+
+    **This sets a stylesheet on the QMainWindow, which PAGEdesigner's and
+    WEBcreator's `style_separators()` says must never happen** -- "a QMainWindow
+    stylesheet (even just for ::separator or QTabBar::tab) can collapse/hide
+    tabbed dock panels ... that is what made the Site file-list panel
+    disappear". That warning is why this is one narrow rule and nothing else,
+    and it was re-measured on PAGEdesigner before being written: with this sheet
+    on, all 14 docks are still visible, the tabbed group still has its 12 tabs,
+    and every dock is the same size to the pixel. `tools/check-dock-chrome.py
+    --live` is that measurement, kept.
+    """
+    def sheet(w):
+        return (f'QMainWindow::separator{{background:{flat_tone(rung)};'
+                f'border:none;width:{FLAT_DOCK_GRIP}px;'
+                f'height:{FLAT_DOCK_GRIP}px;}}'
+                f'QMainWindow::separator:hover{{background:palette(highlight);}}'
+                + extra)
+
+    flat_restyle(win, sheet)
+    return win
+
+
+def flat_splitter(sp, rung=FLAT_DOCK_GRIP_RUNG, extra=''):
+    """The same grip on a QSplitter inside a panel.
+
+    MOVIEeditor's timeline splitter already did exactly this by hand, at the
+    same 7px with a highlight hover, which is where `FLAT_DOCK_GRIP` comes from;
+    the others were on Qt's default and were the hot zone Jan could not find.
+    That app now calls this with its own `rung` instead of carrying the copy.
+    """
+    sp.setHandleWidth(FLAT_DOCK_GRIP)
+    name = _flat_id(sp, 'flatsplit')
+
+    def sheet(s):
+        return (f'#{name}::handle{{background:{flat_tone(rung)};border:none;}}'
+                f'#{name}::handle:hover{{background:palette(highlight);}}' + extra)
+
+    flat_restyle(sp, sheet)
+    return sp
 # --- end flat chrome kit ------------------------------------------------------
 
 # --- control hints kit -- generated by tools/check-hints.py --write -----------
@@ -2610,6 +3032,7 @@ CONTROL_HINTS = {
     'edit title': 'Change the words, font and look of this title clip',
 
     # ---- View ---------------------------------------------------------------
+    'panels': 'Show or hide the side panels one at a time — and bring back one you closed from its title bar',
     'storyboard': 'Show the film as a row of cards, one per clip, instead of as a '
                   'timeline — easier for ordering, no use for timing',
     'show levels meter': 'Show the bouncing audio meter beside the preview, so a '
@@ -7933,6 +8356,14 @@ class AutoHidePanels(QObject):
         self.pinned = True; self.revealed = False
         self._target_w = None
         self._anim = None
+        #: Which docks _hide_docks took away, so _show_docks puts back those and
+        #: nothing else. None until the side has been collapsed once, which is
+        #: the state a freshly opened window is in -- see _show_docks (JAN-752).
+        self._was_open = None
+        #: True when _was_open came from QSettings rather than from watching the
+        #: window. The next _hide_docks consumes it instead of overwriting -- see
+        #: _hide_docks for the two cases that pull in opposite directions.
+        self._seeded = False
         # Edge watcher: while collapsed, poll the cursor; touching the edge reveals the panels.
         self._edge = QTimer(self); self._edge.setInterval(self.POLL_MS)
         self._edge.timeout.connect(self._watch_edge)
@@ -7996,12 +8427,80 @@ class AutoHidePanels(QObject):
         return [d for d in self.docks if d.isVisible() and not d.isFloating()]
 
     def _show_docks(self):
-        for d in self.docks:
+        """Re-show what this side hid, not every panel on it.
+
+        `setVisible(True)` across the whole side re-opens a panel the user had
+        CLOSED. tools/check-layout-memory.py already had this written down as
+        JAN-781 -- "_show_docks() re-opens every dock on the side, including one
+        the user closed from the View menu, because once the side is collapsed
+        nothing records which of the two hid it" -- and parked it, because it
+        was unreachable while no panel had a close button. JAN-752 gives all of
+        them one, so it is reachable now and is fixed here.
+
+        Before the first collapse there is nothing owed and nothing has been
+        closed, so the whole side is shown, exactly as before.
+        """
+        for d in (self.docks if self._was_open is None else self._was_open):
             if not d.isFloating(): d.setVisible(True)
 
     def _hide_docks(self):
+        """Hide the side, recording what it is taking away so it can give the
+        same set back.
+
+        The subtlety is that an empty result is ambiguous: "every panel on this
+        side was already closed" and "I have not been told anything yet" look
+        identical, and they want opposite answers. Two measured cases, both from
+        JAN-752:
+
+        * a side with ONE panel on it (GRAPHICartist's Gallery, MOVIEeditor's
+          Media bin, the two Assets panels) that the user closed -- nothing is
+          hidden here, and the set really is empty, so `_show_docks` must bring
+          nothing back;
+        * a window REOPENING into a side the user left collapsed -- restoreState
+          has already hidden everything before this runs, so the set looks empty
+          and is not. Recording it made the flyout come back 100px wide instead
+          of the 420 the user left it (check-layout-memory.py --closed).
+
+        The second case is exactly the one `set_open_names` was handed a record
+        for, so that record is consumed here, once, and after that this records
+        honestly -- including the empty set.
+        """
+        if self._seeded:
+            self._seeded = False        # the saved record is for this collapse
+        else:
+            self._was_open = [d for d in self.docks
+                              if not d.isFloating() and d.isVisible()]
         for d in self.docks:
             if not d.isFloating(): d.setVisible(False)
+
+    def open_names(self):
+        """The docks this side owes back, by objectName, for the window to save.
+
+        The set has to survive the quit, not just the session: a side collapsed
+        when the app closes is collapsed when it opens, so the only record of
+        which panel the user had shut is this list. That is the half JAN-781 was
+        parked for ("it needs the collapsed set persisted, which is more than
+        JAN-742's restore path"). None means "nothing owed yet".
+        """
+        if self._was_open is None:
+            return None
+        return [d.objectName() for d in self._was_open]
+
+    def set_open_names(self, names):
+        """Seed the owed set from QSettings. Must run BEFORE set_pinned(), for
+        the same reason set_target_width() does.
+
+        Only ever called with what was saved for a side that was left COLLAPSED
+        -- the window drops the key when the side is pinned, because a record
+        kept across a pinned session is a record of an arrangement the user has
+        since changed, and `_hide_docks` would consume it instead of reading the
+        window in front of it.
+        """
+        if names is None:
+            return
+        by_name = {d.objectName(): d for d in self.docks}
+        self._was_open = [by_name[n] for n in names if n in by_name]
+        self._seeded = True
 
     def _cur_width(self):
         return max((d.width() for d in self._visible_docks()), default=0)
@@ -8727,14 +9226,15 @@ class Main(QMainWindow):
         # the one change that forgets where it was, and
         # tools/check-layout-memory.py is what keeps the names present and unique.
         d.setObjectName('dock_' + title.lower().replace(' ', '_'))
-        # Hide Qt's native dock title bar (no float "diamond" / close button) by giving it an
-        # empty title-bar widget — panels can't accidentally pop into a floating window. The
-        # windowTitle is kept so a tabified group still labels its tabs.
-        d.setFeatures(QDockWidget.DockWidgetMovable)
         if areas is not None:
             d.setAllowedAreas(areas)
         d.setWidget(widget)
-        d.setTitleBarWidget(QWidget())
+        # The suite's title strip: tab-group, float and close, and the panel's
+        # name when no tab above it is already showing it (JAN-752). The empty
+        # `QWidget()` that used to go here was 0px tall, so there was no float or
+        # close button, no tab-group menu, and nothing to drag the panel by
+        # either. View ▸ Panels brings a closed one back.
+        flat_dock_titlebar(d, title, self)
         return d
 
     # -- UI construction -------------------------------------------------------
@@ -8901,12 +9401,12 @@ class Main(QMainWindow):
         # obvious, grabbable handle — the MoviePlus "sizeable top/bottom" behaviour.
         self.split = QSplitter(Qt.Vertical)
         self.split.setChildrenCollapsible(False)
-        self.split.setHandleWidth(7)
         # The handle is the desk rung, so the groove between preview and timeline
-        # reads as a gap in the window rather than as two ruled lines (R3).
-        flat_restyle(self.split, lambda s: (
-            f'QSplitter::handle{{background:{flat_tone(-1)};border:none;}}'
-            f'QSplitter::handle:hover{{background:palette(highlight);}}'))
+        # reads as a gap in the window rather than as two ruled lines (R3). This
+        # was a hand-written copy of what is now flat_splitter -- same 7px, same
+        # highlight hover -- and that copy is where FLAT_DOCK_GRIP came from
+        # when the rest of the suite got the same grip (JAN-752).
+        flat_splitter(self.split, rung=-1)
         self.split.addWidget(self.preview_pane)
         self.split.addWidget(wrap)
         self.split.setStretchFactor(0, 3)
@@ -9232,6 +9732,16 @@ class Main(QMainWindow):
                 wdg = tb.widgetForAction(a)
                 if wdg:
                     a.setText('📌'); wdg.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        # View ▸ Panels: one show/hide entry per panel, and the other half of
+        # the close button JAN-752 added -- a panel you can shut from its own
+        # title bar and cannot get back is worse than the missing button was.
+        # Built here because every dock exists by now, and off the live window
+        # so a panel added later is on the menu the day it is added.
+        vm = getattr(self, 'view_menu', None)
+        if vm is not None:
+            self._panels_menu = flat_dock_panel_menu(self, vm.addMenu('Panels'))
+        # A findable resize edge between the docks (JAN-752: "resize them").
+        flat_dock_separators(self)
         QTimer.singleShot(0, self._apply_autohide_settings)
 
     def _apply_autohide_settings(self):
@@ -9240,6 +9750,10 @@ class Main(QMainWindow):
             # Seed the flyout width BEFORE the pin state: an unpinned side hides its docks, and
             # from then on the only record of how wide the user had them is this number (JAN-742).
             ah.set_target_width(self.settings.value(side + '_width', 0, type=int))
+            # ...and which panels that side owes back, for the same reason: a
+            # side that closes collapsed opens collapsed, so this list is the
+            # only record of a panel the user had shut on it (JAN-781/JAN-752).
+            ah.set_open_names(self.settings.value(side + '_open') or None)
             pinned = self.settings.value(side, True, type=bool)
             act.setChecked(pinned)
             ah.set_pinned(pinned)
@@ -9252,6 +9766,15 @@ class Main(QMainWindow):
         self.settings.setValue(key, ah.is_pinned())
         if ah.target_width():
             self.settings.setValue(key + '_width', int(ah.target_width()))
+        # Which panels that side owes back -- but only for a side left
+        # COLLAPSED, which is the only state where the record outlives the
+        # window. Kept across a pinned session it would describe an arrangement
+        # the user has since changed (JAN-781/JAN-752).
+        names = ah.open_names()
+        if ah.is_pinned() or names is None:
+            self.settings.remove(key + '_open')
+        else:
+            self.settings.setValue(key + '_open', names)
 
     def _build_actions(self):
         # The bar is the window's own rung, handed back off the application
