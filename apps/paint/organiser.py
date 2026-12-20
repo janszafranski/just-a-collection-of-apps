@@ -47,6 +47,7 @@ import os
 import re
 import shutil
 import sqlite3
+import struct
 import threading
 import time
 
@@ -346,6 +347,16 @@ def read_metadata(path):
     meta['taken_at'] = (_exif_timestamp(tag('DateTimeOriginal'))
                         or _exif_timestamp(tag('DateTimeDigitized'))
                         or _exif_timestamp(tag('DateTime')))
+    # *File Creation Date* (p. 45) when the file itself has an opinion. Linux has
+    # no settable creation stamp at all — ``st_ctime`` is the inode's change time
+    # and the kernel moves it on every write — so *Changing date and time* could
+    # not make a change to it stick if the only place it lived were the stat. It
+    # lives in EXIF's ``DateTimeDigitized``, which is exactly "when the image was
+    # digitised", and the stat is the fallback for a file with no such tag. A
+    # photo with no Date Taken at all borrows the digitised stamp for both, which
+    # is the fallback chain above and what every other photo manager does.
+    meta['created_at'] = (_exif_timestamp(tag('DateTimeDigitized'))
+                          or meta['created_at'])
     meta['caption'] = _exif_text(tag('ImageDescription'))
     meta['author'] = _exif_text(tag('Artist'))
     meta['copyright'] = _exif_text(tag('Copyright'))
@@ -493,6 +504,10 @@ def _as_timestamp(value):
     dialog has a ``QDate``, which gives a ``date``; the catalogue has a float;
     and the JSON in ``album.query`` has whichever of those survived
     ``json.dumps`` — a float or a string.
+
+    The colons are EXIF's own separator (``2013:08:08 14:30:00``), which the
+    Metadata tab's *Date Taken* box shows back to the user and takes typed in —
+    so text copied out of a file's raw EXIF is text this accepts.
     """
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return float(value)
@@ -500,7 +515,8 @@ def _as_timestamp(value):
         return time.mktime(value.timetuple()[:8] + (-1,))
     if isinstance(value, str):
         text = value.strip().replace('T', ' ')
-        for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M', '%Y-%m-%d'):
+        for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M', '%Y-%m-%d',
+                    '%Y:%m:%d %H:%M:%S', '%Y:%m:%d %H:%M', '%Y:%m:%d'):
             try:
                 return time.mktime(time.strptime(text, fmt))
             except ValueError:
@@ -867,6 +883,76 @@ class Catalogue:
         return [r['name'] for r in self.query(
             'SELECT tag.name FROM tag JOIN photo_tag ON photo_tag.tag_id = tag.id '
             'WHERE photo_tag.photo_id = ? ORDER BY tag.name', (photo_id,))]
+
+    def tag_path(self, tag_id):
+        """``'Holiday/Harbour'`` — the tag with every parent above it.
+
+        The flat name is what a thumbnail and the Organize tab show; the path is
+        what goes *into the file*, because IPTC keywords are flat strings and the
+        slash is the convention every other photo manager reads a hierarchy out
+        of. The forum's t699 — "can I carry the tag hierarchy to a new PC" — is
+        answered by this string and not by the catalogue.
+        """
+        parts = []
+        while tag_id is not None:
+            rows = self.query('SELECT name, parent_id FROM tag WHERE id = ?',
+                              (tag_id,))
+            if not rows:
+                break
+            parts.append(rows[0]['name'])
+            tag_id = rows[0]['parent_id']
+        return '/'.join(reversed(parts))
+
+    def tag_paths_of(self, photo_id):
+        return sorted(self.tag_path(r['tag_id']) for r in self.query(
+            'SELECT tag_id FROM photo_tag WHERE photo_id = ?', (photo_id,)))
+
+    def ensure_tag_path(self, path):
+        """``'Holiday/Harbour'`` to a tag id, making each level that is missing."""
+        parent_id = None
+        for part in [p.strip() for p in str(path).split('/') if p.strip()]:
+            parent_id = self.ensure_tag(part, parent_id)
+        if parent_id is None:
+            raise ValueError('not a tag: %r' % (path,))
+        return parent_id
+
+    def set_tags(self, photo, names):
+        """Replace a photo's tags with *names*, which may be slash-paths.
+
+        The Metadata tab's *Tags* box is a list the user edits whole, so this
+        replaces rather than adds — p. 40's drag-one-on, drag-one-off gestures
+        are that box's own and go through :meth:`tag_photo`. Tags no longer on
+        any photo are *left standing*: a tag is a thing the user made, and a
+        hierarchy that deleted its own branches as the last photo left them
+        would be unbuildable.
+        """
+        photo_id = self.photo_id(photo)
+        wanted = {self.ensure_tag_path(n) for n in names if str(n).strip()}
+        with self._lock:
+            self.db.execute('DELETE FROM photo_tag WHERE photo_id = ?', (photo_id,))
+            for tag_id in sorted(wanted):
+                self.db.execute(
+                    'INSERT OR IGNORE INTO photo_tag (photo_id, tag_id) VALUES (?, ?)',
+                    (photo_id, tag_id))
+            self.db.commit()
+        return self.tag_paths_of(photo_id)
+
+    def set_rating(self, photo, stars):
+        """Nought to five (p. 43). 0 is unrated, and out of range is an error.
+
+        Clamping would turn a typo into a silent demotion of a five-star photo;
+        the panel and p. 43's number keys both hand over a number they already
+        know is in range, so the only caller that can get here with 7 is a bug.
+        """
+        stars = int(stars)
+        if not 0 <= stars <= 5:
+            raise ValueError('a rating is 0 to 5 stars, not %d' % stars)
+        photo_id = self.photo_id(photo)
+        with self._lock:
+            self.db.execute('UPDATE photo SET rating = ? WHERE id = ?',
+                            (stars, photo_id))
+            self.db.commit()
+        return stars
 
     # -- the edit history, which outlives the session (p. 6) ---------------
 
@@ -1841,6 +1927,866 @@ def set_quick(catalogue, photo, on=True):
 
 
 # --------------------------------------------------------------------------
+# Chapter 3 — Viewing and adding metadata (p. 49), which writes the file
+# --------------------------------------------------------------------------
+#
+# "PhotoStack's Metadata tab *is* EXIF and IPTC" — so the panel is not a view of
+# the catalogue with the catalogue's spelling on it. It is a view of the file,
+# six of whose rows can be typed into, and typing into one **writes the file**.
+# That is the design note's part 1 rule 1 cashed out: everything the scanner can
+# re-derive may be thrown away and rebuilt, so the facts the *user* put there
+# have to live somewhere a rebuild cannot reach, and the only such place is the
+# photo itself. It is also the answer to the forum's t699, a user asking whether
+# the tag hierarchy can be carried to a new PC: it can, because it is in the
+# JPEGs, and the catalogue is losable rather than precious.
+#
+# Three decisions carry the write:
+#
+# 1. **A JPEG is rewritten segment by segment, not re-encoded.** Loading a photo
+#    into Pillow and saving it again recompresses it — a visible, cumulative loss
+#    every time somebody fixes a caption. :func:`write_metadata` reads the file's
+#    bytes, replaces the APP1 (Exif) and APP13 (Photoshop/IPTC) segments and
+#    copies the entropy-coded scan across untouched, so the pixels after a
+#    caption edit are the same bytes they were before it. The suite asserts that
+#    directly.
+# 2. **The modification time is put back.** A caption is not the photo being
+#    modified: the pixels did not change, so the thumbnail the rest of the
+#    desktop has cached is still true (``Thumb::MTime``, part 2) and *File
+#    Modified Date* should not jump to today because somebody read the panel and
+#    corrected a name. The one exception is a write that *is* a change to File
+#    Modified Date, which is the next section's business.
+# 3. **Where the format has no field, nothing is invented.** PNG carries EXIF in
+#    an ``eXIf`` chunk and has nowhere at all to put IPTC; a BMP has neither. So
+#    :func:`write_metadata` reports what reached the disk and what the format
+#    could not hold, rather than claiming a write it did not make — and the panel
+#    says so under the fields.
+
+#: The Metadata tab, row by row, in the guide's order: ``(key, label, group,
+#: editable)``. **Six are editable** — Date Taken, Caption, Tags, Rating, Author
+#: and Copyright — and the rest are the guide's "uneditable fields are greyed
+#: out": a camera's make is a fact about the camera, and a panel that let it be
+#: typed over would be offering to make the file lie.
+METADATA_FIELDS = (
+    ('name',          'File Name',          'file',   False),
+    ('folder',        'Folder',             'file',   False),
+    ('size',          'File Size',          'file',   False),
+    ('kind',          'File Type',          'file',   False),
+    ('dimensions',    'Dimensions',         'file',   False),
+    ('created_at',    'File Creation Date', 'file',   False),
+    ('modified_at',   'File Modified Date', 'file',   False),
+    ('taken_at',      'Date Taken',         'photo',  True),
+    ('caption',       'Caption',            'photo',  True),
+    ('tags',          'Tags',               'photo',  True),
+    ('rating',        'Rating',             'photo',  True),
+    ('author',        'Author',             'photo',  True),
+    ('copyright',     'Copyright',          'photo',  True),
+    ('camera_make',   'Camera Make',        'camera', False),
+    ('camera_model',  'Camera Model',       'camera', False),
+    ('iso',           'ISO',                'shoot',  False),
+    ('focal_len',     'Focal Length',       'shoot',  False),
+    ('exposure_bias', 'Exposure',           'shoot',  False),
+    ('aperture',      'Aperture',           'shoot',  False),
+    ('exposure',      'Shutter Speed',      'shoot',  False),
+    ('flash',         'Flash',              'shoot',  False),
+    ('white_balance', 'White Balance',      'shoot',  False),
+)
+
+#: The panel's four headings, in the guide's order. *File properties* first,
+#: because the question the panel is usually opened to answer is "which file is
+#: this and where is it".
+METADATA_GROUPS = (('file', 'File Properties'), ('photo', 'Photo'),
+                   ('camera', 'Camera'), ('shoot', 'Shoot Details'))
+
+#: The six, as a tuple, because more than one thing needs to know which they are.
+EDITABLE_FIELDS = tuple(k for k, _l, _g, edit in METADATA_FIELDS if edit)
+
+#: What each of the six says on hover. They live beside the field list rather
+#: than in ``paint.CONTROL_HINTS`` because the hint kit keys on a control's
+#: *label*, and a line edit in a form has none — the label beside it is a
+#: separate widget. Jan, JAN-724: a control that does not say what it does is a
+#: control nobody can use.
+_EDITOR_HINTS = {
+    'taken_at': 'When the photo was taken. Changing it writes the date into the '
+                'photo’s own EXIF, permanently',
+    'caption': 'A line about the photo, written into its EXIF and IPTC so it '
+               'travels with the file',
+    'tags': 'Tags, separated by commas. Use a slash to nest one inside another '
+            '(Holiday/Harbour) — they are written into the photo’s keywords, so '
+            'they survive even if the Library does not',
+    'rating': 'Nought to five stars. Written into the photo as well as the '
+              'Library, so other programs can see it',
+    'author': 'Who took the photo, written into its EXIF and IPTC',
+    'copyright': 'The copyright line, written into the photo so it travels with '
+                 'the file',
+}
+
+#: ``Shutter Speed`` is the catalogued exposure *time* (``1/125 sec``), which is
+#: what a camera engraves on the dial; ``Exposure`` is the exposure *bias* the
+#: photographer dialled in on top of it. Two different numbers under two names
+#: the guide lists separately, and the bias is the one field on the panel that is
+#: read off the file rather than out of the catalogue — nothing sorts, groups or
+#: filters on it, so it buys a column in twenty thousand rows nothing would read.
+_PANEL_FROM_FILE = ('exposure_bias',)
+
+#: Which EXIF tag each editable field is, and in which IFD. ``'exif'`` is the
+#: Exif sub-IFD (0x8769) where the dates belong; ``'ifd0'`` is the main image
+#: directory, which is where the IPTC-ish text and Windows' rating live.
+_EXIF_WRITES = {
+    'taken_at':   (('exif', 'DateTimeOriginal'),),
+    'caption':    (('ifd0', 'ImageDescription'),),
+    'author':     (('ifd0', 'Artist'),),
+    'copyright':  (('ifd0', 'Copyright'),),
+    'rating':     (('ifd0', 'Rating'), ('ifd0', 'RatingPercent')),
+}
+
+#: IPTC-NAA record 2 datasets, by number. Caption, By-line, Copyright Notice and
+#: Keywords are the four of the six that IPTC has a home for; Date Taken is EXIF's
+#: and a rating is nobody's standard but Microsoft's.
+_IPTC_WRITES = {'caption': 120, 'author': 80, 'copyright': 116, 'tags': 25}
+
+#: Enough of IPTC's own names for *More Iptc* to read as a structure rather than
+#: as numbers. Anything not here keeps its ``record:dataset`` pair, which is what
+#: "the raw structure" means — the panel is not the place to hide a field.
+_IPTC_NAMES = {
+    (1, 90): 'Coded Character Set', (2, 5): 'Object Name', (2, 25): 'Keywords',
+    (2, 55): 'Date Created', (2, 60): 'Time Created', (2, 80): 'By-line',
+    (2, 85): 'By-line Title', (2, 90): 'City', (2, 95): 'Province/State',
+    (2, 101): 'Country', (2, 105): 'Headline', (2, 110): 'Credit',
+    (2, 115): 'Source', (2, 116): 'Copyright Notice', (2, 120): 'Caption/Abstract',
+    (2, 122): 'Writer/Editor',
+}
+
+#: The datasets IPTC allows more than one of. Only Keywords matters here, and it
+#: matters because the tag hierarchy is carried as several of them.
+_IPTC_REPEATED = frozenset([(2, 25)])
+
+#: What :func:`write_metadata` can put where. A JPEG takes both containers and
+#: takes them losslessly; a PNG has an ``eXIf`` chunk and no IPTC at all. Every
+#: other format the scanner catalogues — BMP, GIF, the raws — is read-only as far
+#: as this app is concerned, and says so rather than pretending.
+_WRITABLE = {'jpg': 'exif+iptc', 'jpeg': 'exif+iptc', 'jpe': 'exif+iptc',
+             'jfif': 'exif+iptc', 'png': 'exif'}
+
+
+def metadata_container(path):
+    """``'exif+iptc'``, ``'exif'`` or ``None`` — what this file can be told."""
+    return _WRITABLE.get(os.path.splitext(path)[1].lower().lstrip('.'))
+
+
+class MetadataField:
+    """One row of the Metadata tab: what it says, and whether it can be typed in.
+
+    ``value`` is the raw thing (a timestamp, an integer rating, a list of tags)
+    so an editor can be built on it; ``text`` is what the panel writes when it is
+    not being edited. ``editable`` is the guide's grey: ``False`` either because
+    the field is a fact about the camera, or because this *file* has nowhere to
+    keep an answer — a caption typed into a BMP would be a caption the catalogue
+    holds and the photo does not, which is the one thing rule 1 forbids.
+    """
+
+    __slots__ = ('key', 'label', 'group', 'value', 'text', 'editable')
+
+    def __init__(self, key, label, group, value, text, editable):
+        self.key, self.label, self.group = key, label, group
+        self.value, self.text, self.editable = value, text, editable
+
+    def __repr__(self):
+        return ('<MetadataField %s=%r%s>'
+                % (self.key, self.text, '' if self.editable else ' greyed'))
+
+
+def _field_text(key, value, row):
+    """One row's display text. ``'—'`` for "the file does not say"."""
+    if key in ('taken_at', 'created_at', 'modified_at'):
+        return (time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(value))
+                if value else '—')
+    if key == 'size':
+        return human_size(value)
+    if key == 'dimensions':
+        w, h = row.get('width'), row.get('height')
+        return '%d × %d' % (w, h) if w and h else '—'
+    if key == 'rating':
+        stars = int(value or 0)
+        return '★' * stars + '☆' * (5 - stars)
+    if key == 'tags':
+        return ', '.join(value or ()) or '—'
+    if key == 'kind':
+        return (value or '—').upper()
+    if key == 'focal_len':
+        return '%g mm' % value if value else '—'
+    if key == 'aperture':
+        return 'f/%g' % value if value else '—'
+    if key == 'exposure_bias':
+        return '%+.1f EV' % value if value is not None else '—'
+    return '—' if value in (None, '') else str(value)
+
+
+def metadata_panel(catalogue, photo):
+    """The Metadata tab for one photo: a list of :class:`MetadataField`.
+
+    Read off the **file** — ``read_metadata`` opens it and the raw EXIF is asked
+    for the exposure bias — joined with the two facts only the catalogue holds,
+    the rating and the tags. Reading the file rather than the row is the point of
+    the box: the guide's panel is EXIF and IPTC, and a panel that showed a stale
+    catalogue row would be the one place in the app where "the file is the
+    record" stopped being true.
+    """
+    photo_id = catalogue.photo_id(photo)
+    row = dict(catalogue.query('SELECT * FROM photo WHERE id = ?', (photo_id,))[0])
+    path = row['path']
+    if os.path.exists(path):
+        row.update(read_metadata(path))
+        # The sub-IFD first and IFD0 second, as ``read_metadata``'s own ``tag``
+        # does: a camera writes the shoot details into the sub-IFD, but a file
+        # written by a program that did not bother still has them, one level up.
+        exif = raw_metadata(path)['exif']
+        row['exposure_bias'] = _exif_number(
+            exif.get('Exif', {}).get('ExposureBiasValue',
+                                     exif.get('Image', {}).get('ExposureBiasValue')))
+    row['name'] = os.path.basename(path)
+    row['folder'] = os.path.dirname(path)
+    row['tags'] = catalogue.tag_paths_of(photo_id)
+    writable = metadata_container(path)
+    out = []
+    for key, label, group, editable in METADATA_FIELDS:
+        value = row.get(key)
+        out.append(MetadataField(key, label, group, value,
+                                 _field_text(key, value, row),
+                                 bool(editable and writable)))
+    return out
+
+
+def raw_metadata(path):
+    """*More Exif* and *More Iptc* (p. 49): the raw structure, not a summary.
+
+    ``{'exif': {<ifd name>: {<tag name>: value}}, 'iptc': {<dataset>: value}}``.
+    The EXIF half keeps the file's own directories apart — ``Image`` is IFD0,
+    ``Exif`` the sub-IFD a camera writes the shoot details into, ``GPSInfo`` the
+    geo-tag — because flattening them is exactly the structure the two expanders
+    exist to show. A tag with no name in Pillow's table keeps its number, and an
+    IPTC dataset with no name keeps its ``record:dataset`` pair: the expanders
+    are where a field goes when the panel above has no row for it, so hiding one
+    here would leave it nowhere.
+    """
+    out = {'exif': {}, 'iptc': {}}
+    try:
+        from PIL import ExifTags, Image, IptcImagePlugin
+    except ImportError:                                         # pragma: no cover
+        return out
+    try:
+        img = Image.open(path)
+    except Exception:
+        return out
+    with img:
+        try:
+            exif = img.getexif()
+        except Exception:                                       # pragma: no cover
+            exif = None
+        if exif:
+            out['exif']['Image'] = _named_tags(exif, ExifTags.TAGS)
+            for attr, name, table in (('ExifOffset', 'Exif', ExifTags.TAGS),
+                                      ('GPSInfo', 'GPSInfo', ExifTags.GPSTAGS),
+                                      ('Interop', 'Interop', ExifTags.TAGS)):
+                key = getattr(ExifTags.Base, attr, None)
+                if key is None:                                 # pragma: no cover
+                    continue
+                try:
+                    sub = exif.get_ifd(key.value)
+                except Exception:                               # pragma: no cover
+                    sub = None
+                if sub:
+                    out['exif'][name] = _named_tags(sub, table)
+            # The pointers *to* the sub-directories are plumbing, not metadata,
+            # and reading "ExifOffset: 136" off a panel tells nobody anything.
+            for pointer in ('ExifOffset', 'GPSInfo', 'Interop'):
+                out['exif']['Image'].pop(pointer, None)
+        try:
+            iptc = IptcImagePlugin.getiptcinfo(img)
+        except Exception:                                       # pragma: no cover
+            iptc = None
+        for (record, dataset), value in (iptc or {}).items():
+            name = _IPTC_NAMES.get((record, dataset), '%d:%03d' % (record, dataset))
+            if isinstance(value, list) or (record, dataset) in _IPTC_REPEATED:
+                # Pillow hands back a bare value for a dataset that happened to
+                # appear once. Keywords is repeatable *by definition*, so a photo
+                # with one tag and a photo with three must not be two shapes.
+                items = value if isinstance(value, list) else [value]
+                out['iptc'][name] = [_exif_text(v) for v in items]
+            else:
+                out['iptc'][name] = _exif_text(value)
+    return out
+
+
+def _named_tags(ifd, table):
+    return dict((table.get(k, k), v) for k, v in ifd.items())
+
+
+class MetadataWrite:
+    """What reached the disk, and what the format had nowhere to put.
+
+    ``skipped`` is not a failure and not a silence: PNG has no IPTC container, so
+    a tag list written to one lives in the catalogue alone and the panel says as
+    much under the field. ``container`` is ``None`` for a file that can hold
+    neither, in which case nothing was written at all.
+    """
+
+    __slots__ = ('path', 'container', 'written', 'skipped')
+
+    def __init__(self, path, container):
+        self.path, self.container = path, container
+        self.written, self.skipped = [], []
+
+    def __bool__(self):
+        return bool(self.written)
+
+    def __repr__(self):
+        return ('<MetadataWrite %s %s written=%r skipped=%r>'
+                % (os.path.basename(self.path), self.container,
+                   self.written, self.skipped))
+
+
+def write_metadata(path, fields, keep_mtime=True):
+    """Write the editable fields into the file's own EXIF and IPTC.
+
+    *fields* is a mapping over :data:`EDITABLE_FIELDS`; a key outside it is an
+    error rather than a no-op, because a panel that quietly dropped the one field
+    somebody renamed is how "it writes the file" becomes false without a test
+    noticing. Returns a :class:`MetadataWrite`.
+
+    For a JPEG this is a **segment rewrite**: the APP1 and APP13 blocks are
+    replaced and the compressed scan is copied across byte for byte, so repeated
+    metadata edits cost no image quality at all. For a PNG it is Pillow's ``eXIf``
+    chunk, which means a re-save — lossless, because PNG is.
+    """
+    path = os.path.abspath(path)
+    unknown = sorted(set(fields) - set(EDITABLE_FIELDS))
+    if unknown:
+        raise ValueError('not an editable metadata field: %s' % ', '.join(unknown))
+    container = metadata_container(path)
+    out = MetadataWrite(path, container)
+    if container is None:
+        out.skipped = sorted(fields)
+        return out
+    takes_iptc = container == 'exif+iptc'
+    for key in fields:
+        (out.written if (key in _EXIF_WRITES or (takes_iptc and key in _IPTC_WRITES))
+         else out.skipped).append(key)
+    out.written.sort()
+    out.skipped.sort()
+    if not out.written:
+        return out
+
+    st = os.stat(path)
+    exif_bytes = _exif_bytes_with(path, fields)
+    if takes_iptc:
+        # ``None`` and not an empty record: a write of nothing but a rating has no
+        # business touching APP13 at all, and rewriting it would be the one path
+        # that could disturb a resource this app did not put there.
+        iptc = (_iptc_bytes_with(path, fields)
+                if set(fields) & set(_IPTC_WRITES) else None)
+        _rewrite_jpeg(path, exif_bytes, iptc)
+    else:
+        _resave_with_exif(path, exif_bytes)
+    if keep_mtime:
+        # Decision 2 at the head of this section: the pixels did not change, so
+        # neither does *File Modified Date* and neither does the shared
+        # thumbnail cache's view of whether its PNG is still good.
+        os.utime(path, (st.st_atime, st.st_mtime))
+    return out
+
+
+def _resave_with_exif(path, exif_bytes):
+    """A PNG written out again with a new ``eXIf`` chunk, through a temporary.
+
+    PNG has no segment to swap, so this is a real re-save — lossless, because the
+    format is, but it rewrites the whole file, and it goes through a scratch name
+    and ``os.replace`` for the same reason the JPEG path does: a power cut in the
+    middle of a caption must not be a photograph gone.
+    """
+    from PIL import Image
+    scratch = path + '.paint-tmp'
+    with Image.open(path) as img:
+        img.load()
+        img.save(scratch, format=img.format, exif=exif_bytes)
+    os.replace(scratch, path)
+    return path
+
+
+def _exif_bytes_with(path, fields):
+    """This file's EXIF, with the given fields written into it, as TIFF bytes.
+
+    The existing block is read and *edited* rather than replaced: a geo-tag, a
+    camera's own fields and the maker note are things this app did not write and
+    has no business dropping because somebody fixed a caption.
+    """
+    from PIL import Image
+    from PIL.ExifTags import Base
+    exif = Image.Exif()
+    try:
+        with Image.open(path) as img:
+            exif = img.getexif() or exif
+    except Exception:                                           # pragma: no cover
+        pass
+    sub = exif.get_ifd(Base.ExifOffset.value)
+    for key, value in fields.items():
+        for which, name in _EXIF_WRITES.get(key, ()):
+            tag = getattr(Base, name).value
+            encoded = _exif_value(key, name, value)
+            target = sub if which == 'exif' else exif
+            if encoded is None:
+                target.pop(tag, None)
+            else:
+                target[tag] = encoded
+            # A date a camera wrote into IFD0 as well as into the sub-IFD would
+            # otherwise be left behind disagreeing with the one just written, and
+            # whichever reader preferred IFD0 would show the old answer.
+            if which == 'exif' and tag in exif:
+                if encoded is None:
+                    exif.pop(tag, None)
+                else:
+                    exif[tag] = encoded
+    return exif.tobytes()
+
+
+def _exif_value(key, name, value):
+    """One field as the tag wants it, or ``None`` to delete the tag."""
+    if key == 'taken_at':
+        return (time.strftime('%Y:%m:%d %H:%M:%S', time.localtime(_as_timestamp(value)))
+                if value not in (None, '') else None)
+    if key == 'rating':
+        stars = int(value or 0)
+        if name == 'RatingPercent':
+            # Windows Explorer's own mapping, which is not stars times twenty:
+            # one star is 1% so that "rated at all" and "rated one star" are
+            # different answers, and five is 99 rather than 100.
+            return (None, 1, 25, 50, 75, 99)[stars] if stars else None
+        return stars or None
+    text = '' if value is None else str(value).strip()
+    return text or None
+
+
+def _iptc_bytes_with(path, fields):
+    """This file's IPTC-NAA record, with the given fields written into it.
+
+    Read, edited, written back, for the same reason as the EXIF: a city, a
+    headline or a credit some other program put in the file is not this panel's
+    to throw away.
+    """
+    existing = raw_metadata(path)['iptc'] if os.path.exists(path) else {}
+    by_pair = {}
+    for pair, name in _IPTC_NAMES.items():
+        if name in existing:
+            by_pair[pair] = existing[name]
+    for name, value in existing.items():
+        if ':' in name and name not in _IPTC_NAMES.values():
+            record, dataset = name.split(':', 1)
+            with contextlib.suppress(ValueError):
+                by_pair[(int(record), int(dataset))] = value
+    for key, value in fields.items():
+        dataset = _IPTC_WRITES.get(key)
+        if dataset is None:
+            continue
+        if key == 'tags':
+            by_pair[(2, dataset)] = [t for t in (value or ()) if str(t).strip()]
+        else:
+            text = '' if value is None else str(value).strip()
+            by_pair[(2, dataset)] = text
+    # 1:90 is how a reader is told the bytes below are UTF-8 rather than Latin-1,
+    # and a caption with an accent in it is wrong without it.
+    by_pair[(1, 90)] = '\x1b%G'
+    out = bytearray()
+    for (record, dataset) in sorted(by_pair):
+        value = by_pair[(record, dataset)]
+        for item in (value if isinstance(value, list) else [value]):
+            if item in (None, ''):
+                continue
+            raw = item if isinstance(item, bytes) else str(item).encode('utf-8')
+            out += struct.pack('>BBBH', 0x1C, record, dataset, len(raw)) + raw
+    return bytes(out)
+
+
+_IRB_HEAD = b'Photoshop 3.0\x00'
+_IPTC_RESOURCE = 0x0404
+
+
+def _photoshop_irb(iptc, existing=b''):
+    """An IPTC record wrapped in the Photoshop image-resource block a JPEG wants.
+
+    ``Photoshop 3.0\\0`` then ``8BIM`` resources, of which id 0x0404 is where
+    every reader — Pillow's ``getiptcinfo`` included — looks for IPTC in a JPEG.
+
+    *existing* is the APP13 segment already in the file, and its **other**
+    resources are carried across: a clipping path, a colour-sampler set or a
+    Photoshop thumbnail is somebody else's work, and dropping it because a
+    caption was typed here would be this app vandalising a file it was only
+    asked to annotate.
+    """
+    body = bytearray(_IRB_HEAD)
+    for resource_id, name, data in _irb_resources(existing):
+        if resource_id == _IPTC_RESOURCE:
+            continue
+        body += _irb_resource(resource_id, name, data)
+    body += _irb_resource(_IPTC_RESOURCE, b'\x00\x00', iptc)
+    return bytes(body)
+
+
+def _irb_resource(resource_id, name, data):
+    block = b'8BIM' + struct.pack('>H', resource_id) + name
+    block += struct.pack('>I', len(data)) + data
+    return block + (b'\x00' if len(data) % 2 else b'')   # padded to even length
+
+
+def _irb_resources(payload):
+    """``(id, raw pascal name, data)`` per ``8BIM`` resource in an APP13 payload."""
+    if not payload.startswith(_IRB_HEAD):
+        return
+    i = len(_IRB_HEAD)
+    while i + 12 <= len(payload):
+        if payload[i:i + 4] != b'8BIM':
+            return
+        resource_id = struct.unpack('>H', payload[i + 4:i + 6])[0]
+        name_len = payload[i + 6]
+        name_end = i + 7 + name_len
+        name_end += (name_end - (i + 6)) % 2              # name field is even
+        name = payload[i + 6:name_end]
+        size = struct.unpack('>I', payload[name_end:name_end + 4])[0]
+        start = name_end + 4
+        yield resource_id, name, payload[start:start + size]
+        i = start + size + (size % 2)
+
+
+def _app13_in(data):
+    """The APP13 payload already in these JPEG bytes, or ``b''``."""
+    for marker, payload in _jpeg_segments(data):
+        if marker == 0xED and payload.startswith(_IRB_HEAD):
+            return payload
+    return b''
+
+
+def _jpeg_segments(data):
+    """``(marker, payload)`` for every marker segment up to the scan."""
+    i = 2
+    while i < len(data) - 1:
+        if data[i] != 0xFF:                                     # pragma: no cover
+            return
+        marker = data[i + 1]
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+            i += 2
+            continue
+        if marker in (0xDA, 0xD9):
+            return
+        length = struct.unpack('>H', data[i + 2:i + 4])[0]
+        yield marker, data[i + 4:i + 2 + length]
+        i += 2 + length
+
+
+def _rewrite_jpeg(path, exif_bytes=None, iptc=None):
+    """Replace a JPEG's APP1 and APP13 segments, leaving the image data alone.
+
+    Walk the markers from ``SOI`` to ``SOS``, copy every segment that is not one
+    of the two being replaced, write the new ones, then copy the compressed scan
+    and everything after it **verbatim**. No decode, no re-encode, no quality
+    lost — which is the whole reason this exists instead of ``Image.save``.
+    """
+    with open(path, 'rb') as fh:
+        data = fh.read()
+    if data[:2] != b'\xff\xd8':
+        raise ValueError('not a JPEG: %s' % path)
+    new = []
+    if exif_bytes is not None:
+        new.append((0xE1, b'Exif\x00\x00' + exif_bytes))
+    if iptc is not None:
+        irb = _photoshop_irb(iptc, _app13_in(data))
+        new.append((0xED, irb))
+    replacing = {marker for marker, _ in new}
+    out = bytearray(b'\xff\xd8')
+    i = 2
+    while i < len(data) - 1:
+        if data[i] != 0xFF:                                     # pragma: no cover
+            raise ValueError('not a JPEG segment at %d in %s' % (i, path))
+        marker = data[i + 1]
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+            i += 2
+            continue
+        if marker in (0xDA, 0xD9):
+            break
+        length = struct.unpack('>H', data[i + 2:i + 4])[0]
+        if marker not in replacing:
+            out += data[i:i + 2 + length]
+        i += 2 + length
+    for marker, payload in new:
+        out += bytes((0xFF, marker)) + struct.pack('>H', len(payload) + 2) + payload
+    out += data[i:]
+    # A temporary beside the photo and a rename: a power cut in the middle of
+    # ``open(path, 'wb')`` is a photo gone, and this app is not allowed to be the
+    # reason Jan loses one to a caption.
+    scratch = path + '.paint-tmp'
+    with open(scratch, 'wb') as fh:
+        fh.write(bytes(out))
+    os.replace(scratch, path)
+    return path
+
+
+def set_metadata(catalogue, photo, **fields):
+    """Edit one photo's metadata: the file first, then the catalogue row.
+
+    The file first for the same reason *Rename Folder* moves the file first — if
+    the write fails, nothing has been written to the catalogue and the Library is
+    still describing the photo accurately. Returns the :class:`MetadataWrite`.
+
+    The catalogue is then brought back into line *by re-reading the file*, not by
+    trusting what was asked for, so the row and the photo cannot drift apart: a
+    date EXIF rounded to the second is the date the Library shows.
+    """
+    photo_id = catalogue.photo_id(photo)
+    row = catalogue.query('SELECT path FROM photo WHERE id = ?', (photo_id,))[0]
+    path = row['path']
+    if 'taken_at' in fields and fields['taken_at'] not in (None, ''):
+        fields = dict(fields, taken_at=_as_timestamp(fields['taken_at']))
+    result = write_metadata(path, fields)
+    with catalogue._lock:
+        catalogue._write_scanned(photo_id, read_metadata(path))
+        catalogue.db.commit()
+    if 'rating' in fields:
+        catalogue.set_rating(photo_id, fields['rating'] or 0)
+    if 'tags' in fields:
+        catalogue.set_tags(photo_id, fields['tags'] or ())
+    return result
+
+
+# --------------------------------------------------------------------------
+# Chapter 3 — Changing date and time (p. 45)
+# --------------------------------------------------------------------------
+#
+# Two gestures over three dates. One photo at a time is the Metadata tab's *Date
+# Taken* box, which is :func:`set_metadata` above; in bulk it is Edit ▸ Time
+# Zone, and that is this section:
+#
+# * **relative** — add or remove days, hours and minutes, *preserving the
+#   differences between shots*. That is the whole point of the dialog and the
+#   reason it is not "set them all": a morning's forty photographs taken on a
+#   camera whose clock was an hour out are forty photographs an hour out, and
+#   the sequence between them is the only record of what happened when. A
+#   relative shift keeps it; anything else destroys it.
+# * **specific** — every selected photo to one instant, which the guide offers
+#   beside it and which is for the scanned box of prints with no times at all.
+#
+# "The change is permanent", says the guide, so this writes the file. Each of the
+# three dates has somewhere in the file to go, and the third needed a decision:
+# Date Taken is EXIF's ``DateTimeOriginal``, File Modified Date is the file's own
+# ``mtime`` (and EXIF's ``DateTime``, which is defined as the file's change
+# time), and **File Creation Date is EXIF's ``DateTimeDigitized``**, because
+# Linux has no settable creation stamp — see ``read_metadata`` above, which reads
+# it back from the same place.
+
+#: The three dates p. 45 offers, with the guide's label for each.
+DATE_FIELDS = (('taken_at', 'Date Taken'),
+               ('created_at', 'File Creation Date'),
+               ('modified_at', 'File Modified Date'))
+DATE_KEYS = tuple(k for k, _ in DATE_FIELDS)
+
+#: Which EXIF tag each of the three is, and in which directory.
+_DATE_TAGS = {'taken_at': ('exif', 'DateTimeOriginal'),
+              'created_at': ('exif', 'DateTimeDigitized'),
+              'modified_at': ('ifd0', 'DateTime')}
+
+
+class TimeChange:
+    """What a date change did: ``moved`` is ``(path, before, after)`` per photo.
+
+    ``amount`` is the seconds asked for by a relative shift, or the instant asked
+    for by a specific one — which of the two it is, is which function made it.
+    """
+
+    __slots__ = ('field', 'amount', 'moved')
+
+    def __init__(self, field, amount=None):
+        self.field, self.amount = field, amount
+        self.moved = []
+
+    def __len__(self):
+        return len(self.moved)
+
+    def gaps(self):
+        """The intervals between the photos after the change, in order.
+
+        The relative shift's own claim, as a number a case can compare with the
+        same list from before it ran.
+        """
+        after = sorted(a for _p, _b, a in self.moved if a is not None)
+        return [b - a for a, b in zip(after, after[1:])]
+
+    def __repr__(self):
+        return '<TimeChange %s %r on %d photos>' % (self.field, self.amount,
+                                                    len(self.moved))
+
+
+def shift_time(catalogue, photos, field='taken_at', days=0, hours=0, minutes=0,
+               seconds=0):
+    """*Relative* (p. 45): move every selected photo by the same amount.
+
+    The differences between the shots survive, because every photo moves by one
+    delta rather than to one instant — which is the difference between fixing a
+    camera's clock and erasing the morning.
+
+    A photo with no date at all in the chosen field is **left alone** rather than
+    given one measured from the epoch: nothing plus an hour is still nothing, and
+    the alternative is a Library full of photographs taken in January 1970.
+    """
+    delta = (((days * 24.0 + hours) * 60.0 + minutes) * 60.0) + seconds
+    change = TimeChange(field, delta)
+    for path, before in _dates_of(catalogue, photos, field):
+        after = None if before is None else before + delta
+        if after is not None:
+            _write_date(catalogue, path, field, after)
+        change.moved.append((path, before, after))
+    return change
+
+
+def set_time(catalogue, photos, when, field='taken_at'):
+    """*Specific* (p. 45): every selected photo to one instant.
+
+    Which is destructive of the sequence, deliberately and by the user's choice —
+    the dialog offers this beside the relative shift, and the box of scanned
+    prints it is for has no sequence to destroy.
+    """
+    when = _as_timestamp(when)
+    change = TimeChange(field, when)
+    for path, before in _dates_of(catalogue, photos, field):
+        _write_date(catalogue, path, field, when)
+        change.moved.append((path, before, when))
+    return change
+
+
+def _dates_of(catalogue, photos, field):
+    """``(path, current value)`` per photo, in path order, validating the field."""
+    if field not in DATE_KEYS:
+        raise ValueError('not one of the three dates: %r' % (field,))
+    out = []
+    for photo in ([photos] if isinstance(photos, (str, int)) else list(photos)):
+        photo_id = catalogue.photo_id(photo)
+        row = catalogue.query('SELECT path, %s AS d FROM photo WHERE id = ?' % field,
+                              (photo_id,))[0]
+        out.append((row['path'], row['d']))
+    return sorted(out)
+
+
+def _write_date(catalogue, path, field, when):
+    """One date, into the file and then into the row. The file is the record."""
+    which, name = _DATE_TAGS[field]
+    container = metadata_container(path)
+    if container:
+        text = time.strftime('%Y:%m:%d %H:%M:%S', time.localtime(when))
+        exif_bytes = _exif_bytes_with_raw(path, {(which, name): text})
+        st = os.stat(path)
+        if container == 'exif+iptc':
+            _rewrite_jpeg(path, exif_bytes)         # a date is EXIF's, not IPTC's
+        else:
+            _resave_with_exif(path, exif_bytes)
+        # File Modified Date is the one field whose write *is* the stat: the EXIF
+        # tag records it, and `os.utime` is what makes the file agree. For the
+        # other two the stamp is put back, as `write_metadata` does.
+        os.utime(path, (st.st_atime, when if field == 'modified_at' else st.st_mtime))
+    photo_id = catalogue.photo_id(path)
+    with catalogue._lock:
+        catalogue._write_scanned(photo_id, read_metadata(path))
+        if not container:
+            # Nowhere in the file to keep it, so the catalogue keeps it alone and
+            # the panel says so. Written after the refresh, or the refresh would
+            # immediately read the unchanged file back over it.
+            catalogue.db.execute('UPDATE photo SET %s = ? WHERE id = ?' % field,
+                                 (when, photo_id))
+        catalogue.db.commit()
+    return when
+
+
+def _exif_bytes_with_raw(path, tags):
+    """Like :func:`_exif_bytes_with`, but keyed by ``(ifd, tag name)`` directly."""
+    from PIL import Image
+    from PIL.ExifTags import Base
+    exif = Image.Exif()
+    try:
+        with Image.open(path) as img:
+            exif = img.getexif() or exif
+    except Exception:                                           # pragma: no cover
+        pass
+    sub = exif.get_ifd(Base.ExifOffset.value)
+    for (which, name), value in tags.items():
+        tag = getattr(Base, name).value
+        (sub if which == 'exif' else exif)[tag] = value
+        if which == 'exif' and tag in exif:
+            exif[tag] = value
+    return exif.tobytes()
+
+
+# --------------------------------------------------------------------------
+# Chapter 3 — Deleting photos (p. 49)
+# --------------------------------------------------------------------------
+#
+# "Click Yes to send the photo to the recycle bin." The guide is specific about
+# *where* a deleted photo goes, and on this desktop that is the XDG trash
+# specification — ``~/.local/share/Trash/files`` with the ``.trashinfo`` beside
+# it that makes *Restore* in the file manager work. :func:`trash` above already
+# does it for the destructive half of *Remove from the Library*; this is the box
+# it was written for. **Nothing here unlinks.**
+#
+# The order is the opposite of *Remove from the Library*'s, and deliberately:
+# that one forgets the rows first because the folder is being forgotten and the
+# files are usually staying. Here the file is the thing going, and a row left
+# pointing at a file that has gone is **self-healing** — the next rescan removes
+# rows whose file is missing, which is `scan_folder`'s last block. A file trashed
+# whose row was already deleted, by contrast, has lost its rating and its tags
+# for nothing. So: the Trash first, the row second.
+
+
+class DeleteResult:
+    """Where the photos went and how many rows went with them."""
+
+    __slots__ = ('trashed', 'rows', 'missing')
+
+    def __init__(self):
+        #: ``(path, path in the Trash)`` per photo actually moved.
+        self.trashed = []
+        self.rows = 0
+        #: Rows whose file had already gone. Their rows still go.
+        self.missing = []
+
+    def __len__(self):
+        return len(self.trashed) + len(self.missing)
+
+    def __repr__(self):
+        return ('<DeleteResult trashed=%d missing=%d rows=%d>'
+                % (len(self.trashed), len(self.missing), self.rows))
+
+
+def delete_photos(catalogue, photos, confirmed=False):
+    """The Delete key's *Yes* (p. 49). To the Trash, and out of the Library.
+
+    ``confirmed`` is the dialog, and it defaults to ``False``: this is the one
+    gesture in the grid that costs photos, and a caller that has not asked the
+    user gets a refusal rather than a deletion. The view's ``delete_selection``
+    puts the guide's Yes/No box in front of it with *No* as the default button.
+    """
+    if not confirmed:
+        raise ValueError('deleting photos needs the confirmation (p. 49)')
+    result = DeleteResult()
+    for photo in ([photos] if isinstance(photos, (str, int)) else list(photos)):
+        photo_id = catalogue.photo_id(photo)
+        row = catalogue.query('SELECT path FROM photo WHERE id = ?', (photo_id,))[0]
+        path = row['path']
+        if os.path.exists(path):
+            result.trashed.append((path, trash(path)))
+        else:
+            result.missing.append(path)
+        with catalogue._lock:
+            catalogue.db.execute('DELETE FROM photo WHERE id = ?', (photo_id,))
+            catalogue.db.commit()
+        result.rows += 1
+        invalidate_thumbnail(path)
+    return result
+
+
+# --------------------------------------------------------------------------
 # Archive the collection — chapter 1's Key Features, p. 6
 # --------------------------------------------------------------------------
 #
@@ -2756,7 +3702,7 @@ def flyout_lines(row):
 # without a window and the painting is arithmetic somebody else already checked.
 
 _WIDGETS = {}
-_WIDGET_NAMES = ('ThumbnailLoader', 'LibraryGrid', 'OrganiserView')
+_WIDGET_NAMES = ('ThumbnailLoader', 'LibraryGrid', 'MetadataPanel', 'OrganiserView')
 
 
 def __getattr__(name):                                      # PEP 562
@@ -2771,8 +3717,9 @@ def _build_widgets():
     from PySide6.QtCore import QEvent, QObject, QRect, QRunnable, Qt, QThreadPool, Signal
     from PySide6.QtGui import (QColor, QFont, QImage, QPainter, QPalette, QPen,
                                QPixmap, QPixmapCache)
-    from PySide6.QtWidgets import (QHBoxLayout, QLabel, QMenu, QPushButton,
-                                   QScrollArea, QSizePolicy, QSlider, QToolButton,
+    from PySide6.QtWidgets import (QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+                                   QMenu, QMessageBox, QPushButton, QScrollArea,
+                                   QSizePolicy, QSlider, QSpinBox, QToolButton,
                                    QToolTip, QTreeWidget, QTreeWidgetItem,
                                    QVBoxLayout, QWidget)
 
@@ -2910,6 +3857,10 @@ def _build_widgets():
         #: (p. 28). ``(path, wanted)``, and the view does the catalogue work, so
         #: the grid stays a view of rows and nothing else.
         quick_toggled = Signal(str, bool)
+        #: The Delete key (p. 49). A signal and not a deletion: the confirmation
+        #: and the Trash belong to the view, and a grid that could delete a photo
+        #: on its own is a grid one stray key press from costing Jan a photograph.
+        delete_requested = Signal()
 
         def __init__(self, loader=None, parent=None):
             super().__init__(parent)
@@ -3213,6 +4164,8 @@ def _build_widgets():
                 self.select_all()
             elif e.key() in (Qt.Key_Return, Qt.Key_Enter) and self.rows:
                 self.activated.emit(self.path(self.current))
+            elif e.key() == Qt.Key_Delete and self.selection:
+                self.delete_requested.emit()
             else:
                 super().keyPressEvent(e)
 
@@ -3290,6 +4243,259 @@ def _build_widgets():
             p.drawPixmap(QRect(box.x() + (box.width() - tw) // 2,
                                box.y() + (box.height() - th) // 2, tw, th), pm)
 
+    class MetadataPanel(QWidget):
+        """The Metadata tab (p. 49) — a view of the file, six rows of it typed in.
+
+        Every number and every string on it comes from :func:`metadata_panel`,
+        which reads the photo; this widget is a form that renders a list of
+        :class:`MetadataField` and hands six of them back. So what the panel
+        *says* is tested without a window, and what is tested here is the part
+        that can only be: that the greyed rows are disabled, that the six take an
+        edit, and that applying one reaches the disk.
+
+        *More Exif* and *More Iptc* are two expanders over
+        :func:`raw_metadata` — the file's directories kept apart, which is what
+        "the raw structure" means and what an expander is for.
+        """
+
+        def __init__(self, view=None, catalogue=None, parent=None):
+            super().__init__(parent)
+            self.view = view
+            self.catalogue = catalogue
+            self.photo = None
+            self.labels, self.editors = {}, {}
+            root = QVBoxLayout(self)
+            root.setContentsMargins(6, 6, 6, 6)
+            root.setSpacing(4)
+            self.heading = QLabel('—')
+            self.heading.setWordWrap(True)
+            root.addWidget(self.heading)
+            for group, title in METADATA_GROUPS:
+                head = QLabel(title)
+                head.setStyleSheet('font-weight: bold;')
+                root.addWidget(head)
+                form = QFormLayout()
+                form.setContentsMargins(0, 0, 0, 6)
+                form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                for key, label, where, editable in METADATA_FIELDS:
+                    if where != group:
+                        continue
+                    form.addRow(label + ':', self._row_widget(key, editable))
+                root.addLayout(form)
+            self.apply_btn = QPushButton('Apply')
+            self.apply_btn.setToolTip(
+                'Write these six fields into the photo’s own EXIF and IPTC')
+            self.apply_btn.clicked.connect(self.apply)
+            root.addWidget(self.apply_btn)
+            self.note = QLabel('')
+            self.note.setWordWrap(True)
+            root.addWidget(self.note)
+            # The two expanders. Collapsed, because the raw structure of a camera
+            # JPEG is two hundred rows and the panel above it is the answer to the
+            # question that was actually asked.
+            self.exif_btn, self.exif_tree = self._expander(root, 'More Exif')
+            self.iptc_btn, self.iptc_tree = self._expander(root, 'More Iptc')
+            root.addStretch(1)
+            self.show_photo(None)
+
+        def _row_widget(self, key, editable):
+            if not editable:
+                lbl = QLabel('—')
+                lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                self.labels[key] = lbl
+                return lbl
+            if key == 'rating':
+                editor = QSpinBox()
+                editor.setRange(0, 5)                     # p. 43: nought to five
+                editor.setSuffix(' ★')
+            else:
+                editor = QLineEdit()
+                editor.setPlaceholderText(
+                    {'taken_at': 'YYYY-MM-DD HH:MM:SS',
+                     'tags': 'Holiday, Holiday/Harbour'}.get(key, ''))
+                editor.returnPressed.connect(self.apply)
+            # Every one of the six says what it writes and where it goes: these
+            # are the controls in this app that change the photo on the disk
+            # rather than the Library's idea of it (JAN-724, JAN-852).
+            editor.setToolTip(_EDITOR_HINTS[key])
+            self.editors[key] = editor
+            return editor
+
+        def _expander(self, root, title):
+            button = QToolButton()
+            button.setText('▸ ' + title)
+            button.setCheckable(True)
+            button.setToolTip('Show the raw structure the file actually carries')
+            tree = QTreeWidget()
+            tree.setHeaderHidden(True)
+            tree.setMinimumHeight(140)
+            tree.hide()
+            button.toggled.connect(
+                lambda on, b=button, t=tree, n=title: self._expanded(on, b, t, n))
+            root.addWidget(button)
+            root.addWidget(tree)
+            return button, tree
+
+        def _expanded(self, on, button, tree, title):
+            button.setText(('▾ ' if on else '▸ ') + title)
+            tree.setVisible(bool(on))
+            self.refresh_raw()          # fills this one, or empties it
+
+        # -- what it is showing -------------------------------------------
+
+        def show_photo(self, photo=None):
+            """Point the panel at one photo, or at nothing.
+
+            Nothing is the honest answer for an empty selection *and* for several:
+            the guide's tab is one photo's metadata, and a form showing the first
+            of eight selected photos is a form somebody will type into believing
+            it applies to all eight.
+            """
+            self.photo = photo
+            fields = self.fields()
+            for key, editor in self.editors.items():
+                editor.setEnabled(False)
+            for key, lbl in self.labels.items():
+                lbl.setText('—')
+                lbl.setEnabled(False)
+            self.apply_btn.setEnabled(False)
+            self.note.setText('')
+            if not fields:
+                self.heading.setText('—')
+                self.refresh_raw()
+                return []
+            self.heading.setText(os.path.basename(
+                next(f.value for f in fields if f.key == 'name') or ''))
+            for field in fields:
+                if field.key in self.labels:
+                    self.labels[field.key].setText(field.text)
+                    # The guide's grey: a row the file *has* an answer for is
+                    # readable, and one it does not is dimmed. Either way it is
+                    # not editable, which is what `editable` already said.
+                    self.labels[field.key].setEnabled(field.text != '—')
+                    continue
+                editor = self.editors[field.key]
+                editor.setEnabled(field.editable)
+                if field.key == 'rating':
+                    editor.setValue(int(field.value or 0))
+                elif field.key == 'tags':
+                    editor.setText(', '.join(field.value or ()))
+                elif field.key == 'taken_at':
+                    editor.setText('' if not field.value else time.strftime(
+                        '%Y-%m-%d %H:%M:%S', time.localtime(field.value)))
+                else:
+                    editor.setText('' if field.value is None else str(field.value))
+            writable = all(f.editable for f in fields if f.key in self.editors)
+            self.apply_btn.setEnabled(writable)
+            if not writable:
+                self.note.setText('This file format cannot carry EXIF or IPTC, '
+                                  'so these fields are the Library’s alone.')
+            self.refresh_raw()
+            return fields
+
+        def fields(self):
+            cat = self._catalogue()
+            if self.photo is None or cat is None:
+                return []
+            try:
+                return metadata_panel(cat, self.photo)
+            except (KeyError, IndexError):          # the photo left the Library
+                return []
+
+        def _catalogue(self):
+            """The catalogue if one is **already** open, and never one opened here.
+
+            ``open_catalogue()`` would create the SQLite file, and this panel is
+            built by ``OrganiserView.docks`` while ``Main.__init__`` is still
+            running — so asking it here would have every launch of the *editor*
+            create a photo catalogue it never looks at. Measured: the suite grew
+            an unclosed connection to Jan's own `library.sqlite3` the moment
+            this panel appeared. By the time the panel has a photo to show, the
+            Library has been refreshed and the catalogue is open.
+            """
+            if self.catalogue is not None:
+                return self.catalogue
+            return getattr(self.view, 'catalogue', None)
+
+        def refresh_raw(self):
+            """Fill whichever expander is open. A closed one holds no rows at all.
+
+            Closed and empty rather than closed and stale: the two expanders are
+            a read of the file, and a tree still holding the last photo's EXIF
+            behind a shut button is a tree that will show it to the next photo
+            for the instant between opening and reloading.
+            """
+            self.exif_tree.clear()
+            self.iptc_tree.clear()
+            if not (self.exif_btn.isChecked() or self.iptc_btn.isChecked()):
+                return {}
+            cat = self._catalogue()
+            raw = {'exif': {}, 'iptc': {}}
+            if self.photo is not None and cat is not None:
+                with contextlib.suppress(KeyError, IndexError):
+                    raw = raw_metadata(cat.query(
+                        'SELECT path FROM photo WHERE id = ?',
+                        (cat.photo_id(self.photo),))[0]['path'])
+            if self.exif_btn.isChecked():
+                for ifd, tags in raw['exif'].items():
+                    branch = QTreeWidgetItem([ifd])
+                    self.exif_tree.addTopLevelItem(branch)
+                    for name, value in tags.items():
+                        branch.addChild(QTreeWidgetItem(['%s: %s' % (name, value)]))
+                    branch.setExpanded(True)
+            if self.iptc_btn.isChecked():
+                for name, value in raw['iptc'].items():
+                    self.iptc_tree.addTopLevelItem(QTreeWidgetItem(
+                        ['%s: %s' % (name, ', '.join(value)
+                                     if isinstance(value, list) else value)]))
+            return raw
+
+        # -- the write ------------------------------------------------------
+
+        def typed(self):
+            """The six, as the editors currently hold them."""
+            out = {}
+            for key, editor in self.editors.items():
+                if key == 'rating':
+                    out[key] = editor.value()
+                elif key == 'tags':
+                    out[key] = [t.strip() for t in editor.text().split(',')
+                                if t.strip()]
+                elif key == 'taken_at':
+                    text = editor.text().strip()
+                    out[key] = _as_timestamp(text) if text else None
+                else:
+                    out[key] = editor.text().strip() or None
+            return out
+
+        def apply(self):
+            """Write the six into the file, then show what the file now says.
+
+            The panel is re-read from the photo afterwards rather than left
+            showing what was typed: if EXIF rounded the date or the format could
+            not keep the tags, the panel should say so in the same second rather
+            than next time it is opened.
+            """
+            cat = self._catalogue()
+            if self.photo is None or cat is None:
+                return None
+            try:
+                wanted = self.typed()
+            except ValueError:
+                self.note.setText('That is not a date. Try 2013-08-08 14:30:00.')
+                return None
+            result = set_metadata(cat, self.photo, **wanted)
+            self.show_photo(self.photo)
+            if result.skipped:
+                self.note.setText(
+                    'Written to the Library but not to the file: %s — this format '
+                    'has nowhere to keep %s.'
+                    % (', '.join(result.skipped),
+                       'them' if len(result.skipped) > 1 else 'it'))
+            if self.view is not None:
+                self.view.refresh()
+            return result
+
     class OrganiserView(QWidget):
         """The organiser mode's whole central widget — index 1 of ``Main``'s stack.
 
@@ -3348,7 +4554,9 @@ def _build_widgets():
             self.grid.selection_changed.connect(self._refresh_metadata)
             self.grid.map_requested.connect(self._map_requested)
             self.grid.quick_toggled.connect(self._quick_toggled)
-            self._organize_tree = self._metadata_label = None
+            self.grid.delete_requested.connect(self.delete_selection)
+            self._organize_tree = None
+            self.metadata = None
             #: ``None`` for the whole Library, else ``('folder', path)`` or
             #: ``('album', id)`` — what the Organize tab last chose.
             self.scope = None
@@ -3414,10 +4622,9 @@ def _build_widgets():
         def docks(self, win):
             """``(Organize, Metadata)``, built with ``Main``'s own ``_dock``.
 
-            Both are deliberately shallow: the Organize tab's filters are chapter
-            5 and the Metadata tab's editable fields are p. 49, each its own box
-            on its own card. What they are here is the two panels the mode switch
-            has to show and hide, carrying what this card's catalogue can answer.
+            The Organize tab is still shallow — its filters are chapter 5, on
+            their own card. The Metadata tab is now p. 49's own panel: the
+            guide's rows, six of them editable, and the two raw expanders.
             """
             tree = QTreeWidget()
             tree.setHeaderHidden(True)
@@ -3434,14 +4641,13 @@ def _build_widgets():
             rescan.clicked.connect(self.rescan)
             v.addWidget(rescan)
 
-            meta = QLabel('—')
-            meta.setWordWrap(True)
-            meta.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-            self._metadata_label = meta
-            mbody = QWidget()
-            mv = QVBoxLayout(mbody)
-            mv.setContentsMargins(6, 6, 6, 6)
-            mv.addWidget(meta, 1)
+            self.metadata = MetadataPanel(self)
+            # A scroll area because the panel is twenty-two rows and two trees,
+            # and a dock the user has narrowed must not clip the Apply button
+            # off the bottom of the one gesture that writes the file.
+            mbody = QScrollArea()
+            mbody.setWidgetResizable(True)
+            mbody.setWidget(self.metadata)
             self._refresh_organize()
             return (win._dock('Organize', body), win._dock('Metadata', mbody))
 
@@ -3559,14 +4765,20 @@ def _build_widgets():
             return [r for r in rows if r['id'] in wanted]
 
         def _refresh_metadata(self):
-            if self._metadata_label is None:
-                return
+            """Point the Metadata tab at the selection, when it is one photo.
+
+            p. 49's tab is one photo's metadata. Several selected shows nothing
+            rather than the first of them, because a form that offers to write
+            one caption while eight photos are highlighted is a trap.
+            """
+            if self.metadata is None:
+                return None
             chosen = sorted(self.grid.selection)
-            if len(chosen) == 1:
-                self._metadata_label.setText('\n'.join(flyout_lines(self.grid.row(chosen[0]))))
-            else:
-                self._metadata_label.setText('%d photos selected' % len(chosen)
-                                             if chosen else '—')
+            photo = (self.grid.row(chosen[0])['id'] if len(chosen) == 1 else None)
+            self.metadata.show_photo(photo)
+            if len(chosen) > 1:
+                self.metadata.heading.setText('%d photos selected' % len(chosen))
+            return photo
 
         # -- the two menus the mode swaps in -----------------------------------
 
@@ -3593,6 +4805,12 @@ def _build_widgets():
             m.addAction(win.act('&Delete from Album', self.remove_from_album))
             m.addAction(win.act('Show the &Whole Library',
                                 lambda: self.set_scope(None)))
+            m.addSeparator()
+            # *Delete Photos* carries no shortcut of its own: the Delete key is
+            # handled by the grid, which is the only widget it should mean this
+            # on. A window-wide ``Del`` would be live in the editor too, where it
+            # would offer to delete photographs while a document is open.
+            m.addAction(win.act('De&lete Photos…', self.delete_selection))
             m.addSeparator()
             m.addAction(win.act('Select &All', self.grid.select_all, 'Ctrl+A'))
             m.addAction(win.act('&Maximise / Restore', self.grid.toggle_maximise))
@@ -3817,6 +5035,116 @@ def _build_widgets():
             self.refresh()
             return wanted
 
+        # -- Deleting photos, p. 49 ---------------------------------------------
+
+        def delete_selection(self, paths=None, confirmed=None):
+            """The Delete key's dialog, and then the Trash (p. 49).
+
+            The default button is *No*. The guide's box is a Yes/No, and this is
+            the one gesture in the Library that costs photographs — so the key
+            that is next to Backspace does not delete anything by itself, and the
+            text says where the photos are going, because "deleted" and "in the
+            Trash, restorable" are two different promises.
+            """
+            paths = self.grid.selected_paths() if paths is None else paths
+            if not paths:
+                return None
+            if confirmed is None:
+                box = QMessageBox(self)
+                box.setWindowTitle('Delete Photos')
+                box.setText('Delete %s?'
+                            % ('“%s”' % os.path.basename(paths[0]) if len(paths) == 1
+                               else '%d photos' % len(paths)))
+                box.setInformativeText(
+                    'The %s to the Trash, so %s can be restored from there.'
+                    % ('photo goes' if len(paths) == 1 else 'photos go',
+                       'it' if len(paths) == 1 else 'they'))
+                box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+                box.setDefaultButton(QMessageBox.No)
+                confirmed = box.exec() == QMessageBox.Yes
+            if not confirmed:
+                return None
+            result = delete_photos(self.open_catalogue(), paths, confirmed=True)
+            self.grid.select([])
+            self.refresh()
+            if self.win is not None and result.trashed:
+                self.win.statusBar().showMessage(
+                    '%d photo%s moved to the Trash — restore from the file manager.'
+                    % (len(result.trashed), '' if len(result.trashed) == 1 else 's'),
+                    6000)
+            return result
+
+        # -- Changing date and time, p. 45 --------------------------------------
+
+        def change_time(self, paths=None, field='taken_at', relative=True,
+                        amount=None):
+            """Edit ▸ Time Zone: a relative shift, or one instant for them all.
+
+            *amount* is ``(days, hours, minutes)`` for a relative shift and a date
+            for a specific one; ``None`` asks, which is the dialog. The relative
+            half is the default because it is the one that keeps the morning in
+            order.
+            """
+            paths = self.grid.selected_paths() if paths is None else paths
+            if not paths:
+                return self._refuse('Select the photos whose date is to change.')
+            if amount is None:
+                amount = (self._ask_shift(field) if relative else self._ask(
+                    'Set Date and Time',
+                    'Set %s of every selected photo to:' % dict(DATE_FIELDS)[field],
+                    time.strftime('%Y-%m-%d %H:%M:%S')))
+                if not amount:
+                    return None
+            cat = self.open_catalogue()
+            try:
+                if relative:
+                    days, hours, minutes = ((0, 0, amount)
+                                            if isinstance(amount, (int, float))
+                                            else amount)
+                    change = shift_time(cat, paths, field=field, days=days,
+                                        hours=hours, minutes=minutes)
+                else:
+                    change = set_time(cat, paths, amount, field=field)
+            except ValueError as exc:
+                return self._refuse(str(exc))
+            self.refresh()
+            self._refresh_metadata()
+            if self.win is not None:
+                self.win.statusBar().showMessage(
+                    '%s changed on %d photo%s — written into the files, not just '
+                    'the Library.' % (dict(DATE_FIELDS)[field], len(change),
+                                      '' if len(change) == 1 else 's'), 6000)
+            return change
+
+        def _ask_shift(self, field):
+            """p. 45's three boxes: days, hours, minutes, each able to go negative.
+
+            Three and not one, because "take an hour off" and "it is three days
+            out" are both things a camera's clock does, and asking for 4,320
+            minutes is asking the user to do arithmetic the dialog should.
+            """
+            from PySide6.QtWidgets import QDialog, QDialogButtonBox
+            dlg = QDialog(self)
+            dlg.setWindowTitle('Time Zone')
+            form = QFormLayout(dlg)
+            form.addRow(QLabel('Add to or take off %s of every selected photo. '
+                               'The gaps between the shots are kept.'
+                               % dict(DATE_FIELDS)[field]))
+            boxes = []
+            for label, limit in (('Days', 3650), ('Hours', 48), ('Minutes', 600)):
+                spin = QSpinBox()
+                spin.setRange(-limit, limit)
+                form.addRow(label + ':', spin)
+                boxes.append(spin)
+            buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+            buttons.accepted.connect(dlg.accept)
+            buttons.rejected.connect(dlg.reject)
+            form.addRow(buttons)
+            if dlg.exec() != QDialog.Accepted:
+                return None
+            shift = tuple(b.value() for b in boxes)
+            return shift if any(shift) else None
+
         # -- Creating smart albums, p. 29 ---------------------------------------
 
         def new_smart_album(self, name=None, conditions=None, match='all'):
@@ -3923,4 +5251,4 @@ def _build_widgets():
                 self.catalogue.close()
 
     return {'ThumbnailLoader': ThumbnailLoader, 'LibraryGrid': LibraryGrid,
-            'OrganiserView': OrganiserView}
+            'MetadataPanel': MetadataPanel, 'OrganiserView': OrganiserView}
