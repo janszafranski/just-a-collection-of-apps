@@ -3353,6 +3353,11 @@ CONTROL_HINTS = {
     'add reminder': 'Note something to come back to, listed in the Task Monitor',
     'user guide': 'Open the full WEBcreator manual',
     'quick start guide': 'Open the short guide to building a first site',
+    'tutorials (how to)': 'Open the How to section in the Assets panel, where the '
+                          'common jobs are answered in a few steps each',
+    'how to': 'Step-by-step answers to the common jobs, beside the page rather than '
+              'in a separate window',
+    'the full guide': 'Open the complete illustrated manual in its own window',
     'check for updates': 'Ask whether a newer version of the suite has been released',
     'update available': 'Install the newer version that has been found',
     'seo': 'Titles, descriptions and the social preview search engines read',
@@ -13364,6 +13369,94 @@ INSERT_GROUPS = (
 )
 
 
+#: The Assets panel's 'How to' section (JAN-753). Jan, 18 December 2026, on WEBcreator:
+#: *"In Assets there is no 'how to section'."* — written on the same review page as the
+#: note about GRAPHICartist's missing left-tab How to panel, so it is the same content
+#: in the same shape: each entry is (job, [steps]).
+#:
+#: A **job** is phrased the way somebody stuck would ask for it — "Put the site online",
+#: not "Publishing" — and the steps name the real menu path, because a step that says
+#: "use the publish command" is a step that still has to be looked up. Short on purpose:
+#: the 85-page User Guide is Help ▸ User Guide, and this is the thing beside the page.
+HOWTO_TOPICS = [
+    ('Start a site', [
+        '<b>File ▸ New Site</b> and pick one of the ready-made templates — it arrives '
+        'with pages, a navigation bar and a colour scheme already set.',
+        'Save it straight away with <b>File ▸ Save</b>; everything after that is '
+        'editing a real site rather than a blank page.',
+        'To take over a site built in Serif WebPlus, use <b>File ▸ Open WebPlus '
+        'Site</b> instead.',
+    ]),
+    ('Add a page', [
+        '<b>Insert ▸ Page</b> (Ctrl+Shift+N) adds one and puts it in the navigation '
+        'bar for you.',
+        'The <b>Site</b> panel on the right lists every page — drag a row to change '
+        'the order the navigation shows them in.',
+        'Double-click a row in that list to go to the page; <b>Format ▸ Page '
+        'Properties</b> sets its name and its title.',
+    ]),
+    ('Put a picture on the page', [
+        'In this panel, click <b>Browse…</b> for a whole folder or <b>Open…</b> for '
+        'one file — or drop pictures straight onto the thumbnails.',
+        'Double-click a thumbnail to place it, or drag it onto the page where you '
+        'want it.',
+        'The <b>Clip Art</b> and <b>Library</b> buttons above hold pictures that come '
+        'with the app, so you need none of your own to start.',
+        '<b>Edit in PAINTcanvas</b> hands the chosen picture to the paint app and '
+        'brings the result back.',
+    ]),
+    ('Change the words', [
+        'Double-click a block of text on the page and type — it is a text frame, not '
+        'a picture of words.',
+        '<b>Format ▸ Heading</b> makes the selected line a heading; search engines and '
+        'screen readers both go by those.',
+        '<b>Format ▸ Check Spelling</b> (F7) reads the whole site, not only this page.',
+    ]),
+    ('Make something a link', [
+        'Select the words, the button or the picture that should be clickable.',
+        '<b>Insert ▸ Navigation &amp; Buttons ▸ Hyperlink</b> (Ctrl+K) asks where it '
+        'goes — another page in this site, a web address, or an email.',
+        'A new button starts with no link at all: type its label first, then Ctrl+K.',
+    ]),
+    ('See it as a phone', [
+        '<b>Preview ▸ Preview as Website / Phone / Tablet</b> opens it in a window '
+        'here and switches widths without leaving the app.',
+        '<b>Preview ▸ Preview Site in Browser</b> (Shift+F12) opens the whole thing in '
+        'your real browser, which is the last check before publishing.',
+    ]),
+    ('Put the site online', [
+        'Click <b>Publish</b> on the menu bar. Nothing is uploaded until you choose '
+        'one of the panels it offers.',
+        '<b>Publish to Netlify</b>, at the top, is the one to use if you have '
+        'published this site before — it updates the live copy.',
+        'If this is the first time, <b>Netlify Drop</b> writes a folder and says where '
+        'to drop it; GitHub Pages, Cloudflare Pages and plain FTP are below that.',
+    ]),
+    ('Be found on Google', [
+        '<b>SEO ▸ Auto-generate SEO for all pages</b> fills in a title, a description '
+        'and a focus keyword for every page from what is on it.',
+        'Then go through <b>SEO ▸ This Page’s SEO</b> for the pages that matter and '
+        'write those by hand — an automatic description is a starting point.',
+        '<b>SEO ▸ Site-wide SEO</b> is where the web address, the sharing picture and '
+        'the organisation details go.',
+    ]),
+    ('Line things up', [
+        'Turn on <b>View ▸ Snap to Grid</b> so edges jump together as you drag, and '
+        '<b>View ▸ Grid</b> to see what they are snapping to.',
+        'Select two or more objects, then pick one of <b>Arrange ▸ Align</b>.',
+        '<b>Space Evenly Across</b> and <b>Space Evenly Down</b> in that same submenu '
+        'even out the gaps between three or more.',
+    ]),
+    ('Get a panel back', [
+        'Every studio panel is listed under <b>View ▸ Studio</b> — tick one to bring '
+        'it back.',
+        'The <b>Assets</b> button on the Standard toolbar shows and hides this panel.',
+        'If a whole side has collapsed to the window edge, tick <b>View ▸ Pin left '
+        'panel open</b> or <b>Pin right panels open</b>.',
+    ]),
+]
+
+
 class LinelessTree(QTreeWidget):
     """A tree that draws ONLY a ▸/▾ expand arrow for parent rows and NO connector lines
     (no vertical line through the arrows, no branch stubs). The arrow stays clickable."""
@@ -15994,11 +16087,16 @@ class MainWindow(QMainWindow):
         self.a['checkupdate'] = self.act('Check for &Updates…', lambda: self.check_updates(quiet=False), None, ['system-software-update', 'view-refresh'])
         self.a['quickstart'] = self.act('&Quick Start Guide', self.open_quickstart, None, ['help-contents', 'system-help', 'help-browser'])
         self.a['userguide'] = self.act('&User Guide', self.open_manual, None, ['help-contents', 'help-browser', 'x-office-document'])
+        # Same item, same job, as GRAPHICartist's (JAN-753): it opens the How to section,
+        # which here lives in the Assets panel because that is where Jan's note put it.
+        # The panel is built after the menus, so the slot is the bound method.
+        self.a['howto'] = self.act('&Tutorials (How to)', self.show_howto, None,
+                                   ['help-hint', 'dialog-information', 'help-contents'])
         self.a['updatesettings'] = self.act('&Settings…', self.update_settings, None, ['configure', 'preferences-system'])
         self.a['donate'] = self.act('&Buy Me a Coffee  ☕', self.buy_coffee,
                                     None, ['help-donate', 'emblem-favorite', 'face-smile-big'])
         self.a['donate'].setToolTip('Enjoying WEBcreator? Buy its maker a coffee — opens buymeacoffee.com in your browser')
-        menu('&Help', [self.a['userguide'], self.a['quickstart'], None, self.a['update'], self.a['checkupdate'], self.a['updatesettings'], None, a['about'], None, self.a['donate']])
+        menu('&Help', [self.a['userguide'], self.a['quickstart'], self.a['howto'], None, self.a['update'], self.a['checkupdate'], self.a['updatesettings'], None, a['about'], None, self.a['donate']])
 
     def recent_menu_action(self):
         self.recent_menu = hint_menu(QMenu('Open &Recent', self))
@@ -16911,6 +17009,10 @@ class MainWindow(QMainWindow):
         self.asset_list.filesDropped.connect(self.import_asset_files)
         al.addWidget(self.asset_list, 1)
         al.addWidget(QLabel('<span style="color:gray">Double-click or drag onto the page · drop pictures here to add · hover for the name.</span>'))
+        # The 'How to' section Jan asked for (JAN-753): *"In Assets there is no 'how to
+        # section'."* It sits under the thumbnails and starts COLLAPSED, so the heading is
+        # there to be found while the grid keeps every pixel of height it has now.
+        al.addWidget(self._howto_section())
         self.d_assets = self.dock('Assets', aw, 'assets')
         self.d_assets.setWindowTitle('')   # keep windowTitle blank
         # Hide the empty dock title strip entirely: the in-panel 'Assets' heading is the title now, so
@@ -19146,6 +19248,84 @@ class MainWindow(QMainWindow):
                                            text=o.get('caption', ''))
             if ok:
                 self.commit(); o['caption'] = cap.strip(); self.refresh()
+
+    # ------------------------------------------------------------ Assets ▸ How to
+    def _howto_section(self):
+        """The Assets panel's 'How to' block: a collapsible heading, a job picker and
+        the steps for the job picked (JAN-753).
+
+        Collapsed on open. A section that claimed 160px of a 196px-wide panel the first
+        time the app started would have answered Jan's note by taking the thumbnail grid
+        he uses every day, so the heading is always there and the body is one click.
+
+        The ▸/▾ checkable-QToolButton heading is the same idiom as the Fonts panel's
+        groups, so the two read as the same control.
+        """
+        from PySide6.QtWidgets import QTextBrowser
+        box = QWidget(); v = QVBoxLayout(box)
+        v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0)
+        self.howto_hdr = QToolButton(); self.howto_hdr.setCheckable(True)
+        self.howto_hdr.setCursor(Qt.PointingHandCursor)
+        self.howto_hdr.setToolTip('Open or shut the step-by-step answers to the common jobs')
+        self.howto_hdr.setStyleSheet(
+            'QToolButton{text-align:left;border:0;font-weight:700;color:palette(highlight);'
+            'padding:8px 10px;background:palette(alternate-base)}')
+        # No size policy of its own, deliberately. A QToolButton left at Qt's default
+        # sizes to its own text and the sheet's `text-align:left` then reads as left,
+        # which is what the Fonts groups beside it look like. Preferred/Fixed makes the
+        # layout stretch it the full panel width and Qt centres the label inside it --
+        # measured at 188px and centred, against the Fonts headers' 150px and left.
+        body = QWidget(); bl = QVBoxLayout(body)
+        bl.setContentsMargins(0, 4, 0, 0); bl.setSpacing(4)
+        self.howto_pick = QComboBox()
+        self.howto_pick.setToolTip('Which job to show the steps for')
+        for title, _steps in HOWTO_TOPICS:
+            self.howto_pick.addItem(title)
+        self.howto_pick.currentIndexChanged.connect(self._howto_show)
+        bl.addWidget(self.howto_pick)
+        self.howto_steps = QTextBrowser()
+        self.howto_steps.setOpenExternalLinks(True)
+        self.howto_steps.setToolTip('The steps for the job chosen above, in the order to do them')
+        self.howto_steps.setMinimumHeight(120)
+        bl.addWidget(self.howto_steps)
+        guide = QPushButton(ticon(['help-contents', 'help-browser'], ''), 'The full guide')
+        guide.setToolTip('Open the complete illustrated manual in a window you can print and enlarge')
+        guide.clicked.connect(self.open_manual)
+        bl.addWidget(guide)
+
+        def toggle(open_):
+            self.howto_hdr.setText(('▾ ' if open_ else '▸ ') + 'How to')
+            body.setVisible(open_)
+        self.howto_hdr.toggled.connect(toggle)
+        v.addWidget(self.howto_hdr); v.addWidget(body)
+        self._howto_show(0)
+        toggle(False)
+        return box
+
+    def _howto_show(self, row):
+        """Put the steps for job `row` in the box under the picker."""
+        if not 0 <= row < len(HOWTO_TOPICS):
+            return
+        title, steps = HOWTO_TOPICS[row]
+        items = ''.join(f'<li style="margin-bottom:5px">{s}</li>' for s in steps)
+        self.howto_steps.setHtml(
+            f'<p style="margin:0 0 6px 0"><b>{title}</b></p>'
+            f'<ol style="margin:0; -qt-list-indent:1">{items}</ol>')
+
+    def show_howto(self):
+        """Help ▸ Tutorials: bring the Assets panel forward and open its How to section.
+
+        The same place Jan's note put it — 'how to' belongs in Assets here, where
+        GRAPHICartist puts it in its own left tab (JAN-753).
+        """
+        ah = getattr(self, 'ah_left', None)
+        if ah is not None and not ah.is_pinned():
+            ah.set_pinned(True)
+        self.d_assets.setVisible(True)
+        self.d_assets.raise_()
+        self.howto_hdr.setChecked(True)
+        self.howto_pick.setFocus(Qt.OtherFocusReason)
+        self.hint('How to — pick a job in the Assets panel for the steps.')
 
     # ------------------------------------------------------------ Assets panel
     def _set_asset_filter(self, fk):

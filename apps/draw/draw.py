@@ -12,7 +12,7 @@ try:
                                    QListWidget, QListWidgetItem, QLineEdit, QInputDialog,
                                    QGridLayout, QSlider, QFormLayout, QDoubleSpinBox, QToolButton,
                                    QButtonGroup, QRadioButton, QCheckBox, QDialogButtonBox, QFrame,
-                                   QSizePolicy, QTabBar)
+                                   QSizePolicy, QTabBar, QTextBrowser)
     from PySide6.QtGui import (QImage, QPainter, QPen, QColor, QBrush, QPixmap, QAction, QIcon,
                                QKeySequence, QFont, QFontMetrics, QFontMetricsF, QPainterPath, QActionGroup, QPolygonF,
                                QLinearGradient, QRadialGradient, QPdfWriter, QPageSize, QPageLayout, QTransform,
@@ -3330,6 +3330,8 @@ CONTROL_HINTS = {
     'show layers panel': 'Show the panel that lists the layers and which one new '
                          'objects land on',
     'gallery': 'Ready-made pictures and shapes to drag straight onto the page',
+    'how to': 'Step-by-step answers to the common jobs, beside the drawing rather '
+              'than in a separate window',
     'style': 'Saved looks — line, fill and effects together — to apply in one click',
     'colour': 'The fill and line colour of the selection, with the swatch '
               'libraries and a picker',
@@ -3506,6 +3508,8 @@ CONTROL_HINTS = {
     'quick start guide': 'The short guide: one drawing from a blank page to a '
                          'finished file',
     'user guide': 'The full guide, in the window the apps share',
+    'tutorials (how to)': 'Bring the How to panel forward on the left, where the '
+                          'common jobs are answered in a few steps each',
     'about': 'Which build of DRAWplus this is, and what it is modelled on',
     'buy me a coffee ☕': 'Say thank you to the person who writes these — opens '
                          'buymeacoffee.com in your browser',
@@ -10012,7 +10016,103 @@ class PunchWell(QFrame):
 # Bump when the default docks/toolbars change so a stale saved layout is discarded
 # (restoreState ignores a state saved under a different version) and users see the new
 # panels. v1: the first layout this app ever remembered (JAN-741).
-LAYOUT_VERSION = 1
+# v2: the 'How to' panel joins Gallery in the left tabs, and a v1 state knows nothing
+#     about it — restoreState would put the window back with no such tab (JAN-753).
+LAYOUT_VERSION = 2
+
+
+#: The 'How to' panel's content (JAN-753). Jan, 18 December 2026, on GRAPHICartist:
+#: *"Tutorials in help menu does nothing … maybe make it open 'how to' in left tabs
+#: (which is missing — put back)."*
+#:
+#: Each entry is (job, [steps]). A **job** is phrased the way somebody stuck would
+#: ask for it — "Punch a hole through a picture", not "Boolean operations" — and the
+#: steps name the real menu path, so a step can be followed without first working out
+#: which menu the writer meant. Keep them short: the 80-page User Guide is a button at
+#: the bottom of this panel and this is the thing beside the drawing.
+HOWTO_TOPICS = [
+    ('Draw a shape', [
+        'Click <b>Rectangle</b>, <b>Ellipse</b> or <b>QuickShape</b> on the tool rail.',
+        'Drag on the page to draw it. Hold <b>Shift</b> while dragging a handle to keep '
+        'it square or circular.',
+        'With it still selected, set <b>Fill</b> and <b>Line</b> in the Colour panel on '
+        'the right.',
+    ]),
+    ('Pick a colour', [
+        'Select the object first — a colour with nothing selected changes nothing.',
+        'Click <b>Fill</b> or <b>Line</b> in the Colour panel and choose a colour.',
+        'Click <b>⌀</b> for no fill at all, or <b>⇄</b> to swap the two over.',
+        'The <b>Swatches</b> tab holds the ready-made palettes; <b>Edit ▸ Gradient Fill</b> '
+        'blends two colours across the shape.',
+    ]),
+    ('Add some words', [
+        'Click the <b>Text</b> tool and click once on the page, then type.',
+        'For a paragraph that wraps, use <b>Frame Text</b> and drag out a box first.',
+        'To bend words along a line or curve, select both and use '
+        '<b>Text ▸ Fit Text to Path</b>.',
+        'The <b>Text</b> panel on the right sets the face, the size and the spacing.',
+    ]),
+    ('Reshape a curve', [
+        'If it is still a rectangle or an ellipse, run <b>Edit ▸ Convert to Curves</b> '
+        '(Ctrl+Shift+C) — only a path has points to pull.',
+        'Click the <b>Node</b> tool, then click the shape.',
+        'Drag a point to move it, or drag the handles beside it to bend the curve '
+        'through it.',
+        'Press <b>C</b> to cycle a point between cusp, smooth and symmetric; '
+        '<b>Delete</b> takes it out and lets the curve close up.',
+    ]),
+    ('Combine two shapes', [
+        'Click the first shape, then <b>Shift</b>-click the second.',
+        '<b>Arrange ▸ Combine ▸ Union</b> welds them into one outline.',
+        '<b>Subtract</b> takes the front shape out of the back one; <b>Intersect</b> '
+        'keeps only the overlap; <b>Difference</b> keeps everything but the overlap.',
+        'The result is one editable path — undo with Ctrl+Z if it was not the one '
+        'you wanted.',
+    ]),
+    ('Punch a hole through a picture', [
+        'Open <b>Arrange ▸ Punch ▸ Open the Punch Well</b>.',
+        'Drop a transparent PNG into the well, or click it to choose one. A shape '
+        'already on the page can become the punch with <b>Shape ▸ Punch Shape</b>.',
+        'Select the picture you want the hole in.',
+        '<b>Arrange ▸ Punch ▸ Punch</b> (Ctrl+Shift+P) knocks it through. '
+        '<b>Release Punch</b> puts the picture back.',
+    ]),
+    ('Turn a photo into shapes', [
+        '<b>Picture ▸ Insert Picture</b> to bring the photo in.',
+        'Select it and run <b>Picture ▸ AutoTrace / Vectorise</b>.',
+        'Set how many colours to trace to, and accept — you get editable vector '
+        'shapes, not a photo.',
+        '<b>Picture ▸ Cutout Studio</b> is the one to use instead when you only want '
+        'the background gone.',
+    ]),
+    ('Line things up', [
+        'Turn on <b>View ▸ Snap to Grid &amp; Guides</b> so edges jump together as '
+        'you drag.',
+        '<b>View ▸ Add Horizontal Guide</b> (or Vertical) drops a line to align '
+        'against; it never prints.',
+        'Select everything you want in a row, then pick one of '
+        '<b>Arrange ▸ Align</b>.',
+        '<b>Arrange ▸ Distribute</b> spaces three or more objects evenly between '
+        'the outer two.',
+    ]),
+    ('Save it, print it, send it', [
+        '<b>File ▸ Save as SVG</b> is the one to keep: every object stays editable '
+        'and any browser will open it.',
+        '<b>File ▸ Export as Picture</b> writes a PNG or JPEG, asking for the size '
+        'and whether the background stays transparent.',
+        '<b>File ▸ Export PDF</b> for a printer, with the print or screen colour '
+        'profile.',
+        '<b>File ▸ Print</b> sends it straight to paper at page size.',
+    ]),
+    ('Get a panel back', [
+        'Every panel is a tab — click its tab to bring it forward.',
+        'If a whole side has collapsed to the window edge, tick '
+        '<b>View ▸ Pin left panel open</b> or <b>Pin right panels open</b>.',
+        'The 📌 buttons on the Style toolbar do the same thing without opening '
+        'a menu.',
+        '<b>Help ▸ Tutorials</b> brings this panel back whenever it has wandered off.',
+    ]),
+]
 
 
 class Main(QMainWindow):
@@ -10446,6 +10546,12 @@ class Main(QMainWindow):
         # app's own banner.png, rescaled to the panel's width and asking for none of its
         # own, so the dock still shrinks to the width it shrank to before (JAN-758).
         add_dock_banner(self.d_assets)
+        # …and 'How to' tabbed beside it, which is where Help ▸ Tutorials lands (JAN-753).
+        # Gallery is raised after the tabify so the left side still opens on Gallery.
+        self.d_howto = self._dock('How to', self._howto_panel())
+        self.addDockWidget(Qt.LeftDockWidgetArea, self.d_howto)
+        self.tabifyDockWidget(self.d_assets, self.d_howto)
+        self.d_assets.raise_()
         try:
             self.resizeDocks([self.d_assets, self.d_colour], [210, 250], Qt.Horizontal)
             self.resizeDocks([self.d_colour], [150], Qt.Vertical)
@@ -10457,7 +10563,7 @@ class Main(QMainWindow):
         """Wire the pinnable auto-hide helper to each side, add the pin buttons and View-menu
         toggles. Default is BOTH SIDES PINNED, so nothing collapses and the window is byte-identical
         to before — the strips/animations only ever appear once a side is unpinned."""
-        left_docks = [self.d_assets]
+        left_docks = [self.d_assets, self.d_howto]
         right_docks = [self.d_colour, self.d_swatch, self.d_line, self.d_trans,
                        self.d_xform, self.d_arr, self.d_styles, self.d_brush, self.d_press,
                        self.d_align, self.d_nav, self.d_layers, self.d_fonts]
@@ -10466,7 +10572,7 @@ class Main(QMainWindow):
         # View-menu toggles (checked = PINNED = stays open; uncheck = auto-hide to the edge strip).
         vm = getattr(self, 'view_menu', None)
         self.act_pin_left = QAction('Pin &left panel open', self); self.act_pin_left.setCheckable(True)
-        self.act_pin_left.setToolTip('Uncheck to auto-hide the Gallery panel to a thin strip (small screens)')
+        self.act_pin_left.setToolTip('Uncheck to auto-hide the Gallery and How to panels to a thin strip (small screens)')
         self.act_pin_left.triggered.connect(lambda: self.ah_left.toggle_pinned())
         self.act_pin_right = QAction('Pin &right panels open', self); self.act_pin_right.setCheckable(True)
         self.act_pin_right.setToolTip('Uncheck to auto-hide the studio panels to a thin strip (small screens)')
@@ -11063,6 +11169,73 @@ class Main(QMainWindow):
         o['tracking'] = self.font_track.value()
         o['smallcaps'] = self.font_smallcaps.isChecked()
         self.canvas.update()
+
+    # ---- How to (left dock) -------------------------------------------------------
+    # Jan, 18 December 2026: "Tutorials in help menu does nothing … maybe make it open
+    # 'how to' in left tabs (which is missing — put back)." (JAN-753.) This is the panel
+    # Help ▸ Tutorials opens, and it is deliberately NOT the User Guide: that is 80-odd
+    # pages in a window of its own, and this is the one job answered beside the drawing.
+    def _howto_panel(self):
+        """The How to panel: the list of jobs, and the steps for the one picked.
+
+        Not wrapped in `_panel()`'s QScrollArea — the steps view scrolls itself, and a
+        scroll area round a scrolling widget gives you two bars arguing about one list.
+        """
+        w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(8, 8, 8, 8); v.setSpacing(6)
+        hdr = QLabel('How to'); flat_block_head(hdr); v.addWidget(hdr)
+        self.howto_list = QListWidget(); flat_list(self.howto_list)
+        self.howto_list.setToolTip('Pick a job here and the steps for it appear below')
+        # The panel opens at 210px and 'Punch a hole through a picture' is wider than
+        # that, so without these the list grows a horizontal scroll bar and the longest
+        # job -- the one somebody is most likely to be hunting for -- reads as
+        # 'Punch a hole through a pictur'. Wrap the row instead.
+        self.howto_list.setWordWrap(True)
+        self.howto_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        for title, _steps in HOWTO_TOPICS:
+            QListWidgetItem(title, self.howto_list)
+        self.howto_list.currentRowChanged.connect(self._howto_show)
+        v.addWidget(self.howto_list, 2)
+        self.howto_steps = QTextBrowser()
+        self.howto_steps.setOpenExternalLinks(True)
+        self.howto_steps.setToolTip('The steps for the job picked above, in the order to do them')
+        v.addWidget(self.howto_steps, 3)
+        row = QHBoxLayout(); row.setSpacing(4)
+        gb = QPushButton('User Guide')
+        gb.setToolTip('Open the full illustrated manual in a window you can print and enlarge')
+        gb.clicked.connect(self.open_manual)
+        qb = QPushButton('Quick Start')
+        qb.setToolTip('Open the short getting-started guide, in the same window')
+        qb.clicked.connect(self.open_quickstart)
+        row.addWidget(gb); row.addWidget(qb)
+        v.addLayout(row)
+        self.howto_list.setCurrentRow(0)
+        return w
+
+    def _howto_show(self, row):
+        """Put the steps for job `row` in the box below the list."""
+        if not 0 <= row < len(HOWTO_TOPICS):
+            return
+        title, steps = HOWTO_TOPICS[row]
+        items = ''.join(f'<li style="margin-bottom:5px">{s}</li>' for s in steps)
+        self.howto_steps.setHtml(
+            f'<p style="margin:0 0 6px 0"><b>{title}</b></p>'
+            f'<ol style="margin:0; -qt-list-indent:1">{items}</ol>')
+
+    def show_howto(self):
+        """Help ▸ Tutorials: bring the How to panel forward and put the cursor in it.
+
+        Pins the left side open rather than only revealing it: an unpinned side is a
+        flyout that collapses on the next click, and a reading panel that shuts the
+        moment you click a job in it is worse than the nothing this menu item did
+        before (JAN-753).
+        """
+        ah = getattr(self, 'ah_left', None)
+        if ah is not None and not ah.is_pinned():
+            ah.set_pinned(True)
+        self.d_howto.setVisible(True)
+        self.d_howto.raise_()
+        self.howto_list.setFocus(Qt.OtherFocusReason)
+        self.statusBar().showMessage('How to — pick a job in the left panel for the steps.', 4000)
 
     # ---- Assets / clipart Gallery (left dock) -------------------------------------
     def _assets_panel(self):
@@ -12632,6 +12805,10 @@ class Main(QMainWindow):
         v.addMenu(theme_menu(v))
         h = m.addMenu('&Help')
         h.addAction(self.act('&User Guide', self.open_manual)); h.addAction(self.act('&Quick Start Guide', self.open_quickstart))
+        # The panel this opens is built later, in build_studio(), so the slot is the
+        # bound method and not the dock — it is looked up when the item is clicked,
+        # not when the menu is built (JAN-753).
+        h.addAction(self.act('&Tutorials (How to)', self.show_howto))
         h.addSeparator(); h.addAction(self.act('&About', self.about))
         h.addSeparator(); h.addAction(self.act('&Buy Me a Coffee  ☕', self.buy_coffee))
 
