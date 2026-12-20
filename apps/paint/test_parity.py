@@ -48,7 +48,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSettings, Qt   # noqa: E402
-from PySide6.QtGui import QColor, QImage, QPainter                   # noqa: E402
+from PySide6.QtGui import QColor, QImage, QKeyEvent, QPainter        # noqa: E402
 from PySide6.QtWidgets import QApplication, QDockWidget, QMenu       # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
@@ -8997,6 +8997,634 @@ class TestLibraryView(unittest.TestCase):
         stamp = int(os.stat(path).st_mtime)
         self.assertEqual(self.O.thumbnail_tags(again).get('Thumb::MTime'), str(stamp))
         self.assertFalse(self.O.thumbnail_is_stale(path, again, 'large'))
+
+
+# --------------------------------------------------------------------------
+# L. Sharing  (PhotoStack guide ch. 7, pp. 95-116)
+# --------------------------------------------------------------------------
+#
+# Chapter 7's four real gaps (JAN-855). The other five sections of it are either
+# ticked in section I of the register -- export and print, over the open
+# document -- or declined on their 2013 APIs.
+#
+# Two of the four are pure arithmetic over pixels and a subprocess argv, and two
+# need a window. Both kinds are here together because they are one chapter and
+# because the Share dialog is the thing that joins them: the dialog is Qt, and
+# every decision it makes is one of the no-Qt functions above it.
+
+
+class TestOrganiserSharing(unittest.TestCase):
+    """Chapter 7: the Share dialog, email, slideshows and watermarking.
+
+    The promise that gets the most assertions below is the one the guide states
+    twice and that would be the worst to get wrong: a watermark goes on the
+    **shared copy**, never on the original. Jan cannot take a watermark off a
+    photograph, so a case that only checked the copy had the stamp would be
+    checking the easy half. Every watermark case here also hashes the source
+    file's bytes either side.
+    """
+
+    def setUp(self):
+        import organiser
+        self.O = organiser
+        self.tmp = tempfile.mkdtemp(prefix='paint-sharing-')
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        patch = mock.patch.dict(
+            os.environ, {'XDG_CACHE_HOME': os.path.join(self.tmp, 'cache')})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    # -- drivers -----------------------------------------------------------
+
+    def dir(self, *parts):
+        path = os.path.join(self.tmp, *parts)
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def catalogue(self):
+        cat = self.O.Catalogue(os.path.join(self.tmp, 'library.sqlite3'))
+        self.addCleanup(cat.close)
+        return cat
+
+    def photos(self, colours, size=(640, 480)):
+        """One real JPEG per colour, big enough to be worth watermarking.
+
+        Bigger than ``WATERMARK_MIN`` on purpose: the size guard is WEBcreator's
+        and it is real, so a fixture under 200 px would make every watermark
+        case pass by being skipped.
+        """
+        out = []
+        for n, rgb in enumerate(colours):
+            path = os.path.join(self.dir('pics'), 'photo%d.jpg' % n)
+            _colour_jpeg(path, rgb, size=size)
+            out.append(path)
+        return out
+
+    def view(self, paths, catalogue=None, size=(560, 420)):
+        cat = catalogue or self.catalogue()
+        for path in paths:
+            cat.add_photo(path)
+        v = self.O.OrganiserView(None, cat)
+        self.addCleanup(v.loader.close)
+        self.addCleanup(v.close)
+        # Registered last so it runs first (``addCleanup`` is LIFO): the
+        # slideshow cases step through photos without rendering each one, so a
+        # decode is usually still in flight when the case ends. The running app
+        # never leaves one -- closing the window joins the pool while the window
+        # is still standing -- so this is the suite's own ``settle`` idiom as a
+        # teardown and not a workaround for anything the app does.
+        self.addCleanup(self.drain, v.loader)
+        v.resize(*size)
+        v.show()
+        v.refresh()
+        return v
+
+    @staticmethod
+    def drain(loader):
+        """Run the event loop until the thumbnail pool has nothing left to do."""
+        return _spin(lambda: not loader._pending)
+
+    @staticmethod
+    def digest(path):
+        with open(path, 'rb') as fh:
+            return hashlib.sha256(fh.read()).hexdigest()
+
+    @staticmethod
+    def pixels(path):
+        from PIL import Image
+        with Image.open(path) as img:
+            return img.convert('RGB').tobytes()
+
+    # -- Creating slideshows, p. 112 ---------------------------------------
+
+    def test_a_slideshow_runs_full_screen_over_the_selection(self):
+        """"All or selected photos ... presented in a simple ready-to-go
+        slideshow. With an attractive panning transition between each photo."
+
+        Four claims, all of them measured and none of them asserted off a name:
+
+        * it is **full screen** -- the window state, which is the one thing
+          offscreen can honestly say about a top-level (where it *lands* is
+          untestable with no compositor, and the register claims no window
+          position anywhere);
+        * it is over **the selection** and not the whole Library, which is the
+          difference between "selected photos" and "all" and needs a Library
+          with more in it than was selected;
+        * the photo on screen is **that photo**, read off a render;
+        * and the transition really **pans** -- the window into the picture at
+          the start of a photo's hold is not the window at the end of it.
+        """
+        paths = self.photos([(220, 40, 40), (40, 200, 90), (40, 80, 220)])
+        view = self.view(paths)
+        view.grid.select([0, 1])
+        self.assertEqual(view.grid.selected_paths(), paths[:2])
+
+        self.assertEqual(view.slideshow(), 2,
+                         'the slideshow was not over the two selected photos')
+        show = view.show_window
+        self.addCleanup(show.stop)
+        self.assertEqual(show.paths, paths[:2],
+                         'the slideshow took the whole Library, not the selection')
+        self.assertTrue(show.isFullScreen(),
+                        'the slideshow is not full screen (p. 112)')
+        self.assertTrue(show.windowState() & Qt.WindowFullScreen)
+        show.resize(640, 360)
+
+        # the picture itself, through the loader the grid already owns
+        self.assertTrue(_spin(lambda: show.loader.cached(paths[0], self.O.ZOOM_MAX + 1)
+                              is not None),
+                        'the slideshow never got a pixmap to show')
+        shot = _render(show)
+        self.assertTrue(_near(QColor(shot.pixel(320, 180)).getRgb(), (220, 40, 40)),
+                        'the slideshow is not showing the first selected photo')
+
+        # ...and the pan. Same photo, same screen, two points in its hold.
+        start = self.O.pan_source_rect(640, 480, 640, 360, 0.0)
+        end = self.O.pan_source_rect(640, 480, 640, 360, 1.0)
+        self.assertNotEqual(start, end, 'the transition does not pan')
+        self.assertEqual(start[2:], end[2:],
+                         'the pan changed magnification instead of panning')
+        # the window always covers the screen: nothing letterboxed on any frame
+        for t in (0.0, 0.25, 0.5, 0.75, 1.0):
+            x, y, w, h = self.O.pan_source_rect(640, 480, 640, 360, t)
+            self.assertLessEqual(x + w, 640)
+            self.assertLessEqual(y + h, 480)
+            self.assertAlmostEqual(w / float(h), 640 / 360.0, places=1,
+                                   msg='the pan window is not the screen’s shape')
+        # "all or selected": nothing selected is the whole Library
+        view.grid.select([])
+        show.stop()
+        self.assertEqual(view.slideshow(), 3,
+                         'an empty selection did not fall back to all photos')
+
+    def test_the_slideshow_control_steps_pauses_and_escapes(self):
+        """"a supporting slideshow control ... press the Previous, Pause (Play)
+        or Next buttons", and "press the ESC key ... to exit at any time".
+
+        The buttons are clicked rather than the methods called, because the
+        claim is about the control and not about the three slots behind it. Esc
+        goes through ``keyPressEvent`` for the same reason.
+        """
+        paths = self.photos([(220, 40, 40), (40, 200, 90), (40, 80, 220)])
+        view = self.view(paths)
+        view.grid.select_all()
+        view.slideshow()
+        show = view.show_window
+        self.addCleanup(show.stop)
+
+        self.assertEqual(show.index, 0)
+        show.next_btn.click()
+        self.assertEqual(show.index, 1, 'Next did not step forward')
+        show.next_btn.click()
+        self.assertEqual(show.index, 2)
+        show.next_btn.click()
+        self.assertEqual(show.index, 0, 'Next did not wrap round the last photo')
+        show.prev_btn.click()
+        self.assertEqual(show.index, 2, 'Previous did not step back, and wrap')
+
+        # Pause (Play) -- one button, two states, and it stops the pan as well
+        # as the advance. A photo still creeping across the screen under a
+        # control reading "Play" is a pause that did not pause.
+        self.assertFalse(show.paused)
+        self.assertIn('Pause', show.play_btn.text())
+        show.play_btn.click()
+        self.assertTrue(show.paused)
+        self.assertIn('Play', show.play_btn.text())
+        was, show.progress = show.progress, 0.5
+        show._tick()
+        self.assertEqual(show.progress, 0.5, 'the pan kept moving while paused')
+        held = show.index
+        show._tick()
+        self.assertEqual(show.index, held, 'a paused slideshow advanced anyway')
+        show.play_btn.click()
+        self.assertFalse(show.paused)
+        show._tick()
+        self.assertGreater(show.progress, 0.5, 'Play did not restart the pan')
+
+        # Esc, "at any time"
+        self.assertTrue(show.isVisible())
+        show.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+        self.assertFalse(show.isVisible(), 'Esc did not leave the slideshow')
+        self.assertFalse(show._timer.isActive(),
+                         'the slideshow timer kept running with the window gone')
+
+    # -- Watermarking photos, p. 112 ---------------------------------------
+
+    def test_a_watermark_preset_marks_the_exported_copy_and_not_the_original(self):
+        """p. 112-113, and the sentence the whole feature turns on.
+
+        "Exporting leaves your original file intact" (p. 100) plus a watermark
+        on the shared photo: so the copy must differ from the source *and* the
+        source must be byte-for-byte what it was. The second half is the one
+        that matters -- Jan cannot take a watermark off a photograph.
+        """
+        paths = self.photos([(40, 90, 150)])
+        source = paths[0]
+        before = self.digest(source)
+        dest = os.path.join(self.tmp, 'shared')
+
+        preset = self.O.share_preset('export', 'watermarked')
+        self.assertEqual(preset['watermark'], 'Watermarked')
+        result = self.O.share_export(paths, dest, preset)
+        self.assertEqual(len(result.copies), 1, result.skipped)
+        self.assertEqual(result.skipped, [])
+        self.assertEqual(result.watermarked, 1)
+        copy = result.copies[0]
+        self.assertTrue(os.path.isfile(copy))
+        self.assertNotEqual(os.path.abspath(copy), os.path.abspath(source))
+
+        # the original, untouched
+        self.assertEqual(self.digest(source), before,
+                         'sharing wrote to the original photograph')
+        # The copy, stamped. The fixture is one flat colour, so "how much of
+        # this corner is no longer the photo" is an exact question -- which is a
+        # better assertion than a brightness threshold, because white ink on a
+        # mid-blue photo moves the mean by single figures and a threshold that
+        # survived that would survive no ink at all.
+        from PIL import Image
+        box = (640 - 260, 480 - 70, 640, 480)       # where 'Watermarked' lands
+
+        def off_colour(path):
+            with Image.open(path) as img:
+                raw = img.convert('RGB').crop(box).tobytes()
+            flat = (40, 90, 150)
+            return sum(1 for n in range(0, len(raw), 3)
+                       if max(abs(raw[n + c] - flat[c]) for c in range(3)) > 30)
+
+        self.assertGreater(off_colour(copy), 200,
+                           'the bottom-right corner of the shared copy carries no '
+                           'watermark')
+        self.assertEqual(off_colour(source), 0,
+                         'the original got the same ink as the copy')
+
+        # ...and the function itself never mutates the image handed to it,
+        # which is the promise WEBcreator's watermarker makes and the reason
+        # this one is a port of its shape (JAN-677).
+        plain_img = Image.new('RGB', (600, 400), (40, 90, 150))
+        kept = plain_img.tobytes()
+        stamped = self.O.apply_watermark(plain_img,
+                                         self.O.watermark_preset('CONFIDENTIAL'))
+        self.assertIsNot(stamped, plain_img)
+        self.assertEqual(plain_img.tobytes(), kept,
+                         'apply_watermark mutated the image it was given')
+        self.assertNotEqual(stamped.tobytes(), kept)
+
+        # the size guard: an icon is not a photograph (WATERMARK_MIN)
+        icon = Image.new('RGB', (64, 48), (40, 90, 150))
+        self.assertIs(self.O.apply_watermark(
+            icon, self.O.watermark_preset('CONFIDENTIAL')), icon)
+
+        # the Custom tab's used-list: several at once, p. 114's "watermarks"
+        both = self.O.apply_watermarks(
+            plain_img, ['Cross', 'Padlock'])
+        one = self.O.apply_watermarks(plain_img, ['Cross'])
+        self.assertNotEqual(both.tobytes(), one.tobytes(),
+                            'the second watermark of the used-list did nothing')
+        self.assertEqual(plain_img.tobytes(), kept)
+
+    def test_a_watermark_placeholder_takes_the_users_own_text(self):
+        """p. 114's note, and p. 115: "your previewed photo will show a watermark
+        displaying 'My Company' and the year ... it therefore makes sense to
+        change the watermark to reflect your own details!"
+
+        So the default really is the guide's, the year really is this year, and
+        the user's own text really reaches the pixels -- driven through the real
+        Share dialog's own field, because a placeholder nobody can type into is
+        not the feature.
+        """
+        year = time.strftime('%Y')
+        self.assertEqual(
+            self.O.expand_placeholders('[company] [year]'),
+            'My Company %s' % year)
+        self.assertEqual(
+            self.O.expand_placeholders('[company] [year]',
+                                       {'company': 'Szafranski Photography'}),
+            'Szafranski Photography %s' % year)
+        # an unknown placeholder is left where it is rather than emptied: a
+        # watermark reading [copyrite] is a typo somebody can see and fix, and
+        # one reading nothing at all is a photo that stopped being protected
+        self.assertEqual(self.O.expand_placeholders('© [copyrite]'), '© [copyrite]')
+        self.assertEqual(self.O.expand_placeholders('[filename]', path='/a/b/quay.jpg'),
+                         'quay.jpg')
+
+        paths = self.photos([(30, 70, 120)])
+        before = self.digest(paths[0])
+        view = self.view(paths)
+        view.grid.select_all()
+        dialog = self.O.ShareDialog(view, None, catalogue=view.catalogue,
+                                    selection=paths)
+        self.addCleanup(dialog.deleteLater)
+
+        # p. 114: the Custom tab, the Watermarks available list, and Add
+        self.assertEqual([dialog.tabs.tabText(n) for n in range(dialog.tabs.count())],
+                         ['Presets', 'Custom'])
+        names = [dialog.available.item(n).text()
+                 for n in range(dialog.available.count())]
+        self.assertEqual(names, list(self.O.watermarks_available()))
+        self.assertIn('Company Name', names)
+        dialog.available.setCurrentRow(names.index('Company Name'))
+        self.assertEqual(dialog.add_watermarks(), ['Company Name'])
+        self.assertEqual(dialog.chosen_watermarks(), ['Company Name'])
+
+        # ...and the field p. 115 step 5 says to replace the placeholder text in
+        dialog.company.setText('Szafranski Photography')
+        self.assertEqual(dialog.watermark_values(),
+                         {'company': 'Szafranski Photography'})
+        dialog.location.setText(self.dir('mine'))
+        dialog.preset_list.setCurrentRow(0)        # a preset with no mark of its own
+        mine = dialog.share()
+        self.assertEqual(len(mine.copies), 1, mine.skipped)
+
+        # the same photo, the same preset, the default text -- a different
+        # number of glyphs is a different stamp, so the pixels differ. That is
+        # what says the typed text reached the picture rather than the default.
+        theirs = self.O.share_export(paths, self.dir('theirs'),
+                                     self.O.share_preset('export', 'original'),
+                                     ['Company Name'])
+        self.assertEqual(len(theirs.copies), 1)
+        self.assertNotEqual(self.pixels(mine.copies[0]), self.pixels(theirs.copies[0]),
+                            'the typed company name did not reach the watermark')
+        self.assertEqual(self.digest(paths[0]), before,
+                         'writing a watermark touched the original')
+
+    # -- Sharing photos, p. 95; Choosing items for sharing, p. 98 -----------
+
+    def test_the_share_dialog_shares_a_selection_an_album_or_the_quick_album(self):
+        """p. 97's "single Share dialog", and p. 98's question before it.
+
+        The dialog is one window over four methods that "changes to be specific
+        to that type of sharing", and *before* any of that it asks which photos:
+        Selection, Quick Album, or a named Album. That question is what section
+        **I**'s export and print paths have never had -- they share the open
+        document, because until the organiser there was only ever one.
+
+        Each of the three answers is driven to an actual export, so the count
+        the dialog shows and the files that land are checked against each other
+        rather than against the dialog's own idea of itself.
+        """
+        paths = self.photos([(220, 40, 40), (40, 200, 90), (40, 80, 220)])
+        cat = self.catalogue()
+        view = self.view(paths, cat)
+        view.grid.select([0])
+
+        quick = cat.quick_album()
+        cat.add_to_album(quick, cat.photo_id(paths[1]))
+        holiday = cat.create_album('Holiday')
+        cat.add_to_album(holiday, cat.photo_id(paths[1]))
+        cat.add_to_album(holiday, cat.photo_id(paths[2]))
+
+        dialog = self.O.ShareDialog(view, None, catalogue=cat, selection=[paths[0]])
+        self.addCleanup(dialog.deleteLater)
+
+        # how: the methods it reshapes itself for (p. 97). Upload is absent and
+        # that is the register's L-41..L-43 decision, not an omission.
+        self.assertEqual(list(dialog.method_buttons),
+                         ['export', 'print', 'email'])
+        self.assertEqual(dialog.method, 'export')
+        self.assertEqual(dialog.go.text(), 'Export')
+        self.assertTrue(dialog.location_row.isVisibleTo(dialog))
+        dialog.set_method('print')
+        self.assertEqual(dialog.go.text(), 'Print')
+        self.assertFalse(dialog.location_row.isVisibleTo(dialog),
+                         'Print offered a file Location, and it writes no files')
+        dialog.set_method('email')
+        self.assertEqual(dialog.go.text(), 'Email')
+        self.assertTrue(dialog.attach.isVisibleTo(dialog),
+                        'Email did not offer p. 103’s own two options')
+        dialog.set_method('export')
+        # ...and the preset list is the method's own (p. 99)
+        self.assertEqual([dialog.preset_list.item(n).text()
+                          for n in range(dialog.preset_list.count())],
+                         [p['label'] for p in self.O.share_presets('export')])
+
+        # what: p. 98's three answers, each driven to the files it writes
+        wanted = {'selection': [paths[0]],
+                  'quick': [paths[1]],
+                  'album': [paths[1], paths[2]]}
+        for n, (key, _label) in enumerate(self.O.SHARE_SCOPES):
+            dialog.scope_box.setCurrentIndex(n)
+            self.assertEqual(dialog.scope(), key)
+            self.assertEqual(dialog.album_box.isEnabled(), key == 'album',
+                             'the album list should be live only for Album')
+            self.assertEqual(sorted(dialog.items()), sorted(wanted[key]),
+                             'the %s answer chose the wrong photos' % key)
+            self.assertIn('%d photo' % len(wanted[key]), dialog.count_lbl.text())
+            dialog.location.setText(self.dir('out-' + key))
+            dialog.preset_list.setCurrentRow(0)
+            result = dialog.share()
+            self.assertEqual(len(result.copies), len(wanted[key]), result.skipped)
+            self.assertEqual(
+                sorted(os.path.basename(c).split('-shared')[0]
+                       for c in result.copies),
+                sorted(os.path.splitext(os.path.basename(p))[0]
+                       for p in wanted[key]),
+                'the %s answer exported photos it was not asked for' % key)
+
+        # and the question is asked over the catalogue, not over the grid: a
+        # Quick album filled in another session shares with nothing selected
+        view.grid.select([])
+        self.assertEqual(self.O.share_items(cat, 'quick'), [paths[1]])
+        self.assertEqual(self.O.share_items(cat, 'album', album=holiday),
+                         [paths[1], paths[2]])
+        self.assertEqual(self.O.share_items(cat, 'album', album=None), [])
+        with self.assertRaises(ValueError):
+            self.O.share_items(cat, 'facebook')
+
+    def test_a_contact_sheet_of_a_library_selection_is_several_different_pictures(self):
+        """Section **I**'s *several documents on one sheet* note, closed.
+
+        Print Studio's boxes are ticked over the **open document**, so every cell
+        of a multiple-up sheet is the same picture -- the note says so, and says
+        the organiser is what answers it, because "a contact sheet of a Library
+        selection is several *different* pictures on one sheet".
+
+        So this drives the selection half: seven photos, four to a sheet, and
+        every cell gets its own picture *and its own filename*. Read off the
+        plan and off the ink, not off the call.
+        """
+        from PySide6.QtGui import QImage
+        page = QRectF(0, 0, 2480, 3508)
+        sizes = [(640, 480)] * 7
+        plans = P.print_selection_plan(page, sizes, cols=2, rows=2)
+        self.assertEqual([len(sheet) for sheet in plans], [4, 3],
+                         'seven photos four-up is two sheets, the second short')
+        # the short sheet is short and not padded: a border round an empty cell
+        # is a box printed round nothing
+        self.assertEqual(sum(len(s) for s in plans), 7)
+        # no two cells of a sheet overlap, which is what "on one sheet" means
+        for sheet in plans:
+            for a in range(len(sheet)):
+                for b in range(a + 1, len(sheet)):
+                    self.assertFalse(sheet[a][0].intersects(sheet[b][0]),
+                                     'two cells of one sheet overlap')
+
+        # ...and each cell really gets its own picture. One flat colour each,
+        # painted onto a sheet-sized image, read back at the cell centres.
+        colours = [(220, 40, 40), (40, 200, 90), (40, 80, 220), (230, 200, 40)]
+        images = []
+        for rgb in colours:
+            img = QImage(640, 480, QImage.Format_RGB32)
+            img.fill(QColor(*rgb))
+            images.append(img)
+        sheet_img = QImage(620, 877, QImage.Format_RGB32)
+        sheet_img.fill(QColor('#ffffff'))
+        small = QRectF(0, 0, 620, 877)
+        plan = P.print_selection_plan(small, [(640, 480)] * 4, cols=2, rows=2)
+        self.assertEqual(len(plan), 1)
+        painter = QPainter(sheet_img)
+        drawn = P.draw_print_sheet(painter, plan[0], images=images,
+                                   paths=['red.jpg', 'green.jpg', 'blue.jpg',
+                                          'yellow.jpg'],
+                                   label='Filename')
+        painter.end()
+        self.assertEqual(drawn, 4)
+        for nth, rgb in enumerate(colours):
+            target = plan[0][nth][1]
+            got = QColor(sheet_img.pixel(int(target.center().x()),
+                                         int(target.center().y()))).getRgb()
+            self.assertTrue(_near(got, rgb),
+                            'cell %d holds %s and not the %s photo'
+                            % (nth, got[:3], rgb))
+        # four *different* colours on one sheet, which is the whole claim
+        seen = {QColor(sheet_img.pixel(int(plan[0][n][1].center().x()),
+                                       int(plan[0][n][1].center().y()))).rgb()
+                for n in range(4)}
+        self.assertEqual(len(seen), 4, 'the sheet holds one picture four times')
+        # and each cell's own filename, not the first one's four times
+        self.assertEqual(P.print_label_text('Filename', 'green.jpg', 1), 'green.jpg')
+
+    # -- Using email, p. 103 ------------------------------------------------
+
+    def test_email_attaches_the_selection_through_xdg_email(self):
+        """"PhotoStack uses your default email client", and attaches the files
+        to a new message (p. 103 step 5).
+
+        On Linux that is ``xdg-email --attach``, out of the same ``xdg-utils``
+        the collection already leans on for ``xdg-mime`` and ``xdg-open``. The
+        runner is the seam: opening Jan's mail client in a test run is not
+        evidence of anything and is extremely rude.
+        """
+        paths = self.photos([(220, 40, 40), (40, 200, 90)])
+        before = [self.digest(p) for p in paths]
+        calls = []
+
+        def runner(argv, check=False):
+            calls.append(list(argv))
+            return mock.Mock(returncode=0)
+
+        result = self.O.email_photos(paths, subject='Holiday', runner=runner)
+        self.assertTrue(result.ok, result.reason)
+        self.assertEqual(len(calls), 1)
+        argv = calls[0]
+        self.assertEqual(argv[0], self.O.EMAIL_PROGRAM)
+        self.assertEqual(argv[0], 'xdg-email')
+        self.assertIn('--subject', argv)
+        # one --attach per photo, as a separate argument: a photograph called
+        # "holiday, 2013.jpg" is one file and not two
+        self.assertEqual(argv.count('--attach'), len(paths))
+        for path in paths:
+            self.assertEqual(argv[argv.index(path) - 1], '--attach')
+        self.assertEqual(result.attached, [os.path.abspath(p) for p in paths])
+
+        # nothing to attach is a refusal and not an empty message
+        self.assertFalse(self.O.email_photos([], runner=runner).ok)
+        self.assertEqual(len(calls), 1, 'an empty selection still launched the mailer')
+        # a mail program that failed says so rather than claiming it sent
+        bad = self.O.email_photos(paths,
+                                  runner=lambda a, check=False: mock.Mock(returncode=3))
+        self.assertFalse(bad.ok)
+        self.assertIn('3', bad.reason)
+
+        # and through the real dialog, which is where the user actually is
+        view = self.view(paths)
+        view.grid.select_all()
+        dialog = self.O.ShareDialog(view, None, catalogue=view.catalogue,
+                                    selection=paths)
+        self.addCleanup(dialog.deleteLater)
+        dialog.set_method('email')
+        self.assertTrue(dialog.attach.isChecked() or not self.O.email_available())
+        dialog.attach.setChecked(True)
+        dialog.preset_list.setCurrentRow(0)
+        with mock.patch.object(self.O, 'email_photos',
+                               side_effect=self.O.email_photos) as sent:
+            with mock.patch('subprocess.run',
+                            return_value=mock.Mock(returncode=0)) as ran:
+                dialog.share()
+        self.assertTrue(sent.called, 'Email did not reach the mail hand-off')
+        # what it attached is a resized, stamped *copy* and never the originals:
+        # p. 99 says email presets carry photo size and quality options, and an
+        # 800 px copy is the whole reason that preset exists
+        attached = sent.call_args[0][0]
+        self.assertEqual(len(attached), len(paths))
+        for path, digest in zip(paths, before):
+            self.assertNotIn(os.path.abspath(path),
+                             [os.path.abspath(a) for a in attached],
+                             'the mail hand-off attached the original photograph')
+            self.assertEqual(self.digest(path), digest)
+        from PIL import Image
+        with Image.open(attached[0]) as img:
+            self.assertLessEqual(max(img.size), 800)
+        if self.O.email_available():
+            self.assertTrue(ran.called)
+
+    def test_save_to_folder_is_the_offline_half_of_the_email_path(self):
+        """p. 103 step 5's other answer: "otherwise, you can save your email to
+        a file location using Save to folder".
+
+        It needs no mail program at all, which is what makes it the honest
+        answer on a machine with none -- and it is a *copy*, so the Library's
+        photos stay exactly where they are.
+        """
+        paths = self.photos([(220, 40, 40), (40, 200, 90)])
+        before = [self.digest(p) for p in paths]
+        dest = os.path.join(self.tmp, 'for-later')
+
+        result = self.O.save_to_folder(paths, dest)
+        self.assertEqual(len(result.copies), 2, result.skipped)
+        self.assertEqual(result.skipped, [])
+        for path, copy, digest in zip(paths, result.copies, before):
+            self.assertTrue(os.path.isfile(path), 'Save to folder moved the original')
+            self.assertEqual(self.digest(path), digest)
+            self.assertEqual(self.digest(copy), digest,
+                             'the saved copy is not the photo')
+            self.assertEqual(os.path.dirname(copy), os.path.abspath(dest))
+        # twice over does not overwrite the first run's copies
+        again = self.O.save_to_folder(paths, dest)
+        self.assertEqual(len(again.copies), 2)
+        self.assertEqual(len(set(result.copies) & set(again.copies)), 0,
+                         'a second save overwrote the first')
+
+        # and through the dialog, with the mail program deliberately out of it
+        view = self.view(paths)
+        view.grid.select_all()
+        dialog = self.O.ShareDialog(view, None, catalogue=view.catalogue,
+                                    selection=paths)
+        self.addCleanup(dialog.deleteLater)
+        dialog.set_method('email')
+        dialog.to_folder.setChecked(True)
+        dialog.location.setText(self.dir('from-dialog'))
+        dialog.preset_list.setCurrentRow(0)
+        with mock.patch('subprocess.run') as ran:
+            written = dialog.share()
+        self.assertFalse(ran.called,
+                         'Save to folder launched a mail program anyway')
+        self.assertEqual(len(written.copies), 2, written.skipped)
+        for copy in written.copies:
+            self.assertEqual(os.path.dirname(copy),
+                             os.path.abspath(os.path.join(self.tmp, 'from-dialog')))
+        for path, digest in zip(paths, before):
+            self.assertEqual(self.digest(path), digest)
+
+        # a machine with no xdg-email still gets this half, and is told so
+        with mock.patch.object(self.O.shutil, 'which', return_value=None):
+            self.assertFalse(self.O.email_available())
+            offline = self.O.ShareDialog(view, None, catalogue=view.catalogue,
+                                         selection=paths)
+            self.addCleanup(offline.deleteLater)
+            self.assertFalse(offline.attach.isEnabled())
+            self.assertTrue(offline.to_folder.isChecked(),
+                            'no mail program and no fallback chosen either')
+            self.assertFalse(self.O.email_photos(paths).ok)
 
 
 # --------------------------------------------------------------------------

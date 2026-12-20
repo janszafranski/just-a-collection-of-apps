@@ -1140,18 +1140,32 @@ Transparent is often ideal"*).
 - [x] `I-21` The preview is the print: one plan feeds both, so it cannot show one
       thing and print another — `test_the_preview_is_the_print`
 
-**Two things section I deliberately does not claim.**
+**One thing section I deliberately does not claim, and one it used not to.**
 
-*Several documents on one sheet.* The guide's Print Studio prints the
-**currently open documents** and can **Add Images** from disk (p. 109), so a
-Print Layout sheet in X8 can hold several *different* pictures. PAINTcanvas has
-one document open at a time, so every cell on a multiple-up sheet is the same
-picture. That is a real gap, but it is the tabbed-document gap wearing a print
-hat — it is section B's open box, not a second one here. The forum's t453 is
-exactly this user: two A4 photos onto one A3 sheet, which needs the print boxes
-above (now ticked), plus the clipboard box and the move box in **C** (still
-open), and so is the single topic that lands on the most open boxes at once
-(JAN-785).
+*Several documents on one sheet — **answered**, by the organiser, on JAN-855.*
+The guide's Print Studio prints the **currently open documents** and can **Add
+Images** from disk (p. 109), so a Print Layout sheet in X8 can hold several
+*different* pictures. PAINTcanvas has one document open at a time, so every cell
+of a multiple-up sheet drawn from the *document* is the same picture, and this
+note used to end there — "it is section B's open box, not a second one here".
+
+What closed it is what the note itself predicted: a Library selection is
+already several photographs, so the print engine needed feeding rather than
+rebuilding. `print_selection_plan` is `print_sheet_plan`'s sibling — one cell per
+*photo*, over as many sheets as `cols × rows` needs — and `draw_print_sheet`
+gained an image and a path per cell, so each one carries its own picture and its
+own filename under it. Share ▸ Print in the organiser is the caller;
+`L-39` in section **L** names it, and
+`test_a_contact_sheet_of_a_library_selection_is_several_different_pictures`
+holds it up, reading four different colours off four cells of one sheet.
+
+**What is still open is the narrower half**: several *open documents*, which is
+the tabbed-document gap wearing a print hat and is section B's box. The forum's
+t453 is that user — two A4 photos onto one A3 sheet — and it is now reachable
+through the Library (include the folder, select the two, Share ▸ Print) rather
+than only through two open tabs; what it still wants for the *document* route is
+the clipboard box and the move box in **C**, which is why it remains the single
+topic landing on the most open boxes at once (JAN-785).
 
 *Crop marks.* The original wording of this section's second open box read
 "tiling, multiple-up, **crop marks**". Tiling and multiple-up are the guide's
@@ -1846,12 +1860,17 @@ search box: `L-49` is the other half and is typing rather than clicking.
 
 ### Chapter 7 — Sharing
 
-- [ ] `L-37` **Sharing photos** (p. 95). The hub: one Share dialog over export, print,
+- [x] `L-37` **Sharing photos** (p. 95). The hub: one Share dialog over export, print,
       email and upload, which reshapes itself per method, and which always asks
       *what* — Selection, Quick album, or a named album — before it asks *how*.
       The export and print it sits on top of are ticked in **I**; the dialog, and
-      the "items to share" question that none of **I**'s paths ask, are not —
-      *test_the_share_dialog_shares_a_selection_an_album_or_the_quick_album*.
+      the "items to share" question that none of **I**'s paths ask, are what this
+      box adds —
+      `test_the_share_dialog_shares_a_selection_an_album_or_the_quick_album`.
+      *Upload is absent from the dialog and that is a decision, not an
+      omission*: `L-41`–`L-43` below decline Facebook, Flickr and Dropbox on
+      their 2013 APIs, and a fourth button that could only ever put up an
+      apology is worse than three that work.
 - [x] `L-38` **Exporting to another file format** (p. 100) — `test_export_writes_a_readable_png`,
       `test_export_dialog_reachable`, `test_optimiser_reachable`,
       `test_optimiser_actually_shrinks`.
@@ -1865,19 +1884,30 @@ search box: `L-49` is the other half and is typing rather than clicking.
       multiple-up, standard sizes, borders and labels —
       `test_print_puts_a_page_through_a_real_printer`,
       `test_print_studio_offers_the_three_modes`,
-      `test_contact_sheet_is_a_grid_of_thumbnails`.
-      *What this tick does not cover* is already written down as **I**'s own
-      *several documents on one sheet* note, and the organiser is what finally
-      answers it: a contact sheet of a Library selection is several *different*
-      pictures on one sheet, which is the thing **I** says this app cannot do.
-      Named here, counted there.
-- [ ] `L-40` **Using email** (p. 103). Attach the selection to a new message in the
+      `test_contact_sheet_is_a_grid_of_thumbnails`,
+      `test_a_contact_sheet_of_a_library_selection_is_several_different_pictures`.
+      **And the fourth case closes what the first three did not.** **I**'s own
+      *several documents on one sheet* note said the organiser would be what
+      answered it — a contact sheet of a Library selection is several
+      *different* pictures on one sheet, which is the thing **I** said this app
+      could not do — and JAN-855 fed the print engine a selection:
+      `print_selection_plan` lays out one cell per *photo* over as many sheets as
+      they need, and `draw_print_sheet` takes an image and a filename per cell.
+      Share ▸ Print is the caller. Named here, counted there.
+- [x] `L-40` **Using email** (p. 103). Attach the selection to a new message in the
       user's own mail program, or Save to folder instead — on Linux that is
       `xdg-email --attach`, which is in the same `xdg-utils` the collection
       already leans on for `xdg-mime` and `xdg-open`. Small, and it is the only
       one of chapter 7's four hand-offs that still has a working mechanism —
-      *test_email_attaches_the_selection_through_xdg_email*,
-      *test_save_to_folder_is_the_offline_half_of_the_email_path*.
+      `test_email_attaches_the_selection_through_xdg_email`,
+      `test_save_to_folder_is_the_offline_half_of_the_email_path`.
+      What is attached is the **shared copy** and not the original: p. 99 gives
+      email presets "photo size options, photo quality options, compression and
+      watermark options", so an 800 px copy is the whole reason that preset
+      exists, and the case asserts the originals are not in the argv. A machine
+      with no `xdg-email` greys *Attach to new email message* out and leaves
+      *Save to folder* live, which is the honest shape of it rather than a
+      button that cannot work.
 - [ ] `L-41` **Uploading to Facebook** (p. 105). **Declined**: the path the guide
       documents — a desktop login dialog taking an email and password, then a
       Destination Album chooser — does not exist any more and cannot be rebuilt.
@@ -1895,22 +1925,41 @@ search box: `L-49` is the other half and is typing rather than clicking.
       page. The modern equivalent is an OAuth 2 app key, i.e. the same decision
       as Flickr; and Jan already syncs through `rclone` (JAN-50), which is a
       better answer than an upload button in a photo organiser.
-- [ ] `L-44` **Creating slideshows** (p. 112). **A real gap.** All or selected photos
-      full-screen with a panning transition between them, a playback control
-      with Previous / Pause-Play / Next, and Esc to leave. There is nothing
-      full-screen in `paint.py` at all, and the Map view's pin bubble offers
-      "view slideshow" too (p. 57), so chapter 4 wants it as well —
-      *test_a_slideshow_runs_full_screen_over_the_selection*,
-      *test_the_slideshow_control_steps_pauses_and_escapes*.
-- [ ] `L-45` **Watermarking photos** (p. 112). **A real gap**, and the one with prior
-      art in the house: WEBcreator has a watermarker, which JAN-677 found had
-      been silently dropped by a refactor and put back. The guide's shape is a
-      Presets tab of watermarks chosen at share time, a Custom tab that adds
-      several at once from a Watermarks available list, and placeholders so a
-      preset can carry your own text — and it is applied to the *shared copy*,
-      never to the original —
-      *test_a_watermark_preset_marks_the_exported_copy_and_not_the_original*,
-      *test_a_watermark_placeholder_takes_the_users_own_text*.
+- [x] `L-44` **Creating slideshows** (p. 112). All or selected photos full-screen
+      with a panning transition between them, a playback control with
+      Previous / Pause-Play / Next, and Esc to leave. Nothing in `paint.py` put a
+      *picture* full screen before this box — `showFullScreen` appeared once, in
+      the help viewer, over the manual — and the Map view's pin bubble offers
+      "view slideshow" too (p. 57), so `organiser.Slideshow` takes a list of
+      paths and knows nothing about the grid, the catalogue or the map: chapter 4
+      is a second caller of the same widget, not a second slideshow —
+      `test_a_slideshow_runs_full_screen_over_the_selection`,
+      `test_the_slideshow_control_steps_pauses_and_escapes`.
+      *Where the pan goes is `pan_source_rect`, which is five numbers and no Qt*,
+      so the transition is measured without a screen and the widget does nothing
+      but blit — the same division of labour the Library grid is built on. The
+      window **state** is asserted and its position is not, which is the rule at
+      the top of this file.
+- [x] `L-45` **Watermarking photos** (p. 112). The one with prior art in the house:
+      WEBcreator has a watermarker, which JAN-677 found had been silently
+      dropped by a refactor and put back. The guide's shape is a Presets tab of
+      watermarks chosen at share time, a Custom tab that adds several at once
+      from a Watermarks available list, and placeholders so a preset can carry
+      your own text — and it is applied to the *shared copy*, never to the
+      original —
+      `test_a_watermark_preset_marks_the_exported_copy_and_not_the_original`,
+      `test_a_watermark_placeholder_takes_the_users_own_text`.
+      **It is a port of WEBcreator's shape and not a second design**, and that
+      is written down here because JAN-677's lesson was that nobody could tell:
+      the same promise (a *new* image, the input never mutated), the same
+      corner/centre/tile positions, the same opacity-and-scale pair, the same
+      "skip anything too small to be a photograph" guard. What could not be
+      reused is the mechanism — WEBcreator's is `QImage`/`QPainter` and resolves
+      its logo out of `site['assets']`, and part 5 of `docs/ORGANISER-DESIGN.md`
+      keeps Qt out of this module's no-window half — so it is carried over to
+      Pillow, which is what every other pixel in `organiser.py` goes through.
+      The print path is the one place a `QImage` meets it, and it makes the
+      round trip through Pillow rather than growing a second implementation.
 
 ### Chapter 8 — Additional Information (front matter)
 
