@@ -6,14 +6,18 @@
 # nothing, so say why in the pull request.
 #
 # Why a hook and not only a workflow: tools/hooks/README.md. The short of it is
-# that five of the fourteen guards compare artefacts this machine rendered
-# against artefacts this machine committed, and a different machine's fonts
-# make that comparison say "stale" when nothing is stale.
+# that four of the sixteen guards cannot be answered by any other machine --
+# two compare artefacts this machine rendered against artefacts this machine
+# committed, and a different machine's fonts make that comparison say "stale"
+# when nothing is stale; the other two build MOVIEeditor's live window, which
+# has never returned on a runner.
 #
 # Deleting a branch (`git push origin :topic`, `git push --delete`) pushes no
 # commits and is let through without running anything: there is no tree to
-# check, and making a delete wait 96 seconds for fourteen guards to pass on an
-# unrelated working copy is how a hook gets uninstalled.
+# check, and making a delete wait a minute and a half for every guard to pass
+# on an unrelated working copy is how a hook gets uninstalled.
+#
+# The mode depends on where the push is going; see MODE below. JAN-840.
 set -uo pipefail
 
 ROOT="$(git rev-parse --show-toplevel)" || exit 1
@@ -29,9 +33,14 @@ fi
 # Git feeds pre-push one line per ref: <local ref> <local sha> <remote ref>
 # <remote sha>, and a deletion has the all-zeroes local sha.
 PUSHING=0
-while read -r _localref localsha _remoteref _remotesha; do
+TO_MAIN=0
+while read -r _localref localsha remoteref _remotesha; do
     case "$localsha" in
         "" | *[!0]* ) PUSHING=1 ;;
+        *           ) continue ;;   # a deletion carries no tree and sets no mode
+    esac
+    case "$remoteref" in
+        refs/heads/main ) TO_MAIN=1 ;;
     esac
 done
 if [ "$PUSHING" -eq 0 ]; then
@@ -39,10 +48,51 @@ if [ "$PUSHING" -eq 0 ]; then
     exit 0
 fi
 
-printf 'pre-push: running every guard (about 96s on this box; '
-printf '`git push --no-verify` skips it)\n'
+# MODE: which question the guards are asked, chosen by where the push is going.
+#
+# `--push` substitutes check-webmanual-fresh.py's `--branch` mode for its
+# default, because on a *branch* the default mode is red by construction: main's
+# committed guides are refreshed on main by `--publish` (JAN-715), so a branch
+# that touched WEBcreator's source cannot make them match and must not try.
+#
+# On a push to `main` that substitution is not merely unnecessary, it is wrong
+# in the other direction. `--branch` is a `git diff origin/main...HEAD`, and on a
+# refresh push `origin/main` is the commit before the refresh -- so the range is
+# exactly the refresh commit, and the guard reports its four guides as the
+# JAN-715 fault and stops the push. Measured on JAN-840 at c94e3d9 with
+# origin/main at c94e3d9^: "this branch changes 4 committed guide(s)", exit 1.
+# The only way past would be --no-verify, which skips all sixteen guards rather
+# than the one that is asking the wrong question.
+#
+# So: no mode flag, which is every guard in its default mode. That is the mode
+# that rebuilds the guides and compares them, and a push to main is the only
+# place that comparison can be answered -- it is the question the refresh commit
+# exists to settle. The cost is one guard getting slower and nothing else:
+# check-webmanual-fresh.py measured 31.9s rebuilding and comparing against 1.5s
+# for `--branch`, so about thirty seconds.
+#
+# Known consequence, which is a workflow change and not only a hole closed: a
+# merge to `main` that changes WEBcreator's guide *source* is red here until the
+# refresh commit is in the same push. That is the behaviour that makes "main's
+# guides are stale for a day and five source commits" impossible. Do the merge,
+# run `python3 tools/build-webmanual.py --publish`, commit apps/webcreator/ on
+# its own as a single-parent commit (JAN-715), and push both.
+#
+# A push carrying main and a branch together is treated as a push to main: the
+# default mode is the stricter of the two for the one guard that differs.
+if [ "$TO_MAIN" -eq 1 ]; then
+    MODE=()
+    printf 'pre-push: this push targets main, so every guard runs in its default '
+    printf 'mode\n'
+    printf '          (the guide rebuild adds about 30s to the usual 96s; '
+    printf '`git push --no-verify` skips it)\n'
+else
+    MODE=(--push)
+    printf 'pre-push: running every guard (about 96s on this box; '
+    printf '`git push --no-verify` skips it)\n'
+fi
 
-if python3 "$RUNNER" --push; then
+if python3 "$RUNNER" "${MODE[@]}"; then
     exit 0
 fi
 
