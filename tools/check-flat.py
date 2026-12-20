@@ -128,11 +128,18 @@ KIT = '''\
 # So every tone here is a *relative* step off the live palette, taken in the
 # direction of the text colour: lighter on a dark scheme, darker on Jan's light
 # one. Never a literal, which is what `tools/check-theme.py` is watching for.
-from PySide6.QtCore import QEvent as _FQEvent, QObject as _FQObject, Qt as _FQt
-from PySide6.QtGui import QColor as _FQColor, QPalette as _FQPalette
+from PySide6.QtCore import (QEvent as _FQEvent, QObject as _FQObject,
+                            QSize as _FQSize, Qt as _FQt)
+from PySide6.QtGui import (QColor as _FQColor, QIcon as _FQIcon,
+                           QPainter as _FQPainter, QPalette as _FQPalette,
+                           QPen as _FQPen, QPixmap as _FQPixmap)
 from PySide6.QtWidgets import (QAbstractScrollArea as _FQScrollArea,
-                               QApplication as _FQApp, QFrame as _FQFrame,
-                               QSizePolicy as _FQSizePolicy)
+                               QApplication as _FQApp,
+                               QDockWidget as _FQDock, QFrame as _FQFrame,
+                               QHBoxLayout as _FQHBox, QMenu as _FQMenu,
+                               QSizePolicy as _FQSizePolicy,
+                               QToolButton as _FQToolButton,
+                               QWidget as _FQWidget)
 
 #: Three radii and no others. Flush for anything full-bleed -- panels, docks, list
 #: rows, bars; card for what sits on top of something -- cards, fields, bubbles,
@@ -1217,6 +1224,410 @@ def flat_scroll(w, level=1, extra=''):
 
     flat_restyle(w, sheet)
     return w
+
+
+# --------------------------------------------------------------- dock chrome
+# Jan, 18 December 2026, on WEBcreator: *"The boxes don't have small icons to
+# float them, resize them, swap tabs, etc."* (JAN-752). He reported it on one
+# app; it was true of all five that have docks.
+#
+# The cause was not an omission. Every one of those apps calls
+# `setTitleBarWidget(QWidget())` on its panels on purpose -- the comments say
+# so: "no float diamond or close button -- those let panels accidentally pop
+# into a floating window", and, for the tabified groups, "the tab above it
+# already names the panel, so the in-panel title is redundant" and the strip
+# "wasted height the thumbnail list can use". Both arguments were about Qt's
+# *native* title bar, which is a full text row with Fusion's own buttons on it.
+#
+# **The measurement that settles what this cost.** An empty `QWidget()` title
+# bar is not a thin title bar, it is `0px` tall -- so there was nothing to grab
+# either. Driven through QtTest on a bare QMainWindow, pressing the title area
+# and dragging 260px moves a dock with a populated bar out to a floating window
+# and does *nothing at all* to a dock with the empty one. PAGEdesigner and
+# WEBcreator were carrying `Closable|Movable|Floatable` on all fourteen panels
+# the whole time; the features were there and the chrome that reaches them was
+# not. So "swap tabs, float, resize" was unreachable by any route except the tab
+# bar, and a panel that is not in a tab group had no route at all.
+#
+# So this is the thin strip the two arguments above were asking for: the buttons
+# and no text row. Height comes from the buttons, the title is *painted* rather
+# than put in a QLabel (a label's sizeHint is a floor under the whole dock, and
+# PAGEdesigner/WEBcreator spend real effort getting their docks down to 150px),
+# and it is only drawn when the dock is NOT in a tab group -- when it is, the tab
+# immediately above already says the name, which was the original complaint.
+
+#: One title-bar button, square, in px. Matched to the 18px studio tab icons the
+#: suite already draws rather than to Fusion's title buttons, which are the
+#: chrome this look replaced.
+FLAT_DOCK_BTN = 18
+
+#: The dock separator and the splitter handle, in px. Qt's own is 4 and the
+#: style's grab zone is narrower still, which is the "resize them" half of Jan's
+#: sentence. MOVIEeditor had already answered this for its own splitter with 7px
+#: and a hover tone, before this card existed; that is the figure, and this is
+#: that fix made general.
+FLAT_DOCK_GRIP = 7
+
+#: Which tone rung the grip is. 2 reads as a grip BETWEEN panels -- one step
+#: clear of the list inside them. MOVIEeditor's preview/timeline groove wants
+#: the desk rung instead (-1), because there it is a gap in the window and not
+#: a divider between two surfaces; it passes `rung` to say so rather than
+#: keeping the hand-written copy of this that it had before.
+FLAT_DOCK_GRIP_RUNG = 2
+
+
+def _flat_dock_icon(kind, px=FLAT_DOCK_BTN, colour=None):
+    """One title-bar glyph, drawn rather than typed.
+
+    Procedural for the same reason `_studio_tab_icon` and `_dock_glyph_pixmap`
+    already are in this suite: these land in an 18px box, and a character like
+    U+29C9 is at the mercy of whichever fallback font the session resolves it
+    to -- the apps' one existing typed glyph, the pin on the View toolbars, is
+    an emoji codepoint and lands differently on every machine. Drawn, these are
+    the same shape everywhere, and they take the text colour out of the live
+    palette, so they follow the scheme like the rest of the kit.
+    """
+    pal = _FQApp.palette()
+    fg = _FQColor(colour) if colour is not None else pal.color(_FQPalette.WindowText)
+    pm = _FQPixmap(px, px)
+    pm.fill(_FQt.transparent)
+    p = _FQPainter(pm)
+    p.setRenderHint(_FQPainter.Antialiasing)
+    p.setPen(_FQPen(fg, 1.2))
+    p.setBrush(_FQt.NoBrush)
+    m = px * 0.26                       # the glyph sits in the middle ~half
+    a, b = m, px - m
+    if kind == 'close':                 # an X
+        p.drawLine(a, a, b, b)
+        p.drawLine(b, a, a, b)
+    elif kind == 'float':               # two offset panes: it comes off the edge
+        d = (b - a) * 0.3
+        p.drawRect(a, a + d, b - a - d, b - a - d)
+        p.drawRect(a + d, a, b - a - d, b - a - d)
+    elif kind == 'dock':                # a pane pinned to one side: it goes back
+        p.drawRect(a, a, b - a, b - a)
+        p.fillRect(a, a, (b - a) * 0.34, b - a, fg)
+    elif kind == 'tabs':                # a pane with two tabs, the left one current
+        top = a + (b - a) * 0.34
+        p.drawRect(a, top, b - a, b - top)
+        p.fillRect(a, a, (b - a) * 0.42, top - a + 1, fg)
+        p.drawRect(a + (b - a) * 0.52, a, (b - a) * 0.42, top - a)
+    p.end()
+    return _FQIcon(pm)
+
+
+class _FlatDockBar(_FQWidget):
+    """The title strip a dock panel wears: tab-group, float and close, and the
+    panel's name when there is no tab above it already saying so.
+
+    `title` is passed in and kept here rather than read back off
+    `dock.windowTitle()`, and that is not belt-and-braces. GRAPHICartist and
+    PAINTcanvas use `windowTitle` as the *transport* for their adaptive tab
+    labels -- `_relabel_tabbar` sets it to `''` on every panel when the tabs
+    collapse to icons, because "Qt re-copies each dock's windowTitle into its
+    tab on every dock layout pass". Twelve of GRAPHICartist's fifteen panels and
+    ten of PAINTcanvas's twelve are sitting on an empty windowTitle in a window
+    that has only just opened. A bar reading that property would be blank on
+    almost every panel in two of the five apps.
+    """
+
+    def __init__(self, dock, title, win, show_title=True):
+        super().__init__(dock)
+        self._dock, self._title, self._win = dock, title, win
+        #: Assets and Colour in PAGEdesigner/WEBcreator draw their own heading
+        #: inside the panel, which is why their strip was taken away in the first
+        #: place ("that strip only left 'Assets' stranded below it"). They still
+        #: get the buttons; they just do not get the name twice. The title is
+        #: recorded on the dock either way, so the *other* panels' tab-group
+        #: menus can still offer "Tab with Assets".
+        self._show_title = show_title
+        row = _FQHBox(self)
+        row.setContentsMargins(6, 0, 1, 0)
+        row.setSpacing(0)
+        row.addStretch(1)
+        self._tabs = self._button('tabs', 'Move this panel to another tab group')
+        self._tabs.setPopupMode(_FQToolButton.InstantPopup)
+        self._menu = _FQMenu(self._tabs)
+        self._menu.aboutToShow.connect(self._fill_menu)
+        self._tabs.setMenu(self._menu)
+        self._float = self._button('float', '')
+        self._float.clicked.connect(
+            lambda: dock.setFloating(not dock.isFloating()))
+        self._shut = self._button('close', 'Close this panel')
+        self._shut.clicked.connect(dock.close)
+        for b in (self._tabs, self._float, self._shut):
+            row.addWidget(b)
+        # A dock is told it has been re-tabbed, re-docked or raised by these
+        # three between them; there is no tabify signal, and the title has to
+        # appear the moment the panel stops having a tab over it.
+        dock.topLevelChanged.connect(self._sync)
+        dock.dockLocationChanged.connect(self._sync)
+        dock.visibilityChanged.connect(self._sync)
+        self._sync()
+
+    def _button(self, kind, tip):
+        b = _FQToolButton(self)
+        b.setAutoRaise(True)
+        b.setFocusPolicy(_FQt.NoFocus)
+        b.setIconSize(_FQSize(FLAT_DOCK_BTN, FLAT_DOCK_BTN))
+        b.setFixedSize(FLAT_DOCK_BTN + 4, FLAT_DOCK_BTN + 2)
+        b.setIcon(_flat_dock_icon(kind))
+        b._flat_kind = kind
+        if tip:
+            b.setToolTip(tip)
+        return b
+
+    def _sync(self, *_):
+        """Follow the dock: the float button flips, and the painted title is for
+        a panel with no tab above it."""
+        floating = self._dock.isFloating()
+        self._float._flat_kind = 'dock' if floating else 'float'
+        self._float.setIcon(_flat_dock_icon(self._float._flat_kind))
+        self._float.setToolTip('Dock this panel back' if floating
+                               else 'Float this panel off the window')
+        self.update()
+
+    def _tabbed(self):
+        win = self._win
+        if win is None or self._dock.isFloating():
+            return False
+        try:
+            return bool(win.tabifiedDockWidgets(self._dock))
+        except (AttributeError, RuntimeError):
+            return False
+
+    def _groups(self):
+        """The window's tab groups, as [(label, [docks])], this panel's own left
+        out. A group is labelled by the first panel in it that has a name, which
+        is the one `flat_dock_titlebar` was given -- see the class docstring for
+        why `windowTitle` is not it."""
+        win, me = self._win, self._dock
+        if win is None:
+            return []
+        out, seen = [], set()
+        for d in win.findChildren(_FQDock):
+            if d in seen or d.isFloating() or not d.isVisible():
+                continue
+            try:
+                group = [d] + list(win.tabifiedDockWidgets(d))
+            except (AttributeError, RuntimeError):
+                continue
+            seen.update(group)
+            if me in group:
+                continue
+            names = [n for n in (x.property('flatDockTitle') for x in group) if n]
+            if names:
+                out.append((names[0], group))
+        return out
+
+    def _fill_menu(self):
+        """Rebuilt on every open: the arrangement it offers is the one the user
+        is looking at, not the one the window started with."""
+        menu, me = self._menu, self._dock
+        menu.clear()
+        for label, group in self._groups():
+            act = menu.addAction(f'Tab with {label}')
+            act.triggered.connect(
+                lambda _=False, lead=group[0]: self._join(lead))
+        areas = (('Move to the left side', _FQt.LeftDockWidgetArea),
+                 ('Move to the right side', _FQt.RightDockWidgetArea),
+                 ('Move to the top', _FQt.TopDockWidgetArea),
+                 ('Move to the bottom', _FQt.BottomDockWidgetArea))
+        allowed = [(t, a) for t, a in areas if me.allowedAreas() & a]
+        if allowed and not menu.isEmpty():
+            menu.addSeparator()
+        here = self._win.dockWidgetArea(me) if self._win is not None else None
+        for text, area in allowed:
+            act = menu.addAction(text)
+            # Already there and on its own is the one case the entry does
+            # nothing; out of a tab group it is still a move.
+            act.setEnabled(area != here or self._tabbed() or me.isFloating())
+            act.triggered.connect(lambda _=False, ar=area: self._move(ar))
+
+    def _join(self, lead):
+        self._dock.setFloating(False)
+        self._win.tabifyDockWidget(lead, self._dock)
+        self._dock.raise_()
+        self._dock.show()
+
+    def _move(self, area):
+        self._dock.setFloating(False)
+        self._win.addDockWidget(area, self._dock)
+        self._dock.show()
+
+    def paintEvent(self, e):
+        """The panel's name, painted and elided, left of the buttons.
+
+        Painted rather than a QLabel because a label's sizeHint becomes a floor
+        under the dock's width, and these apps narrow their docks to 150px on
+        purpose (`resizeDocks`, and `widget.setMinimumWidth(min(..., 150))` in
+        PAGEdesigner's and WEBcreator's `dock()`). A long panel name must cost
+        the dock nothing, so it elides instead.
+        """
+        if self._tabbed() or not self._show_title:
+            return
+        p = _FQPainter(self)
+        p.setPen(self.palette().color(_FQPalette.WindowText))
+        left = self.contentsMargins().left()
+        right = min((b.x() for b in (self._tabs, self._float, self._shut)),
+                    default=self.width())
+        box = self.rect().adjusted(left, 0, right - self.width() - 4, 0)
+        if box.width() > 8:
+            fm = p.fontMetrics()
+            p.drawText(box, _FQt.AlignVCenter | _FQt.AlignLeft,
+                       fm.elidedText(self._title, _FQt.ElideRight, box.width()))
+        p.end()
+
+    def sizeHint(self):
+        return _FQSize(0, FLAT_DOCK_BTN + 2)
+
+
+def flat_dock_titlebar(dock, title, win=None, level=1, show_title=True):
+    """Give `dock` the suite's title strip, and the features it needs to work.
+
+    The features are set here and not left to the caller because the three
+    buttons are only as true as the flags behind them: `setFloating` on a dock
+    without `DockWidgetFloatable` is a no-op that looks like a dead button, and
+    GRAPHICartist, PAINTcanvas and MOVIEeditor all pinned their panels to
+    `DockWidgetMovable` alone. Setting them is therefore the whole of what makes
+    the float and close buttons real in three of the five apps.
+
+    `title` is the panel's name -- see `_FlatDockBar` for why it is a parameter
+    and not `dock.windowTitle()`. It is also recorded on the dock, so that the
+    *other* panels' tab-group menus can name this one.
+
+    `show_title=False` keeps the name off the strip for a panel that already
+    draws its own heading -- see `_FlatDockBar.__init__`. The buttons are the
+    point of this card and every panel gets them regardless.
+    """
+    dock.setProperty('flatDockTitle', title)
+    dock.setFeatures(dock.features()
+                     | _FQDock.DockWidgetFloatable | _FQDock.DockWidgetClosable
+                     | _FQDock.DockWidgetMovable)
+    bar = _FlatDockBar(dock, title, win if win is not None else dock.parent(),
+                       show_title)
+    name = _flat_id(bar, 'flatdockbar')
+
+    def sheet(b):
+        # The strip is the panel's own tone, so it reads as the top of the panel
+        # rather than as a bar sitting on it; the buttons only appear under the
+        # pointer, which is how this look does hover everywhere else.
+        return (f'#{name}{{background:{flat_tone(level - 1)};border:none;}}'
+                f'#{name} QToolButton{{background:transparent;border:none;'
+                f'border-radius:{FLAT_R_CARD}px;}}'
+                f'#{name} QToolButton:hover{{background:{flat_tone(level + 1)};}}'
+                f'#{name} QToolButton:pressed{{background:{flat_tone(level + 2)};}}'
+                f'#{name} QToolButton::menu-indicator{{image:none;width:0;}}')
+
+    flat_restyle(bar, sheet, anchor=dock)
+    # The glyphs are painted in the text colour, so they are stale the moment the
+    # scheme moves. flat_restyle only rebuilds the sheet, hence this.
+    base = bar._flat_restyle
+
+    def restyle():
+        base()
+        for b in (bar._tabs, bar._float, bar._shut):
+            b.setIcon(_flat_dock_icon(b._flat_kind))
+
+    bar._flat_restyle = restyle
+    dock.setTitleBarWidget(bar)
+    return dock
+
+
+def flat_dock_panel_menu(win, menu, docks=None):
+    """Fill `menu` with a show/hide entry for every panel in `win`.
+
+    The other half of a close button, and not an optional one: a panel you can
+    shut from its own title bar and cannot get back is a worse bug than the
+    missing button was. GRAPHICartist, PAINTcanvas and MOVIEeditor had no
+    per-panel View entry at all -- twenty-seven panels between them with no way
+    back. PAGEdesigner and WEBcreator did have one, hand-written and complete
+    (PAGEdesigner's in two halves, nine in `build_studio` and the five x9 tabs
+    appended by `build_x9_studio` once they exist). Generating it off the live
+    window replaces those two lists with one mechanism and means a panel added
+    later is on the menu the day it is added rather than the day someone
+    remembers.
+
+    `toggleViewAction` is Qt's own and stays checked/unchecked in step with the
+    dock, including when the dock is closed from the strip above.
+
+    **The labels are re-applied every time the menu opens, and that is not
+    belt-and-braces either.** Qt re-copies the dock's `windowTitle` into that
+    action whenever the title changes, so a one-shot `setText` is undone by
+    GRAPHICartist's and PAINTcanvas's `_relabel_tabbar`, which blanks
+    `windowTitle` on a 0ms timer to drive the collapsed tab icons -- measured:
+    `setText('Layers')` then `setWindowTitle('')` leaves the action reading `''`.
+    Thirteen of GRAPHICartist's fifteen entries and eleven of PAINTcanvas's
+    twelve came out blank before this hung the relabel off `aboutToShow`.
+
+    `docks` defaults to every panel the window owns, in the order Qt hands them
+    back, which is the order they were built in.
+    """
+    if docks is None:
+        docks = win.findChildren(_FQDock)
+    pairs = [(d, str(d.property('flatDockTitle') or d.windowTitle()
+                     or d.objectName())) for d in docks]
+
+    def relabel():
+        for d, label in pairs:
+            d.toggleViewAction().setText(label)
+
+    for d, _label in pairs:
+        menu.addAction(d.toggleViewAction())
+    menu.aboutToShow.connect(relabel)
+    relabel()
+    return menu
+
+
+def flat_dock_separators(win, rung=FLAT_DOCK_GRIP_RUNG, extra=''):
+    """Make the dock resize edges visible and grabbable.
+
+    Jan asked for "a visible grip on the splitter, not a 2-pixel hot zone". The
+    grip is a tone band, not dots: a stylesheet can only take an image from a
+    file or a resource, so dots would mean shipping an asset per scheme, and
+    tone is in any case how this look separates every other surface (spec 2.1,
+    "told apart by tone alone"). `FLAT_DOCK_GRIP` px of it, one rung off the
+    panels it divides, and it takes the highlight under the pointer so the edge
+    answers before you press.
+
+    **This sets a stylesheet on the QMainWindow, which PAGEdesigner's and
+    WEBcreator's `style_separators()` says must never happen** -- "a QMainWindow
+    stylesheet (even just for ::separator or QTabBar::tab) can collapse/hide
+    tabbed dock panels ... that is what made the Site file-list panel
+    disappear". That warning is why this is one narrow rule and nothing else,
+    and it was re-measured on PAGEdesigner before being written: with this sheet
+    on, all 14 docks are still visible, the tabbed group still has its 12 tabs,
+    and every dock is the same size to the pixel. `tools/check-dock-chrome.py
+    --live` is that measurement, kept.
+    """
+    def sheet(w):
+        return (f'QMainWindow::separator{{background:{flat_tone(rung)};'
+                f'border:none;width:{FLAT_DOCK_GRIP}px;'
+                f'height:{FLAT_DOCK_GRIP}px;}}'
+                f'QMainWindow::separator:hover{{background:palette(highlight);}}'
+                + extra)
+
+    flat_restyle(win, sheet)
+    return win
+
+
+def flat_splitter(sp, rung=FLAT_DOCK_GRIP_RUNG, extra=''):
+    """The same grip on a QSplitter inside a panel.
+
+    MOVIEeditor's timeline splitter already did exactly this by hand, at the
+    same 7px with a highlight hover, which is where `FLAT_DOCK_GRIP` comes from;
+    the others were on Qt's default and were the hot zone Jan could not find.
+    That app now calls this with its own `rung` instead of carrying the copy.
+    """
+    sp.setHandleWidth(FLAT_DOCK_GRIP)
+    name = _flat_id(sp, 'flatsplit')
+
+    def sheet(s):
+        return (f'#{name}::handle{{background:{flat_tone(rung)};border:none;}}'
+                f'#{name}::handle:hover{{background:palette(highlight);}}' + extra)
+
+    flat_restyle(sp, sheet)
+    return sp
 '''
 
 # =============================================================================
@@ -1322,6 +1733,8 @@ RATCHET = {
              "canvas_desk", "canvas_desk_colour"),
     "scroll": ("flat_scroll",),
     "menubar": ("flat_menubar",),
+    "dock": ("flat_dock_titlebar", "flat_dock_separators",
+             "flat_dock_panel_menu", "flat_splitter"),
 }
 
 #: How many of each the app has. `list` is lower than the number of lists it
@@ -1336,6 +1749,14 @@ RATCHET = {
 #: only has to be stable and one-way, and the alternative lets three of the four
 #: go unnoticed.
 #:
+#: `dock` is 3 or 4 per docked app and 0 for the two with no panels at all:
+#: `flat_dock_titlebar` is one call inside each app's own `_dock()`/`dock()`
+#: helper and therefore covers every panel the app has (15, 12, 3, 14, 14), plus
+#: one `flat_dock_separators`, one `flat_dock_panel_menu`, and a `flat_splitter`
+#: for the three apps that own a QSplitter. DIGITALartist is a single central
+#: canvas and CREATORsuite is a frameless launcher -- `tools/check-dock-chrome.py`
+#: records that decision, and this 0 is the same decision counted (JAN-752).
+#:
 #: Every app's `toolbar` went up by exactly one on 18 December 2026, including
 #: the two that had none: that is the guide window's bar (JAN-740). The guide
 #: viewer kit is its own stamped block and this count takes only the *flat* kit
@@ -1346,13 +1767,13 @@ RATCHET = {
 #: *background* half of X8's colour pair (JAN-816), and a plate showing the
 #: colour it is is exactly what `flat_swatch` is for.
 APPLIED = {
-    "collectionofapps": {"list": 2, "tabs": 0, "toolbar": 1, "header": 2, "hint": 0, "card": 0, "swatch": 0, "desk": 0, "scroll": 1, "menubar": 0},
-    "digitalartist": {"list": 2, "tabs": 0, "toolbar": 1, "header": 2, "hint": 0, "card": 0, "swatch": 3, "desk": 1, "scroll": 1, "menubar": 1},
-    "draw": {"list": 2, "tabs": 1, "toolbar": 4, "header": 2, "hint": 2, "card": 1, "swatch": 4, "desk": 3, "scroll": 1, "menubar": 1},
-    "movie": {"list": 1, "tabs": 1, "toolbar": 2, "header": 1, "hint": 1, "card": 2, "swatch": 0, "desk": 6, "scroll": 1, "menubar": 1},
-    "pagecreator": {"list": 2, "tabs": 1, "toolbar": 11, "header": 1, "hint": 1, "card": 2, "swatch": 2, "desk": 5, "scroll": 1, "menubar": 1},
-    "paint": {"list": 3, "tabs": 1, "toolbar": 4, "header": 3, "hint": 1, "card": 8, "swatch": 6, "desk": 4, "scroll": 2, "menubar": 1},
-    "webcreator": {"list": 4, "tabs": 1, "toolbar": 11, "header": 1, "hint": 1, "card": 2, "swatch": 2, "desk": 4, "scroll": 1, "menubar": 1},
+    "collectionofapps": {"list": 2, "tabs": 0, "toolbar": 1, "header": 2, "hint": 0, "card": 0, "swatch": 0, "desk": 0, "scroll": 1, "menubar": 0, "dock": 0},
+    "digitalartist": {"list": 2, "tabs": 0, "toolbar": 1, "header": 2, "hint": 0, "card": 0, "swatch": 3, "desk": 1, "scroll": 1, "menubar": 1, "dock": 0},
+    "draw": {"list": 2, "tabs": 1, "toolbar": 4, "header": 2, "hint": 2, "card": 1, "swatch": 4, "desk": 3, "scroll": 1, "menubar": 1, "dock": 3},
+    "movie": {"list": 1, "tabs": 1, "toolbar": 2, "header": 1, "hint": 1, "card": 2, "swatch": 0, "desk": 6, "scroll": 1, "menubar": 1, "dock": 4},
+    "pagecreator": {"list": 2, "tabs": 1, "toolbar": 11, "header": 1, "hint": 1, "card": 2, "swatch": 2, "desk": 5, "scroll": 1, "menubar": 1, "dock": 4},
+    "paint": {"list": 3, "tabs": 1, "toolbar": 4, "header": 3, "hint": 1, "card": 8, "swatch": 6, "desk": 4, "scroll": 2, "menubar": 1, "dock": 4},
+    "webcreator": {"list": 4, "tabs": 1, "toolbar": 11, "header": 1, "hint": 1, "card": 2, "swatch": 2, "desk": 4, "scroll": 1, "menubar": 1, "dock": 3},
 }
 
 #: The three chrome gradients, by the function they are in. Every other
