@@ -5,6 +5,7 @@
 # just a... PAGEdesigner / WEBcreator (and the raster sibling of just a... GRAPHICartist).
 # Saving flattens: there is no layered document format yet — see README.md.
 import sys, os, math, random, shutil, subprocess
+from collections import namedtuple
 
 try:
     from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QToolBar, QColorDialog,
@@ -3320,8 +3321,15 @@ CONTROL_HINTS = {
     'rotate 180°': 'Turn the whole picture upside down',
     'flip horizontal': 'Mirror the picture left-to-right',
     'flip vertical': 'Mirror the picture top-to-bottom',
+    # "then trimmed square" until JAN-792, which is not what straighten() does --
+    # it rotates and keeps the page the size it was, so the corners come back
+    # transparent. The hint was describing the drawn-line gesture before there was
+    # one; now there is, and it says what the gesture actually leaves behind.
     'straighten': 'Drag along something that should be level and the picture is '
-                  'rotated to make it so, then trimmed square',
+                  'rotated to make it so, inside the page it already had',
+    'straighten to a reference line': 'Pick up the Straighten tool, then drag a '
+                                      'line along a horizon or an upright and '
+                                      'the picture turns until it is level',
     'enlarge (smart upscale)': 'Make the picture bigger while guessing the new '
                                'detail, instead of just stretching the pixels',
     'merge photos to panorama': 'Line several overlapping photographs up and '
@@ -3556,6 +3564,17 @@ CONTROL_HINTS = {
 
     # ---- View / Help --------------------------------------------------------
     'panels': 'Show or hide the side panels one at a time — and bring back one you closed from its title bar',
+    'customise toolbars and palettes': 'Choose which tools sit on the tool '
+                                       'palette and in what order, and which '
+                                       'panels the window has',
+    'studio tabs': 'Save the arrangement of panels and tools you are working in, '
+                   'and come back to it later by name',
+    'save workspace': 'Remember where everything is right now, under a name you '
+                      'choose',
+    'delete workspace': 'Forget one of the arrangements you saved — the window '
+                        'itself is left as it is',
+    'reset workspace tabs': 'Put every panel and every tool back where the app '
+                            'shipped them',
     'zoom +': 'Look closer at the pixels — the picture is not resized',
     'zoom −': 'Pull back to see more of the picture at once',
     '100%': 'Show the picture at its true size, one picture pixel to one screen pixel',
@@ -8013,7 +8032,17 @@ def adj_hsl_shift(target_rgb, h=0.0, s=0.0, l=0.0, tol=40, mode='add'):
     """HSL Add/Subtract (X8-NEW HSL dropper): select pixels whose hue is near the picked
     `target_rgb` colour (within `tol` degrees of hue, any sat/lum) and shift their Hue (deg),
     Saturation and Lightness. `mode` 'add' | 'subtract' flips the sign. Pure NumPy over HSV
-    (HSV is a close enough stand-in for HSL for the targeted-band recolour)."""
+    (HSV is a close enough stand-in for HSL for the targeted-band recolour).
+
+    **Outside the band this is an exact no-op** (JAN-792). It used to be an
+    approximate one: every pixel went RGB->HSV->RGB whether `band` selected it
+    or not, and 8-bit HSV does not survive that trip unchanged -- an unselected
+    `(20, 20, 220)` came back `(21, 21, 220)`. One level is invisible once and
+    visible stacked, so the pixels the dropper did not pick are now carried
+    through from the original RGB instead of from the round trip. The pixels it
+    *did* pick still convert, which is the quantisation the adjustment is
+    actually made of.
+    """
     sign = 1.0 if mode == 'add' else -1.0
     tc = QColor(target_rgb) if not isinstance(target_rgb, QColor) else target_rgb
     th = tc.hueF()
@@ -8022,6 +8051,7 @@ def adj_hsl_shift(target_rgb, h=0.0, s=0.0, l=0.0, tol=40, mode='add'):
     tol_f = max(1.0, float(tol)) / 360.0
 
     def f(p):
+        rgb0 = _np.asarray(p.convert('RGB'))
         hsv = _np.asarray(p.convert('HSV')).astype(_np.float32) / 255.0   # H,S,V in 0..1
         hue = hsv[..., 0]
         d = _np.abs(hue - th)
@@ -8032,7 +8062,12 @@ def adj_hsl_shift(target_rgb, h=0.0, s=0.0, l=0.0, tol=40, mode='add'):
         hsv[..., 1] = _np.clip(hsv[..., 1] + sign * (s / 100.0) * w, 0.0, 1.0)
         hsv[..., 2] = _np.clip(hsv[..., 2] + sign * (l / 100.0) * w, 0.0, 1.0)
         out = (hsv * 255.0).astype('uint8')
-        return _merge_a(p, Image.fromarray(out, 'HSV').convert('RGB'))
+        shifted = _np.asarray(Image.fromarray(out, 'HSV').convert('RGB'))
+        # Picked pixels take the converted colour; the rest take the one they
+        # came in with, byte for byte.
+        picked = (band > 0.0)[..., None]
+        kept = _np.where(picked, shifted, rgb0)
+        return _merge_a(p, Image.fromarray(kept, 'RGB'))
     return f
 
 
@@ -9142,6 +9177,95 @@ class Layer:
             return base
 
 
+# ===================================================================== crop definitions
+# A *crop definition* is a name with an aspect and, optionally, an output size in
+# pixels behind it (JAN-792). Two register boxes asked for the same thing from two
+# directions: section F wants the preset list the older tutorials show -- 7x5, 8x10
+# chosen to match a picture frame, the print-size drop-down -- and section J wants
+# X8's own "web-oriented crop with a defined crop definition", which is the same
+# machinery pointed at a page instead of a frame.
+#
+# The distinction the name carries is which of the two numbers is binding:
+#
+#   * aspect only (`out` is None) -- the drag is constrained to the shape and the
+#     crop keeps whatever pixels the user framed. This is the print list: a 7x5 is
+#     a 7x5 at whatever size the photo can afford.
+#   * aspect *and* an output size -- the drag is constrained to the shape and the
+#     result is then resampled to exactly that many pixels. This is the web list: a
+#     banner that is 1200x630 or it is not a banner.
+#
+# Resampling only ever happens where an output size was asked for, so a print
+# definition cannot quietly soften a photo on the way through.
+CropDefinition = namedtuple('CropDefinition', 'name aspect out')
+
+
+def crop_definition(name, aspect, out=None):
+    """One definition: ``name``, ``aspect`` as a (w, h) pair, ``out`` as a (w, h)
+    pixel size or None. The aspect is derived from ``out`` when only a size is
+    given, because a size already *is* an aspect and storing the two separately is
+    storing a chance for them to disagree."""
+    if aspect is None and out is not None:
+        aspect = out
+    aw, ah = (int(aspect[0]), int(aspect[1]))
+    if aw < 1 or ah < 1:
+        raise ValueError(f'crop definition {name!r} has no aspect')
+    return CropDefinition(name, (aw, ah), (int(out[0]), int(out[1])) if out else None)
+
+
+def _build_crop_definitions():
+    """The shipped definitions, built once. `Freeform` is the no-definition entry:
+    it carries no aspect and no size, so selecting it releases the constraint."""
+    out = [CropDefinition('Freeform', None, None)]
+    for name, aspect in (('Square 1:1', (1, 1)), ('6 × 4 (postcard)', (6, 4)),
+                         ('7 × 5', (7, 5)), ('8 × 10 (frame)', (8, 10)),
+                         ('A4 portrait', (210, 297)), ('A4 landscape', (297, 210)),
+                         ('16 : 9 (widescreen)', (16, 9)), ('3 : 2 (35 mm)', (3, 2))):
+        out.append(crop_definition(name, aspect))
+    for name, size in (('Web — 1920 × 1080 hero', (1920, 1080)),
+                       ('Web — 1200 × 630 share card', (1200, 630)),
+                       ('Web — 800 × 800 product', (800, 800)),
+                       ('Web — 600 × 400 thumbnail', (600, 400)),
+                       ('Web — 400 × 400 avatar', (400, 400))):
+        out.append(crop_definition(name, None, size))
+    return out
+
+
+#: The shipped list. Print frames first (section F), then the page sizes X8's own
+#: promo means by web-oriented (section J). `Freeform` is the tool as it was before
+#: this existed and stays first, so the default is still a free drag.
+CROP_DEFINITIONS = _build_crop_definitions()
+
+
+def crop_definition_rect(defn, rect, anchor='tl'):
+    """``rect`` reshaped to ``defn``'s aspect, or ``rect`` unchanged when the
+    definition has none.
+
+    The reshaped box is the largest one of the right shape that *fits inside* the
+    dragged one, so the pointer never ends up outside the frame it is dragging: the
+    edge that is already too short for the aspect is the binding one, and the other
+    is cut back to match it. Whichever of the two edges binds, one of them keeps the
+    length the drag gave it exactly, which is what makes a 7:5 come out 7:5 rather
+    than within a pixel of it whenever the numbers allow.
+
+    ``anchor`` names the corner that stays put -- the handle opposite the one being
+    dragged, so the fixed corner of the gesture is the fixed corner of the result.
+    """
+    if defn is None or defn.aspect is None:
+        return QRect(rect)
+    r = QRect(rect).normalized()
+    aw, ah = defn.aspect
+    g = math.gcd(aw, ah) or 1
+    aw, ah = aw // g, ah // g                 # smallest integers that say the same thing
+    w, h = max(1, r.width()), max(1, r.height())
+    if w * ah > h * aw:                       # too wide for the aspect -> height binds
+        nh, nw = h, max(1, int(round(h * aw / float(ah))))
+    else:                                     # too tall -> width binds
+        nw, nh = w, max(1, int(round(w * ah / float(aw))))
+    x = r.left() if 'l' in anchor else r.right() - nw + 1
+    y = r.top() if 't' in anchor else r.bottom() - nh + 1
+    return QRect(x, y, nw, nh)
+
+
 class Canvas(QWidget):
     HIST = 24
 
@@ -9196,6 +9320,16 @@ class Canvas(QWidget):
         self.eraser_tol = 40           # colour tolerance for background/flood eraser
         self.eraser_protect_fg = False # background eraser: protect the current colour
         self.crop = None               # live Crop-tool rect dict {'rect':QRect,'grab':str|None,'p0':QPoint,'r0':QRect}
+        #: The active crop definition (CropDefinition) or None for a free drag.
+        #: Set through set_crop_definition, which is also what reshapes a crop
+        #: already on screen (JAN-792).
+        self.crop_def = None
+        #: The Straighten tool's reference line while it is being dragged, as a
+        #: (QPoint, QPoint) pair in image coordinates, or None (JAN-792).
+        self.straight_line = None
+        #: Which way the reference line is levelled to: 'auto' reads it off the
+        #: line, 'horizontal'/'vertical' force it.
+        self.straight_axis = 'auto'
         # --- QuickShapes / vector shape layers (1.34, guide pp. 89–93) ---
         self.shape_kind = 'rect'       # which QuickShape the 'shape' tool draws
         self.shape_target = 'shape'    # 'shape' (vector layer) | 'path' | 'bitmap' (guide p. 89)
@@ -10247,6 +10381,30 @@ class Canvas(QWidget):
             for name, hp in self._crop_handles().items():
                 c = QPointF(hp.x() * z, hp.y() * z)
                 p.drawRect(QRectF(c.x() - 3.5, c.y() - 3.5, 7, 7))
+        if self.tool == 'straighten' and self.straight_line is not None:
+            # The reference line itself, and beside it the level it is being pulled
+            # on to — because the whole point of drawing the line is to see how far
+            # off it is before committing.
+            a, b = self.straight_line
+            z = self.zoom
+            pa = QPointF(a.x() * z, a.y() * z); pb = QPointF(b.x() * z, b.y() * z)
+            angle = self.straighten_angle(a, b, self.straight_axis)
+            p.save()
+            gp = QPen(QColor(255, 255, 255, 110), 1, Qt.DashLine); gp.setCosmetic(True)
+            p.setPen(gp)
+            if abs(abs(angle) - 90.0) < 45.0 or abs(b.x() - a.x()) < abs(b.y() - a.y()):
+                p.drawLine(QPointF(pa.x(), 0), QPointF(pa.x(), float(self.height())))
+            else:
+                p.drawLine(QPointF(0, pa.y()), QPointF(float(self.width()), pa.y()))
+            lp = QPen(QColor('#2b9ff5'), 2); lp.setCosmetic(True)
+            p.setPen(lp); p.drawLine(pa, pb)
+            p.setBrush(QColor('#ffffff')); p.setPen(QPen(QColor('#2b9ff5'), 1))
+            for c in (pa, pb):
+                p.drawRect(QRectF(c.x() - 3.5, c.y() - 3.5, 7, 7))
+            f = QFont(); f.setPixelSize(11); f.setBold(True); p.setFont(f)
+            p.setPen(QColor('#ffff00'))
+            p.drawText(QPointF(pb.x() + 8, pb.y() - 6), f'{angle:+.2f}°')
+            p.restore()
         if self.samplers:                                # X8 persistent colour samplers
             p.save()
             for i, pt in enumerate(self.samplers):
@@ -10399,6 +10557,10 @@ class Canvas(QWidget):
         if self.tool == 'crop':
             if e.button() != Qt.LeftButton: return
             self._crop_press(self.img_pos(e)); return
+        if self.tool == 'straighten':
+            if e.button() != Qt.LeftButton: return
+            p = self.img_pos(e)
+            self.straight_line = (QPoint(p), QPoint(p)); self.update(); return
         if e.button() != Qt.LeftButton: return
         pos = self.img_pos(e)
         if self.tool == 'picker':
@@ -10503,6 +10665,15 @@ class Canvas(QWidget):
             else:
                 self.update()
             return
+        if self.tool == 'straighten':
+            if (e.buttons() & Qt.LeftButton) and self.straight_line is not None:
+                self.straight_line = (self.straight_line[0], QPoint(pos))
+                a, b = self.straight_line
+                self.win.status.showMessage(
+                    f'Straighten by {self.straighten_angle(a, b, self.straight_axis):+.2f}° — '
+                    f'release to apply.')
+                self.update()
+            return
         if self.tool == 'transform':
             if (e.buttons() & Qt.LeftButton) and self.tf is not None:
                 self._tf_drag(pos, e.modifiers())
@@ -10544,6 +10715,22 @@ class Canvas(QWidget):
             if self.crop is not None:
                 self.crop['grab'] = None
                 self.update()    # the readout goes when the grab does
+            return
+        if self.tool == 'straighten':
+            if self.straight_line is not None and e.button() == Qt.LeftButton:
+                a, b = self.straight_line[0], self.img_pos(e)
+                # A tap is not a reference line. Anything shorter than this is a
+                # misclick, and rotating a photo by whatever angle two adjacent
+                # pixels happen to make is not what the user asked for.
+                if (b - a).manhattanLength() < 8:
+                    self.straight_line = None
+                    self.win.status.showMessage(
+                        'Drag a line along something that should be level.', 4000)
+                    self.update(); return
+                angle = self.straighten_to_line(a, b, self.straight_axis)
+                self.win.status.showMessage(
+                    f'Straightened by {angle:+.2f}° against the line you drew.'
+                    if angle else 'That line is already level.', 4000)
             return
         if self.tool == 'transform':
             if self.tf is not None: self.tf['grab'] = None
@@ -10892,6 +11079,50 @@ class Canvas(QWidget):
             x = (big.width() - w) // 2; y = (big.height() - h) // 2
             l.img = big.copy(QRect(x, y, w, h))
         self.sel = None; self._fit()
+
+    # ---- Straighten against a drawn reference line (guide p. 68, JAN-792) ----
+    # `straighten(angle)` wants a number; what the guide and every tutorial of it
+    # show is a line dragged along something that ought to be level -- a horizon, a
+    # window frame -- and the number read off that. These two are the reading.
+    @staticmethod
+    def straighten_angle(p0, p1, axis='auto'):
+        """The angle to hand `straighten` so the line p0->p1 comes out level.
+
+        ``axis`` is 'horizontal', 'vertical' or 'auto'. Auto picks whichever the
+        line is already closer to, which is what makes one gesture serve both a
+        horizon and a door frame: a line within 45 degrees of flat is a horizon.
+
+        Returns degrees in Qt's sense (positive = clockwise on screen, y down),
+        which is the sense `QTransform.rotate` and therefore `straighten` take. The
+        answer is always the short way round: a line 3 degrees off level is
+        straightened by 3 degrees and never by 357.
+        """
+        dx = float(p1.x() - p0.x()); dy = float(p1.y() - p0.y())
+        if dx == 0.0 and dy == 0.0:
+            return 0.0
+        theta = math.degrees(math.atan2(dy, dx))      # the line's own angle
+        if axis == 'auto':
+            axis = 'vertical' if abs(dx) < abs(dy) else 'horizontal'
+        # Level is two directions, not one -- a horizon drawn right-to-left is still
+        # a horizon -- so both are offered and the nearer wins. Without that, a line
+        # drawn backwards would turn the picture upside down to level it.
+        targets = (-90.0, 90.0) if axis == 'vertical' else (0.0, 180.0)
+        def norm(a):
+            return (a + 180.0) % 360.0 - 180.0
+        return min((norm(t - theta) for t in targets), key=abs)
+
+    def straighten_to_line(self, p0, p1, axis='auto'):
+        """Straighten the document so the drawn reference line p0->p1 is level, and
+        hand back the angle used (0.0 when there was nothing to do)."""
+        angle = self.straighten_angle(p0, p1, axis)
+        if abs(angle) < 0.01:
+            self.straight_line = None
+            self.update()
+            return 0.0
+        self.straighten(angle)
+        self.straight_line = None
+        self.update()
+        return angle
 
     def _stroke(self, a, b):
         if self.tool == 'clone':
@@ -11298,13 +11529,28 @@ class Canvas(QWidget):
         self.crop = {'rect': QRect(pos, pos), 'grab': 'new', 'p0': QPoint(pos), 'r0': QRect(pos, pos)}
         self.update()
 
+    def _crop_anchor(self, grab):
+        """Which corner of the crop box a grab holds still, as a 'tl'/'tr'/'bl'/'br'
+        string — the corner opposite the handle in hand. An edge handle only fixes
+        one coordinate, so the other half of the pair is the top-left the rect
+        already has. Used to reshape to a crop definition without the box walking
+        away from under the pointer."""
+        v = 'b' if 't' in grab else 't'
+        hz = 'r' if 'l' in grab else 'l'
+        return v + hz
+
     def _crop_drag(self, pos):
         if self.crop is None or not self.crop.get('grab'): return
         g = self.crop['grab']; r0 = self.crop['r0']; p0 = self.crop['p0']
         dx = pos.x() - p0.x(); dy = pos.y() - p0.y()
         if g == 'new':
-            self.crop['rect'] = QRect(p0, pos).normalized()
+            self.crop['rect'] = crop_definition_rect(
+                self.crop_def, QRect(p0, pos).normalized(),
+                ('t' if pos.y() >= p0.y() else 'b') + ('l' if pos.x() >= p0.x() else 'r'))
         elif g == 'move':
+            # A move must not reshape: the aspect was already settled when the box
+            # was drawn, and re-deriving it here would make the box breathe as it
+            # travels.
             self.crop['rect'] = QRect(r0.translated(dx, dy))
         else:
             x, y, x2, y2 = r0.left(), r0.top(), r0.right(), r0.bottom()
@@ -11312,18 +11558,55 @@ class Canvas(QWidget):
             if 'r' in g: x2 = r0.right() + dx
             if 't' in g: y = r0.top() + dy
             if 'b' in g: y2 = r0.bottom() + dy
-            self.crop['rect'] = QRect(QPoint(x, y), QPoint(x2, y2)).normalized()
+            self.crop['rect'] = crop_definition_rect(
+                self.crop_def, QRect(QPoint(x, y), QPoint(x2, y2)).normalized(),
+                self._crop_anchor(g))
+        self.update()
+        if hasattr(self.win, '_sync_tool_options'): self.win._sync_tool_options()
+
+    def set_crop_definition(self, defn):
+        """Make ``defn`` (a CropDefinition, or None for a free drag) the definition
+        the crop tool works to, and reshape a crop already on screen to it so the
+        choice is visible before the next drag rather than after it."""
+        self.crop_def = defn
+        if self.crop is not None:
+            self.crop['rect'] = crop_definition_rect(defn, self.crop['rect'], 'tl')
         self.update()
         if hasattr(self.win, '_sync_tool_options'): self.win._sync_tool_options()
 
     def crop_apply(self):
-        """Apply the live crop: crop every layer + the document to the crop rect."""
+        """Apply the live crop: crop every layer + the document to the crop rect.
+
+        When the active crop definition stores an output size, the cropped
+        document is then resampled to exactly that many pixels — the half of a
+        definition that makes a web-oriented crop a *defined* crop and not just a
+        shaped one (JAN-792). A definition with no output size resamples nothing.
+        """
         if self.crop is None: return
         r = self.crop['rect'].normalized().intersected(QRect(0, 0, self.doc_w(), self.doc_h()))
+        defn = self.crop_def
         self.crop = None
         if r.width() < 2 or r.height() < 2:
             self.update(); return
+        out = defn.out if defn is not None else None
+        if out is not None and tuple(out) != (r.width(), r.height()):
+            ow, oh = out
+            # Crop and resample in one pass over each layer, so the whole thing is
+            # one snapshot and therefore one Ctrl-Z. Two calls would leave the user
+            # undoing a crop into a resize of a crop.
+            self._map_layers(
+                lambda im: im.copy(r).scaled(ow, oh, Qt.IgnoreAspectRatio,
+                                             Qt.SmoothTransformation)
+                .convertToFormat(depth_format(self.depth)))
+            self.win.status.showMessage(
+                f'Cropped to {r.width()} × {r.height()} px and sized to '
+                f'{ow} × {oh} px — {defn.name}.', 4000)
+            return
         self._map_layers(lambda im: im.copy(r))
+        if defn is not None and defn.aspect is not None:
+            self.win.status.showMessage(
+                f'Cropped to {r.width()} × {r.height()} px — {defn.name}.', 3000)
+            return
         self.win.status.showMessage(f'Cropped to {r.width()} × {r.height()} px.', 3000)
 
     # ---- selection & the PhotoPlus image engine ----
@@ -17206,6 +17489,76 @@ class SamplesPanel(QWidget):
         return b
 
 
+class CustomiseDialog(QDialog):
+    """View ▸ Customise Toolbars and Palettes… (guide p. 7, JAN-792).
+
+    Two lists and nothing else: which tools sit on the rail and in what order, and
+    which palettes the window has. Both are checkable, the tool list reorders with
+    the two buttons beside it, and Restore Defaults puts back the arrangement the
+    app ships with. Nothing is written until OK — a customise dialog that applies
+    as you click is a customise dialog you cannot back out of.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.setWindowTitle('Customise Toolbars and Palettes')
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel('Which tools sit on the tool palette, and in what order:'))
+        row = QHBoxLayout()
+        self.tools = QListWidget()
+        labels = dict((t[0], t[1].split(' — ')[0].split(' (')[0]) for t in win.TOOLS)
+        on = win.tool_rail()
+        order = on + [t[0] for t in win.TOOLS if t[0] not in on]
+        for tid in order:
+            it = QListWidgetItem(labels[tid]); it.setData(Qt.UserRole, tid)
+            it.setCheckState(Qt.Checked if tid in on else Qt.Unchecked)
+            self.tools.addItem(it)
+        row.addWidget(self.tools, 1)
+        btns = QVBoxLayout()
+        up = QPushButton('Move up'); up.clicked.connect(lambda: self._move(-1))
+        down = QPushButton('Move down'); down.clicked.connect(lambda: self._move(1))
+        btns.addWidget(up); btns.addWidget(down); btns.addStretch(1)
+        row.addLayout(btns)
+        v.addLayout(row, 1)
+        v.addWidget(QLabel('Which palettes the window has:'))
+        self.panels = QListWidget()
+        shown = win.visible_panels()
+        for title in win.panels:
+            it = QListWidgetItem(title); it.setData(Qt.UserRole, title)
+            it.setCheckState(Qt.Checked if title in shown else Qt.Unchecked)
+            self.panels.addItem(it)
+        v.addWidget(self.panels, 1)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel
+                              | QDialogButtonBox.RestoreDefaults)
+        bb.accepted.connect(self._apply)
+        bb.rejected.connect(self.reject)
+        bb.button(QDialogButtonBox.RestoreDefaults).clicked.connect(self._defaults)
+        v.addWidget(bb)
+        self.resize(420, 520)
+
+    def _move(self, delta):
+        i = self.tools.currentRow()
+        j = i + delta
+        if i < 0 or not (0 <= j < self.tools.count()):
+            return
+        self.tools.insertItem(j, self.tools.takeItem(i))
+        self.tools.setCurrentRow(j)
+
+    def _checked(self, lst):
+        return [lst.item(i).data(Qt.UserRole) for i in range(lst.count())
+                if lst.item(i).checkState() == Qt.Checked]
+
+    def _defaults(self):
+        self.win.reset_workspace()
+        self.accept()
+
+    def _apply(self):
+        self.win.set_tool_rail(self._checked(self.tools))
+        self.win.set_visible_panels(self._checked(self.panels))
+        self.accept()
+
+
 # Bump when the default docks/toolbars change so a stale saved layout is discarded
 # (restoreState ignores a state saved under a different version) and users see the new
 # panels. v1: the first layout this app ever remembered (JAN-741).
@@ -17222,6 +17575,7 @@ class Main(QMainWindow):
              ('picker', 'Pick colour — click to sample, right-click to set the background colour; '
                         'Shift-click drops a persistent sampler (Info tab)', '🎯'),
              ('crop', 'Crop — drag a rectangle (handles to resize); Enter / double-click applies', '⌗'),
+             ('straighten', 'Straighten — drag a line along something that should be level', '📐'),
              ('blurbrush', 'Blur brush — paint to soften locally', '💧'),
              ('sharpenbrush', 'Sharpen brush — paint to sharpen locally', '🔺'),
              ('text', 'Text', 'A'), ('clone', 'Clone — Ctrl-click to set source', '❏'),
@@ -17386,15 +17740,227 @@ class Main(QMainWindow):
             s = self.settings.value('state')
             if s: self.restoreState(s, LAYOUT_VERSION)
         except Exception: pass
+        # The rail and the palette set are the user's arrangement too, and they are
+        # kept as plain lists rather than inside Qt's blob, so they survive a
+        # LAYOUT_VERSION bump that throws the blob away (JAN-792).
+        self.apply_tool_rail()
+        panels = self.settings.value('panels', [], type=list)
+        if panels:
+            self.set_visible_panels([str(t) for t in panels])
 
     def save_layout(self):
         self.settings.setValue('geometry', self.saveGeometry())
         self.settings.setValue('state', self.saveState(LAYOUT_VERSION))
+        self.settings.setValue('toolrail', self.tool_rail())
+        self.settings.setValue('toolrail_known', [t[0] for t in self.TOOLS])
+        self.settings.setValue('panels', self.visible_panels())
 
     def closeEvent(self, e):
         self.save_layout()
         self.organiser.shutdown()      # the thumbnail pool is joined, not orphaned
         super().closeEvent(e)
+
+    # ========================================== Customisable toolbars and palettes
+    # Guide p. 7, and the forum's t707 where a user is distressed at losing "my
+    # keyboard shortcuts and toolbar modifications" -- so a toolbar here is a thing
+    # with modifications to lose (JAN-792). Until now the docks could be dragged and
+    # pinned but *which controls sat on them* was fixed: Main.TOOLS was walked
+    # literally and every panel was built unconditionally. Two lists make that the
+    # user's: which tools are on the rail and in what order, and which palettes
+    # exist at all.
+    #
+    # The defaults are the app's own, so nothing below changes how PAINTcanvas opens
+    # for somebody who never touches it.
+    def tool_rail(self):
+        """The tool ids on the rail, in rail order.
+
+        Two lists are kept, not one. ``toolrail`` is what the user chose and in what
+        order; ``toolrail_known`` is every tool that existed when they chose it. A
+        tool added by a later release is in neither and is appended, so an upgrade
+        does not hide the new tool — but a tool the user deliberately took *off* the
+        rail is in ``toolrail_known`` and stays off, which one list cannot express.
+        """
+        known = [t[0] for t in self.TOOLS]
+        saved = [t for t in (self.settings.value('toolrail', [], type=list) or [])
+                 if t in known]
+        if not saved:
+            return list(known)
+        seen = set(str(t) for t in (self.settings.value('toolrail_known', [], type=list) or []))
+        return saved + [t for t in known if t not in saved and t not in seen]
+
+    def set_tool_rail(self, ids):
+        """Put ``ids`` on the rail, in that order, and remember it. A tool left out
+        keeps its action and its menu entry — it is off the rail, not gone."""
+        known = [t[0] for t in self.TOOLS]
+        ids = [t for t in ids if t in known] or list(known)
+        self.settings.setValue('toolrail', list(ids))
+        self.settings.setValue('toolrail_known', list(known))
+        self.apply_tool_rail(ids)
+
+    def apply_tool_rail(self, ids=None):
+        ids = list(ids) if ids is not None else self.tool_rail()
+        tt = self.tool_bar
+        for a in list(tt.actions()):
+            tt.removeAction(a)
+        for tid in ids:
+            tt.addAction(self.tool_actions[tid])
+        return ids
+
+    def visible_panels(self):
+        """The titles of the palettes currently in the window."""
+        return [t for t, d in self.panels.items() if not d.isHidden()]
+
+    def set_visible_panels(self, titles):
+        """Which palettes the window has. An empty set is refused: a studio with no
+        panels in it is not a customisation, it is a broken window."""
+        titles = [t for t in titles if t in self.panels]
+        if not titles:
+            return
+        self.settings.setValue('panels', list(titles))
+        for t, d in self.panels.items():
+            d.setVisible(t in titles)
+
+    def customise_toolbars(self):
+        """View ▸ Customise Toolbars and Palettes…"""
+        CustomiseDialog(self).exec()
+
+    # ===================================================== Named workspace presets
+    # A workspace is the whole arrangement under a name: where the window is, which
+    # panel is tabbed where and raised, which tools are on the rail and which
+    # palettes exist. The four workspace tours show it as a named drop-down with a
+    # Reset beside it, which is what this is (JAN-792). JAN-741 already remembered
+    # *one* unnamed arrangement across a quit; this keeps as many as the user wants
+    # and lets them be returned to by name.
+    def workspace_names(self):
+        return [str(n) for n in (self.settings.value('workspaces', [], type=list) or [])]
+
+    def save_workspace(self, name):
+        """Store the arrangement on screen under ``name`` (replacing one of that
+        name). Returns the name actually used — slashes are stripped, because a
+        slash in a QSettings key is a level of nesting and not a character."""
+        name = str(name).replace('/', ' ').replace('\\', ' ').strip()
+        if not name:
+            return None
+        self.settings.setValue(f'workspace/{name}/geometry', self.saveGeometry())
+        self.settings.setValue(f'workspace/{name}/state', self.saveState(LAYOUT_VERSION))
+        self.settings.setValue(f'workspace/{name}/toolrail', self.tool_rail())
+        self.settings.setValue(f'workspace/{name}/panels', self.visible_panels())
+        names = [n for n in self.workspace_names() if n != name] + [name]
+        self.settings.setValue('workspaces', names)
+        self.refresh_workspaces(select=name)
+        return name
+
+    def restore_workspace(self, name):
+        """Put the window back the way ``name`` was saved. False when there is no
+        such workspace or its blob cannot be read — a preset that will not load is
+        not a reason to leave the window half-rearranged, so the panels and the rail
+        are set first and the Qt state last."""
+        if name not in self.workspace_names():
+            return False
+        rail = self.settings.value(f'workspace/{name}/toolrail', [], type=list)
+        panels = self.settings.value(f'workspace/{name}/panels', [], type=list)
+        if rail:
+            self.set_tool_rail([str(t) for t in rail])
+        if panels:
+            self.set_visible_panels([str(t) for t in panels])
+        ok = False
+        try:
+            g = self.settings.value(f'workspace/{name}/geometry')
+            if g: self.restoreGeometry(g)
+            s = self.settings.value(f'workspace/{name}/state')
+            if s: ok = bool(self.restoreState(s, LAYOUT_VERSION))
+        except Exception:
+            ok = False
+        self.settings.setValue('workspace_current', name)
+        self.refresh_workspaces(select=name)
+        if hasattr(self, 'status'):
+            self.status.showMessage(f'Workspace “{name}” restored.', 3000)
+        return ok or bool(rail or panels)
+
+    def delete_workspace(self, name):
+        if name not in self.workspace_names():
+            return False
+        for key in ('geometry', 'state', 'toolrail', 'panels'):
+            self.settings.remove(f'workspace/{name}/{key}')
+        self.settings.setValue('workspaces', [n for n in self.workspace_names() if n != name])
+        self.refresh_workspaces()
+        return True
+
+    def reset_workspace(self):
+        """Window ▸ Studio Tabs ▸ Reset Workspace Tabs, as the tours have it: back to
+        the arrangement the app ships with. Rebuilt rather than restored from a
+        stored blob, because the shipped default is the code and not a saved file."""
+        self.set_tool_rail([t[0] for t in self.TOOLS])
+        self.set_visible_panels(list(self.panels.keys()))
+        right = [self.panels[t] for t in ('Colour', 'Tool Options', 'Adjustments',
+                                          'Histogram', 'Info', 'Brush Tip', 'Character',
+                                          'Shapes', 'History', 'Navigator', 'Layers')]
+        for d in right:
+            d.setFloating(False)
+            self.addDockWidget(Qt.RightDockWidgetArea, d)
+        for d in right[1:]:
+            self.tabifyDockWidget(right[0], d)
+        self.panels['Samples'].setFloating(False)
+        self.addDockWidget(Qt.LeftDockWidgetArea, self.panels['Samples'])
+        self.panels['Layers'].raise_()
+        self.settings.remove('workspace_current')
+        self.refresh_workspaces(select=None)
+        if hasattr(self, 'status'):
+            self.status.showMessage('Workspace tabs reset to the default arrangement.', 3000)
+
+    def save_workspace_dialog(self):
+        name, ok = QInputDialog.getText(self, 'Save Workspace', 'Name for this workspace:',
+                                        text=self.settings.value('workspace_current', '', type=str)
+                                        or 'My workspace')
+        if not ok:
+            return
+        saved = self.save_workspace(name)
+        if saved and hasattr(self, 'status'):
+            self.status.showMessage(f'Workspace “{saved}” saved.', 3000)
+
+    def delete_workspace_dialog(self):
+        names = self.workspace_names()
+        if not names:
+            self.status.showMessage('There are no saved workspaces to delete.', 3000)
+            return
+        name, ok = QInputDialog.getItem(self, 'Delete Workspace', 'Workspace:', names,
+                                        len(names) - 1, False)
+        if ok and name and self.delete_workspace(name):
+            self.status.showMessage(f'Workspace “{name}” deleted.', 3000)
+
+    def refresh_workspaces(self, select=''):
+        """Rebuild the workspace drop-down and the menu's list of saved workspaces.
+        ``select`` of None means 'show the default entry'; '' means 'leave whatever
+        is showing alone if it is still there'."""
+        names = self.workspace_names()
+        if hasattr(self, 'workspace_cb'):
+            cb = self.workspace_cb
+            want = cb.currentData() if select == '' else select
+            cb.blockSignals(True)
+            cb.clear(); cb.addItem('Default workspace', None)
+            for n in names:
+                cb.addItem(n, n)
+            idx = cb.findData(want)
+            cb.setCurrentIndex(idx if idx >= 0 else 0)
+            cb.blockSignals(False)
+        menu = getattr(self, 'workspace_menu', None)
+        if menu is not None:
+            for a in list(menu.actions()):
+                if a.data() is not None:
+                    menu.removeAction(a)
+            for n in names:
+                a = QAction(n, self); a.setData(n)
+                a.triggered.connect(lambda _=0, nm=n: self.restore_workspace(nm))
+                menu.addAction(a)
+
+    def _workspace_chosen(self, index):
+        if not hasattr(self, 'workspace_cb'):
+            return
+        name = self.workspace_cb.itemData(index)
+        if name is None:
+            self.reset_workspace()
+        else:
+            self.restore_workspace(name)
 
     def build_layers_dock(self):
         """Build the Layers panel body (layer list + blend/opacity + mask tools) and return
@@ -17531,6 +18097,10 @@ class Main(QMainWindow):
         # app's own banner.png, rescaled to the panel's width and asking for none of its
         # own, so the dock still shrinks to the width it shrank to before (JAN-758).
         add_dock_banner(self.d_samples)
+        #: Every palette in the window by title — what Customise Palettes offers and
+        #: what a workspace preset records the visibility of (JAN-792).
+        self.panels = dict((t, d) for t, (d, _k) in self._tab_docks.items())
+        self.panels['Samples'] = self.d_samples
         try:
             self.resizeDocks([self.d_samples], [240], Qt.Horizontal)
         except Exception:
@@ -17799,12 +18369,99 @@ class Main(QMainWindow):
 
     def _crop_spin_changed(self):
         """Pixel-precise crop sizing: resize the live crop rect from the W/H spinboxes
-        (anchored at its top-left), the X8 'crop dimensions definable in pixels' feature."""
+        (anchored at its top-left), the X8 'crop dimensions definable in pixels' feature.
+
+        A crop definition with an aspect still wins here, for the same reason it wins
+        over a handle: a 7×5 that could be typed out of shape is not a 7×5."""
         c = self.canvas
         if c.crop is None: return
         r = c.crop['rect'].normalized()
-        c.crop['rect'] = QRect(r.x(), r.y(), max(1, self.crop_w.value()), max(1, self.crop_h.value()))
+        typed = QRect(r.x(), r.y(), max(1, self.crop_w.value()), max(1, self.crop_h.value()))
+        c.crop['rect'] = crop_definition_rect(c.crop_def, typed, 'tl')
         c.update()
+        self._sync_tool_options()
+
+    # ================================================= Crop definitions (JAN-792)
+    # The shipped CROP_DEFINITIONS plus whatever the user named, which lives in
+    # QSettings under `crop_definitions` as 'name|aw:ah|ow:oh' lines — one string
+    # per definition, because QSettings round-trips a list of strings on every
+    # backend and a list of dicts on none of them.
+    def crop_definitions(self):
+        """Every definition on offer: the shipped list, then the user's own."""
+        return list(CROP_DEFINITIONS) + self.user_crop_definitions()
+
+    def user_crop_definitions(self):
+        """The definitions this user saved, newest last. A line that cannot be read
+        is dropped rather than raising: a hand-edited settings file must not be a
+        crop tool that will not open."""
+        out = []
+        for line in (self.settings.value('crop_definitions', [], type=list) or []):
+            try:
+                name, aspect, size = str(line).split('|')
+                aw, ah = (int(v) for v in aspect.split(':'))
+                ow, oh = (int(v) for v in size.split(':'))
+                out.append(crop_definition(name, (aw, ah), (ow, oh) if ow and oh else None))
+            except Exception:
+                continue
+        return out
+
+    def refresh_crop_definitions(self, select=None):
+        """Rebuild the drop-down from crop_definitions() and leave ``select`` (a name)
+        showing, or Freeform when it is gone."""
+        if not hasattr(self, 'crop_def_cb'): return
+        defs = self.crop_definitions()
+        self.crop_def_cb.blockSignals(True)
+        self.crop_def_cb.clear()
+        for d in defs:
+            label = d.name
+            if d.out:
+                label = f'{d.name}  ({d.out[0]} × {d.out[1]} px)'
+            elif d.aspect:
+                label = f'{d.name}  ({d.aspect[0]}:{d.aspect[1]})'
+            self.crop_def_cb.addItem(label, d.name)
+        names = [d.name for d in defs]
+        self.crop_def_cb.setCurrentIndex(names.index(select) if select in names else 0)
+        self.crop_def_cb.blockSignals(False)
+        self._crop_def_chosen(self.crop_def_cb.currentIndex())
+
+    def _crop_def_chosen(self, index):
+        defs = self.crop_definitions()
+        defn = defs[index] if 0 <= index < len(defs) else None
+        if defn is not None and defn.aspect is None and defn.out is None:
+            defn = None                       # Freeform: no definition at all
+        self.canvas.set_crop_definition(defn)
+
+    def save_crop_definition(self):
+        """Save the crop box on screen as a named definition of the user's own.
+
+        Its aspect is the box's own, reduced; its output size is the box's pixel
+        size, so re-choosing it later reproduces both the shape and the size. That
+        is the whole of what the register's 'named crop *definition* with a stored
+        aspect and output size' asks for, and it is the only way the list can hold
+        a shape this app did not think of first.
+        """
+        c = self.canvas
+        if c.crop is None:
+            self.status.showMessage('Drag a crop box first, then save it as a definition.', 4000)
+            return
+        r = c.crop['rect'].normalized()
+        if r.width() < 2 or r.height() < 2:
+            self.status.showMessage('That crop box is too small to name.', 4000)
+            return
+        name, ok = QInputDialog.getText(self, 'Save Crop Definition', 'Name for this crop:',
+                                        text=f'{r.width()} × {r.height()}')
+        name = (name or '').strip()
+        if not ok or not name:
+            return
+        g = math.gcd(r.width(), r.height()) or 1
+        line = f'{name}|{r.width() // g}:{r.height() // g}|{r.width()}:{r.height()}'
+        kept = [l for l in (self.settings.value('crop_definitions', [], type=list) or [])
+                if str(l).split('|')[0] != name]
+        self.settings.setValue('crop_definitions', kept + [line])
+        self.refresh_crop_definitions(select=name)
+        self.status.showMessage(f'Crop definition “{name}” saved — '
+                                f'{r.width() // g}:{r.height() // g}, '
+                                f'{r.width()} × {r.height()} px.', 4000)
 
     def _sync_tool_options(self):
         """Reflect the current tool + canvas settings into the Tool Options panel."""
@@ -18511,6 +19168,16 @@ class Main(QMainWindow):
         self.act_pin_right.setChecked(True)
         if vm is not None:
             vm.addAction(self.act_pin_right)
+            vm.addSeparator()
+            vm.addAction(self.act('&Customise Toolbars and Palettes…',
+                                  self.customise_toolbars))
+            # 'Studio Tabs' because that is what the four workspace tours call it,
+            # and Reset Workspace Tabs is the entry they all show inside it.
+            self.workspace_menu = vm.addMenu('&Studio Tabs')
+            self.workspace_menu.addAction(self.act('&Save Workspace…', self.save_workspace_dialog))
+            self.workspace_menu.addAction(self.act('&Delete Workspace…', self.delete_workspace_dialog))
+            self.workspace_menu.addAction(self.act('&Reset Workspace Tabs', self.reset_workspace))
+            self.workspace_menu.addSeparator()
         # Little 📌 pin button on a small View toolbar — a discoverable, always-visible control.
         tb = self.addToolBar('View'); tb.setObjectName('viewtoolbar')
         flat_toolbar(tb)             # one glyph button; chromeless until hovered
@@ -18518,6 +19185,12 @@ class Main(QMainWindow):
         w = tb.widgetForAction(self.act_pin_right)
         if w:
             self.act_pin_right.setText('📌'); w.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        # The named workspace drop-down the tours put beside the Reset entry.
+        self.workspace_cb = QComboBox()
+        self.workspace_cb.setToolTip('Switch to a saved workspace by name, or back to '
+                                     'the default arrangement')
+        self.workspace_cb.currentIndexChanged.connect(self._workspace_chosen)
+        tb.addWidget(self.workspace_cb)
         self._view_toolbar = tb
         # View ▸ Panels: one show/hide entry per panel, and the other half of
         # the close button JAN-752 added -- a panel you can shut from its own
@@ -18529,6 +19202,7 @@ class Main(QMainWindow):
             self._panels_menu = flat_dock_panel_menu(self, vm.addMenu('Panels'))
         # A findable resize edge between the docks (JAN-752: "resize them").
         flat_dock_separators(self)
+        self.refresh_workspaces(select=None)
         QTimer.singleShot(0, self._apply_autohide_settings)
 
     def _apply_autohide_settings(self):
@@ -18718,7 +19392,35 @@ class Main(QMainWindow):
         BlendRangesDialog(self, self.canvas.active).exec()
 
     # ---- toolbars ----
+    def _top_group(self, bar, widgets):
+        """Put one tool's group of controls on the top bar, hidden, and remember the
+        action that governs each.
+
+        A widget on a QToolBar is shown and hidden by the ``QWidgetAction`` that
+        ``addWidget`` hands back, **not** by the widget: ``QToolBarLayout`` copies
+        the action's visibility onto the widget on every relayout, so a plain
+        ``widget.setVisible()`` is undone the next time the bar lays out. Every
+        per-tool group here was written that way and none of them worked in the
+        running app — the wand, Smart Mask and shape controls sat on the bar
+        whatever tool was in hand, and the Crop group never appeared at all, which
+        is how an invisible control went unnoticed for as long as it did. Found and
+        fixed photographing JAN-792's crop definitions, which land in the Crop
+        group. ``test_the_tools_own_controls_appear_with_the_tool`` is the floor.
+        """
+        for w in widgets:
+            self._top_acts[w] = bar.addWidget(w)
+            self._top_acts[w].setVisible(False)
+        return widgets
+
+    def show_top_group(self, widgets, on):
+        """Show or hide a per-tool group through its actions (see `_top_group`)."""
+        for w in widgets:
+            act = self._top_acts.get(w)
+            (act if act is not None else w).setVisible(bool(on))
+
     def build_tools(self):
+        #: widget -> the QWidgetAction that governs it on the top bar (_top_group)
+        self._top_acts = {}
         tt = QToolBar('Tools'); tt.setObjectName('tools'); tt.setOrientation(Qt.Vertical); tt.setIconSize(QSize(22, 22))
         self.tool_group = QActionGroup(self)
         self.tool_actions = {}
@@ -18740,6 +19442,11 @@ class Main(QMainWindow):
             # lying about which tool is in hand.
             self.tool_actions[tid] = a
             if tid == 'brush': a.setChecked(True)
+        # Kept so the rail can be rebuilt in the user's own order with the user's own
+        # selection of tools on it (JAN-792). Every tool keeps its QAction either way
+        # — a tool taken off the rail is off the rail, not out of the app, so
+        # set_tool() and the menus still reach it.
+        self.tool_bar = tt
         # Chromeless until hovered (R6), icons only: a rail of twenty-odd tools
         # is not the screenshot's six-item bottom bar, and the labels are on the
         # tooltips. The checked tool keeps the scheme's highlight — which brush
@@ -18770,8 +19477,7 @@ class Main(QMainWindow):
         self.wand_cb = QCheckBox('Contiguous'); self.wand_cb.setChecked(self.canvas.wand_contiguous)
         self.wand_cb.setToolTip('Select only the connected region, not every matching pixel')
         self.wand_cb.toggled.connect(lambda on: setattr(self.canvas, 'wand_contiguous', on))
-        for wdg in (self.wand_lbl, self.wand_spin, self.wand_cb):
-            top.addWidget(wdg); wdg.setVisible(False)
+        self._top_group(top, (self.wand_lbl, self.wand_spin, self.wand_cb))
         # --- Smart Mask controls (scribble cut-out) ---
         self.sm_lbl = QLabel(' Smart Mask ')
         self.sm_mode_cb = QComboBox(); self.sm_mode_cb.addItems(['Paint KEEP (subject)', 'Paint REMOVE (background)'])
@@ -18785,8 +19491,8 @@ class Main(QMainWindow):
         self.sm_apply_btn = QPushButton('Apply…'); self.sm_apply_btn.setToolTip('Build the cut-out mask from your scribbles')
         self.sm_apply_btn.clicked.connect(self.smart_mask_apply)
         self.sm_clear_btn = QPushButton('Clear scribbles'); self.sm_clear_btn.clicked.connect(lambda: self.canvas.sm_clear())
-        for wdg in (self.sm_lbl, self.sm_mode_cb, self.sm_brush_spin, self.sm_apply_btn, self.sm_clear_btn):
-            top.addWidget(wdg); wdg.setVisible(False)
+        self._top_group(top, (self.sm_lbl, self.sm_mode_cb, self.sm_brush_spin,
+                              self.sm_apply_btn, self.sm_clear_btn))
         # --- shape fill controls (rect / ellipse) ---
         self.fill_lbl = QLabel(' Shape ')
         self.fill_cb = QComboBox(); self.fill_cb.addItems(['Outline', 'Fill', 'Both'])
@@ -18795,8 +19501,7 @@ class Main(QMainWindow):
         self.fill_cb.currentIndexChanged.connect(lambda i: setattr(self.canvas, 'shape_fill', _FILLMODE[i]))
         self.fill_col_btn = QPushButton('Fill colour'); self.fill_col_btn.setToolTip('Fill colour (default: the current colour)')
         self.fill_col_btn.clicked.connect(self._pick_fill_color)
-        for wdg in (self.fill_lbl, self.fill_cb, self.fill_col_btn):
-            top.addWidget(wdg); wdg.setVisible(False)
+        self._top_group(top, (self.fill_lbl, self.fill_cb, self.fill_col_btn))
         # --- gradient colour controls ---
         self.grad_lbl = QLabel(' Gradient ')
         self.grad_a_btn = QPushButton('Start'); self.grad_a_btn.clicked.connect(lambda: self._pick_grad('start'))
@@ -18804,15 +19509,13 @@ class Main(QMainWindow):
         self.grad_trans_cb = QCheckBox('Fade to clear')
         self.grad_trans_cb.setToolTip('Fade the end colour to transparent instead of a second colour')
         self.grad_trans_cb.toggled.connect(self._grad_trans)
-        for wdg in (self.grad_lbl, self.grad_a_btn, self.grad_b_btn, self.grad_trans_cb):
-            top.addWidget(wdg); wdg.setVisible(False)
+        self._top_group(top, (self.grad_lbl, self.grad_a_btn, self.grad_b_btn, self.grad_trans_cb))
         # --- Heal controls ---
         self.heal_lbl = QLabel(' Heal detail ')
         self.heal_spin = QSpinBox(); self.heal_spin.setRange(0, 100); self.heal_spin.setValue(int(self.canvas.heal_strength * 100))
         self.heal_spin.setSuffix(' %'); self.heal_spin.setToolTip('How much surrounding texture/grain to keep (0 = smooth, 100 = full)')
         self.heal_spin.valueChanged.connect(lambda v: setattr(self.canvas, 'heal_strength', v / 100.0))
-        for wdg in (self.heal_lbl, self.heal_spin):
-            top.addWidget(wdg); wdg.setVisible(False)
+        self._top_group(top, (self.heal_lbl, self.heal_spin))
         # --- Sponge controls ---
         self.sponge_lbl = QLabel(' Sponge ')
         self.sponge_mode_cb = QComboBox(); self.sponge_mode_cb.addItems(['Saturate', 'Desaturate'])
@@ -18822,18 +19525,45 @@ class Main(QMainWindow):
         self.sponge_flow_spin = QSpinBox(); self.sponge_flow_spin.setRange(1, 100); self.sponge_flow_spin.setValue(int(self.canvas.sponge_flow))
         self.sponge_flow_spin.setSuffix(' %'); self.sponge_flow_spin.setToolTip('Flow / strength per dab')
         self.sponge_flow_spin.valueChanged.connect(lambda v: setattr(self.canvas, 'sponge_flow', v))
-        for wdg in (self.sponge_lbl, self.sponge_mode_cb, self.sponge_flow_spin):
-            top.addWidget(wdg); wdg.setVisible(False)
+        self._top_group(top, (self.sponge_lbl, self.sponge_mode_cb, self.sponge_flow_spin))
         # --- X8 Crop tool controls ---
         self.crop_lbl = QLabel(' Crop ')
+        # The crop *definition* drop-down (JAN-792): the preset list the free-form
+        # tool never had. Freeform is index 0 and is the default, so the tool opens
+        # behaving exactly as it did before the list existed.
+        self.crop_def_cb = QComboBox()
+        self.crop_def_cb.setToolTip('A named crop definition — a stored aspect, and '
+                                    'for the web sizes an output size in pixels the '
+                                    'crop is resampled to')
+        # The longest entry is 'Web — 1200 × 630 share card  (1200 × 630 px)', and a
+        # combo sized to hold that is 288px of a bar the Crop group already fills.
+        # Capped: the full name is still in the popup, where it is being read.
+        self.crop_def_cb.setMaximumWidth(190)
+        self.crop_def_cb.currentIndexChanged.connect(self._crop_def_chosen)
+        self.crop_save_btn = QPushButton('Save…')
+        self.crop_save_btn.setToolTip('Save the crop on screen as a named definition of your own')
+        self.crop_save_btn.clicked.connect(self.save_crop_definition)
         self.crop_w = QSpinBox(); self.crop_w.setRange(1, 20000); self.crop_w.setSuffix(' w')
         self.crop_h = QSpinBox(); self.crop_h.setRange(1, 20000); self.crop_h.setSuffix(' h')
         self.crop_w.setToolTip('Crop width in pixels'); self.crop_h.setToolTip('Crop height in pixels')
         self.crop_w.editingFinished.connect(self._crop_spin_changed)
         self.crop_h.editingFinished.connect(self._crop_spin_changed)
         self.crop_apply_btn = QPushButton('Apply crop'); self.crop_apply_btn.clicked.connect(lambda: self.canvas.crop_apply())
-        for wdg in (self.crop_lbl, self.crop_w, self.crop_h, self.crop_apply_btn):
-            top.addWidget(wdg); wdg.setVisible(False)
+        self._top_group(top, (self.crop_lbl, self.crop_def_cb, self.crop_save_btn,
+                              self.crop_w, self.crop_h, self.crop_apply_btn))
+        self.refresh_crop_definitions()
+        # --- Straighten tool: which level the drawn line is pulled on to ---
+        self.straight_lbl = QLabel(' Straighten ')
+        self.straight_axis_cb = QComboBox()
+        self.straight_axis_cb.addItems(['Level from the line', 'Make it horizontal',
+                                       'Make it vertical'])
+        self.straight_axis_cb.setToolTip('The line you draw is read as a horizon or as '
+                                        'an upright, whichever it is closer to — or '
+                                        'force one of the two')
+        _SAXIS = ['auto', 'horizontal', 'vertical']
+        self.straight_axis_cb.currentIndexChanged.connect(
+            lambda i: setattr(self.canvas, 'straight_axis', _SAXIS[i]))
+        self._top_group(top, (self.straight_lbl, self.straight_axis_cb))
         # --- X8 Eraser mode controls ---
         self.eraser_lbl = QLabel(' Eraser ')
         self.eraser_mode_cb = QComboBox(); self.eraser_mode_cb.addItems(['Normal', 'Background', 'Flood'])
@@ -18846,8 +19576,8 @@ class Main(QMainWindow):
         self.eraser_protect_cb = QCheckBox('Protect colour')
         self.eraser_protect_cb.setToolTip('Background eraser: keep pixels near the current paint colour')
         self.eraser_protect_cb.toggled.connect(lambda on: setattr(self.canvas, 'eraser_protect_fg', on))
-        for wdg in (self.eraser_lbl, self.eraser_mode_cb, self.eraser_tol_spin, self.eraser_protect_cb):
-            top.addWidget(wdg); wdg.setVisible(False)
+        self._top_group(top, (self.eraser_lbl, self.eraser_mode_cb,
+                              self.eraser_tol_spin, self.eraser_protect_cb))
         self._tint_grad_btns()
         top.addSeparator()
         for txt, slot in (('Zoom +', lambda: self.canvas.set_zoom(self.canvas.zoom * 1.25)),
@@ -18889,6 +19619,10 @@ class Main(QMainWindow):
         img.addAction(self.act('Crop to &Selection', lambda: self.canvas.crop_to_sel()))
         img.addAction(self.act('&Trim Transparent Border…', self.trim_photo))
         img.addAction(self.act('&Straighten…', self.dlg_straighten))
+        # The guide offers the typed angle *beside* the drawn line, never instead
+        # of it (p. 68, JAN-792) — so both are in the menu, in that order.
+        img.addAction(self.act('Straighten to a &Reference Line',
+                               lambda: self.set_tool('straighten')))
         img.addSeparator()
         img.addAction(self.act('Rotate 90° &Right', lambda: self.canvas.rotate(90)))
         img.addAction(self.act('Rotate 90° &Left', lambda: self.canvas.rotate(-90)))
@@ -19257,28 +19991,27 @@ class Main(QMainWindow):
             act.setChecked(True)          # the app picked the tool, so light the rail too
         self.canvas.update()
         if hasattr(self, 'wand_spin'):
-            for wdg in (self.wand_lbl, self.wand_spin, self.wand_cb):
-                wdg.setVisible(t == 'wand')
+            self.show_top_group((self.wand_lbl, self.wand_spin, self.wand_cb), t == 'wand')
         if hasattr(self, 'sm_apply_btn'):
-            for wdg in (self.sm_lbl, self.sm_mode_cb, self.sm_brush_spin, self.sm_apply_btn, self.sm_clear_btn):
-                wdg.setVisible(t == 'smartmask')
+            self.show_top_group((self.sm_lbl, self.sm_mode_cb, self.sm_brush_spin,
+                                 self.sm_apply_btn, self.sm_clear_btn), t == 'smartmask')
         if hasattr(self, 'fill_cb'):
-            for wdg in (self.fill_lbl, self.fill_cb, self.fill_col_btn):
-                wdg.setVisible(t in ('rect', 'ellipse'))
-            for wdg in (self.grad_lbl, self.grad_a_btn, self.grad_b_btn, self.grad_trans_cb):
-                wdg.setVisible(t == 'gradient')
+            self.show_top_group((self.fill_lbl, self.fill_cb, self.fill_col_btn), t in ('rect', 'ellipse'))
+            self.show_top_group((self.grad_lbl, self.grad_a_btn, self.grad_b_btn,
+                                 self.grad_trans_cb), t == 'gradient')
         if hasattr(self, 'heal_spin'):
-            for wdg in (self.heal_lbl, self.heal_spin):
-                wdg.setVisible(t == 'heal')
+            self.show_top_group((self.heal_lbl, self.heal_spin), t == 'heal')
         if hasattr(self, 'sponge_mode_cb'):
-            for wdg in (self.sponge_lbl, self.sponge_mode_cb, self.sponge_flow_spin):
-                wdg.setVisible(t == 'sponge')
+            self.show_top_group((self.sponge_lbl, self.sponge_mode_cb,
+                                 self.sponge_flow_spin), t == 'sponge')
         if hasattr(self, 'crop_apply_btn'):
-            for wdg in (self.crop_lbl, self.crop_w, self.crop_h, self.crop_apply_btn):
-                wdg.setVisible(t == 'crop')
+            self.show_top_group((self.crop_lbl, self.crop_def_cb, self.crop_save_btn,
+                                 self.crop_w, self.crop_h, self.crop_apply_btn), t == 'crop')
+        if hasattr(self, 'straight_axis_cb'):
+            self.show_top_group((self.straight_lbl, self.straight_axis_cb), t == 'straighten')
         if hasattr(self, 'eraser_mode_cb'):
-            for wdg in (self.eraser_lbl, self.eraser_mode_cb, self.eraser_tol_spin, self.eraser_protect_cb):
-                wdg.setVisible(t == 'eraser')
+            self.show_top_group((self.eraser_lbl, self.eraser_mode_cb, self.eraser_tol_spin,
+                                 self.eraser_protect_cb), t == 'eraser')
         if t in ('shape', 'node') and hasattr(self, 'd_shapes'):
             self.d_shapes.raise_()                # the controls for the tool, where the tool is
             self._refresh_shape_panel()

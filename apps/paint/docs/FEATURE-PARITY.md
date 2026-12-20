@@ -149,12 +149,39 @@ purpose and requires every break to be caught.
       "Installation" promises — `test_help_offers_both_guides`
 - [x] `A-07` The JAN-204 theme rule: flat, follows light/dark on its own, with a
       three-way View ▸ Appearance override — `test_appearance_override_present`
-- [ ] `A-08` Customisable toolbars and palettes (guide p. 7). The docks can be moved
-      and pinned; which *controls* sit on them is fixed.
-- [ ] `A-09` A Studio-style workspace preset the user can save and restore by name.
-      Four workspace tours show it as a named drop-down with a Window ▸ Studio
-      Tabs ▸ Reset Workspace Tabs beside it (`RE4zKqHtRcQ`, `lbEx81rbWdo`,
-      `4sW5xL0OxEE`, `I7xuRDPqBmA`).
+- [x] `A-08` Customisable toolbars and palettes (guide p. 7) —
+      `test_the_tool_rail_and_the_palettes_are_the_users_to_change`,
+      `test_the_tools_own_controls_appear_with_the_tool`. The docks
+      could already be moved and pinned; what was fixed was which *controls* sat
+      on them, because `Main.TOOLS` was walked literally and every panel was
+      built unconditionally. View ▸ Customise Toolbars and Palettes… is two
+      checkable lists: which tools are on the rail and in what order, and which
+      palettes the window has. A tool taken off the rail keeps its action and its
+      menu entry — off the rail is not out of the app, which the case asserts by
+      reaching a removed tool with `set_tool`. The rail stores two lists rather
+      than one, and that is the part worth knowing: a single list cannot tell "the
+      user removed this" from "this did not exist when they chose", so an upgrade
+      that added a tool would either hide it or undo their rail. `toolrail_known`
+      records what was on offer at the time, so a new tool is appended and a
+      removed one stays removed (JAN-792). The second case is the repair that came
+      out of building the first: the *top* bar's per-tool groups never appeared or
+      disappeared with their tool at all, because a widget on a `QToolBar` is shown
+      and hidden by the `QWidgetAction` `addWidget` returns and every group here
+      hid the widget instead. The wand, Smart Mask and shape controls therefore sat
+      on the bar whatever tool was in hand, and the whole Crop group was invisible
+      — found photographing the crop definitions, which land in it (JAN-792).
+- [x] `A-09` A Studio-style workspace preset the user can save and restore by name —
+      `test_a_workspace_is_saved_and_restored_by_name`. Four workspace tours show
+      it as a named drop-down with a Window ▸ Studio Tabs ▸ Reset Workspace Tabs
+      beside it (`RE4zKqHtRcQ`, `lbEx81rbWdo`, `4sW5xL0OxEE`, `I7xuRDPqBmA`), and
+      that is what it is: the drop-down is on the View toolbar beside the pin, the
+      entries are under View ▸ Studio Tabs. A workspace is the whole arrangement
+      under a name — geometry, Qt's panel state, the rail and the palette set.
+      JAN-741 already remembered *one* unnamed arrangement across a quit; what was
+      missing was a second one, so the case saves two and asserts that coming back
+      to the first returns the first. Reset rebuilds the shipped arrangement from
+      the code rather than restoring a stored blob, because the default is the
+      code (JAN-792).
 - [ ] `A-10` A Macros tab: record a sequence of edits, replay it on another picture,
       and a shipped library to start from. It is one of the seven studio tabs
       in X7's own workspace tour (`lbEx81rbWdo`), X3 shipped 200 of them
@@ -648,26 +675,48 @@ it got into the file itself on day one.
 - [x] `F-20` An adjustment stays inside the selection and does not leak outside it —
       the guide's rule throughout chapter 4 —
       `test_an_adjustment_stays_inside_the_selection`
-- [ ] `F-21` A named crop *definition* with a stored aspect and output size (guide
-      p. 71, and one of X8's new features). The crop tool is free-form with
-      handles; there is no preset list. X8's promo is specific about what the
-      re-engineered crop does — live feedback as the area moves, and cropping
-      to *specific pixel sizes and aspect ratios* (`2WC0JceVHho`) — and the
-      older tutorials show the preset list it comes from: 7×5 (`2jiutzJSKvw`),
-      8×10 chosen to match a picture frame (`_bD1BIZMqkQ`), a print-size
-      drop-down in Quick Fix Studio (`F-kXQJumhas`) and an aspect-ratio list
-      inside PhotoFix (`Oe89gINXDLY`, `KwoXqa0NAmc`).
+- [x] `F-21` A named crop *definition* with a stored aspect and output size (guide
+      p. 71, and one of X8's new features) —
+      `test_a_crop_definition_constrains_the_drag_to_a_stored_aspect`. X8's promo
+      is specific about what the re-engineered crop does — live feedback as the
+      area moves, and cropping to *specific pixel sizes and aspect ratios*
+      (`2WC0JceVHho`) — and the older tutorials show the preset list it comes
+      from: 7×5 (`2jiutzJSKvw`), 8×10 chosen to match a picture frame
+      (`_bD1BIZMqkQ`), a print-size drop-down in Quick Fix Studio (`F-kXQJumhas`)
+      and an aspect-ratio list inside PhotoFix (`Oe89gINXDLY`, `KwoXqa0NAmc`).
+      `CROP_DEFINITIONS` is that list and the drop-down on the crop tool's bar is
+      where it is chosen; Freeform is first and is the default, so the tool still
+      opens on a free drag. The reshape used by both the handles and the typed W/H
+      is the largest box of the right shape that *fits inside* the dragged one, so
+      one of the two edges always keeps the length the drag gave it — which is
+      what lets a 7:5 come out exactly 7:5 instead of within a pixel of it. The
+      *named* half is the user's own: Save definition… stores the box on screen
+      under a name with its reduced aspect and its pixel size, and it is back in
+      the list afterwards. A print definition stores no output size and therefore
+      resamples nothing, which matters — a 7×5 is a 7×5 at whatever size the photo
+      can afford (JAN-792).
 - [ ] `F-22` **Non-destructive crop**: re-cropping reveals the area the first crop
       discarded. X6 shipped it as a headline — "click Reveal All and perform
       your crop again", even after several later edits (`ITtAIRbyyQk`,
       `6PKZkKTci4A`) — `8Opq6ubxZaQ` shows it *on by default* with a
       "destructive" checkbox to turn it off, and X8 re-engineered the tool
       around it (`2WC0JceVHho`). Crop here throws the pixels away.
-- [ ] `F-23` Straightening against a drawn reference line rather than a typed angle
-      (p. 68). `straighten(angle)` takes the number; the guide draws the line,
-      and so do `ycdIFAO5UHQ`, `V1PHl6wOydc`, `KwoXqa0NAmc`, `F-kXQJumhas` and
-      — inside Lens Correction — `gz8jkgv_uVk`. Where a typed angle appears at
-      all it is offered *beside* the line, not instead of it.
+- [x] `F-23` Straightening against a drawn reference line rather than a typed angle
+      (p. 68) — `test_straighten_against_a_drawn_reference_line`. The guide draws
+      the line, and so do `ycdIFAO5UHQ`, `V1PHl6wOydc`, `KwoXqa0NAmc`,
+      `F-kXQJumhas` and — inside Lens Correction — `gz8jkgv_uVk`. Where a typed
+      angle appears at all it is offered *beside* the line, not instead of it, so
+      `straighten(angle)` and Image ▸ Straighten… both stay and the line is a
+      tool on the rail with Image ▸ Straighten to a Reference Line beside the
+      dialog. `Canvas.straighten_angle` is the reading and is where the sign
+      errors would live: the same line dragged backwards gives the same answer
+      rather than turning the picture upside down, and 'auto' reads the line as a
+      horizon or an upright from whichever it is already nearer, which is what
+      lets one gesture serve a horizon and a door frame. The case drags along a
+      band it has tilted on purpose and measures the band level again afterwards
+      — by opacity as well as darkness, because rotating inside the old frame
+      leaves transparent corners and a plain `value()` reads those as black
+      (JAN-792).
 
 ## G. Painting, Drawing and Text  (guide ch. 7, p. 79)
 
@@ -1144,15 +1193,27 @@ the register can be sure it is measuring the target and not its ancestor.
       `test_filter_engine_benchmark_meets_the_interactive_floor`; the numbers
       themselves are not asserted, because a wall-clock assertion tight enough
       to pin them is an assertion that fails on a busy machine.
-- [ ] `J-13` Web-oriented crop with a stored crop *definition* — the same gap as the
-      crop presets in **F**.
-- [ ] `J-14` The HSL dropper is not a true no-op outside its band. Measured: it works
-      in Pillow's 8-bit HSV, so every pixel makes an RGB→HSV→RGB round trip
-      whether the hue band selected it or not, and an unselected blue pixel
-      comes back `(21, 21, 220)` from `(20, 20, 220)`. One level is invisible
-      to the eye, but it means the adjustment drifts if stacked. Pinned by
-      `test_hsl_shift_leaves_other_colours_alone`, which asserts the bound
-      rather than hiding it.
+- [x] `J-13` Web-oriented crop with a stored crop *definition* —
+      `test_a_web_crop_definition_crops_to_its_stored_output_size`. The same
+      machinery as the crop presets in **F**, pointed at a page instead of a
+      picture frame: the web definitions are the ones that store an *output size*
+      as well as an aspect, and applying one crops to the box and then resamples
+      the document to exactly that many pixels, because a share card is
+      1200 × 630 or it is not a share card. One pass over each layer and therefore
+      one undo step, not two — crop-then-resample as two operations is a Ctrl-Z
+      that leaves the user looking at a resize of a crop they never saw (JAN-792).
+- [x] `J-14` The HSL dropper is a true no-op outside its band —
+      `test_hsl_shift_leaves_other_colours_alone`. It was not. Measured: it works
+      in Pillow's 8-bit HSV, so every pixel made an RGB→HSV→RGB round trip
+      whether the hue band selected it or not, and an unselected blue pixel came
+      back `(21, 21, 220)` from `(20, 20, 220)`. One level is invisible to the
+      eye, but it meant the adjustment drifted if stacked — and stacking is what
+      an adjustment on a layer invites. `adj_hsl_shift` now carries the pixels at
+      `band == 0` through from the original RGB instead of from the round trip, so
+      the case asserts an exact equality where it used to assert a bound of one,
+      and asserts it again after twenty passes of the same adjustment. The pixels
+      the dropper *did* pick still convert, which is the quantisation the
+      adjustment is actually made of (JAN-792).
 
 ## K. Beyond X8 — what PAINTcanvas has that PhotoPlus never had
 
@@ -1930,7 +1991,7 @@ check found the claim true of this app too, the row says so in those words.
 | **t630** | extend a group photo sideways to put back someone cropped off at the edge | **satisfied as the thread resolved it; the literal wish declined** | Its answer is Cutout Studio twice and then the Clone tool, all three ticked — though the paste and the reposition in the middle of it are the two new **C** boxes. The literal question, *"will this extend beyond the limits of the larger picture"*, was answered **no** in X8 as well, so content-aware extend is a **K** candidate and not an X8 parity line |
 | **t655** | a sphere montage; the notes are long lost and the thread's only answer is a Photoshop video | **real gap — small** | Effects ▸ Distort holds Motion Trail, Twirl, Depth of Field and Liquify; a sphere is the one classic warp absent, and Liquify can be driven there by hand. New open box in **E** |
 | **t699** | is the PhotoStack tag hierarchy a file you can carry to a new PC? | **declined — PhotoStack** | **L** |
-| **t707** | brush tips fail to save, one error dialog per tool, and the Brush tools crash; the fix costs *"my keyboard shortcuts and toolbar modifications"* | **two findings, neither of them the one reported** | The `.tbr` fault is X8's own per-tool AppData state, which this app does not keep and cannot reproduce. What the topic *proves* is that X8 had customisable shortcuts and toolbars worth a user's distress at losing: shortcuts and *reset user settings* are both new open boxes in **A**, and customisable toolbars was already one |
+| **t707** | brush tips fail to save, one error dialog per tool, and the Brush tools crash; the fix costs *"my keyboard shortcuts and toolbar modifications"* | **two findings, neither of them the one reported** | The `.tbr` fault is X8's own per-tool AppData state, which this app does not keep and cannot reproduce. What the topic *proves* is that X8 had customisable shortcuts and toolbars worth a user's distress at losing: shortcuts and *reset user settings* are both new open boxes in **A**; customisable toolbars was already one and is now ticked (JAN-792) |
 | **t744** | PhotoPlus X5 stops launching on Win 11; Visual C++, a factory reset and the System File Checker all fail; a clean Windows install fixes it. 32 posts, the longest topic in the set | **declined as platform — one line salvaged, one more confirmed** | Windows rot, with a sub-thread about an external DVD drive. Post 17's *"Graphic filter not found"* on Save cannot arise here: the save is Qt's own image writer, not a separately-installed filter. The factory reset three people reach for is the **A** box above |
 | **t758** | a reinstall with the wrong product key; and *"the UI fonts and toolbars are microscopic to the point where they are unusable"* on a Win 11 laptop, compatibility mode no help | **one declined, one real gap** | Keys and compatibility mode are not ours. The HiDPI half is: chrome fonts set with `setPixelSize`, and the only zoom in the app is the guide viewer's. The thread's answer was third-party registry tweaks. New open box in **A** |
 | **t811** | alt-click then click used to stamp a clone and now will not | **satisfied — and the thread's fallback is a gap** | Clone with a Ctrl-click source is ticked (`test_clone_tool_present`); the user wanted a stamp and the right answer is brush strokes, which is what this app does. Resolved in-thread by a reinstall. Nine posts of it, though, are two helpers talking him through copy, paste-as-new-layer and move — the two new **C** boxes — so the thread cannot be followed here at all |
