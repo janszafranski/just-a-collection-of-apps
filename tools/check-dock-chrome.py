@@ -41,6 +41,17 @@ close button would have stranded. PAGEdesigner and WEBcreator did, hand-written,
 and this is what stops the generated one that replaced those lists from falling
 behind the panels.
 
+That is not hypothetical and it did not take long. Four days after the strip
+shipped, JAN-849 gave PAINTcanvas's organiser mode an Organize and a Metadata
+panel, built in `build_organiser()` -- which runs *after* `build_studio()`, where
+the menu is built. The panels had the strip, had the close button, and had no
+entry: `paint: closable with no way back: ['Metadata', 'Organize']` on `main`,
+and the static pass green, because the call site was there and correct. The fix
+is in the kit rather than in the ordering: `flat_dock_panel_menu` re-reads the
+window on every `aboutToShow`, so build order stopped being load-bearing. The
+static pass therefore also refuses a call site that passes an explicit `docks=`
+list, which is the one way left to freeze the menu at one moment in a run.
+
 **A close button also has to STAY closed.** `AutoHidePanels._show_docks()` did
 `setVisible(True)` across a whole side, so collapsing the side a closed panel was
 on and bringing it back re-opened that panel. `tools/check-layout-memory.py`
@@ -90,9 +101,14 @@ class App:
 #: seven apps" is five for this card and saying otherwise would mean inventing
 #: two panels to decorate. `panels` is what the live pass expects to find, so a
 #: panel that quietly stops being built fails here rather than going unnoticed.
+#: PAINTcanvas went 12 -> 14 on 20 December 2026: JAN-849 gave the organiser
+#: mode its Organize and Metadata panels. They arrived with the strip already on
+#: them (they go through `Main._dock`) but with no View entry, because
+#: `build_organiser()` runs after the menu is built -- which is the fault this
+#: count is here to surface and `flat_dock_panel_menu` now cannot have.
 APPS = [
     App('draw', 'Main', 15),
-    App('paint', 'Main', 12),
+    App('paint', 'Main', 14),
     App('movie', 'Main', 3),
     App('pagecreator', 'MainWindow', 14),
     App('webcreator', 'MainWindow', 14),
@@ -117,6 +133,23 @@ def source(app):
 #: comment, so only a real call counts -- hence the leading `.`.
 SUPPRESSED = re.compile(r'\.setTitleBarWidget\(QWidget\(\)\)')
 
+#: Calls to the menu builder, not the stamped `def` of it.
+PANEL_MENU_CALL = re.compile(r'(?<!def )flat_dock_panel_menu\(')
+
+
+def call_args(text, at):
+    """The text between the parentheses of the call that starts at `at`."""
+    start = text.index('(', at)
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == '(':
+            depth += 1
+        elif text[i] == ')':
+            depth -= 1
+            if depth == 0:
+                return text[start + 1:i]
+    return text[start + 1:]
+
 
 def check_source(app):
     text = source(app)
@@ -127,6 +160,12 @@ def check_source(app):
         bad.append('no flat_dock_separators() call, so the resize edge is Qt\'s 4px')
     if 'flat_dock_panel_menu(' not in text:
         bad.append('no flat_dock_panel_menu() call, so a closed panel cannot come back')
+    for m in PANEL_MENU_CALL.finditer(text):
+        if 'docks' in call_args(text, m.start()):
+            bad.append('flat_dock_panel_menu() is given an explicit docks list, which '
+                       'freezes the menu at one moment in the run -- a panel built '
+                       'after it then has no way back, which is what stranded '
+                       "PAINTcanvas's Organize and Metadata (JAN-849)")
     hits = SUPPRESSED.findall(text)
     if hits:
         bad.append(f'{len(hits)} setTitleBarWidget(QWidget()) call(s) back: an empty '
