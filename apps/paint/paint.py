@@ -13,7 +13,7 @@ try:
                                    QSlider, QCheckBox, QFormLayout, QDialogButtonBox,
                                    QDockWidget, QListWidget, QListWidgetItem,
                                    QGroupBox, QDoubleSpinBox, QToolButton, QGridLayout,
-                                   QScrollArea, QFrame)
+                                   QScrollArea, QFrame, QSizePolicy)
     from PySide6.QtGui import (QImage, QPainter, QPen, QColor, QBrush, QPixmap, QAction, QIcon,
                                QKeySequence, QCursor, QFont, QPainterPath, QActionGroup,
                                QLinearGradient, QRadialGradient, QConicalGradient, QPolygonF,
@@ -3292,6 +3292,106 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BANNER_IMG = os.path.join(HERE, 'banner.png')
 MANUAL = next((p for p in (os.path.join(HERE,'manual.pdf'), os.path.join(HERE,'manual.html')) if os.path.isfile(p)), os.path.join(HERE,'manual.pdf'))
 QUICKSTART = next((p for p in (os.path.join(HERE,'quickstart.pdf'), os.path.join(HERE,'quickstart.html')) if os.path.isfile(p)), os.path.join(HERE,'quickstart.pdf'))
+
+
+
+# --- the app banner over the left-hand panel (JAN-758) -----------------------
+# Jan's review of 18 December 2026, page 3 under *(All sites)*:
+#
+#     "Add the app banner above/on top of the left tab bar"
+#
+# banner.png already shipped in all seven app folders and only the launcher was
+# using it, so there is nothing to draw -- only somewhere to put it.
+
+class DockBanner(QLabel):
+    """The app's banner.png across the top of a dock panel.
+
+    The artwork is 1200x320, four to six times the width of the panel it has to
+    sit in, so it is rescaled to whatever width the dock currently is. The point
+    of the class, rather than a plain QLabel carrying a scaled pixmap, is that it
+    asks for no WIDTH of its own: a QLabel reports its pixmap as both its
+    sizeHint and its minimumSizeHint, so a label holding the full banner gives
+    the panel a floor it cannot be dragged under. Written that way on purpose in
+    PAGEdesigner, whose Assets panel squeezes to 104px, the floor measured 240px.
+
+    Three things keep the floor where it was, and they deliberately overlap: the
+    pixmap handed to setPixmap is already scaled down to the width the label has,
+    sizeHint reports no width at all, and minimumSizeHint reports none either.
+    Removing any ONE of them still measured the old floor, so none is load-
+    bearing alone and none is the one to delete.
+
+    Height follows the width through heightForWidth, capped at MAX_H so a panel
+    dragged wide gets a banner strip and not a poster.
+    tools/check-panel-banner.py --live is what says the floor has not moved."""
+
+    MAX_H = 64
+
+    def __init__(self, path, parent=None):
+        super().__init__(parent)
+        self._pm = QPixmap(path)
+        self.setAlignment(Qt.AlignCenter)
+        self.setMinimumWidth(1)
+        # setMaximumHeight as well as the MAX_H inside _banner_height: the cap then
+        # still holds if a layout declines to ask heightForWidth and falls back to the
+        # pixmap's own 320px sizeHint.
+        self.setMaximumHeight(self.MAX_H)
+        self.setToolTip(APP)
+        sp = QSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        sp.setHeightForWidth(True)
+        self.setSizePolicy(sp)
+
+    def _banner_height(self, w):
+        if self._pm.isNull() or self._pm.width() <= 0 or w <= 0:
+            return 0
+        return max(1, min(self.MAX_H, round(w * self._pm.height() / self._pm.width())))
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, w):
+        return self._banner_height(w)
+
+    def sizeHint(self):
+        return QSize(0, self._banner_height(self.width()))
+
+    def minimumSizeHint(self):
+        return QSize(0, 0)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        w, h = e.size().width(), e.size().height()
+        if not self._pm.isNull() and w > 0 and h > 0:
+            self.setPixmap(self._pm.scaled(w, h, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+
+def add_dock_banner(dock):
+    """Put the banner across the top of `dock`, above whatever the panel already is.
+
+    It goes INSIDE the dock's own widget, not in a second dock and not in the dock's
+    title bar. A second dock is a thing restoreState() restores, so it can come back
+    twice after a layout restore (JAN-741/742 are both that failure); a title-bar
+    widget is replaced by the empty QWidget the dock helpers put there to hide Qt's
+    native title strip. Nested in the panel there is exactly one of it, however many
+    times the layout is restored.
+
+    Returns the banner, or None when there is no artwork to show. Calling it twice on
+    the same dock is a no-op."""
+    if getattr(dock, '_banner', None) is not None:
+        return None
+    if not os.path.isfile(BANNER_IMG) or QPixmap(BANNER_IMG).isNull():
+        return None
+    body = dock.widget()
+    box = QWidget()
+    v = QVBoxLayout(box)
+    v.setContentsMargins(0, 0, 0, 0)
+    v.setSpacing(0)
+    banner = DockBanner(BANNER_IMG)
+    v.addWidget(banner)
+    if body is not None:
+        v.addWidget(body, 1)
+    dock.setWidget(box)
+    dock._banner = banner
+    return banner
 
 
 def open_external(target, is_file=False):
@@ -16380,6 +16480,10 @@ class Main(QMainWindow):
         # Left Samples palette (procedural themed stickers → new centred layer).
         self.d_samples = self._dock('Samples', SamplesPanel(self))
         self.addDockWidget(Qt.LeftDockWidgetArea, self.d_samples)
+        # Jan asked for the banner over this panel (page 3, *(All sites)*). It is the
+        # app's own banner.png, rescaled to the panel's width and asking for none of its
+        # own, so the dock still shrinks to the width it shrank to before (JAN-758).
+        add_dock_banner(self.d_samples)
         try:
             self.resizeDocks([self.d_samples], [240], Qt.Horizontal)
         except Exception:
