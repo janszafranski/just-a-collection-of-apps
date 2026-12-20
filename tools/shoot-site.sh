@@ -98,6 +98,55 @@
 # were deliberately not deleted here; JAN-451 removed them, because they were
 # pre-restyle pictures of these apps still being served under the project's own
 # URLs after every shot that a page does reference had been retaken.
+#
+# Is a committed shot stale? Diff it
+# ----------------------------------
+# These four files are REPRODUCIBLE: shoot into a scratch directory and compare
+# the bytes. Equal means the committed shot is current; different means the app
+# changed and the file needs replacing. That is the whole test --
+#
+#     tools/shoot-site.sh --out /tmp/fresh
+#     for f in shot-hub.png shot-paint.png shot-movie.png screenshot.png; do
+#         cmp -s "docs/assets/$f" "/tmp/fresh/$f" && echo "$f current" || echo "$f STALE"
+#     done
+#
+# -- and it was worth nothing until JAN-837, because every file differed on
+# every run forever. Three causes, all in `shoot-on-session.sh`'s header now:
+# `decoration:dim_inactive` caught mid-animation, a stale compositor buffer
+# inside the rounded corners, and an unseeded ffmpeg clip. JAN-704 had to decide
+# staleness from `git log` on the matching `apps/` directory instead; it does
+# not any more.
+#
+# Two caveats, both measured, neither of them hypothetical:
+#
+#   * `screenshot.png` -- WEBcreator's Assets panel header renders 3px taller in
+#     about one run in six, which shifts every thumbnail below it. Both states
+#     are stable, so no settle loop can reach it; it is a bistable layout in the
+#     app. A one-off "STALE" on this file alone is probably that. Shoot it twice
+#     before believing it.
+#   * the pointer, the scheme and the installed build are all the SESSION's. A
+#     diff run against a different build is answering a different question, so
+#     reinstall first if you are asking whether docs/ matches main.
+#
+# The update badge, which is why JUSTAPPS_NO_UPDATE_CHECK is set below
+# ---------------------------------------------------------------------
+# The hub checks for updates on open: `check_update()` fetches each row's .py
+# from GitHub main and raises a red "Update to <version>" pill when the VERSION
+# there is ahead of the installed copy. That pill is machine state wearing the
+# clothes of app state, and it defeats the diff above in the worst way -- it
+# fires on "this box is behind main", and the procedure's remedy (re-shoot and
+# commit) then publishes an update nag onto the project's own front page.
+#
+# Measured: with PAINTcanvas 1.36-00 on main and an older one installed here,
+# three runs of this script agreed to the byte with each other and all three
+# differed from the committed shot-hub.png -- a red pill over the PAINTcanvas
+# name, 0.42% of the file. The shooter was behaving perfectly. The answer was
+# not more settling, it was to photograph the hub as a fresh install sees it.
+#
+# Still network-dependent, and deliberately left so: `fetch_banner()` pulls a
+# NOT-installed app's artwork from the repo, so on a box missing one of the
+# seven that row photographs without its banner. Suppressing that would make
+# the shot differ from what a user sees rather than less; install the app.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -194,6 +243,10 @@ shoot() {  # shoot <app> <out.png> <doc key or -> <extra shoot-on-session option
     {
         echo '#!/bin/sh'
         echo "export HOME=\"$FARM\""
+        # Only the hub reads this, but it is set for every app on purpose: the
+        # next one to grow an update check should be mute here without anyone
+        # having to remember this line. See "The update badge" in the header.
+        echo 'export JUSTAPPS_NO_UPDATE_CHECK=1'
         printf 'exec "%s"' "$XDGS_BIN_DIR/$app"
         [ -n "$docpath" ] && printf ' "%s"' "$docpath"
         echo ' "$@"'
