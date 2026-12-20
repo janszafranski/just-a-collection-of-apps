@@ -5160,6 +5160,683 @@ class TestOrganiserArchiveAndHistory(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------
+# L. Chapter 3 -- the three ways a collection is arranged: folders (p. 21),
+#    albums and the Quick album (pp. 25, 28), smart albums (p. 29)
+# --------------------------------------------------------------------------
+
+class TestOrganiserFoldersAndAlbums(unittest.TestCase):
+    """Folders are the disk, albums are lists of ids, smart albums are queries.
+
+    The three differ in where the truth is, and every case below is written to
+    tell them apart rather than to exercise an API:
+
+    * a folder operation is asserted **against the disk** -- ``os.listdir`` after
+      a rename, the file still there after a remove -- because the guide says
+      the hierarchy is the real one ("in PhotoStack *and Windows*");
+    * an album operation is asserted against the **file count**, because "a
+      photo can be in several albums without being copied" is a claim about how
+      many files exist;
+    * a smart album is asserted against ``album_photo``, which must stay
+      **empty** for it, because a saved search that quietly materialises itself
+      is the one thing that would make "a photo imported later joins by itself"
+      false.
+    """
+
+    def setUp(self):
+        import organiser
+        self.O = organiser
+        self.tmp = tempfile.mkdtemp(prefix='paint-albums-')
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def dir(self, *parts):
+        path = os.path.join(self.tmp, *parts)
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def catalogue(self, name='library.sqlite3'):
+        cat = self.O.Catalogue(os.path.join(self.tmp, name))
+        self.addCleanup(cat.close)
+        return cat
+
+    def view(self, catalogue, size=(560, 420)):
+        """A real :class:`organiser.OrganiserView`, offscreen, with its docks up.
+
+        The docks are built and *kept*: ``docks`` hands back two ``QDockWidget``
+        s that own the Organize tree, so a case that drops them on the floor has
+        the tree deleted under it by Qt's ownership rather than by anything the
+        organiser did.
+        """
+        v = self.O.OrganiserView(None, catalogue)
+        self.addCleanup(v.loader.close)
+        self.addCleanup(v.close)
+        v.resize(*size)
+        v.show()
+        self._docks = v.docks(_FakeWindow())
+        v.refresh()
+        return v
+
+    @staticmethod
+    def _files(root):
+        """Every file under *root*, relative, sorted -- the disk's own answer."""
+        out = []
+        for here, _dirs, names in os.walk(root):
+            out.extend(os.path.relpath(os.path.join(here, n), root) for n in names)
+        return sorted(out)
+
+    # -- Managing folders, p. 21 -------------------------------------------
+
+    def test_renaming_a_folder_renames_it_on_disk_and_keeps_the_rows(self):
+        """"Rename Folder: Changes the folder's name in PhotoStack and Windows."
+
+        Two halves, and the second is the one with something to lose. The file
+        moves, so the row has to move *with* it: the photo keeps its id, and
+        therefore keeps its rating, its tags and every album it was in. The
+        alternative -- leave the rows and let the next rescan sort it out -- is
+        silently destructive, because to a rescan a renamed file is a file that
+        went and a stranger that arrived. This case takes a photo that has all
+        four kinds of user-set fact on it, renames the folder two levels up, and
+        reads them back.
+        """
+        pics = self.dir('Pictures')
+        year = self.dir('Pictures', '2013')
+        harbour = _exif_jpeg(os.path.join(year, 'harbour.jpg'))
+        _plain_jpeg(os.path.join(pics, 'boat.jpg'))
+        cat = self.catalogue()
+        self.O.include_folder(cat, pics)
+
+        photo_id = cat.photo_id(harbour)
+        cat.tag_photo(photo_id, cat.ensure_tag('Harbour'))
+        cat.execute('UPDATE photo SET rating = 4 WHERE id = ?', (photo_id,))
+        cat.db.commit()
+        album = cat.create_album('Best of 2013', photos=[photo_id])
+        cat.record_edit(photo_id, 'contrast', {'amount': 1.2})
+
+        moved = self.O.rename_folder(cat, pics, 'Photographs')
+        self.assertEqual(moved, os.path.join(self.tmp, 'Photographs'))
+
+        # the disk: the old name is gone, the new one holds everything
+        self.assertFalse(os.path.exists(pics), 'the folder was not renamed on disk')
+        self.assertEqual(self._files(moved),
+                         [os.path.join('2013', 'harbour.jpg'), 'boat.jpg'])
+
+        # the catalogue: the same rows, at the new paths, not new rows
+        self.assertEqual(cat.count_photos(), 2, 'the rename duplicated or lost rows')
+        self.assertIsNone(cat.photo(harbour), 'a row was left at the old path')
+        carried = cat.photo(os.path.join(moved, '2013', 'harbour.jpg'))
+        self.assertIsNotNone(carried, 'the row did not move with the file')
+        self.assertEqual(carried['id'], photo_id,
+                         'the photo was re-inserted rather than carried across')
+
+        # ...which is the whole point: everything the user put there survived
+        self.assertEqual(carried['rating'], 4, 'the rename ate the rating')
+        self.assertEqual(cat.tags_of(photo_id), ['Harbour'])
+        self.assertEqual(cat.album_photo_ids(album), [photo_id],
+                         'the rename dropped the album membership')
+        self.assertEqual(len(cat.edits_of(photo_id)), 1)
+        self.assertEqual(carried['taken_at'],
+                         _parse_taken('2013:08:08 14:30:00'),
+                         'Date Taken was re-read rather than carried')
+
+        # the folder rows moved too, parent and child, or the Organize tab would
+        # show a hierarchy that is not on the disk
+        self.assertEqual(sorted(r['path'] for r in cat.folders()),
+                         [moved, os.path.join(moved, '2013')])
+        self.assertEqual(cat.watched_roots(), [moved],
+                         'the watch was left pointing at a folder that has gone')
+
+        # and a rescan of the renamed tree has nothing to do, which is the
+        # strongest available statement that the catalogue and the disk agree
+        again = cat.rescan()
+        self.assertEqual((again.added, again.removed), (0, 0),
+                         'the catalogue and the disk disagree after the rename: %r'
+                         % (again,))
+
+        # refusals: the name is a name, and an occupied one is not taken
+        os.makedirs(os.path.join(self.tmp, 'Taken'))
+        for bad in ('', '.', '..', os.path.join('a', 'b'), 'Taken'):
+            with self.assertRaises(ValueError, msg='accepted %r as a folder name' % bad):
+                self.O.rename_folder(cat, moved, bad)
+
+    def test_removing_a_folder_from_the_library_leaves_the_files_alone_by_default(self):
+        """Remove *optionally* deletes the contents -- and the default is not to.
+
+        A user who meant "stop watching this" and got "delete two thousand
+        photos" has lost something no undo in this app can give back, so the
+        safe answer is the one you get for free and the destructive one has to
+        be asked for by name. When it *is* asked for, the folder goes to the
+        desktop's Trash with a ``.trashinfo`` beside it, so even that answer is
+        reversible from the file manager.
+        """
+        pics = self.dir('Pictures')
+        keep = _plain_jpeg(os.path.join(pics, 'keep.jpg'))
+        _plain_jpeg(os.path.join(self.dir('Pictures', 'deep'), 'nested.jpg'))
+        with open(os.path.join(pics, 'notes.txt'), 'w') as fh:
+            fh.write('not a photo')
+        cat = self.catalogue()
+        self.O.include_folder(cat, pics)
+        self.assertEqual(cat.count_photos(), 2)
+
+        result = self.O.remove_folder(cat, pics)
+        self.assertEqual((result.folders, result.photos), (2, 2))
+        self.assertIsNone(result.trashed, 'the default answer touched the disk')
+
+        # the Library has forgotten it...
+        self.assertEqual(cat.photo_paths(), [])
+        self.assertEqual(cat.folders(), [])
+        self.assertEqual(cat.watched_roots(), [])
+        # ...and every file is exactly where it was
+        self.assertEqual(self._files(pics),
+                         [os.path.join('deep', 'nested.jpg'), 'keep.jpg', 'notes.txt'])
+
+        # including it again brings it back, which is what makes the default safe
+        self.O.include_folder(cat, pics)
+        self.assertEqual(cat.count_photos(), 2)
+
+        # and the other answer, asked for by name, trashes rather than unlinks
+        home = self.dir('xdg')
+        with mock.patch.dict(os.environ, {'XDG_DATA_HOME': home}):
+            binned = self.O.remove_folder(cat, pics, delete_files=True)
+        self.assertFalse(os.path.exists(pics), 'the folder was left on the disk')
+        self.assertEqual(cat.photo_paths(), [])
+        self.assertTrue(binned.trashed and os.path.isdir(binned.trashed),
+                        'the folder did not arrive in the Trash')
+        self.assertEqual(self._files(binned.trashed),
+                         [os.path.join('deep', 'nested.jpg'), 'keep.jpg', 'notes.txt'],
+                         'the Trash does not hold what the folder held')
+        info = os.path.join(home, 'Trash', 'info',
+                            os.path.basename(binned.trashed) + '.trashinfo')
+        self.assertTrue(os.path.isfile(info),
+                        'no .trashinfo, so the file manager cannot restore it')
+        with open(info, encoding='utf-8') as fh:
+            written = fh.read()
+        self.assertIn('Path=%s' % pics, written)
+        self.assertIn('DeletionDate=', written)
+        self.assertFalse(os.path.exists(keep))
+
+    # -- Creating albums, p. 25, and the Quick album, p. 28 ----------------
+
+    def test_a_photo_can_sit_in_two_albums_without_being_copied(self):
+        """"Albums ... a photo can be in several of them without being copied."
+
+        The claim is about files, so the measurement is about files: the number
+        on the disk before and after. An album holds photo *ids*, so three
+        albums over one photo is three rows in ``album_photo`` and one JPEG --
+        and the folder a photo is in, its date, its tags and its rating have no
+        say in which albums it is in, which is the independence the guide leads
+        with. The Organize tab is driven here too, because an album nothing can
+        reach is not a feature.
+        """
+        pics = self.dir('Pictures')
+        harbour = _exif_jpeg(os.path.join(pics, 'harbour.jpg'))
+        boat = _plain_jpeg(os.path.join(pics, 'boat.jpg'))
+        cat = self.catalogue()
+        self.O.include_folder(cat, pics)
+        before = self._files(pics)
+
+        holiday = cat.create_album('Holiday')
+        best = self.O.album_from_selection(cat, 'Best', [harbour, boat])
+        cat.add_to_album(holiday, cat.photo_id(harbour))
+        framed = cat.create_album('To Frame', photos=[harbour])
+
+        self.assertEqual(cat.albums_of(harbour), ['Best', 'Holiday', 'To Frame'])
+        self.assertEqual(cat.albums_of(boat), ['Best'])
+        self.assertEqual(self._files(pics), before,
+                         'joining three albums copied the file')
+        self.assertEqual(len(cat.query('SELECT * FROM album_photo')), 4,
+                         'the memberships are not four rows over two photos')
+
+        # each album is a different set, and the photo is the same row in each
+        self.assertEqual(cat.album_photo_ids(holiday), [cat.photo_id(harbour)])
+        self.assertEqual(cat.album_photo_ids(best),          # boat.jpg, harbour.jpg
+                         [cat.photo_id(boat), cat.photo_id(harbour)])
+        self.assertEqual([r['path'] for r in cat.album_photos(framed)], [harbour])
+
+        # renaming one renames nothing else, and does not disturb the membership
+        cat.rename_album(framed, 'For the Wall')
+        self.assertEqual(cat.albums_of(harbour), ['Best', 'For the Wall', 'Holiday'])
+        self.assertEqual(cat.album_photo_ids(framed), [cat.photo_id(harbour)])
+
+        # deleting one deletes the album and nothing else -- not the photo, not
+        # the file, and not the other albums it is in
+        cat.delete_album(framed)
+        self.assertIsNone(cat.album('For the Wall'))
+        self.assertEqual(cat.albums_of(harbour), ['Best', 'Holiday'])
+        self.assertEqual(self._files(pics), before)
+        self.assertEqual(cat.count_photos(), 2)
+
+        # the Organize tab shows them, and choosing one scopes the grid to it
+        view = self.view(cat)
+        self.assertEqual(self._tab_group(view, 'Albums'), ['Best', 'Holiday'])
+        self.assertEqual([r['path'] for r in view.set_scope(('album', holiday))],
+                         [harbour], 'choosing an album did not scope the grid')
+        # ...and choosing it is *one* refresh. Rebuilding the Organize tab
+        # clears the tree, a cleared QTreeWidget emits currentItemChanged, and
+        # that read as "the user chose nothing": scoping refreshed, which
+        # reselected, which refreshed, until the stack ran out. Measured by
+        # counting re-entry rather than asserted, because PySide swallows the
+        # exception a slot raises -- the rows below are right either way, which
+        # is exactly why this needs its own measurement.
+        depth = {'now': 0, 'most': 0}
+        inner = view.refresh
+
+        def counted():
+            depth['now'] += 1
+            depth['most'] = max(depth['most'], depth['now'])
+            try:
+                return inner()
+            finally:
+                depth['now'] -= 1
+
+        view.refresh = counted
+        self.addCleanup(lambda: setattr(view, 'refresh', inner))
+        self.assertEqual([r['path'] for r in view.set_scope(('folder', pics))],
+                         sorted([boat, harbour]),
+                         'choosing a folder did not scope the grid')
+        self.assertEqual(depth['most'], 1,
+                         'rebuilding the Organize tab refreshed again, %d deep'
+                         % depth['most'])
+        self.assertEqual(view.scope, ('folder', pics),
+                         'the rebuild threw the chosen folder away')
+        self.assertEqual([r['path'] for r in view.refresh()], sorted([boat, harbour]))
+        self.assertEqual(view.scope, ('folder', pics))
+        self.assertEqual([r['path'] for r in view.set_scope(None)],
+                         sorted([boat, harbour]))
+
+    def test_removing_from_an_album_keeps_the_photo(self):
+        """*Delete from Album* deletes a membership, and the guide says so twice.
+
+        One row out of ``album_photo``. The photo row, the file, the rating, the
+        tags and every other album it is in are all untouched -- and the same
+        photo removed from its *last* album is still a photo in the Library,
+        which is the case that distinguishes this from "delete".
+        """
+        pics = self.dir('Pictures')
+        harbour = _plain_jpeg(os.path.join(pics, 'harbour.jpg'))
+        cat = self.catalogue()
+        self.O.include_folder(cat, pics)
+        photo_id = cat.photo_id(harbour)
+        cat.execute('UPDATE photo SET rating = 5 WHERE id = ?', (photo_id,))
+        cat.db.commit()
+        holiday = cat.create_album('Holiday', photos=[photo_id])
+        best = cat.create_album('Best', photos=[photo_id])
+
+        self.assertTrue(cat.remove_from_album(holiday, harbour))
+        self.assertEqual(cat.album_photo_ids(holiday), [])
+        self.assertEqual(cat.albums_of(harbour), ['Best'],
+                         'removing from one album removed it from the other')
+        self.assertTrue(os.path.isfile(harbour), 'the photo was deleted off the disk')
+        self.assertIsNotNone(cat.photo(harbour), 'the catalogue row went with it')
+        self.assertEqual(cat.photo(harbour)['rating'], 5)
+        self.assertIsNotNone(cat.album(holiday), 'the album went with its last photo')
+
+        # out of the last album too, and it is still a photo in the Library
+        self.assertTrue(cat.remove_from_album(best, harbour))
+        self.assertEqual(cat.albums_of(harbour), [])
+        self.assertEqual(cat.photo_paths(), [harbour])
+        # saying it twice is not an error, and is not a second removal either
+        self.assertFalse(cat.remove_from_album(best, harbour))
+
+        # and the album half of the overlay badge (p. 32) follows the fact
+        self.assertNotIn('album', self.O.badges_for(cat.library_rows()[0]))
+        cat.add_to_album(best, photo_id)
+        self.assertIn('album', self.O.badges_for(cat.library_rows()[0]))
+
+    def test_the_quick_album_cannot_be_renamed_or_deleted(self):
+        """p. 28: one fixed album, filled by the corner of a thumbnail.
+
+        "Cannot be renamed or deleted" is a refusal, so the case asks for both
+        and checks that they were refused rather than quietly ignored -- and
+        then checks that the *other* things the Quick album does still work,
+        because a fixed album that refuses everything is not the feature either.
+        The corner click is driven through the real grid's real mouse handler:
+        the gesture is the whole of p. 28, and a case that called the catalogue
+        would pass with no corner at all.
+        """
+        pics = self.dir('Pictures')
+        harbour = _plain_jpeg(os.path.join(pics, 'harbour.jpg'))
+        cat = self.catalogue()
+        self.O.include_folder(cat, pics)
+        quick = cat.quick_album()
+
+        # there is exactly one, and asking again does not make a second
+        self.assertEqual(cat.quick_album(), quick)
+        self.assertEqual([r['name'] for r in cat.albums('quick')], ['Quick Album'])
+
+        with self.assertRaises(ValueError, msg='the Quick album was renamed'):
+            cat.rename_album(quick, 'My Album')
+        with self.assertRaises(ValueError, msg='the Quick album was deleted'):
+            cat.delete_album(quick)
+        with self.assertRaises(ValueError, msg='a second Quick album was created'):
+            cat.create_album('Quicker', kind='quick')
+        self.assertEqual(cat.album(quick)['name'], 'Quick Album')
+
+        # an ordinary album with the same two gestures does *not* refuse, so the
+        # refusal is about the Quick album and not about albums
+        ordinary = cat.create_album('Holiday')
+        cat.rename_album(ordinary, 'Holiday 2013')
+        cat.delete_album(ordinary)
+
+        # the corner of the thumbnail, through the grid's own handler (p. 28)
+        view = self.view(cat)
+        grid = view.grid
+        self.assertEqual(len(grid.rows), 1)
+        self.assertFalse(grid.in_quick(0))
+        x, y, w, h = grid.quick_rect(0)
+        click(grid, (x + w // 2, y + h // 2))
+        self.assertEqual(cat.album_photo_ids(quick), [cat.photo_id(harbour)],
+                         'the corner did not put the photo in the Quick album')
+        self.assertTrue(view.grid.in_quick(0))
+        self.assertIn('quick', self.O.badges_for(view.grid.row(0)))
+        # the same corner takes it out again
+        click(view.grid, (x + w // 2, y + h // 2))
+        self.assertEqual(cat.album_photo_ids(quick), [])
+        # and the corner is not the selection: p. 28 is collecting photos as you
+        # pass them, not choosing one
+        self.assertEqual(view.grid.selection, set())
+
+        # the view refuses the two gestures as well, rather than offering them
+        # and doing nothing -- the Quick album is still there afterwards
+        self.assertIsNone(view.rename_album(quick, 'Mine'))
+        self.assertIsNone(view.delete_album(quick))
+        self.assertEqual(cat.album(quick)['name'], 'Quick Album')
+
+        # what it *does* do: it empties into a real album, which can be renamed
+        self.O.set_quick(cat, harbour, True)
+        made = self.O.album_from_quick(cat, 'From the Quick Album', empty=True)
+        self.assertEqual(cat.album_photo_ids(made), [cat.photo_id(harbour)])
+        self.assertEqual(cat.album_photo_ids(quick), [],
+                         'the Quick album was not cleared')
+        cat.rename_album(made, 'Harbour')
+        self.assertEqual(cat.album(made)['name'], 'Harbour')
+
+    # -- Creating smart albums, p. 29 --------------------------------------
+
+    def test_a_smart_album_is_a_query_not_a_list(self):
+        """The box the catalogue's schema exists for.
+
+        Every condition the guide names except the map boundary, each asserted
+        by the photo it picks out of a set built to make a near-miss available
+        for every one of them -- a JPEG and a PNG, two dates a day apart, two
+        ratings, a tagged photo and an untagged one. And ``album_photo`` stays
+        empty throughout, which is the structural half of the claim: there is no
+        list anywhere to go stale.
+        """
+        pics = self.dir('Pictures')
+        harbour = _exif_jpeg(os.path.join(pics, 'harbour.jpg'),
+                             taken='2013:08:08 14:30:00')
+        boat = _exif_jpeg(os.path.join(pics, 'boat.jpg'),
+                          taken='2013:08:09 09:00:00')
+        from PIL import Image
+        sketch = os.path.join(pics, 'sketch.png')
+        Image.new('RGB', (8, 8), (10, 20, 30)).save(sketch)
+        cat = self.catalogue()
+        self.O.include_folder(cat, pics)
+        cat.execute('UPDATE photo SET rating = 5 WHERE path = ?', (harbour,))
+        cat.db.commit()
+        cat.tag_photo(cat.photo_id(boat), cat.ensure_tag('Harbour'))
+
+        def matched(conditions, match='all'):
+            album = cat.create_album('q%d' % len(cat.albums('smart')), kind='smart',
+                                     conditions=conditions, match=match)
+            return [r['path'] for r in cat.album_photos(album)]
+
+        taken = _parse_taken('2013:08:08 14:30:00')
+        self.assertEqual(matched([{'field': 'date', 'op': 'on',
+                                   'value': '2013-08-08'}]), [harbour])
+        self.assertEqual(matched([{'field': 'date', 'op': 'before',
+                                   'value': '2013-08-09'}]), [harbour])
+        self.assertEqual(matched([{'field': 'date', 'op': 'after',
+                                   'value': '2013-08-09'}]), [boat])
+        self.assertEqual(matched([{'field': 'date', 'op': 'between',
+                                   'value': ['2013-08-01', '2013-08-31']}]),
+                         sorted([boat, harbour]))
+        self.assertEqual(matched([{'field': 'date', 'op': 'since', 'value': 1}]), [],
+                         '"since" was read as an absolute date')
+        self.assertEqual(matched([{'field': 'format', 'op': 'is', 'value': 'jpg'}]),
+                         sorted([boat, harbour]))
+        self.assertEqual(matched([{'field': 'format', 'op': 'is not',
+                                   'value': '.JPG'}]), [sketch])
+        self.assertEqual(matched([{'field': 'name', 'op': 'contains',
+                                   'value': 'arbou'}]), [harbour])
+        self.assertEqual(matched([{'field': 'name', 'op': 'starts with',
+                                   'value': 'boat'}]), [boat])
+        self.assertEqual(matched([{'field': 'name', 'op': 'ends with',
+                                   'value': '.png'}]), [sketch])
+        self.assertEqual(matched([{'field': 'name', 'op': 'is',
+                                   'value': 'harbour.jpg'}]), [harbour],
+                         'the Name condition matched the path, not the name')
+        self.assertEqual(matched([{'field': 'tag', 'op': 'is',
+                                   'value': 'Harbour'}]), [boat])
+        self.assertEqual(matched([{'field': 'tag', 'op': 'is not',
+                                   'value': 'Harbour'}]), sorted([harbour, sketch]))
+        self.assertEqual(matched([{'field': 'rating', 'op': 'at least',
+                                   'value': 1}]), [harbour])
+        self.assertEqual(matched([{'field': 'rating', 'op': 'is', 'value': 0}]),
+                         sorted([boat, sketch]))
+
+        # no condition is *nothing*, not everything: a half-built smart album
+        # that silently holds the whole Library is how somebody comes to delete
+        # twenty thousand photos out of one
+        self.assertEqual(matched([]), [])
+
+        # the structural half: nothing was ever written down
+        self.assertEqual(cat.query('SELECT * FROM album_photo'), [],
+                         'a smart album materialised its membership')
+        for row in cat.albums('smart'):
+            self.assertTrue(row['query'], 'a smart album has no saved search')
+
+        # and a smart album is not a list you can put things into, in as many
+        # words, rather than by silently doing nothing
+        album = cat.create_album('JPEGs', kind='smart',
+                                 conditions=[{'field': 'format', 'op': 'is',
+                                              'value': 'jpg'}])
+        with self.assertRaises(ValueError, msg='a photo was added to a smart album'):
+            cat.add_to_album(album, cat.photo_id(sketch))
+        with self.assertRaises(ValueError):
+            cat.create_album('Mixed', kind='smart', photos=[cat.photo_id(boat)],
+                             conditions=[{'field': 'rating', 'op': 'is', 'value': 0}])
+
+        # a condition this build cannot evaluate is the map boundary, and it
+        # *says* so. The slot is here (p. 57 is the Mapping box's) and a field
+        # that is not in it at all is a different error from one that is.
+        self.assertIn('boundary', self.O.CONDITION_FIELDS)
+        self.assertNotIn('boundary', self.O.CONDITION_SQL)
+        with self.assertRaises(NotImplementedError):
+            self.O.smart_where([{'field': 'boundary', 'op': 'inside', 'value': 1}])
+        with self.assertRaises(ValueError):
+            self.O.smart_where([{'field': 'elevation', 'op': 'is', 'value': 1}])
+        # ...but it still saves and loads, so an album written by a build that
+        # has the Map view survives being opened by one that does not
+        saved = self.O.smart_search([{'field': 'boundary', 'op': 'outside',
+                                      'value': 'Ladywell'}])
+        self.assertEqual(saved['conditions'][0]['field'], 'boundary')
+        for bad in ({'field': 'date', 'op': 'roughly', 'value': 1},
+                    {'field': 'nonsense', 'op': 'is', 'value': 1},
+                    {'field': 'date', 'op': 'between', 'value': '2013-08-08'}):
+            with self.assertRaises(ValueError, msg='accepted %r' % (bad,)):
+                self.O.smart_search([bad])
+        self.assertEqual(taken, cat.photo(harbour)['taken_at'])
+
+    def test_a_photo_imported_later_joins_a_smart_album_it_matches(self):
+        """"Re-evaluated", which is the whole difference from an album.
+
+        Nothing calls the smart album when a photo arrives -- there is nothing
+        to call. The album is asked, and it asks the catalogue, so a photo that
+        turns up afterwards by *any* of the routes in is in it: a plain import,
+        an *Include folder*, and the rescan that notices a file written while
+        the app was closed. All three are driven here, because each is a
+        different code path into ``photo`` and a hook-based implementation would
+        pass for the one somebody remembered.
+
+        The other direction matters as much: a photo that stops matching leaves
+        by itself too.
+        """
+        pics = self.dir('Pictures')
+        cat = self.catalogue()
+        self.O.include_folder(cat, pics)
+        five = cat.create_album('Five Star', kind='smart',
+                                conditions=[{'field': 'rating', 'op': 'at least',
+                                             'value': 5}])
+        jpegs = cat.create_album('JPEGs', kind='smart',
+                                 conditions=[{'field': 'format', 'op': 'is',
+                                              'value': 'jpg'}])
+        self.assertEqual(cat.album_photos(jpegs), [])
+
+        # 1. the plain import (p. 13)
+        card = self.dir('card')
+        _plain_jpeg(os.path.join(card, 'imported.jpg'))
+        landed = self.O.import_photos(cat, self.O.photo_candidates(card),
+                                      mode='import', dest=self.dir('Imported'))
+        self.assertEqual([r['path'] for r in cat.album_photos(jpegs)], landed.paths,
+                         'an imported photo did not join the smart album it matches')
+
+        # 2. Include folder (p. 16)
+        included = _plain_jpeg(os.path.join(pics, 'included.jpg'))
+        self.O.include_folder(cat, pics)
+        self.assertIn(included, [r['path'] for r in cat.album_photos(jpegs)],
+                      'an included photo did not join the smart album it matches')
+
+        # 3. the rescan -- a file written with no app running at all
+        closed = _plain_jpeg(os.path.join(pics, 'while-closed.jpg'))
+        cat.rescan()
+        self.assertIn(closed, [r['path'] for r in cat.album_photos(jpegs)],
+                      'a rescanned photo did not join the smart album it matches')
+        self.assertEqual(len(cat.album_photos(jpegs)), 3)
+
+        # ...and a photo that does not match stays out, however it arrived
+        from PIL import Image
+        png = os.path.join(pics, 'sketch.png')
+        Image.new('RGB', (8, 8), 'blue').save(png)
+        cat.rescan()
+        self.assertNotIn(png, [r['path'] for r in cat.album_photos(jpegs)])
+
+        # the other direction: the rating changes, and the album follows it
+        self.assertEqual(cat.album_photos(five), [])
+        cat.execute('UPDATE photo SET rating = 5 WHERE path = ?', (closed,))
+        cat.db.commit()
+        self.assertEqual([r['path'] for r in cat.album_photos(five)], [closed],
+                         'a smart album did not notice a photo that began to match')
+        cat.execute('UPDATE photo SET rating = 2 WHERE path = ?', (closed,))
+        cat.db.commit()
+        self.assertEqual(cat.album_photos(five), [],
+                         'a smart album did not notice a photo that stopped matching')
+
+        # still no list anywhere, after all of that
+        self.assertEqual(cat.query('SELECT * FROM album_photo'), [])
+
+        # and the Library view asks the query rather than a cache: scoping to a
+        # smart album after a rescan shows what the rescan found
+        view = self.view(cat)
+        self.assertEqual(self._tab_group(view, 'Smart Albums'),
+                         ['Five Star', 'JPEGs'])
+        self.assertEqual(sorted(r['path'] for r in view.set_scope(('album', jpegs))),
+                         sorted([closed, included] + landed.paths))
+
+    def test_smart_album_conditions_combine_with_and_and_or(self):
+        """"Combined with AND or OR", and editable afterwards, condition by condition.
+
+        Two conditions over a set where each matches a different photo, so AND
+        and OR cannot agree by accident, and then the *same* album switched from
+        one to the other -- because the guide's Match combo changes the album
+        rather than making a new one. Then one condition of the two is replaced
+        in place, which is what "editable condition by condition" means and what
+        a caller forced to restate all of them would sooner or later get wrong.
+        """
+        pics = self.dir('Pictures')
+        harbour = _exif_jpeg(os.path.join(pics, 'harbour.jpg'))
+        boat = _plain_jpeg(os.path.join(pics, 'boat.jpg'))
+        from PIL import Image
+        sketch = os.path.join(pics, 'sketch.png')
+        Image.new('RGB', (8, 8), 'blue').save(sketch)
+        cat = self.catalogue()
+        self.O.include_folder(cat, pics)
+        cat.execute('UPDATE photo SET rating = 5 WHERE path = ?', (sketch,))
+        cat.db.commit()
+
+        conditions = [{'field': 'format', 'op': 'is', 'value': 'jpg'},
+                      {'field': 'rating', 'op': 'at least', 'value': 5}]
+        album = cat.create_album('Pick', kind='smart', conditions=conditions,
+                                 match='any')
+        self.assertEqual([r['path'] for r in cat.album_photos(album)],
+                         sorted([boat, harbour, sketch]),
+                         'OR did not take the union of the two conditions')
+
+        cat.set_smart_query(album, match='all')
+        self.assertEqual(cat.album_photos(album), [],
+                         'AND did not take the intersection of the two conditions')
+        self.assertEqual(cat.smart_query(album)['match'], 'all')
+        self.assertEqual(cat.smart_conditions(album), conditions,
+                         'changing the match rewrote the conditions')
+
+        # one photo made to satisfy both, so AND is not passing by being empty
+        cat.execute('UPDATE photo SET rating = 5 WHERE path = ?', (harbour,))
+        cat.db.commit()
+        self.assertEqual([r['path'] for r in cat.album_photos(album)], [harbour])
+
+        # editable condition by condition: the second one, in place
+        cat.set_condition(album, 1, {'field': 'rating', 'op': 'is', 'value': 0})
+        self.assertEqual(cat.smart_conditions(album),
+                         [{'field': 'format', 'op': 'is', 'value': 'jpg'},
+                          {'field': 'rating', 'op': 'is', 'value': 0}])
+        self.assertEqual([r['path'] for r in cat.album_photos(album)], [boat])
+
+        # ...and added to, and taken away from, one at a time. Three conditions
+        # under AND is empty: boat is not named "harbour…" and harbour is rated.
+        cat.add_condition(album, {'field': 'name', 'op': 'starts with',
+                                  'value': 'harbour'})
+        self.assertEqual(cat.album_photos(album), [])
+        # drop the rating one, and the remaining two agree on harbour
+        cat.remove_condition(album, 1)
+        self.assertEqual([r['path'] for r in cat.album_photos(album)], [harbour])
+        cat.set_smart_query(album, match='any')
+        self.assertEqual([r['path'] for r in cat.album_photos(album)],
+                         sorted([boat, harbour]))
+        self.assertEqual(len(cat.smart_conditions(album)), 2)
+
+        # a condition index that is not there is an error, not an append
+        with self.assertRaises(IndexError):
+            cat.set_condition(album, 7, {'field': 'rating', 'op': 'is', 'value': 1})
+        with self.assertRaises(ValueError):
+            cat.set_smart_query(album, match='sometimes')
+        # ordinary albums have no conditions at all, and say so
+        with self.assertRaises(ValueError):
+            cat.smart_query(cat.create_album('Plain'))
+
+    # -- the Organize tab, read back -----------------------------------------
+
+    @staticmethod
+    def _tab_group(view, label):
+        """The children of one top-level group of the Organize tree, by text."""
+        tree = view._organize_tree
+        for n in range(tree.topLevelItemCount()):
+            head = tree.topLevelItem(n)
+            if head.text(0) == label:
+                return [head.child(i).text(0) for i in range(head.childCount())]
+        raise AssertionError('the Organize tab has no %r group' % label)
+
+
+def _parse_taken(stamp):
+    """The timestamp ``organiser.read_metadata`` makes of an EXIF date string."""
+    return time.mktime(time.strptime(stamp, '%Y:%m:%d %H:%M:%S'))
+
+
+class _FakeWindow:
+    """Just enough of ``Main`` for ``OrganiserView.docks`` to build its panels.
+
+    ``docks`` calls back into ``Main._dock`` because the organiser's panels must
+    be the same kind of dock as the editor's -- that is the mode switch's whole
+    contract. A case about the Organize *tab* should not have to build an 18,000
+    line editor to see it, so this is the two methods ``docks`` actually uses.
+    """
+
+    def _dock(self, title, body):
+        from PySide6.QtWidgets import QDockWidget
+        dock = QDockWidget(title)
+        dock.setWidget(body)
+        return dock
+
+
+# --------------------------------------------------------------------------
 # L. The Library view  (PhotoStack guide ch. 3, pp. 22-32, and ch. 6 p. 89)
 # --------------------------------------------------------------------------
 
