@@ -355,3 +355,29 @@ date. `local_day` in particular has **three** callers across what would become
 both halves: the SQL in `dates_present`, the filter in `filter_rows`, and
 `group_title` in the view's row shaping. Whichever file the connection lands in,
 that function has to be reachable from the other.
+
+JAN-855 — chapter 7's sharing — took it to roughly **8,700**, and gave JAN-890 a
+fourth thing to get right along with a clean seam to do it on. The sharing half
+is self-contained: `share_items`, the watermarker, `share_export`, the two halves
+of the email hand-off and `pan_source_rect` read nothing of the catalogue beyond
+`album_photos` and `quick_album`, so they can go either way — but they should go
+with the **store**, because `share_export` is the third function in the file
+that writes a photo to disk and it is written to the same two rules `develop`
+and `archive` are (`_free_name`, then `.part` and `os.replace`), which a reader
+checking one of the three should find beside the other two. There are now
+**six** widget classes behind `__getattr__`, two of them new: `Slideshow` and
+`ShareDialog`.
+
+And one decision in the sharing half is worth naming here, because it is the
+sort a later card would otherwise re-derive wrongly. **The watermarker is a port
+of WEBcreator's, not a second design.** JAN-677 found that WEBcreator's had been
+silently dropped by a refactor and put back, and the lesson was that nobody
+could tell there was only meant to be one; so the port keeps its promise (a
+*new* image, the input never mutated), its corner/centre/tile positions, its
+opacity-and-scale pair and its "too small to be a photograph" guard, and says so
+in its own comment block. What it could not keep is the mechanism —
+WEBcreator's is `QImage`/`QPainter` and resolves its logo out of `site['assets']`
+— so it is Pillow here, for part 5's reason above. The *one* place a `QImage`
+meets it is Share ▸ Print, and `OrganiserView._stamp` makes the round trip
+through Pillow rather than growing a second implementation: three lines against
+the exact failure JAN-677 is a card about.
