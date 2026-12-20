@@ -2731,6 +2731,18 @@ def flat_dock_panel_menu(win, menu, docks=None):
     later is on the menu the day it is added rather than the day someone
     remembers.
 
+    **"Added later" has to mean later in the *run*, not only later in the
+    source, and the first version of this only managed the second.** It scanned
+    the window once, at the call site, so a panel built after the menu was never
+    on it. Measured on PAINTcanvas four days after this shipped: `Main.__init__`
+    runs `build_studio()` (which builds this menu) and *then*
+    `build_organiser()`, so JAN-849's Organize and Metadata panels -- real
+    docks, with the strip and its close button -- had no way back at all.
+    `check-dock-chrome.py --live` reported `paint: closable with no way back:
+    ['Metadata', 'Organize']` on `main`. So the scan is redone on every
+    `aboutToShow` and new panels are appended then; an app may build a dock
+    whenever it likes and the only ordering rule left is that the menu exists.
+
     `toggleViewAction` is Qt's own and stays checked/unchecked in step with the
     dock, including when the dock is closed from the strip above.
 
@@ -2744,21 +2756,25 @@ def flat_dock_panel_menu(win, menu, docks=None):
     twelve came out blank before this hung the relabel off `aboutToShow`.
 
     `docks` defaults to every panel the window owns, in the order Qt hands them
-    back, which is the order they were built in.
+    back, which is the order they were built in -- and, being re-read, every
+    panel it comes to own. Pass `docks` explicitly for a fixed subset; that list
+    is then the whole menu and is not rescanned.
     """
-    if docks is None:
-        docks = win.findChildren(_FQDock)
-    pairs = [(d, str(d.property('flatDockTitle') or d.windowTitle()
-                     or d.objectName())) for d in docks]
+    live = docks is None
 
-    def relabel():
-        for d, label in pairs:
-            d.toggleViewAction().setText(label)
+    def refill():
+        found = win.findChildren(_FQDock) if live else docks
+        on_menu = menu.actions()
+        for d in found:
+            act = d.toggleViewAction()
+            if act not in on_menu:
+                menu.addAction(act)
+            # Re-applied, not set once: see above on `_relabel_tabbar`.
+            act.setText(str(d.property('flatDockTitle') or d.windowTitle()
+                            or d.objectName()))
 
-    for d, _label in pairs:
-        menu.addAction(d.toggleViewAction())
-    menu.aboutToShow.connect(relabel)
-    relabel()
+    menu.aboutToShow.connect(refill)
+    refill()
     return menu
 
 
