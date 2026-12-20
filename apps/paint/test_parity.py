@@ -48,7 +48,8 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSettings, Qt   # noqa: E402
-from PySide6.QtGui import QColor, QImage, QKeyEvent, QPainter        # noqa: E402
+from PySide6.QtGui import (QColor, QImage, QKeyEvent, QPainter,     # noqa: E402
+                           QPalette)
 from PySide6.QtWidgets import QApplication, QDockWidget, QMenu       # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
@@ -5713,13 +5714,19 @@ class TestOrganiserFoldersAndAlbums(unittest.TestCase):
             cat.create_album('Mixed', kind='smart', photos=[cat.photo_id(boat)],
                              conditions=[{'field': 'rating', 'op': 'is', 'value': 0}])
 
-        # a condition this build cannot evaluate is the map boundary, and it
-        # *says* so. The slot is here (p. 57 is the Mapping box's) and a field
-        # that is not in it at all is a different error from one that is.
+        # the map boundary was the slot this dict was a dict for, and JAN-854
+        # filled it, so every field the dialog offers now has a builder. The
+        # guard that told "a field with no builder" apart from "no such field"
+        # is still live, and is driven by taking the builder back out.
         self.assertIn('boundary', self.O.CONDITION_FIELDS)
-        self.assertNotIn('boundary', self.O.CONDITION_SQL)
-        with self.assertRaises(NotImplementedError):
-            self.O.smart_where([{'field': 'boundary', 'op': 'inside', 'value': 1}])
+        self.assertEqual(sorted(self.O.CONDITION_SQL),
+                         sorted(self.O.CONDITION_FIELDS),
+                         'a condition the dialog offers has no builder behind it')
+        with mock.patch.dict(self.O.CONDITION_SQL):
+            del self.O.CONDITION_SQL['boundary']
+            with self.assertRaises(NotImplementedError):
+                self.O.smart_where([{'field': 'boundary', 'op': 'inside',
+                                     'value': 1}])
         with self.assertRaises(ValueError):
             self.O.smart_where([{'field': 'elevation', 'op': 'is', 'value': 1}])
         # ...but it still saves and loads, so an album written by a build that
@@ -9625,6 +9632,871 @@ class TestOrganiserSharing(unittest.TestCase):
             self.assertTrue(offline.to_folder.isChecked(),
                             'no mail program and no fallback chosen either')
             self.assertFalse(self.O.email_photos(paths).ok)
+
+
+# --------------------------------------------------------------------------
+# L. Chapter 4 — Mapping, geo-tagging and map boundaries  (pp. 53-57)
+# --------------------------------------------------------------------------
+
+def _gps_jpeg(path, lat, lon, size=(32, 24), rgb=(120, 60, 30)):
+    """A JPEG whose GPS block is written the way a camera writes one.
+
+    Three rationals and a hemisphere letter, put there by Pillow rather than by
+    ``organiser``: the reading case below has to be evidence that the app reads a
+    *file's* geo-tag, which it is not if the fixture and the reader are the same
+    code. ``None`` for the latitude writes no GPS block at all, which is the
+    un-tagged photo every case here needs one of.
+    """
+    from PIL import Image
+    from PIL.ExifTags import GPS, Base
+    exif = Image.Exif()
+    exif[Base.Make.value] = 'Serif'
+    exif[Base.Model.value] = 'PhotoStack X8'
+    exif.get_ifd(Base.ExifOffset.value)[Base.DateTimeOriginal.value] = \
+        '2013:08:08 14:30:00'
+    if lat is not None:
+        exif[Base.GPSInfo.value] = {
+            GPS.GPSLatitudeRef.value: 'N' if lat >= 0 else 'S',
+            GPS.GPSLatitude.value: _dms(lat),
+            GPS.GPSLongitudeRef.value: 'E' if lon >= 0 else 'W',
+            GPS.GPSLongitude.value: _dms(lon),
+        }
+    Image.new('RGB', size, rgb).save(path, exif=exif, quality=95, subsampling=0)
+    return path
+
+
+def _dms(degrees):
+    """``(d, m, s)`` as a camera engraves it -- the fixture's own arithmetic."""
+    total = abs(float(degrees)) * 3600.0
+    d, rest = divmod(total, 3600.0)
+    m, s = divmod(rest, 60.0)
+    return (float(int(d)), float(int(m)), round(s, 4))
+
+
+def _gps_of(path):
+    """A file's GPS directory, by tag name, read with Pillow."""
+    from PIL import Image
+    from PIL.ExifTags import GPSTAGS, Base
+    with Image.open(path) as img:
+        ifd = img.getexif().get_ifd(Base.GPSInfo.value) or {}
+    return {GPSTAGS.get(k, k): v for k, v in ifd.items()}
+
+
+class TestOrganiserMapping(unittest.TestCase):
+    """Chapter 4, all three boxes -- JAN-854.
+
+    *Mapping* (p. 53), *Geo-Tagging* (p. 54) and *Map boundaries* (p. 57). The
+    register declines the guide's embedded Google map as written and leaves the
+    box open over a tile source that needs no key and no account; the decision
+    taken on this card is written out in ``docs/ORGANISER-DESIGN.md`` part 6, and
+    the case that drives it below uses a ``file://`` tile set, so **nothing here
+    touches the network**.
+
+    The split the card asks for is the split these cases keep: the geo-tag's
+    weight is what reaches the *file*, so those cases read the EXIF back with
+    Pillow; the boundary's weight is the geometry, so those cases need no map at
+    all; and the Map view's cases drive the real widget and read the pins out of
+    a render.
+    """
+
+    def setUp(self):
+        import organiser
+        self.O = organiser
+        self.tmp = tempfile.mkdtemp(prefix='paint-mapping-')
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        patch = mock.patch.dict(os.environ, {
+            'XDG_DATA_HOME': os.path.join(self.tmp, 'xdg-data'),
+            'XDG_CACHE_HOME': os.path.join(self.tmp, 'xdg-cache')})
+        patch.start()
+        self.addCleanup(patch.stop)
+        # No tile source unless a case asks for one, which is also the shipped
+        # default: an environment that had `PAINT_MAP_TILES` set would otherwise
+        # turn a test run into a run that fetches tiles.
+        env = mock.patch.dict(os.environ, {}, clear=False)
+        env.start()
+        os.environ.pop('PAINT_MAP_TILES', None)
+        self.addCleanup(env.stop)
+
+    # -- drivers -----------------------------------------------------------
+
+    def dir(self, *parts):
+        path = os.path.join(self.tmp, *parts)
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def catalogue(self):
+        cat = self.O.Catalogue(os.path.join(self.tmp, 'library.sqlite3'))
+        self.addCleanup(cat.close)
+        return cat
+
+    def library(self, places, catalogue=None):
+        """``(catalogue, {name: path})`` for ``{name: (lat, lon)}``."""
+        cat = catalogue or self.catalogue()
+        pics = self.dir('pics')
+        paths = {}
+        for n, (name, where) in enumerate(sorted(places.items())):
+            lat, lon = where if where else (None, None)
+            paths[name] = _gps_jpeg(os.path.join(pics, name + '.jpg'), lat, lon,
+                                    rgb=(40 + 50 * n, 90, 200 - 40 * n))
+            cat.add_photo(paths[name])
+        return (cat, paths)
+
+    def view(self, catalogue, size=(640, 560)):
+        """A real :class:`organiser.OrganiserView`, shown, refreshed, closed."""
+        v = self.O.OrganiserView(None, catalogue)
+        self.addCleanup(v.loader.close)
+        self.addCleanup(v.map.canvas.loader.close)
+        self.addCleanup(v.close)
+        v.resize(*size)
+        v.show()
+        v.refresh()
+        return v
+
+    @staticmethod
+    def scan_of(path):
+        with open(path, 'rb') as fh:
+            data = fh.read()
+        return data[data.index(b'\xff\xda'):]
+
+    @staticmethod
+    def drop(canvas, paths, point):
+        """A real Qt drop of real photos on the map, at a real point in it."""
+        from PySide6.QtCore import QMimeData, QPointF
+        from PySide6.QtGui import QDropEvent
+        data = QMimeData()
+        data.setData(organiser_mime(), '\n'.join(paths).encode('utf-8'))
+        event = QDropEvent(QPointF(*point), Qt.CopyAction, data,
+                           Qt.LeftButton, Qt.NoModifier)
+        canvas.dropEvent(event)
+        return event
+
+    # -- Geo-Tagging, p. 54 -------------------------------------------------
+
+    def test_a_geotag_is_read_out_of_the_files_own_exif(self):
+        """"Latitude and longitude read out of the photo's own Exif."
+
+        The fixture writes the GPS block with Pillow -- three rationals and a
+        hemisphere letter, as a camera does -- and nothing in ``organiser``
+        helps it. What is asserted is that the position arrives in the
+        catalogue, in the Metadata panel's flyout, as the grid's 📍 badge, and
+        that it is still there after the catalogue has been **thrown away and
+        rebuilt**, which is the design note's rule 1: the file is the record.
+        """
+        cat, paths = self.library({'harbour': (51.455, -0.02),
+                                   'sydney': (-33.8688, 151.2093),
+                                   'nowhere': None})
+        rows = {os.path.basename(r['path']): r for r in cat.library_rows()}
+
+        # the northern hemisphere and the southern, because the sign is the
+        # hemisphere letter and a reader that ignored it gets one of them right
+        self.assertAlmostEqual(rows['harbour.jpg']['lat'], 51.455, places=5)
+        self.assertAlmostEqual(rows['harbour.jpg']['lon'], -0.02, places=5)
+        self.assertAlmostEqual(rows['sydney.jpg']['lat'], -33.8688, places=4)
+        self.assertAlmostEqual(rows['sydney.jpg']['lon'], 151.2093, places=4)
+        self.assertIsNone(rows['nowhere.jpg']['lat'],
+                          'a photo with no GPS block was given a position')
+
+        # the badge the grid carries (p. 32) is this and nothing else
+        self.assertTrue(rows['harbour.jpg']['geotagged'])
+        self.assertFalse(rows['nowhere.jpg']['geotagged'])
+        self.assertIn('geotagged', self.O.badges_for(rows['harbour.jpg']))
+        self.assertNotIn('geotagged', self.O.badges_for(rows['nowhere.jpg']))
+        self.assertIn('Geo-tag: 51.45500, -0.02000',
+                      self.O.flyout_lines(rows['harbour.jpg']))
+
+        # ...and it survives the catalogue, because it was never in it. A fresh
+        # database over the same folder reads the same positions back.
+        second = self.O.Catalogue(os.path.join(self.tmp, 'again.sqlite3'))
+        self.addCleanup(second.close)
+        self.O.include_folder(second, self.dir('pics'))
+        again = {os.path.basename(r['path']): r for r in second.library_rows()}
+        self.assertAlmostEqual(again['harbour.jpg']['lat'], 51.455, places=5)
+        self.assertEqual(sorted(again), sorted(rows))
+
+    def test_placing_a_photo_on_the_map_writes_the_geotag_back_to_the_file(self):
+        """"Photos placed on the map by dragging from the Photos pane."
+
+        Driven as the gesture: a real ``QDropEvent`` carrying the grid's own mime
+        type onto a real :class:`organiser.MapCanvas` at a real pixel, and the
+        position is then read **off the JPEG with Pillow**. The compressed scan
+        is compared either side, because a geo-tag is a metadata write and
+        re-encoding the picture to record one would be a cumulative quality loss
+        every time a pin moved; the modification time is compared for the same
+        reason the caption's write puts it back -- the pixels did not change.
+        """
+        cat, paths = self.library({'quay': None})
+        view = self.view(cat)
+        view.set_view('map')
+        canvas = view.map.canvas
+        canvas.set_centre(51.455, -0.02)
+        canvas.set_zoom(14)
+        before = self.scan_of(paths['quay'])
+        stamp = os.stat(paths['quay']).st_mtime_ns
+
+        point = (canvas.width() // 3, canvas.height() // 3)
+        wanted = canvas.position_at(point)
+        self.drop(canvas, [paths['quay']], point)
+
+        got = _gps_of(paths['quay'])
+        self.assertEqual(got['GPSLatitudeRef'], 'N')
+        self.assertEqual(got['GPSLongitudeRef'], 'W' if wanted[1] < 0 else 'E')
+        self.assertAlmostEqual(self.O._gps_degrees(got['GPSLatitude'],
+                                                   got['GPSLatitudeRef']),
+                               wanted[0], places=5,
+                               msg='the file does not carry where it was dropped')
+        self.assertAlmostEqual(self.O._gps_degrees(got['GPSLongitude'],
+                                                   got['GPSLongitudeRef']),
+                               wanted[1], places=5)
+        self.assertEqual(self.scan_of(paths['quay']), before,
+                         'the photo was re-encoded to record a geo-tag')
+        self.assertEqual(os.stat(paths['quay']).st_mtime_ns, stamp,
+                         'File Modified Date moved for a write that is not a pixel')
+
+        # and the catalogue agrees with the file, because it was refreshed from it
+        row = cat.photo(paths['quay'])
+        self.assertAlmostEqual(row['lat'], wanted[0], places=5)
+        self.assertAlmostEqual(row['lon'], wanted[1], places=5)
+        self.assertEqual(len(canvas.pins), 1, 'the drop did not put a pin on the map')
+
+        # the drag out of the Photos pane is a real Qt drag, and it carries the
+        # selection: the half of the gesture the drop above is the other end of
+        view.map.pane.select([0])
+        with mock.patch('PySide6.QtGui.QDrag.exec', return_value=Qt.CopyAction) as ran:
+            carried = view.map.pane.start_drag()
+        self.assertTrue(ran.called, 'dragging a thumbnail started no drag')
+        self.assertEqual(carried, [paths['quay']])
+
+        # a format with nowhere to put it says so rather than claiming the write
+        bmp = os.path.join(self.dir('pics'), 'plain.bmp')
+        from PIL import Image
+        Image.new('RGB', (16, 16), (200, 10, 10)).save(bmp)
+        cat.add_photo(bmp)
+        view.refresh()
+        result = view.place_on_map([bmp], 10.0, 20.0)
+        self.assertEqual(result.skipped, [bmp])
+        self.assertEqual(result.written, [])
+        self.assertAlmostEqual(cat.photo(bmp)['lat'], 10.0, places=6,
+                               msg='the Library did not hold what the file could not')
+
+        # a drop that left the map is refused rather than stored
+        with self.assertRaises(ValueError):
+            self.O.set_geotag(cat, paths['quay'], 95.0, 0.0)
+        with self.assertRaises(ValueError):
+            self.O.set_geotag(cat, paths['quay'], 10.0, None)
+
+    def test_deleting_a_geotag_clears_it_in_the_file(self):
+        """*Delete Geo-Tag*, from the pin's bubble and the thumbnail's menu.
+
+        Both routes the guide names are driven -- the action is triggered, not
+        the method called -- and then the **file** is read back: the four GPS
+        tags are gone and so is the pointer to the directory that held them,
+        because a GPSLatitude of 0°0'0" is the Gulf of Guinea and not "nowhere".
+        Everything else in the EXIF is still there, because deleting a position
+        is not a reason to lose the camera.
+        """
+        cat, paths = self.library({'harbour': (51.455, -0.02),
+                                   'sydney': (-33.8688, 151.2093)})
+        view = self.view(cat)
+        view.set_view('map')
+        view.map.canvas.zoom_to_photos()
+        self.assertTrue(_gps_of(paths['harbour']), 'the fixture carried no GPS')
+
+        # route one: the pin's bubble (p. 57)
+        pin = [p for p in view.map.canvas.pins
+               if paths['harbour'] in p['paths']][0]
+        menu = view.pin_menu(pin)
+        self.addCleanup(menu.deleteLater)
+        labels = [_plain(a.text()) for a in menu.actions()]
+        self.assertIn('Delete Geo-Tag', labels)
+        self.assertIn(self.O.format_position(51.455, -0.02), labels,
+                      'the bubble does not say where the pin is')
+        # the guide's bubble offers both, and the slideshow is chapter 7's own
+        # (JAN-855) called with this pin's list rather than a second one
+        self.assertIn('View Slideshow', labels)
+        with mock.patch.object(view, 'slideshow') as played:
+            [a for a in menu.actions()
+             if _plain(a.text()) == 'View Slideshow'][0].trigger()
+        played.assert_called_once_with([paths['harbour']])
+        [a for a in menu.actions() if _plain(a.text()) == 'Delete Geo-Tag'][0].trigger()
+
+        from PIL import Image
+        from PIL.ExifTags import Base
+        self.assertEqual(_gps_of(paths['harbour']), {},
+                         'the GPS tags are still in the file')
+        with Image.open(paths['harbour']) as img:
+            exif = img.getexif()
+            self.assertNotIn(Base.GPSInfo.value, exif,
+                             'an empty GPS directory was left pointed at')
+            self.assertEqual(exif.get(Base.Make.value), 'Serif',
+                             'deleting a geo-tag lost the camera')
+        self.assertIsNone(cat.photo(paths['harbour'])['lat'])
+        self.assertNotIn('geotagged',
+                         self.O.badges_for(
+                             [r for r in cat.library_rows()
+                              if r['path'] == paths['harbour']][0]))
+
+        # route two: the thumbnail's own context menu, over the Library grid
+        view.set_view('library')
+        index = [n for n, r in enumerate(view.grid.rows)
+                 if r['path'] == paths['sydney']][0]
+        menu = view.photo_menu(view.grid, index)
+        self.addCleanup(menu.deleteLater)
+        actions = {_plain(a.text()): a for a in menu.actions()}
+        self.assertIn('Delete Geo-Tag', actions)
+        self.assertTrue(actions['Delete Geo-Tag'].isEnabled())
+        self.assertTrue(actions['Show on the Map'].isEnabled())
+        actions['Delete Geo-Tag'].trigger()
+        self.assertEqual(_gps_of(paths['sydney']), {})
+        self.assertIsNone(cat.photo(paths['sydney'])['lat'])
+        self.assertEqual(view.map.canvas.pins, [],
+                         'the map kept a pin for a photo with no geo-tag')
+
+        # ...and the entry is dead on a photo that has none to delete
+        index = [n for n, r in enumerate(view.grid.rows)
+                 if r['path'] == paths['harbour']][0]
+        again = view.photo_menu(view.grid, index)
+        self.addCleanup(again.deleteLater)
+        dead = {_plain(a.text()): a for a in again.actions()}
+        self.assertFalse(dead['Delete Geo-Tag'].isEnabled())
+        self.assertFalse(dead['Show on the Map'].isEnabled())
+
+    # -- Map boundaries, p. 57 ----------------------------------------------
+
+    def test_a_map_boundary_is_a_named_polygon(self):
+        """"Drawn segment by segment and closed on its first point", then named.
+
+        Two halves. The geometry: a ring is stored without the closing repeat,
+        a point inside is inside, one outside is outside, one *on* the line the
+        user drew is inside, and a boundary across the 180th meridian does not
+        become a polygon wrapped the whole way round the world. And the gesture:
+        the real :class:`organiser.MapCanvas` takes a click at a time and the
+        **first point is what closes it**, which is the only part of this box
+        that needs a widget.
+        """
+        cat = self.catalogue()
+        island = [(0.0, 0.0), (0.0, 10.0), (10.0, 10.0), (10.0, 0.0), (0.0, 0.0)]
+        boundary_id = cat.create_boundary('Paradise Island', island)
+
+        # the closing click is the gesture and not a vertex
+        self.assertEqual(cat.boundary_ring(boundary_id),
+                         [[0.0, 0.0], [0.0, 10.0], [10.0, 10.0], [10.0, 0.0]])
+        self.assertEqual(cat.boundary('Paradise Island')['id'], boundary_id)
+        self.assertEqual([r['name'] for r in cat.boundaries()], ['Paradise Island'])
+
+        ring = cat.boundary_ring(boundary_id)
+        self.assertTrue(self.O.point_in_polygon(5, 5, ring))
+        self.assertFalse(self.O.point_in_polygon(50, 5, ring))
+        self.assertFalse(self.O.point_in_polygon(5, 50, ring))
+        self.assertTrue(self.O.point_in_polygon(0, 5, ring),
+                        'a photo on the line the user drew fell outside it')
+        self.assertTrue(self.O.point_in_polygon(0, 0, ring), 'a vertex fell outside')
+        # a concave outline, which is where a ray cast that counted wrong shows
+        self.assertFalse(self.O.point_in_polygon(
+            5, 5, self.O.close_polygon([(0, 0), (10, 0), (10, 10), (6, 10),
+                                        (6, 4), (4, 4), (4, 10), (0, 10)])))
+        # ...and the antimeridian, which the naive version gets exactly backwards
+        fiji = self.O.close_polygon([(-16, 179), (-16, -179), (-18, -179), (-18, 179)])
+        self.assertTrue(self.O.point_in_polygon(-17, 179.5, fiji))
+        self.assertTrue(self.O.point_in_polygon(-17, -179.5, fiji))
+        self.assertFalse(self.O.point_in_polygon(-17, 0, fiji),
+                         'the Fiji boundary wrapped the long way round the world')
+
+        # a line has no inside, and two boundaries do not share a name
+        for bad in ([(0, 0), (1, 1)], [(0, 0), (0, 0), (0, 0)]):
+            with self.assertRaises(ValueError, msg='accepted %r as a boundary' % (bad,)):
+                cat.create_boundary('Too Few', bad)
+        with self.assertRaises(ValueError):
+            cat.create_boundary('Paradise Island', island)
+        with self.assertRaises(ValueError):
+            cat.create_boundary('  ', island)
+
+        # the gesture: click a corner at a time, close on the first
+        view = self.view(cat)
+        canvas = view.map.canvas
+        view.draw_boundary()
+        self.assertEqual(view.view_mode, 'map', 'Draw Boundary stayed in the Library')
+        self.assertEqual(canvas.drawing, [])
+        canvas.set_centre(5.0, 5.0)
+        canvas.set_zoom(6)
+        corners = [(1.0, 1.0), (1.0, 9.0), (9.0, 9.0)]
+        for corner in corners:
+            self.assertFalse(canvas.add_vertex(corner),
+                             'a corner closed the boundary on its own')
+        self.assertEqual(canvas.drawing, corners)
+        with mock.patch.object(view, '_ask', return_value='Harbour'):
+            closed = canvas.add_vertex(corners[0])
+        self.assertTrue(closed, 'clicking the first point again did not close it')
+        self.assertIsNone(canvas.drawing, 'the drawing outlived the boundary')
+        self.assertEqual(cat.boundary_ring('Harbour'), [list(c) for c in corners])
+        # ...and it is still on the map afterwards, because an outline you
+        # cannot see is one you cannot check against the photographs
+        self.assertEqual(sorted(n for n, _ring in canvas.boundaries),
+                         ['Harbour', 'Paradise Island'])
+        ink = _ink_in(_render(canvas), (0, 0, canvas.width(), canvas.height()),
+                      canvas.palette().color(QPalette.Base).getRgb())
+        canvas.set_boundaries([])
+        self.assertGreater(
+            ink, _ink_in(_render(canvas), (0, 0, canvas.width(), canvas.height()),
+                         canvas.palette().color(QPalette.Base).getRgb()),
+            'the saved boundaries were never drawn')
+
+        # a boundary nothing uses goes; one an album is conditioned on does not
+        self.assertEqual(cat.delete_boundary('Harbour'), [])
+        self.assertIsNone(cat.boundary('Harbour'))
+        cat.create_album('On Paradise Island', kind='smart',
+                         conditions=[{'field': 'boundary', 'op': 'inside',
+                                      'value': boundary_id}])
+        self.assertEqual(cat.albums_using_boundary(boundary_id),
+                         ['On Paradise Island'])
+        with self.assertRaises(ValueError, msg='a boundary in use was deleted'):
+            cat.delete_boundary(boundary_id)
+        self.assertEqual(cat.delete_boundary(boundary_id, force=True),
+                         ['On Paradise Island'])
+
+    def test_a_smart_album_restricted_to_a_boundary_holds_only_photos_inside_it(self):
+        """The guide's own example: *photos taken on Paradise Island* (p. 57).
+
+        This is the condition slot JAN-850 left open, filled: one key in
+        ``CONDITION_SQL`` and one function on the connection. It is a *query*, so
+        the three things asserted after the membership are the three that a
+        materialised list would fail -- a photo geo-tagged later joins by itself,
+        a photo dragged out of the boundary leaves, and redrawing the outline
+        changes the answer without the album being touched.
+        """
+        cat, paths = self.library({
+            'beach': (5.0, 5.0),           # inside
+            'reef': (9.5, 0.5),            # inside, near a corner
+            'mainland': (40.0, -70.0),     # outside
+            'nowhere': None,               # no geo-tag at all
+        })
+        island = [(0, 0), (0, 10), (10, 10), (10, 0), (0, 0)]
+        boundary_id = cat.create_boundary('Paradise Island', island)
+        album = cat.create_album('Photos taken on Paradise Island', kind='smart',
+                                 conditions=[{'field': 'boundary', 'op': 'inside',
+                                              'value': boundary_id}])
+
+        def held():
+            return sorted(os.path.basename(r['path'])
+                          for r in cat.album_photos(album))
+
+        self.assertEqual(held(), ['beach.jpg', 'reef.jpg'])
+        self.assertEqual(cat.query('SELECT * FROM album_photo'), [],
+                         'a boundary album materialised its membership')
+
+        # "or outside it" -- and a photo that is *nowhere* is in neither, which
+        # is the date condition's own rule about NULL applied to a position
+        cat.set_smart_query(album, [{'field': 'boundary', 'op': 'outside',
+                                     'value': boundary_id}])
+        self.assertEqual(held(), ['mainland.jpg'])
+        self.assertNotIn('nowhere.jpg', held(),
+                         'a photo with no geo-tag was called outside the island')
+        cat.set_smart_query(album, [{'field': 'boundary', 'op': 'inside',
+                                     'value': boundary_id}])
+
+        # a photo geo-tagged afterwards joins by itself
+        self.O.set_geotag(cat, paths['nowhere'], 2.0, 2.0)
+        self.assertEqual(held(), ['beach.jpg', 'nowhere.jpg', 'reef.jpg'])
+
+        # ...and one moved off the island leaves it
+        self.O.set_geotag(cat, paths['beach'], -20.0, -20.0)
+        self.assertEqual(held(), ['nowhere.jpg', 'reef.jpg'])
+
+        # redrawing the outline changes the album, because the polygon is read at
+        # query time rather than bound into the album when it was saved
+        cat.set_boundary_ring(boundary_id, [(0, 0), (0, 3), (3, 3), (3, 0)])
+        self.assertEqual(held(), ['nowhere.jpg'])
+
+        # a rename does not empty it: the condition stores the id, not the name
+        cat.rename_boundary(boundary_id, 'Paradise Isle')
+        self.assertEqual(held(), ['nowhere.jpg'])
+        self.assertEqual(cat.albums_using_boundary(boundary_id),
+                         ['Photos taken on Paradise Island'])
+
+        # it composes with the other conditions, which is the whole point of the
+        # slot being a slot (p. 29: AND and OR over six fields)
+        cat.set_smart_query(album, [
+            {'field': 'boundary', 'op': 'inside', 'value': boundary_id},
+            {'field': 'name', 'op': 'starts with', 'value': 'now'}], 'all')
+        self.assertEqual(held(), ['nowhere.jpg'])
+        cat.set_smart_query(album, [
+            {'field': 'boundary', 'op': 'inside', 'value': boundary_id},
+            {'field': 'name', 'op': 'is', 'value': 'reef.jpg'}], 'any')
+        self.assertEqual(held(), ['nowhere.jpg', 'reef.jpg'])
+
+        # and the view's own way to the guide's sentence
+        view = self.view(cat)
+        made = view.album_from_boundary('Paradise Isle', 'Paradise again')
+        self.assertEqual(sorted(os.path.basename(r['path'])
+                                for r in cat.album_photos(made)), ['nowhere.jpg'])
+
+    # -- Mapping, p. 53 ------------------------------------------------------
+
+    def test_the_map_projects_and_unprojects_a_position(self):
+        """Web Mercator, and the three things every pin rests on.
+
+        A position goes to a pixel and comes back unchanged; the tiles a
+        viewport covers are the ones it covers and the ones off the world are
+        not; and *Zoom to Photos* lands on a view that holds every photo. None of
+        it needs a window, which is why the Map view's own cases are as short as
+        they are.
+        """
+        for lat, lon, zoom in ((51.455, -0.02, 14), (-33.8688, 151.2093, 10),
+                               (0, 0, 0), (84.9, 179.9, 5), (-84.9, -179.9, 18)):
+            x, y = self.O.project(lat, lon, zoom)
+            back = self.O.unproject(x, y, zoom)
+            self.assertAlmostEqual(back[0], lat, places=6,
+                                   msg='latitude did not survive zoom %d' % zoom)
+            self.assertAlmostEqual(back[1], lon, places=6)
+
+        # the projection stops where every tile set in it stops
+        self.assertAlmostEqual(self.O.clamp_latitude(89.0), self.O.MERCATOR_LIMIT)
+        self.assertEqual(self.O.wrap_longitude(181.0), -179.0)
+        self.assertEqual(self.O.clamp_map_zoom(99), self.O.MAP_ZOOM_MAX)
+
+        # the default map does not stop at the 180th meridian. A view straddling
+        # it gets lines on both sides, evenly spaced, like any other view --
+        # projecting the wrapped degrees alone puts every line past the dateline
+        # a world away and silently drops it.
+        for centre in ((0, 179.5), (0, -179.5), (0, 180.0), (20, 0)):
+            lons = [x for kind, _deg, x in
+                    self.O.graticule_lines(centre, 4, (600, 400)) if kind == 'lon']
+            self.assertEqual(len(lons), 5, 'at %r the grid has %d meridians'
+                             % (centre, len(lons)))
+            gaps = [b - a for a, b in zip(lons, lons[1:])]
+            # one pixel of slack, which is the rounding to an integer column
+            self.assertLessEqual(max(gaps) - min(gaps), 1,
+                                 'the meridians are unevenly spaced at %r: %r'
+                                 % (centre, lons))
+
+        # the world is one tile at zoom 0, and a viewport bigger than it gets
+        # that one tile rather than a ring of tiles that do not exist
+        # (the world may be drawn more than once across a viewport wider than
+        # it is, which is what every map does; there is still only one tile)
+        self.assertEqual({t[:3] for t in self.O.tiles_for((0, 0), 0, (600, 600))},
+                         {(0, 0, 0)})
+        covered = self.O.tiles_for((51.5, -0.1), 14, (300, 300))
+        self.assertTrue(covered, 'a viewport covered no tiles at all')
+        for z, x, y, px, py in covered:
+            self.assertEqual(z, 14)
+            self.assertTrue(0 <= x < (1 << 14) and 0 <= y < (1 << 14),
+                            'a tile off the edge of the world was asked for')
+        # every pixel of the viewport is inside some tile that was returned
+        self.assertLessEqual(min(px for _z, _x, _y, px, _py in covered), 0)
+        self.assertGreaterEqual(
+            max(px for _z, _x, _y, px, _py in covered) + self.O.TILE_PX, 300)
+
+        # Zoom to Photos: a box that holds both photos, at the closest zoom that does
+        rows = [{'path': 'a', 'lat': 51.5, 'lon': -0.1},
+                {'path': 'b', 'lat': 48.85, 'lon': 2.35},
+                {'path': 'c', 'lat': None, 'lon': None}]
+        bounds = self.O.bounds_of(rows)
+        self.assertEqual(bounds, (48.85, -0.1, 51.5, 2.35))
+        centre, zoom = self.O.fit_bounds(bounds, (640, 480))
+        for row in rows[:2]:
+            x, y = self.O.project(row['lat'], row['lon'], zoom)
+            ox, oy = self.O.map_origin(centre, zoom, (640, 480))
+            self.assertTrue(0 <= x - ox <= 640 and 0 <= y - oy <= 480,
+                            'Zoom to Photos left a photo off the map')
+        taller = self.O.fit_bounds(bounds, (640, 480))[1]
+        self.assertGreater(taller, self.O.fit_bounds(bounds, (160, 120))[1],
+                           'a smaller window did not have to zoom further out')
+        self.assertIsNone(self.O.bounds_of(rows[2:]))
+
+    def test_map_view_places_a_pin_per_geotagged_photo(self):
+        """The real Map view, over a real catalogue, read out of a render.
+
+        One pin per geo-tagged photo and none for the un-tagged one; the pin's
+        point is *at* the coordinate rather than near it; two photos closer than
+        a pin's width are drawn as one pin carrying the count; and the Photos
+        pane beneath holds the same photos the pins do (p. 53).
+        """
+        cat, paths = self.library({
+            'harbour': (51.4550, -0.0200),
+            'quay': (51.4551, -0.0201),    # a few metres away: one grouped pin
+            'sydney': (-33.8688, 151.2093),
+            'nowhere': None,
+        })
+        view = self.view(cat)
+        view.set_view('map')
+        canvas = view.map.canvas
+
+        # the whole world, so every pin is somewhere on it
+        canvas.set_centre(0, 0)
+        canvas.set_zoom(1)
+        self.assertEqual(sum(len(p['paths']) for p in canvas.pins), 3,
+                         'the map drew a pin for the photo with no geo-tag')
+        self.assertNotIn(paths['nowhere'],
+                         [q for p in canvas.pins for q in p['paths']])
+
+        # close in on the harbour: the two neighbours group, Sydney is off-screen
+        canvas.set_centre(51.455, -0.02)
+        canvas.set_zoom(16)
+        self.assertEqual(len(canvas.pins), 1)
+        self.assertEqual(sorted(canvas.pins[0]['paths']),
+                         sorted([paths['harbour'], paths['quay']]))
+        self.assertEqual(len(canvas.pins[0]['paths']), 2)
+
+        # zoom in past the grouping and they are two pins at two places
+        canvas.set_zoom(19)
+        self.assertEqual(len(canvas.pins), 2, 'the pins never came apart')
+        at = {p['paths'][0]: (p['x'], p['y']) for p in canvas.pins}
+        expect = canvas.point_for(51.4550, -0.0200)
+        self.assertAlmostEqual(at[paths['harbour']][0], expect[0], delta=1.5,
+                               msg='the pin is not at the coordinate')
+        self.assertAlmostEqual(at[paths['harbour']][1], expect[1], delta=1.5)
+
+        # ...and it is actually drawn there. The pin's head is a filled circle
+        # 16 px above its point, which is the pixel the position is at.
+        image = _render(canvas)
+        head = QColor(image.pixel(int(at[paths['harbour']][0]),
+                                  int(at[paths['harbour']][1]) - 16)).getRgb()
+        self.assertTrue(_near(head, (192, 58, 43), 20),
+                        'nothing was painted where the pin says it is: %r' % (head,))
+        canvas.set_zoom(16)
+        grouped = _render(canvas)
+        # off the glyph's own centre, where the count is written in white
+        self.assertTrue(_near(QColor(grouped.pixel(int(canvas.pins[0]['x']) + 5,
+                                                   int(canvas.pins[0]['y']) - 16)
+                                     ).getRgb(), (43, 108, 192), 20),
+                        'a grouped pin is drawn the same as a single one')
+
+        # the Photos pane beneath is the same photos, in the same grid class
+        self.assertIsInstance(view.map.pane, type(view.grid))
+        self.assertEqual([r['path'] for r in view.map.pane.rows],
+                         [r['path'] for r in view.grid.rows])
+        self.assertIs(view.map.pane.loader, view.loader,
+                      'the Photos pane renders its thumbnails a second time')
+
+        # the default map is the graticule, because no tile source is configured
+        self.assertIsNone(canvas.loader.template)
+        self.assertIsNone(canvas.attribution())
+        self.assertTrue(self.O.graticule_lines(canvas.centre, 4, (640, 480)),
+                        'the default map drew nothing at all')
+
+    def test_a_grouped_pin_is_not_dragged_but_a_single_one_is(self):
+        """p. 54, in as many words: "a grouped pin cannot be repositioned".
+
+        Both drags are driven as drags -- press on the pin, move, release -- and
+        the single one writes the file while the grouped one writes nothing and
+        says why in its own bubble.
+        """
+        cat, paths = self.library({'harbour': (51.4550, -0.0200),
+                                   'quay': (51.4551, -0.0201),
+                                   'alone': (40.0, -70.0)})
+        view = self.view(cat)
+        view.set_view('map')
+        canvas = view.map.canvas
+        canvas.set_centre(45.7, -35.0)
+        canvas.set_zoom(3)
+        self.assertEqual(len(canvas.pins), 2,
+                         'the view does not hold one grouped pin and one single: %r'
+                         % ([(round(p['x']), round(p['y']), len(p['paths']))
+                             for p in canvas.pins],))
+        grouped = [p for p in canvas.pins if len(p['paths']) > 1][0]
+        single = [p for p in canvas.pins if len(p['paths']) == 1][0]
+
+        was = dict(cat.photo(grouped['paths'][0]))
+        drag(canvas, (int(grouped['x']), int(grouped['y'])),
+              (int(grouped['x']) + 60, int(grouped['y']) + 60))
+        self.assertAlmostEqual(cat.photo(grouped['paths'][0])['lat'],
+                               was['lat'], places=6,
+                               msg='a grouped pin was dragged to a new place')
+        bubble = view.pin_menu(grouped)
+        self.addCleanup(bubble.deleteLater)
+        self.assertIn('Grouped pins cannot be dragged \u2014 zoom in',
+                      [_plain(a.text()) for a in bubble.actions()])
+
+        target = (int(single['x']) + 40, int(single['y']) - 30)
+        moved_to = canvas.position_at(target)
+        drag(canvas, (int(single['x']), int(single['y'])), target)
+
+        row = cat.photo(paths['alone'])
+        self.assertAlmostEqual(row['lat'], moved_to[0], places=5,
+                               msg='dragging a single pin did not move the photo')
+        self.assertAlmostEqual(row['lon'], moved_to[1], places=5)
+        got = _gps_of(paths['alone'])
+        self.assertAlmostEqual(self.O._gps_degrees(got['GPSLatitude'],
+                                                   got['GPSLatitudeRef']),
+                               moved_to[0], places=5,
+                               msg='the drag moved the row and not the file')
+
+    def test_the_map_draws_tiles_from_the_configured_source_and_its_attribution(self):
+        """The decision this card took, driven end to end with no network.
+
+        The register declines the guide's Google map as written and leaves the
+        box open over "a tile source that does not" need a key or an account.
+        What ships is **no source at all** -- the graticule -- and a source is a
+        ``{z}/{x}/{y}`` template the user turns on. Here the template is a
+        ``file://`` one, which is the fully offline map a local tile set gives
+        and is also what makes this case possible without touching the network:
+        the fetcher, the disk cache and the painter are the real ones.
+        """
+        tiles = self.dir('tiles')
+        from PIL import Image
+        for z in (0, 1, 2):
+            for x in range(1 << z):
+                where = os.path.join(tiles, str(z), str(x))
+                os.makedirs(where, exist_ok=True)
+                for y in range(1 << z):
+                    Image.new('RGB', (self.O.TILE_PX, self.O.TILE_PX),
+                              (20, 140, 60)).save(
+                                  os.path.join(where, '%d.png' % y))
+        template = 'file://' + tiles + '/{z}/{x}/{y}.png'
+
+        cat, _paths = self.library({'harbour': (51.455, -0.02)})
+        view = self.view(cat)
+        view.set_view('map')
+        canvas = view.map.canvas
+        canvas.set_centre(0, 0)
+        canvas.set_zoom(1)
+
+        # what ships: nothing is fetched and nothing is credited
+        self.assertEqual(canvas.map_type, 'grid')
+        self.assertIsNone(canvas.loader.pixmap(1, 0, 0))
+        self.assertEqual([k for k, _l, _u, _c in self.O.MAP_TYPES][0], 'grid')
+
+        # the type toolbar is the control p. 53 names, and it is a real combo
+        self.assertEqual([view.map.type_box.itemData(n)
+                          for n in range(view.map.type_box.count())],
+                         [k for k, _l, _u, _c in self.O.MAP_TYPES])
+        with mock.patch.dict(os.environ, {'PAINT_MAP_TILES': template}):
+            view.map.type_box.setCurrentIndex(
+                [view.map.type_box.itemData(n)
+                 for n in range(view.map.type_box.count())].index('custom'))
+            self.assertEqual(canvas.loader.template, template)
+
+            # every tile the viewport covers, the way the canvas asks for them:
+            # the pool is the real one, so a case that renders immediately
+            # renders whatever happened to have landed
+            covered = self.O.tiles_for(canvas.centre, canvas.zoom,
+                                       canvas.size_tuple())
+            got = _spin(lambda: all(canvas.loader.pixmap(z, x, y) is not None
+                                    for z, x, y, _px, _py in covered), ms=20000)
+            self.assertTrue(got, 'the tile pool never delivered a tile')
+            cached = self.O.tile_cache_path(template, 1, 0, 0)
+            self.assertTrue(os.path.isfile(cached),
+                            'the tile was not kept, so panning back refetches it')
+            image = _render(canvas)
+            self.assertTrue(_near(QColor(image.pixel(8, 8)).getRgb(), (20, 140, 60), 12),
+                            'the map did not draw the tiles it fetched')
+            self.assertEqual(canvas.attribution(), template,
+                             'a custom source is not credited as itself')
+
+        # ...and the one preset is credited the way its policy asks
+        osm = [row for row in self.O.MAP_TYPES if row[0] == 'osm'][0]
+        self.assertIn('OpenStreetMap', osm[3])
+        self.assertIn('{z}/{x}/{y}', osm[2])
+        self.assertIn('PAINTcanvas', self.O.TILE_USER_AGENT)
+        canvas.set_map_type('osm')
+        self.assertEqual(canvas.attribution(), osm[3])
+
+        # a source that answers nothing is a hole, not a crash, and is asked once
+        canvas.set_map_type('grid')
+        missing = 'file://' + os.path.join(tiles, 'gone') + '/{z}/{x}/{y}.png'
+        self.assertIsNone(self.O.fetch_tile(missing, 1, 0, 0))
+        canvas.loader.set_template(missing)
+        self.assertTrue(canvas.loader.request(1, 0, 0))
+        self.assertTrue(_spin(lambda: not canvas.loader._pending))
+        self.assertFalse(canvas.loader.request(1, 0, 0),
+                         'a tile that is not there was asked for twice')
+
+    def test_map_view_and_library_view_are_two_modes_of_one_window(self):
+        """"A Map view beside the Library" -- one window, one menu bar, one mode.
+
+        The register's claim is structural, so this case is about structure: the
+        Map is a second page of the *organiser's* own stack and not a third page
+        of ``Main``'s, and crossing between the two changes nothing the window
+        owns -- not the mode, not the docks, not which menus are on the bar, not
+        the catalogue, and not the selection.
+        """
+        win = window()
+        self.addCleanup(win._set_mode, 'edit')
+        cat, paths = self.library({'harbour': (51.455, -0.02), 'nowhere': None})
+        was, win.organiser.catalogue = win.organiser.catalogue, cat
+        self.addCleanup(setattr, win.organiser, 'catalogue', was)
+        self.addCleanup(win.organiser.set_view, 'library')
+        self.assertEqual(win._set_mode('organise'), 'organise')
+        view = win.organiser
+
+        # one window with two modes; the Map is not a third
+        self.assertEqual(win.stack.count(), 2, "the Map became a mode of Main")
+        self.assertEqual(view.views.count(), 2,
+                         'the organiser does not hold the Library and the Map')
+        self.assertIs(view.views.widget(0), view.area)
+        self.assertIs(view.views.widget(1), view.map)
+        self.assertEqual(view.view_mode, 'library')
+
+        before = {
+            'mode': win.mode,
+            'index': win.stack.currentIndex(),
+            'docks': [d.isHidden() for d in win._organise_docks + win._edit_panels],
+            'menus': [m for m in menus(win)],
+            'library_menu': win.library_menu.menuAction().isVisible(),
+        }
+        self.assertEqual(view.set_view('map'), 'map')
+        self.assertEqual(view.views.currentIndex(), 1)
+        self.assertTrue(view.map_btn.isChecked())
+        self.assertFalse(view.library_btn.isChecked())
+        after = {
+            'mode': win.mode,
+            'index': win.stack.currentIndex(),
+            'docks': [d.isHidden() for d in win._organise_docks + win._edit_panels],
+            'menus': [m for m in menus(win)],
+            'library_menu': win.library_menu.menuAction().isVisible(),
+        }
+        self.assertEqual(before, after,
+                         'going to the Map changed something the window owns')
+        self.assertIs(view.map.canvas.rows and view.open_catalogue(), cat,
+                      'the Map view is looking at another catalogue')
+
+        # the Library menu is where both live, and it stays one menu
+        labels = action_names(win.library_menu)
+        for entry in ('Library View', 'Map View', 'Show on the Map',
+                      'Delete Geo-Tag', 'Draw a Map Boundary',
+                      'Album from a Boundary…'):
+            self.assertIn(entry, labels, 'the Library menu lost %r' % entry)
+        self.assertEqual(len([m for m in menus(win) if m == 'Library']), 1)
+
+        # the magnification slider is the grid's, so it is not left dead on the
+        # Map's bar, which has a zoom of its own (JAN-724)
+        self.assertTrue(view.zoom.isHidden())
+        view.set_view('library')
+        self.assertFalse(view.zoom.isHidden())
+        self.assertEqual(view.views.currentIndex(), 0)
+        self.assertTrue(view.library_btn.isChecked())
+
+        # the selection means the same thing in both, because every operation in
+        # chapters 3-7 is over the selection (p. 24)
+        index = [n for n, r in enumerate(view.grid.rows)
+                 if r['path'] == paths['harbour']][0]
+        view.grid.select([index])
+        self.assertEqual(view.selected_paths(), [paths['harbour']])
+        view.set_view('map')
+        self.assertIs(view.active_grid(), view.map.pane)
+        pane_index = [n for n, r in enumerate(view.map.pane.rows)
+                      if r['path'] == paths['harbour']][0]
+        view.map.pane.select([pane_index])
+        self.assertEqual(view.selected_paths(), [paths['harbour']])
+
+        # the badge on a thumbnail is the way into the Map (p. 32 -> ch. 4)
+        view.set_view('library')
+        view.grid.map_requested.emit(paths['harbour'])
+        self.assertEqual(view.view_mode, 'map',
+                         'the geo-tag badge did not reach the Map view')
+        self.assertAlmostEqual(view.map.canvas.centre[0], 51.455, places=4)
+        view.set_view('library')
+        self.assertFalse(view.show_on_map(paths['nowhere']),
+                         'a photo with no geo-tag claimed a place on the map')
+
+        # and the tile pool is joined on the way out, like the thumbnail pool
+        self.assertFalse(view.map.canvas.loader._stop.is_set())
+
+
+def organiser_mime():
+    """``organiser.PHOTO_MIME``, read at call time so the probe above can run."""
+    import organiser
+    return organiser.PHOTO_MIME
+
 
 
 # --------------------------------------------------------------------------

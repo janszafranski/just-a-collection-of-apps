@@ -3624,6 +3624,20 @@ CONTROL_HINTS = {
                          'photos nor their files are deleted',
     'show the whole library': 'Stop showing one folder or album and show every '
                               'photo in the Library again',
+    # Chapter 4 — the Map view, the geo-tag and the boundary (pp. 53-57,
+    # JAN-854). These two write the photo's own file, and the hints say so for
+    # the same reason the Metadata tab's six do.
+    'library view': 'Show the thumbnail grid',
+    'map view': 'Show where the geo-tagged photos were taken, with a pin for '
+                'each and the photos themselves underneath',
+    'show on the map': 'Go to the map and centre it on the photo you have picked',
+    'delete geo-tag': 'Forget where the picked photos were taken — removed from '
+                      'the photos’ own files as well as from the Library',
+    'draw a map boundary': 'Outline a place on the map, a corner at a time, and '
+                           'give it a name; close it on the corner you started at',
+    'album from a boundary': 'Make a smart album of the photos taken inside an '
+                             'outline you have drawn — it follows the outline '
+                             'if you redraw it',
     # ...and the same operations again off the Organize tab's right-click menu,
     # where the thing being acted on is the row under the pointer.
     'open folder': 'Show only the photos in this folder and the folders under it',
