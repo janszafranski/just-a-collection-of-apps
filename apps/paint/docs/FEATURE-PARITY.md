@@ -292,6 +292,8 @@ purpose and requires every break to be caught.
       chapter 3 lines from *Managing folders* through *Viewing and adding
       metadata*; chapter 4's three mapping lines; and chapter 5's five filters.
       Chapters 6 and 7 are mostly this app already and are ticked there.
+      **What is left of that list as of JAN-853**: `L-04`'s import *dialog*, and
+      chapter 4's `L-20` to `L-22`. Chapters 3 and 5 are closed.
       Four videos are whole tours of the Organizer — `Rp5EKBxPhYo` and
       `7k7gtFFyXNI` are one script uploaded twice, `9e1OF3bZ0mE` and
       `Po8aoLaLEk8` are promos — and three more name it in passing
@@ -1657,24 +1659,105 @@ Library to it, with Shift-click and Ctrl-click for several, and the filters
 compose. They are five boxes because the guide gives them five sections and
 because each has a wrinkle of its own.
 
-- [ ] `L-23` **Filter by album** (p. 61), and smart albums filter identically —
-      *test_filtering_by_album_shows_only_that_albums_photos*.
-- [ ] `L-24` **Filter by folder** (p. 62), over the folders included on p. 16 —
-      *test_filtering_by_folder_shows_only_that_folders_photos*.
-- [ ] `L-25` **Filter by date** (p. 63), off the Date taken category, which is collapsed
+**The mechanism, once, so the six boxes below do not each restate it** (JAN-853).
+The view keeps **one** `filters` mapping of `category → keys` and no booleans,
+and `organiser.filter_rows` spends it under two rules that are deliberately
+different: **across** categories the set is an *intersection* — `L-28`'s whole
+claim — and **within** one category it is a *union*, because Ctrl-clicking two
+albums means "show me both" and nobody reads it as "show me what is in both".
+The Shift-click and the Ctrl-click are **Qt's own extended selection on the
+Organize tree**, not a modifier check written here: the cases below click the
+real nodes through `QTest` with the real modifiers, so the gesture under test is
+the gesture the user makes, and the keyboard's own way of extending a selection
+comes with it for nothing. `prune_filters` drops a key whose thing has gone —
+an album deleted in another window — **key by key** and never by clearing the
+set, because a deleted album must not widen the Library back out past a rating
+the user also chose.
+
+Two things the filters are *not*. They are not a `WHERE` clause: the Library is
+already in memory as the one query `library_rows` refreshes from, carrying the
+tags, the tag paths and the albums, and a second round trip per click would ask
+SQL something the rows can answer. What *does* go to the catalogue is the two
+questions a row cannot answer about itself — album membership, because a smart
+album is a saved search that must be re-evaluated, and the tag *branch*, because
+a photo tagged `Places/Harbour` is a photo in `Places`. And they are not the
+search box: `L-49` is the other half and is typing rather than clicking.
+
+- [x] `L-23` **Filter by album** (p. 61), and smart albums filter identically —
+      `test_filtering_by_album_shows_only_that_albums_photos`.
+      "Identically" is true by construction rather than by a second code path:
+      the filter asks `album_photo_ids`, which re-evaluates a smart album's
+      query, and the case asserts `album_photo` stays **empty** throughout — a
+      saved search that quietly materialised itself would pass the filter and
+      make `L-10`'s claim false. It also drives the other direction, a photo
+      written after the filter was applied joining the smart album at the next
+      refresh.
+- [x] `L-24` **Filter by folder** (p. 62), over the folders included on p. 16 —
+      `test_filtering_by_folder_shows_only_that_folders_photos`.
+      A folder filter is the folder **and everything under it**, because p. 21
+      is explicit that the tab's tree is the real hierarchy — clicking *pics*
+      with *pics/harbour* inside it shows the harbour shots too, or the parent
+      node means something no user would guess. The nodes are the ones
+      `include_folder` creates rather than rows the case wrote, and the one
+      wrong implementation of "under it" is pinned: a bare `startswith` picks up
+      `pics-old` from `pics`, so the case has both folders and requires it
+      does not.
+- [x] `L-25` **Filter by date** (p. 63), off the Date taken category, which is collapsed
       by default and expands to the dates actually present —
-      *test_the_date_category_lists_the_dates_actually_present*.
-- [ ] `L-26` **Filter by tag** (p. 64), including the **Not tagged** bucket — the guide
+      `test_the_date_category_lists_the_dates_actually_present`.
+      `Catalogue.dates_present` is one `GROUP BY` over the days the Library has
+      photos on, newest first, with *No date* last — last whichever way the rest
+      points, which is the rule `band_order` already states for every empty
+      bucket. Days off the catalogue and not out of a calendar widget is the
+      whole of "actually present": a date picker cannot tell you that you shot
+      nothing in February. Collapsed by default is not a style choice — the
+      category is as tall as the collection is long and would push the tags and
+      the ratings off the tab on first open. And the day is cut by
+      **`organiser.local_day`, registered on the connection as `localday`**, so
+      the SQL that lists the days and the Python that bands the grid (p. 35)
+      cut them in the same place by construction; SQLite's own
+      `date(…, 'localtime')` reads the zone database separately and need not
+      agree with `time.localtime` about a historical DST change, and a tab and a
+      band bar that disagree by one day about a shot taken at half past eleven
+      at night is exactly the bug that would never be found.
+- [x] `L-26` **Filter by tag** (p. 64), including the **Not tagged** bucket — the guide
       sells it as how you tell processed photos from unprocessed ones — and the
       Quick tags in any combination —
-      *test_filtering_by_tag_includes_the_not_tagged_bucket*.
-- [ ] `L-27` **Filter by rating** (p. 66), matching the level *exactly* rather than
+      `test_filtering_by_tag_includes_the_not_tagged_bucket`.
+      *Not tagged* is a node of its own under Tags and is the absence of a tag
+      rather than a tag called nothing, so its key is `FILTER_NONE` and cannot
+      collide with a tag id. "In any combination" forces a decision the guide
+      does not make, and it is the one place the union rule above does not hold:
+      the four Quick-tag nodes are two *states* of two *bits*, so they union
+      within a bit and **intersect across the two** — *Flagged* with *Not
+      flagged* means "either", *Flagged* with *Not rejected* means both, and
+      that is the only reading under which any combination is useful rather than
+      a filter that widens as you add to it.
+- [x] `L-27` **Filter by rating** (p. 66), matching the level *exactly* rather than
       "or better", and with an unrated bucket —
-      *test_filtering_by_rating_matches_the_level_exactly*.
-- [ ] `L-28` …and **two filters compose**, which the chapter states rather than
+      `test_filtering_by_rating_matches_the_level_exactly`.
+      The distinction is the whole box, and it is not pedantry: every other
+      photo manager of the era filtered on "at least", this guide's own smart
+      albums offer *at least* and *at most* as separate operators (p. 29), and
+      an "or better" filter is indistinguishable from a working one on a Library
+      where nobody used four stars. So the case rates six photos 0 to 5 and
+      requires each level to hold exactly its own. Two ratings chosen at once
+      union, which is how "three or four stars" is asked for without a threshold
+      that would also take five, and the unrated bucket is a level rather than a
+      missing value. The Shift-click is demonstrated here because the Ratings
+      category is the one group on the tab whose order the guide fixes, so a
+      *run* on it is a run a case can state.
+- [x] `L-28` …and **two filters compose**, which the chapter states rather than
       sections — "combine search criteria as filters for fine control" (p. 5) —
       so an album and a rating together is an intersection and not the last one
-      clicked — *test_an_album_filter_and_a_rating_filter_intersect*.
+      clicked — `test_an_album_filter_and_a_rating_filter_intersect`.
+      The case names all three wrong answers rather than only asserting the
+      right one, because each is a plausible build: the second filter ignored,
+      the last one clicked replacing the first, and the two unioned. A third
+      category then composes with the other two rather than replacing one, and
+      *Show the Whole Library* — which is `clear_filters` and empties the search
+      box as well, since otherwise the one menu entry that promises everything
+      hands back whatever was still typed — is the way back out of all of them.
 
 ### Chapter 6 — Developing, Adjusting & Creating: mostly already shipped
 
@@ -1861,11 +1944,28 @@ register loses.
       use the migration path rule 2 of the design note bought on day one, which
       is its own case: `test_the_catalogue_migrates_a_schema_1_library_rather_than_losing_it`
       (JAN-856).
-- [ ] `L-49` **Smart search** (p. 5). A keyword box that searches the collection,
+- [x] `L-49` **Smart search** (p. 5). A keyword box that searches the collection,
       distinct from chapter 5's click-a-thing-to-narrow filters: "key words
       helping you drill down". Chapter 5 filters by things you clicked;
       this is typing. Over the catalogue it is one query —
-      *test_typing_a_word_searches_names_captions_and_tags*.
+      `test_typing_a_word_searches_names_captions_and_tags`.
+      `Catalogue.search` is that query: three `OR`ed conditions on the `photo`
+      row — file name, caption, and a tag by `EXISTS` — rather than three passes
+      intersected in Python, because the whole claim the catalogue exists to
+      make is that a question about twenty thousand photos is a `WHERE` clause.
+      The case gives **one photo the word in its name, one in its caption and
+      one in a tag**, and none of the three shares its match with another: a
+      build that searched names only passes a case written over a file name.
+      The box is on the Library's own bar and not on the Organize tab, because
+      it is the one narrowing gesture that is not a node, and it **composes**
+      with the chapter 5 filters rather than replacing them — it is a sixth
+      criterion, not a mode. Two decisions the guide does not make: several
+      words are **ANDed**, each matching any of the three fields, because a box
+      where a second word widens the answer is a box nobody uses twice; and the
+      match is **Unicode**-case-insensitive, through a `casefold` registered on
+      the connection beside `basename`, since SQL `LIKE` folds ASCII only and
+      `café` would otherwise not find `Café` — which is a word Jan's captions
+      have in them.
 - [x] `L-50` **Lifelong edit history** (p. 6). "Make as many changes as you like without
       original photos being overwritten. All edits are permanently available in a
       History, beyond your current editing session." This app's History dock is

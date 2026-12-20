@@ -332,3 +332,26 @@ half, and `organiser_store.py` should take it whole — the EXIF/IPTC writer, th
 JPEG segment rewriter and the IRB codec have no reader outside it, and
 `MetadataPanel` reaches them only through `metadata_panel`, `raw_metadata` and
 `set_metadata`. There are now **four** widget classes behind `__getattr__`.
+
+JAN-851 and JAN-853 took it to roughly **7,400**, and JAN-890 has gained a third
+thing it must get right, which is the one the module boundary makes easy to get
+wrong. **Three functions are registered on the SQLite connection** —
+`basename`, `localday` and `casefold` — and each of them is the *Python* answer
+to a question SQL would answer differently:
+
+* `basename` because the `rtrim`/`replace` idiom misreads a path whose
+  directory name repeats inside it;
+* `localday` because `date(…, 'unixepoch', 'localtime')` reads the zone database
+  separately from `time.localtime`, and chapter 5's *Date taken* category (p. 63)
+  and the grid's Date Taken bands (p. 35) must cut a day in the same place or a
+  shot taken at half past eleven at night lands under two different dates;
+* `casefold` because SQL `LIKE` folds ASCII only, and p. 5's smart search has to
+  find `Café` from `café`.
+
+They are registered in `Catalogue.__init__` and spent in SQL strings a long way
+from it, so a split that moves the connection and leaves a query behind — or the
+reverse — fails as a bare `no such function` at the moment somebody filters by
+date. `local_day` in particular has **three** callers across what would become
+both halves: the SQL in `dates_present`, the filter in `filter_rows`, and
+`group_title` in the view's row shaping. Whichever file the connection lands in,
+that function has to be reachable from the other.
