@@ -20,8 +20,8 @@ The three pieces, in the order the guide introduces them:
 
 * :class:`Catalogue` — the SQLite database at
   ``$XDG_DATA_HOME/justapps/paint/library.sqlite3``, with the schema the design
-  note writes out, ``schema_version`` from the first commit, and the indices the
-  filters in chapter 5 will need.
+  note writes out, ``schema_version`` from the first commit, and the indices
+  chapter 5's filters read through.
 * :func:`scan_folder` / :func:`scan_directory` / :meth:`Catalogue.rescan` — the
   scanner. A walk that compares each file's ``(path, mtime, size)`` with its
   catalogue row, batched, one transaction per batch, and **interruptible**,
@@ -756,6 +756,41 @@ def _day_bounds(value):
     return (start, start + 86400.0)
 
 
+def local_day(stamp):
+    """``'YYYY-MM-DD'`` for the local day *stamp* falls in; ``None`` for ``None``.
+
+    The one answer to "which day is this photo on", shared by three callers that
+    would otherwise each have their own: chapter 5's *Date taken* category
+    (p. 63), the grid's Date Taken bands (p. 35) and the date filter itself. ISO
+    and not ``dd/mm/yyyy`` because this is the *key* — it sorts, it survives
+    ``json.dumps``, and :func:`_as_timestamp` reads it back; the day's label is
+    :func:`day_label`'s job.
+
+    It is also registered on the connection as ``localday`` so the SQL that
+    lists the days present cuts them exactly where the Python that bands the
+    grid cuts them.
+    """
+    if stamp is None:
+        return None
+    return time.strftime('%Y-%m-%d', time.localtime(float(stamp)))
+
+
+def day_label(day):
+    """``'2013-08-08'`` → ``'08/08/2013'`` — the guide's own date format.
+
+    The same words the grid writes on a Date Taken band bar, so the tab and the
+    bar name a day identically; the band's is cut by :func:`group_title` out of
+    the same :func:`local_day`.
+    """
+    if not day:
+        return GROUP_EMPTY['date']
+    return '%s/%s/%s' % (day[8:10], day[5:7], day[0:4])
+
+
+def _casefold(text):
+    return None if text is None else str(text).casefold()
+
+
 def _date_condition(op, value):
     # NULL is not a date: a photo with no Date Taken matches no date condition,
     # rather than falling through SQL's three-valued logic into "maybe".
@@ -849,6 +884,20 @@ class Catalogue:
             # which misreads a path whose directory name repeats inside it.
             self.db.create_function('basename', 1, os.path.basename,
                                     deterministic=True)
+            # Chapter 5's *Filter by date* (p. 63) groups the Library into the
+            # days it actually has photos on, and the grid's own Date Taken
+            # bands (p. 35) are cut by :func:`group_title` out of
+            # ``time.localtime``. Both go through :func:`local_day`, so the tab
+            # and the grid agree *by construction* rather than by two
+            # implementations of "which day is this" happening to match —
+            # SQLite's own ``date(…, 'localtime')`` reads the zone database
+            # separately and need not agree about a historical DST change.
+            self.db.create_function('localday', 1, local_day, deterministic=True)
+            # *Smart search* (p. 5) is case-insensitive, and SQL ``LIKE`` is
+            # case-insensitive for ASCII only — so ``Café`` would not be found
+            # by ``café``. ``str.casefold`` is Unicode's own answer and costs
+            # one more registration.
+            self.db.create_function('casefold', 1, _casefold, deterministic=True)
             self._migrate()
 
     # -- lifecycle ---------------------------------------------------------
@@ -1349,9 +1398,9 @@ class Catalogue:
         """Photo ids carrying this tag — and, by default, anything under it.
 
         A parent tag answers for its branch, which is the point of nesting: a
-        photo tagged *Places/Harbour* is a photo in *Places*. Chapter 5's filter
-        box owns what the Organize tab does with that; what is here is the one
-        question the band and the filter both ask.
+        photo tagged *Places/Harbour* is a photo in *Places*. This is the one
+        question the band (p. 35) and the filter (p. 64) both ask, which is why
+        it is a method and not either of their business.
         """
         ids = [self.tag_id(tag)]
         if descendants:
@@ -1898,6 +1947,81 @@ class Catalogue:
         conditions = list(self.smart_conditions(album))
         del conditions[index]
         return self.set_smart_query(album, conditions)
+
+    # -- what chapter 5's filters are offered over -------------------------
+
+    def dates_present(self, descending=True):
+        """The days the Library actually has photos on — p. 63's own category.
+
+        ``[{'date', 'label', 'count'}, …]``, newest first, with a final row for
+        *No date* when there are photos without one. ``date`` is a
+        :func:`local_day` key and ``label`` the ``dd/mm/yyyy`` the band bars use.
+
+        **"Expands to the dates actually present"** is the whole of this method,
+        and it is why the days come off the catalogue rather than out of a
+        calendar widget: a tree of every day since the oldest photo is a date
+        picker, and a date picker cannot tell you that you shot nothing in
+        February. One ``GROUP BY`` and not a walk of the rows, because the
+        category is rebuilt on every refresh and a Library is twenty thousand
+        photos.
+
+        The day is cut by ``localday``, which is :func:`local_day` registered on
+        the connection, so this list and the grid's Date Taken bands (p. 35)
+        cannot disagree about which day a photo taken at half past eleven at
+        night is on.
+
+        The *No date* row goes **last whichever way the rest is pointing**,
+        which is the rule :func:`band_order` already states for every empty
+        bucket: the absence of a date is not the oldest date.
+        """
+        rows = self.query(
+            'SELECT localday(taken_at) AS date, COUNT(*) AS count '
+            'FROM photo GROUP BY date ORDER BY (date IS NULL) ASC, date %s'
+            % ('DESC' if descending else 'ASC'))
+        return [{'date': r['date'], 'label': day_label(r['date']),
+                 'count': r['count']} for r in rows]
+
+    def search(self, text):
+        """*Smart search* (p. 5): photo ids whose name, caption or tags match.
+
+        "Key words helping you drill down" — and it is a different thing from
+        chapter 5's five filters, which narrow by a node you clicked. This is
+        typing, and over the catalogue it is **one query**: three ``OR`` ed
+        conditions on the ``photo`` row rather than three passes to be
+        intersected in Python, because the whole claim the catalogue exists to
+        make is that a question about twenty thousand photos is a ``WHERE``
+        clause.
+
+        Two decisions the guide does not make:
+
+        * **Several words are ANDed**, each matching any of the three fields. A
+          box where typing a second word *widens* the answer is a box nobody
+          uses twice, and "harbour sunset" plainly means both.
+        * **The match is Unicode-case-insensitive**, through the ``casefold``
+          registered on the connection. SQL ``LIKE`` folds ASCII only, so
+          ``café`` would not have found ``Café`` — which is a word Jan's
+          captions have in them.
+
+        Blank text matches the whole Library, because an empty search box is not
+        a search.
+        """
+        words = [w for w in str(text or '').split() if w]
+        if not words:
+            return [r['id'] for r in self.query(
+                'SELECT id FROM photo ORDER BY path')]
+        parts, params = [], []
+        for word in words:
+            like = '%%%s%%' % re.sub(r'([\\%_])', r'\\\1', word.casefold())
+            parts.append(
+                "(casefold(basename(p.path)) LIKE ? ESCAPE '\\' "
+                " OR casefold(IFNULL(p.caption, '')) LIKE ? ESCAPE '\\' "
+                " OR EXISTS(SELECT 1 FROM photo_tag pt JOIN tag t ON t.id = pt.tag_id"
+                "           WHERE pt.photo_id = p.id"
+                "             AND casefold(t.name) LIKE ? ESCAPE '\\'))")
+            params += [like, like, like]
+        return [r['id'] for r in self.query(
+            'SELECT p.id FROM photo p WHERE %s ORDER BY p.path'
+            % ' AND '.join(parts), params)]
 
     # -- what the Library grid reads --------------------------------------
 
@@ -4318,6 +4442,197 @@ def badges_for(row):
     return tuple(k for k in BADGE_KEYS if present[k])
 
 
+# -- Filtering, guide ch. 5 pp. 61-66, and the smart search of p. 5 ---------
+#
+# Five sections and one mechanism: a node clicked on the Organize tab narrows
+# the Library to it, several nodes take several, and **the filters compose**
+# (p. 5, "combine search criteria as filters for fine control"). So the view
+# does not keep five booleans; it keeps one :data:`filters` mapping of
+# ``category → keys``, and this is the function that spends it.
+#
+# **Two rules, and they are different rules.** Across categories the filter set
+# is an *intersection*: an album and a rating together is the photos that are in
+# the album **and** at that rating, not the last node clicked and not the union.
+# Within one category it is a *union*, because several keys in one category is
+# what Ctrl-clicking two albums means, and a Library narrowed to "in both
+# albums" by clicking two of them is nobody's reading of the gesture. `L-28` is
+# a box of its own precisely because the chapter asserts composition and no
+# section demonstrates it.
+#
+# **Why it filters rows and does not build a WHERE clause.** The Library is
+# already in memory — :meth:`Catalogue.library_rows` is the one query the grid
+# refreshes from, and it carries the tags, the tag paths and the albums the
+# bands need. A second query per filter would be a second round trip on every
+# click to say something the rows can already answer; what *does* go to SQL is
+# the two questions a row cannot answer about itself, which are album
+# membership (a smart album is a saved search and must be re-evaluated) and the
+# tag *branch* (a photo tagged ``Places/Harbour`` is a photo in ``Places``).
+# Chapter 5's own claim about speed is a claim about the catalogue, and the
+# catalogue is what answers those two.
+
+#: ``category: label`` — the five the chapter gives a section each, plus the
+#: Quick tags, which p. 64 folds into *Filter by tag* and which are a group of
+#: their own on the tab because their nodes are states rather than things.
+FILTER_FIELDS = (
+    ('folder', 'Folder'),
+    ('album', 'Album'),
+    ('date', 'Date taken'),
+    ('tag', 'Tag'),
+    ('quick', 'Quick tag'),
+    ('rating', 'Rating'),
+)
+FILTER_CATEGORIES = tuple(k for k, _ in FILTER_FIELDS)
+FILTER_LABELS = dict(FILTER_FIELDS)
+
+#: The four nodes p. 64's Quick tag filter offers: each bit's *on* state and its
+#: *off* state, as ``key: (bit, wanted)``. ``not-flagged`` is a filter and not
+#: the absence of one, which is why the off labels live in :data:`QUICK_TAGS`
+#: beside the bits rather than in whichever panel needed them first.
+QUICK_FILTERS = tuple(
+    pair for key, bit, on, off in QUICK_TAGS
+    for pair in ((key, bit, True, on), ('not-' + key, bit, False, off)))
+QUICK_FILTER_KEYS = tuple(k for k, _, _, _ in QUICK_FILTERS)
+QUICK_FILTER_BITS = {k: (bit, want) for k, bit, want, _ in QUICK_FILTERS}
+QUICK_FILTER_LABELS = {k: label for k, _, _, label in QUICK_FILTERS}
+
+#: The key that means *the bucket with nothing in that field* — p. 64's **Not
+#: tagged**, which the guide sells as how you tell a processed photo from an
+#: unprocessed one, and p. 63's *No date*. ``None`` and not a string, so it
+#: cannot collide with a tag id or a day.
+FILTER_NONE = None
+
+
+def filter_rows(catalogue, rows, filters=None, search=None):
+    """Chapter 5's filters over *rows*, composed. A new list.
+
+    *filters* is ``{category: (key, …)}`` over :data:`FILTER_CATEGORIES`; a
+    category present with no keys filters nothing. *search* is p. 5's keyword
+    box, applied last because it is the one condition that goes to SQL.
+
+    What a key is, per category:
+
+    * ``folder`` — a folder path, matching that folder **and everything under
+      it**, which is p. 62 read against p. 21's real hierarchy: clicking
+      *Holiday* when *Holiday/Harbour* is inside it shows both.
+    * ``album`` — an album id. A smart album is re-evaluated rather than read,
+      so "smart albums filter identically" (p. 61) is true by construction and
+      not by a second code path.
+    * ``date`` — a :func:`local_day` key, or :data:`FILTER_NONE` for *No date*.
+    * ``tag`` — a tag id, matching the **branch** under it, or
+      :data:`FILTER_NONE` for *Not tagged*.
+    * ``quick`` — one of :data:`QUICK_FILTER_KEYS`. These union within one *bit*
+      and intersect across the two, which is the only reading of "the Quick tags
+      in any combination" that is useful: *Flagged* and *Not flagged* together
+      is "either", and *Flagged* with *Not rejected* is both.
+    * ``rating`` — ``0``–``5``, matched **exactly** and not "or better" (p. 66),
+      with ``0`` the unrated bucket.
+    """
+    out = list(rows)
+    for category, keys in (filters or {}).items():
+        if category not in FILTER_CATEGORIES:
+            raise ValueError('no such filter: %r' % (category,))
+        keys = tuple(keys)
+        if not keys:
+            continue
+        out = [r for r in out if _FILTER_MATCH[category](catalogue, r, keys)]
+    if search:
+        wanted = set(catalogue.search(search))
+        out = [r for r in out if r['id'] in wanted]
+    return out
+
+
+def _folder_filter(_catalogue, row, keys):
+    path = row.get('path') or ''
+    return any(path == key or path.startswith(key.rstrip(os.sep) + os.sep)
+               for key in keys)
+
+
+def _album_filter(catalogue, row, keys):
+    wanted = set()
+    for key in keys:
+        wanted.update(catalogue.album_photo_ids(key))
+    return row['id'] in wanted
+
+
+def _date_filter(_catalogue, row, keys):
+    return local_day(row.get('taken_at') or None) in set(keys)
+
+
+def _tag_filter(catalogue, row, keys):
+    if FILTER_NONE in keys and not (row.get('tags') or row.get('tagged')):
+        return True
+    wanted = set()
+    for key in keys:
+        if key is not FILTER_NONE:
+            wanted.update(catalogue.photos_tagged(key))
+    return row['id'] in wanted
+
+
+def _quick_filter(_catalogue, row, keys):
+    bits = int(row.get('quick') or 0)
+    wanted = {}
+    for key in keys:
+        bit, want = QUICK_FILTER_BITS[key]
+        wanted.setdefault(bit, set()).add(want)
+    # Union within a bit, intersection across the two — see :func:`filter_rows`.
+    return all(bool(bits & bit) in states for bit, states in wanted.items())
+
+
+def _rating_filter(_catalogue, row, keys):
+    return int(row.get('rating') or 0) in {int(k) for k in keys}
+
+
+#: ``category: matcher`` — one per filter, taking ``(catalogue, row, keys)``. A
+#: dict for the same reason :data:`CONDITION_SQL` is one: the Map view's
+#: boundary filter is a key added here and nothing else changing.
+_FILTER_MATCH = {
+    'folder': _folder_filter,
+    'album': _album_filter,
+    'date': _date_filter,
+    'tag': _tag_filter,
+    'quick': _quick_filter,
+    'rating': _rating_filter,
+}
+
+
+def prune_filters(catalogue, filters):
+    """Drop filter keys whose thing has gone. ``(filters, dropped)``.
+
+    A folder removed from the Library, an album deleted from another window, a
+    tag the user has just deleted: the node is gone and the key cannot be
+    matched. It is dropped rather than raising at a repaint, and dropped **key
+    by key** rather than by clearing the set — a deleted album must not widen
+    the Library back out past a rating the user also chose, which is what
+    throwing the whole filter away would do.
+    """
+    out, dropped = {}, []
+    for category, keys in (filters or {}).items():
+        kept = []
+        for key in keys:
+            if _filter_key_lives(catalogue, category, key):
+                kept.append(key)
+            else:
+                dropped.append((category, key))
+        if kept:
+            out[category] = tuple(kept)
+    return (out, dropped)
+
+
+def _filter_key_lives(catalogue, category, key):
+    if category == 'album':
+        return catalogue.album(key) is not None
+    if category == 'tag':
+        return key is FILTER_NONE or catalogue.tag(key) is not None
+    if category == 'quick':
+        return key in QUICK_FILTER_BITS
+    if category == 'rating':
+        return 0 <= int(key) <= RATING_MAX
+    # A day is a day and a folder path is a prefix: neither needs a row to be
+    # matched against, and a folder dropped from the Library whose files are
+    # still on the disk is still a prefix the user can have clicked.
+    return True
+
+
 # -- Sorting photos, p. 34 -------------------------------------------------
 
 #: View ▸ Sort By, with the guide's six criteria in the guide's own order, each
@@ -4464,9 +4779,10 @@ def group_title(row, key):
         # both — otherwise grouping and sorting by the one key disagree, and a
         # file with no EXIF gets banded under the day it was last written as
         # though that were when it was shot.
-        taken = row.get('taken_at')
-        return (time.strftime('%d/%m/%Y', time.localtime(taken)) if taken
-                else GROUP_EMPTY['date'])
+        # ``local_day`` and then ``day_label``, which is the same pair chapter
+        # 5's *Date taken* category cuts its days with — so a band bar and a tab
+        # node naming the same day cannot drift apart (p. 63).
+        return day_label(local_day(row.get('taken_at') or None))
     if key == 'type':
         return (row.get('kind') or '?').upper()
     if key == 'quicktag':
@@ -4656,11 +4972,11 @@ def _build_widgets():
     from PySide6.QtCore import QEvent, QObject, QRect, QRunnable, Qt, QThreadPool, Signal
     from PySide6.QtGui import (QColor, QFont, QImage, QPainter, QPalette, QPen,
                                QPixmap, QPixmapCache)
-    from PySide6.QtWidgets import (QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-                                   QMenu, QMessageBox, QPushButton, QScrollArea,
-                                   QSizePolicy, QSlider, QSpinBox, QToolButton,
-                                   QToolTip, QTreeWidget, QTreeWidgetItem,
-                                   QVBoxLayout, QWidget)
+    from PySide6.QtWidgets import (QAbstractItemView, QFormLayout, QHBoxLayout,
+                                   QLabel, QLineEdit, QMenu, QMessageBox,
+                                   QPushButton, QScrollArea, QSizePolicy, QSlider,
+                                   QSpinBox, QToolButton, QToolTip, QTreeWidget,
+                                   QTreeWidgetItem, QVBoxLayout, QWidget)
 
     class _Job(QRunnable):
         def __init__(self, fn):
@@ -5679,6 +5995,17 @@ def _build_widgets():
             self.count_lbl = QLabel('')
             bar.addWidget(self.count_lbl)
             bar.addStretch(1)
+            # *Smart search*, p. 5. On the Library's own bar and not on the
+            # Organize tab, because it is the one narrowing gesture that is not
+            # a node: chapter 5 filters by what you clicked, this is typing.
+            self.search_box = QLineEdit()
+            self.search_box.setPlaceholderText('Search names, captions and tags')
+            self.search_box.setClearButtonEnabled(True)
+            self.search_box.setFixedWidth(220)
+            self.search_box.setToolTip(
+                'Smart search — key words over file names, captions and tags')
+            self.search_box.textChanged.connect(self.set_search)
+            bar.addWidget(self.search_box)
             # Zoom Out, the slider, Zoom In — in the guide's own order, which is
             # why these are three controls and not a combo box.
             self.zoom_out_btn = QToolButton()
@@ -5717,10 +6044,23 @@ def _build_widgets():
             self.grid.stack_toggled.connect(self._stack_toggled)
             self._organize_tree = None
             self.metadata = None
-            #: ``None`` for the whole Library, else ``('folder', path)``,
-            #: ``('album', id)``, ``('tag', id)`` or ``('rating', stars)`` —
-            #: what the Organize tab last chose.
+            #: ``None``, else ``('folder', path)``, ``('album', id)``,
+            #: ``('tag', id)``, ``('date', day)``, ``('quick', key)`` or
+            #: ``('rating', stars)`` — the **one** node the Organize tab was last
+            #: on. It is what *Auto* grouping (p. 35) follows and what
+            #: :meth:`chosen_folder` and its two siblings read, both of which are
+            #: questions about a single node; which photos the Library shows is
+            #: :attr:`filters` and can be several.
             self.scope = None
+            #: Chapter 5's filter set: ``{category: (key, …)}``, intersected
+            #: across categories and unioned within one — :func:`filter_rows`.
+            #: A dict and not six attributes because *composition* is the
+            #: chapter's own claim (p. 5) and six attributes is six places to
+            #: forget one.
+            self.filters = {}
+            #: *Smart search*, p. 5 — the keyword box's text, applied after the
+            #: filters and over the whole catalogue.
+            self.search_text = ''
             self._scoping = False
             #: View ▸ Sort By (p. 34) and View ▸ Group By (p. 35). The sort is
             #: applied to the rows the catalogue returns; the grouping is handed
@@ -5748,7 +6088,7 @@ def _build_widgets():
             """Reload the grid, the Organize tab and the count from the catalogue.
 
             The order of the three steps is the order the guide's View menu puts
-            them in, and it matters: the scope decides *which* photos (ch. 5),
+            them in, and it matters: the filters decide *which* photos (ch. 5),
             Sort By decides their order (p. 34), stacks decide which of them are
             a cell of their own (p. 38), and Group By bands what is left (p. 35).
             Sorting after collapsing would sort the stack tops among themselves
@@ -5941,13 +6281,20 @@ def _build_widgets():
         def docks(self, win):
             """``(Organize, Metadata)``, built with ``Main``'s own ``_dock``.
 
-            The Organize tab is still shallow — its filters are chapter 5, on
-            their own card. The Metadata tab is now p. 49's own panel: the
-            guide's rows, six of them editable, and the two raw expanders.
+            The Organize tab is chapter 5's own control surface: every node on it
+            is a filter, several of them compose, and the categories are the
+            chapter's five sections plus the Quick tags. The Metadata tab is
+            p. 49's own panel: the guide's rows, six of them editable, and the
+            two raw expanders.
             """
             tree = QTreeWidget()
             tree.setHeaderHidden(True)
-            tree.currentItemChanged.connect(self._scope_chosen)
+            # Extended, which is where chapter 5's Shift-click and Ctrl-click come
+            # from: Qt's own extended selection *is* the guide's gesture, and a
+            # hand-rolled modifier check in ``mousePressEvent`` would be a second,
+            # worse copy of it that does not handle the keyboard.
+            tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
+            tree.itemSelectionChanged.connect(self._scope_chosen)
             tree.setContextMenuPolicy(Qt.CustomContextMenu)
             tree.customContextMenuRequested.connect(self._organize_menu)
             self._organize_tree = tree
@@ -5981,11 +6328,12 @@ def _build_widgets():
             tree = self._organize_tree
             if tree is None or self.catalogue is None:
                 return
-            chosen = self.scope
+            chosen = [(category, key) for category, keys in self.filters.items()
+                      for key in keys]
             # The guard covers the whole rebuild and not only the reselect at the
-            # end: `QTreeWidget.clear()` emits `currentItemChanged(None, old)`,
-            # which without this reads as "the user chose nothing" and throws the
-            # scope away. Measured — scope to an album, star a thumbnail, and the
+            # end: `QTreeWidget.clear()` emits its selection signals, which
+            # without this read as "the user chose nothing" and throw the filter
+            # set away. Measured — filter to an album, star a thumbnail, and the
             # grid jumped back to the whole Library.
             self._scoping = True
             try:
@@ -6007,14 +6355,45 @@ def _build_widgets():
                     item.setData(0, Qt.UserRole, ('album', row['id']))
                     head.addChild(item)
                 head.setExpanded(True)
+            # *Filter by date*, p. 63. **Collapsed by default**, which the guide
+            # says in as many words and which is not a style choice: the days are
+            # the days the Library has photos on, so this category is as tall as
+            # the collection is long and would push the tags and the ratings off
+            # the bottom of the tab on first open.
+            dates = QTreeWidgetItem([FILTER_LABELS['date']])
+            tree.addTopLevelItem(dates)
+            for day in self.catalogue.dates_present():
+                item = QTreeWidgetItem(['%s  (%d)' % (day['label'], day['count'])])
+                item.setData(0, Qt.UserRole, ('date', day['date']))
+                dates.addChild(item)
+            dates.setExpanded(False)
             tags = QTreeWidgetItem(['Tags'])
             tree.addTopLevelItem(tags)
             self._add_tag_items(tags, self.catalogue.tags(parent_id=None))
+            # *Not tagged*, p. 64 — the bucket the guide sells the whole filter
+            # on: "tell the processed photos from the unprocessed ones". Last
+            # under Tags, which is where every other empty bucket in this app
+            # goes (:func:`band_order`), and a sibling of the tags rather than a
+            # tag, because it is the absence of one.
+            untagged = QTreeWidgetItem([GROUP_EMPTY['tag']])
+            untagged.setData(0, Qt.UserRole, ('tag', FILTER_NONE))
+            tags.addChild(untagged)
             tags.setExpanded(True)
+            # The Quick tags (p. 43), filtered on by p. 64 — both states of both
+            # bits, because *Not flagged* is a filter you can click and not the
+            # absence of one.
+            quick = QTreeWidgetItem([FILTER_LABELS['quick'] + 's'])
+            tree.addTopLevelItem(quick)
+            for key in QUICK_FILTER_KEYS:
+                item = QTreeWidgetItem([QUICK_FILTER_LABELS[key]])
+                item.setData(0, Qt.UserRole, ('quick', key))
+                quick.addChild(item)
+            quick.setExpanded(True)
             # Ratings (p. 43), five stars and the Not rated bucket. They are on
             # the tab because the guide's rating gesture is a drag *onto* one of
-            # them, and because *Auto* grouping follows whatever is selected
-            # here — a key it can resolve to needs a node to resolve from.
+            # them, because *Auto* grouping follows whatever is selected here,
+            # and because p. 66 filters on them — and p. 66 matches the level
+            # **exactly**, so the five are five nodes and not a threshold.
             ratings = QTreeWidgetItem(['Ratings'])
             tree.addTopLevelItem(ratings)
             for stars in range(RATING_MAX, -1, -1):
@@ -6024,7 +6403,7 @@ def _build_widgets():
                 ratings.addChild(item)
             ratings.setExpanded(True)
             folders.setExpanded(True)
-            if chosen is not None:
+            if chosen:
                 self._select_scope(chosen)
 
         def _add_tag_items(self, parent_item, rows):
@@ -6058,71 +6437,144 @@ def _build_widgets():
                 self._add_folder_items(item, self.catalogue.folders(row['id']))
                 item.setExpanded(True)
 
-        def _select_scope(self, scope):
-            """Put the highlight back on the node the grid is scoped to."""
+        def _select_scope(self, chosen):
+            """Put the highlight back on every node the filter set holds.
+
+            Every one and not just the current: a set of three nodes that came
+            back from a rebuild highlighting one of them is a tab that disagrees
+            with the grid it is filtering, and the next click would then be read
+            against a selection the user cannot see.
+
+            A node whose category expands only when it is used — a day under the
+            collapsed *Date taken* (p. 63) — is **expanded to**, so a filter on a
+            day is visible rather than hidden behind a closed chevron.
+            """
+            wanted = {tuple(c) for c in chosen}
+            scope = tuple(self.scope) if self.scope else None
+            matched, current = [], None
             stack = [self._organize_tree.topLevelItem(n)
                      for n in range(self._organize_tree.topLevelItemCount())]
             while stack:
                 item = stack.pop()
-                if item.data(0, Qt.UserRole) == scope:
-                    self._organize_tree.setCurrentItem(item)
-                    return True
+                data = item.data(0, Qt.UserRole)
+                if data is not None and tuple(data) in wanted:
+                    matched.append(item)
+                    if tuple(data) == scope:
+                        current = item
                 stack.extend(item.child(n) for n in range(item.childCount()))
-            return False
+            # The current item **first**: in an extended selection
+            # ``setCurrentItem`` is a click, and a click clears everything else —
+            # so highlighting the other two before it would undo them.
+            if current is not None:
+                self._organize_tree.setCurrentItem(current)
+            for item in matched:
+                item.setSelected(True)
+                parent = item.parent()
+                while parent is not None:
+                    parent.setExpanded(True)
+                    parent = parent.parent()
+            return len(matched)
 
         # -- what the grid is showing: everything, a folder, or an album -------
 
-        def _scope_chosen(self, item, _previous=None):
-            # Every rebuild of the tree is two ``currentItemChanged``s of its own
-            # — one from ``clear()`` and one from putting the highlight back — and
+        def _scope_chosen(self, *_args):
+            """The Organize tab's selection changed — rebuild the filter set.
+
+            Read off ``selectedItems`` and not off the item handed in, because
+            the tree is an **extended** selection: Ctrl-click adds a node and
+            Shift-click takes a run of them, which is chapter 5's "several", and
+            an answer taken from one item cannot see the other four.
+            """
+            # Every rebuild of the tree is two selection changes of its own — one
+            # from ``clear()`` and one from putting the highlight back — and
             # neither is the user choosing anything. Without the guard, choosing a
             # folder would refresh, which would reselect, which would refresh.
-            if self._scoping:
+            if self._scoping or self._organize_tree is None:
                 return
-            self.set_scope(item.data(0, Qt.UserRole) if item is not None else None)
+            chosen = [item.data(0, Qt.UserRole)
+                      for item in self._organize_tree.selectedItems()]
+            current = self._organize_tree.currentItem()
+            scope = None if current is None else current.data(0, Qt.UserRole)
+            self.set_filters(
+                [c for c in chosen if c is not None],
+                scope=scope if scope in chosen else None)
 
         def set_scope(self, scope):
-            """Show the whole Library (``None``), one folder tree, or one album.
+            """Narrow the Library to one node on the Organize tab, or ``None``.
 
-            *Open folder* (p. 21) and clicking an album (p. 25) are the same
-            gesture on the same tab, so they are one method — and because a smart
-            album's membership is a query, scoping to one re-evaluates it rather
-            than reading anything that was stored.
+            *Open folder* (p. 21), clicking an album (p. 25) and chapter 5's five
+            filters are the same gesture on the same tab, so they are one method
+            — and because a smart album's membership is a query, scoping to one
+            re-evaluates it rather than reading anything that was stored
+            (p. 61, "smart albums filter identically").
+
+            This is the one-node case of :meth:`set_filters`, kept because *one
+            node* is what every caller outside the tree has: the context menu,
+            the Library menu and ``Auto`` grouping all mean a single thing.
             """
-            self.scope = scope
+            return self.set_filters([] if scope is None else [scope], scope=scope)
+
+        def set_filters(self, chosen, scope=None):
+            """Replace the whole filter set with *chosen*, a list of nodes.
+
+            Each node is a ``(category, key)`` pair as the tab's items carry it;
+            several in one category union, several categories intersect
+            (:func:`filter_rows`). *scope* is which of them is "the node the tab
+            is on" for *Auto* grouping and the context menu — the current item,
+            or ``None`` when the selection is a run rather than a click.
+            """
+            filters = {}
+            for category, key in chosen:
+                if category not in FILTER_CATEGORIES:
+                    raise ValueError('no such filter: %r' % (category,))
+                keys = filters.setdefault(category, [])
+                if key not in keys:
+                    keys.append(key)
+            self.filters = {k: tuple(v) for k, v in filters.items()}
+            self.scope = scope if scope is not None else (
+                chosen[0] if len(chosen) == 1 else None)
+            self.refresh()
+            return self.grid.rows
+
+        def clear_filters(self):
+            """*Show All Photos* — every filter off and the search box empty.
+
+            Chapter 5 gives no gesture for this and needs one: once a filter set
+            can hold several nodes in several categories, "back to the whole
+            Library" is not one click on a tree that has no node for it.
+            """
+            self.search_box.clear()                       # fires set_search
+            self.search_text = ''
+            return self.set_filters([])
+
+        # -- Smart search, p. 5 ------------------------------------------------
+
+        def set_search(self, text):
+            """The keyword box: narrow by what was typed, over the catalogue."""
+            text = str(text or '')
+            if text == self.search_text:
+                return self.grid.rows
+            self.search_text = text
+            if self.search_box.text() != text:
+                self.search_box.setText(text)
             self.refresh()
             return self.grid.rows
 
         def scoped_rows(self, rows):
-            if self.scope is None:
+            """The rows chapter 5's filters and p. 5's search box leave.
+
+            The filter set is pruned first, so a filter on an album somebody
+            deleted from another window drops *that key* and leaves the rest of
+            the set standing — see :func:`prune_filters` for why dropping the
+            whole set would be wrong.
+            """
+            if not self.filters and not self.search_text:
                 return rows
-            what, key = self.scope
-            if what == 'folder':
-                prefix = key.rstrip(os.sep) + os.sep
-                return [r for r in rows
-                        if r['path'] == key or r['path'].startswith(prefix)]
-            if what == 'tag':
-                # The branch and not just the tag: a photo tagged
-                # Places/Harbour is a photo in Places. Chapter 5's *Filter by
-                # tag* box (p. 64) owns the Not tagged bucket, the Quick tags
-                # and how two filters compose; what is here is the node being
-                # clickable at all, which Auto grouping (p. 35) needs in order
-                # to have something to follow.
-                if self.catalogue.tag(key) is None:
-                    self.scope = None
-                    return rows
-                wanted = set(self.catalogue.photos_tagged(key))
-                return [r for r in rows if r['id'] in wanted]
-            if what == 'rating':
-                return [r for r in rows if int(r['rating'] or 0) == int(key)]
-            if self.catalogue.album(key) is None:
-                # The album went while the grid was scoped to it — deleted from
-                # another window, or its catalogue replaced. Fall back to the
-                # whole Library rather than raising at a repaint.
+            self.filters, dropped = prune_filters(self.catalogue, self.filters)
+            if dropped and self.scope in dropped:
                 self.scope = None
-                return rows
-            wanted = set(self.catalogue.album_photo_ids(key))
-            return [r for r in rows if r['id'] in wanted]
+            return filter_rows(self.catalogue, rows, self.filters,
+                               self.search_text)
 
         def _refresh_metadata(self):
             """Point the Metadata tab at the selection, when it is one photo.
@@ -6163,8 +6615,11 @@ def _build_widgets():
             m.addSeparator()
             m.addAction(win.act('Add to the &Quick Album', self.add_to_quick))
             m.addAction(win.act('&Delete from Album', self.remove_from_album))
-            m.addAction(win.act('Show the &Whole Library',
-                                lambda: self.set_scope(None)))
+            # ``clear_filters`` and not ``set_scope(None)``: chapter 5's filters
+            # compose with p. 5's search box, so "the whole Library" has to empty
+            # the box too — otherwise the one entry on the menu that promises
+            # everything hands back whatever was still typed.
+            m.addAction(win.act('Show the &Whole Library', self.clear_filters))
             m.addSeparator()
             # *Delete Photos* carries no shortcut of its own: the Delete key is
             # handled by the grid, which is the only widget it should mean this
