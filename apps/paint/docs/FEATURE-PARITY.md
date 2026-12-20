@@ -627,7 +627,17 @@ it got into the file itself on day one.
 
 - [x] Brush and eraser (pp. 80–81) — `test_brush_and_eraser_are_tools`
 - [x] A brush stroke puts paint on the layer — `test_a_brush_stroke_puts_paint_on_the_layer`
-- [x] An eraser stroke takes it off — `test_an_eraser_stroke_takes_paint_off`
+- [x] An eraser stroke takes it off — **on a standard layer, to transparency**
+      (p. 83, "On other layers, they expose transparency") —
+      `test_an_eraser_stroke_takes_paint_off`. This box used to read just "an
+      eraser stroke takes it off", and its case built a one-layer document whose
+      layer was *named* `'Background'` while being an ordinary one. Nothing in
+      `paint.py` read that name, so the case was always testing standard-layer
+      behaviour correctly and the label was the only thing wrong; now that this
+      app has X8's real Background layer (**H** below, and
+      [`BACKGROUND-LAYER.md`](BACKGROUND-LAYER.md)) the sentence p. 83 actually
+      writes is a conditional, and one box cannot hold a conditional. So it is
+      two boxes, one per branch, with the assertion unchanged.
 - [x] Flood fill (p. 84) — `test_flood_fill_fills_a_region`
 - [x] Flood fill respects a boundary and does not escape it —
       `test_flood_fill_respects_a_boundary`
@@ -902,18 +912,61 @@ the whole of the correction JAN-788 made, and it is why CMYK is down here.
       outside, so the twins are pinned to each other —
       `test_the_scalar_and_array_lab_paths_agree`
 
-- [ ] **Erasing on the Background layer exposes the background colour**
-      (`RE4zKqHtRcQ`, `nVUIpjyL6LU`, `3YITip2LL5E`, JAN-784). Split off the pair
-      box above rather than closed with it, and the reason is a conflict worth
-      writing down: PhotoPlus's Background layer is opaque *by definition*, so
-      erasing on it paints the background colour. This app's bottom layer holds
-      transparency — `File ▸ New ▸ Transparent` makes one — and its eraser is
-      ticked in **G** against clearing to transparent, which
-      `test_an_eraser_stroke_takes_paint_off` asserts on `layers[0]` directly.
-      So this is not a missing line in a colour panel; it is a decision about
-      whether this app has an opaque Background layer at all, and taking it
-      would move a box that is already ticked. The pair exists and is set, swapped
-      and reset; what the eraser does with it is the next card's, with a doc.
+**The Background layer, which the box below turned out to be (pp. 22–25, 68,
+83–84).** The clause *"erasing on the background layer exposes the background
+colour"* (`RE4zKqHtRcQ`, `nVUIpjyL6LU`, `3YITip2LL5E`, JAN-784) was split off the
+pair box above rather than closed with it, because it conflicted with **G**'s
+eraser tick: PhotoPlus's Background layer is opaque *by definition*, and this
+app's bottom layer held transparency. Reading the guide rather than arguing from
+the clause settled it — the guide does not describe an eraser behaviour, it
+describes a **kind of layer**, over five pages, with named commands for
+converting in both directions. So this app now has one: `Layer.background`, with
+the decision, the three answers that were on the table and why this one was
+taken, in [`BACKGROUND-LAYER.md`](BACKGROUND-LAYER.md). `File ▸ New ▸
+Transparent` still makes a transparent-bottomed document, which is not the
+conflict it looked like — X8 has those too (p. 13, *"When creating an animation,
+Transparent is often ideal"*).
+
+- [x] **Erasing on the Background layer exposes the background colour** (p. 83,
+      "On the Background layer, erased pixels expose the current background
+      colour") — the other branch of the sentence **G** holds the first half of,
+      measured as the same stroke on the same document in the same place, with
+      only the kind of layer differing —
+      `test_erasing_on_the_background_layer_exposes_the_background_colour`
+- [x] …and the **Background and Flood Erasers do not do that** — pp. 83–84 give
+      both of them the same sentence instead: *"If you use the tool on the
+      Background layer, it's promoted to a standard layer."* This is the
+      distinction that decided the scope question: an eraser-only answer has no
+      layer kind to promote *from*, so all three erasers would have painted the
+      background colour and two of the three would have been wrong —
+      `test_the_tolerance_erasers_promote_the_background_layer_instead`
+- [x] `Layer ▸ Promote to Layer` and `Layer ▸ Layer to Background` (p. 25), in
+      both directions: promoting renames "Background" to "Layer \<number\>" and
+      the layer really holds transparency afterwards; converting back fills what
+      it held with the background colour, which is the whole of what the flag
+      claims — `test_promote_to_layer_and_layer_to_background_round_trip`
+- [x] `File ▸ New` makes one and `File ▸ New ▸ Transparent` does not (p. 13's
+      Background drop-down, p. 22's definition) —
+      `test_file_new_makes_a_background_layer_but_transparent_does_not`
+- [x] It refuses a mask and an effect stack, as p. 25's buttons are each
+      qualified *"(not a Background layer)"* — both are transparency features,
+      which is the one thing that layer promises not to hold, so this is the
+      layer model agreeing with itself rather than three greyed-out buttons —
+      `test_the_background_layer_refuses_a_mask_and_effects`
+- [x] A grown canvas fills it with the background colour and fills the standard
+      layers with transparency (p. 68), both halves in one document —
+      `test_growing_the_canvas_fills_the_background_layer_with_the_colour`
+- [x] …and the flag survives a project round-trip, a file written before it
+      existed loading as the standard layer it honestly was —
+      `test_the_background_flag_survives_a_project_round_trip`
+- [x] …and survives an **undo**. Found while wiring the flag through the
+      history: `_copy_layers` copied a layer's fields by *position* and the list
+      was one short of the signature, so a re-editable effect stack was copied
+      into `shape` and the layer came back off the undo stack with no effects at
+      all — an effect silently lost by pressing Ctrl+Z, and a shape layer's nodes
+      lost the same way. Measured, fixed by passing every field by keyword, and
+      pinned so the next field cannot repeat it —
+      `test_an_undo_keeps_the_background_flag_and_the_effect_stack`
 - [ ] **ICC colour management (p. 40) — re-cited, and then declined, because
       there is nothing left to tick.** The old box said "ICC colour management
       and soft-proofing (p. 105)" and p. 105 says neither word. Measured over
