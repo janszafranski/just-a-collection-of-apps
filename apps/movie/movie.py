@@ -1224,6 +1224,15 @@ from PySide6.QtWidgets import (QAbstractScrollArea as _FQScrollArea,
 #: Three radii and no others. Flush for anything full-bleed -- panels, docks, list
 #: rows, bars; card for what sits on top of something -- cards, fields, bubbles,
 #: menus, buttons; pill for pills and avatars. The suite had nine.
+#:
+#: These three and the two scroll-bar numbers below are no longer only ours. They
+#: are `spec/shared-metrics.json`, one table committed byte-identical to this
+#: repository, `graphicartist` and `pagedesigner` (JAN-871), and this scale is the
+#: one the other two adopted: a control was 6 here, 3 in PAGEdesigner and 4 in
+#: GRAPHICartist, and a dialog 6, 6 and 8, so the same button was three shapes
+#: across three applications Jan runs side by side. None of the five moved here.
+#: `tools/check-metrics.py` fails a value below that disagrees with the table, and
+#: `--ga DIR --pd DIR` fails when the three copies of it are not the same bytes.
 FLAT_R_FLUSH = 0
 FLAT_R_CARD = 6
 FLAT_R_PILL = 999
