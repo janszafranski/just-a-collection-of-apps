@@ -86,37 +86,83 @@ honest, is at `_dng_bytes` in `test_parity.py`.
 **What offscreen cannot say.** With no compositor, anything about where a
 *window* lands is untestable, so no box below claims a window position.
 
+## How a box is addressed
+
+Every box opens with its own id — its section's letter and a two-digit number:
+
+```
+- [x] `A-07` The JAN-204 theme rule: flat, follows light/dark on its own, ...
+```
+
+**An id is written once and never reused.** A card, a commit message or a branch
+says *tick `E-04`*, *add `E-19`*, *reword `H-03`* and means one box, and which
+box it means does not change when the prose does.
+
+That is what they are for. On JAN-835 six open pull requests all conflicted on
+this file and on nothing else, and seven of the twelve conflicting regions were
+not appends — they were two branches editing the *same box*, because both had
+learned something about it. Before the ids the only way a branch could say which
+box it meant was to quote the prose, so two branches that agreed about a box
+could not both touch it without colliding on its text; and a reader could not
+tell "the same box, reworded" from "a second box about the same thing" without
+reading both. Two branches touching different ids now touch different lines,
+even inside one section.
+
+So, to change a box:
+
+- **Tick, reword or correct one** — edit the line carrying that id and leave the
+  id alone. Rewording never renumbers: the id is the only handle a card written
+  last week still has.
+- **Add one** — take the next free id for its section, which
+  `python3 tools/parity-counts.py` prints at the end of each section's row. One
+  *past the highest* written there, never the first gap.
+- **Remove one** — the id retires with it. Nothing takes `G-12` again.
+- **Move one between sections** — it takes a new id in the section it arrives
+  in, because the letter *is* the section. The old id is retired, not
+  re-pointed; say which it was in the commit message.
+
+Two branches that add a box to the same section on the same day will be given
+the same next id and will collide on one line. **That is the right failure.** A
+conflict over an id costs thirty seconds; two boxes for one gap merging clean is
+what JAN-784 and JAN-785 did twice over, and it took reading both to notice.
+
+`python3 tools/check-parity-register.py` refuses a register with a box carrying
+no id, an id used twice, an id whose letter is not the section it sits in, a box
+ticked in one place and open in another, or a conflict marker left behind — and
+it asks the one question the ids cannot answer, which is whether two boxes with
+*different* ids open the same way. `--self-test` breaks the register six ways on
+purpose and requires every break to be caught.
 ---
 
 ## A. The window and its chrome  (guide ch. 1, p. 1)
 
-- [x] The application window builds, with every menu, dock and panel wired —
+- [x] `A-01` The application window builds, with every menu, dock and panel wired —
       `test_window_builds`
-- [x] A menu for each of the guide's working chapters: File, Edit, Image,
+- [x] `A-02` A menu for each of the guide's working chapters: File, Edit, Image,
       Adjust, Filter, Select, Layer, Effects, View, Help —
       `test_menu_bar_chapters`
-- [x] A tool palette with the guide's tools on it — `test_tool_palette_populated`
-- [x] Every tool carries a label and a glyph, so it can be found —
+- [x] `A-03` A tool palette with the guide's tools on it — `test_tool_palette_populated`
+- [x] `A-04` Every tool carries a label and a glyph, so it can be found —
       `test_every_tool_has_a_label_and_a_glyph`
-- [x] Dockable tabs (Layers, Colour, Info, History) — `test_docks_exist`
-- [x] Quick Start and User Guide both reachable from Help, as guide ch. 1
+- [x] `A-05` Dockable tabs (Layers, Colour, Info, History) — `test_docks_exist`
+- [x] `A-06` Quick Start and User Guide both reachable from Help, as guide ch. 1
       "Installation" promises — `test_help_offers_both_guides`
-- [x] The JAN-204 theme rule: flat, follows light/dark on its own, with a
+- [x] `A-07` The JAN-204 theme rule: flat, follows light/dark on its own, with a
       three-way View ▸ Appearance override — `test_appearance_override_present`
-- [ ] Customisable toolbars and palettes (guide p. 7). The docks can be moved
+- [ ] `A-08` Customisable toolbars and palettes (guide p. 7). The docks can be moved
       and pinned; which *controls* sit on them is fixed.
-- [ ] A Studio-style workspace preset the user can save and restore by name.
+- [ ] `A-09` A Studio-style workspace preset the user can save and restore by name.
       Four workspace tours show it as a named drop-down with a Window ▸ Studio
       Tabs ▸ Reset Workspace Tabs beside it (`RE4zKqHtRcQ`, `lbEx81rbWdo`,
       `4sW5xL0OxEE`, `I7xuRDPqBmA`).
-- [ ] A Macros tab: record a sequence of edits, replay it on another picture,
+- [ ] `A-10` A Macros tab: record a sequence of edits, replay it on another picture,
       and a shipped library to start from. It is one of the seven studio tabs
       in X7's own workspace tour (`lbEx81rbWdo`), X3 shipped 200 of them
       (`LSFf1uYgNbc`), and a working photographer names macros as how he
       reproduces a film look on demand (`xJfYotsghSE`). Carried by rule 2 of
       the precedence rule — the extracted guide text does not cover it. Nothing
       in `paint.py` records or replays anything.
-- [ ] **Customisable keyboard shortcuts.** Every shortcut in `build_menu` is a
+- [ ] `A-11` **Customisable keyboard shortcuts.** Every shortcut in `build_menu` is a
       literal `QKeySequence` — there is no table to edit and nowhere to edit it
       from. Not in the guide's feature list, which is why the guide pass missed
       it. Both of the other two sources found it independently, which is the
@@ -125,7 +171,7 @@ honest, is at `_dng_bytes` in `test_parity.py`.
       (`k9ryjylFA9c`, JAN-784) — and the forum's t707 has a user who lost *"my
       keyboard shortcuts and toolbar modifications"* resetting X8 (JAN-785), so
       X8 had both and both were worth losing sleep over.
-- [ ] **The chrome does not follow the desktop's font scale.** Several chrome
+- [ ] `A-12` **The chrome does not follow the desktop's font scale.** Several chrome
       fonts are set with `setPixelSize` — 10, 11, 18 and 34 px — which is a
       count of device pixels and ignores the desktop's text size entirely, and
       the only zoom anywhere in the app is the guide viewer's own (Ctrl +/−,
@@ -133,14 +179,14 @@ honest, is at `_dng_bytes` in `test_parity.py`.
       are microscopic to the point where they are unusable"* on a Win 11
       laptop, with compatibility mode no help. The answer the thread settled on
       was third-party registry tweaks.
-- [ ] **Reset user settings.** `QSettings` holds the window geometry, the dock
+- [ ] `A-13` **Reset user settings.** `QSettings` holds the window geometry, the dock
       state, the right-hand pin width and the startup-screen tick, and there is
       no way to clear them from inside the app. The forum's standard first
       answer to *any* broken PhotoPlus is X8's own: hold Ctrl at launch and tick
       *"Also delete local settings files"* (t707, and t744 where it is tried
       three times). A saved layout that will not build is a layout you cannot
       get out of.
-- [ ] **A grid, and rulers and guides with it.** There is no grid on this
+- [ ] `A-14` **A grid, and rulers and guides with it.** There is no grid on this
       canvas, no ruler, no guide and no snapping — every `grid` in `paint.py`
       is a NumPy mesh or a Qt layout. The forum's t1183 is a user laying out a
       1920×1080 canvas on a grid with subdivisions and wanting the subdivision
@@ -149,21 +195,21 @@ honest, is at `_dng_bytes` in `test_parity.py`.
 
 ## B. Opening, Saving and Organizing  (guide ch. 2, p. 9)
 
-- [x] Startup Assistant, and it is reachable again afterwards (p. 10) —
+- [x] `B-01` Startup Assistant, and it is reachable again afterwards (p. 10) —
       `test_startup_assistant_reachable`
-- [x] Starting from scratch at a chosen size (p. 12) — `test_starting_from_scratch`
-- [x] Saving a layered document and getting the stack back — names, opacity and
+- [x] `B-02` Starting from scratch at a chosen size (p. 12) — `test_starting_from_scratch`
+- [x] `B-03` Saving a layered document and getting the stack back — names, opacity and
       blend mode intact (p. 18) — `test_project_roundtrip_preserves_the_stack`
-- [x] Placing an image into an open document, as its own layer (p. 19) —
+- [x] `B-04` Placing an image into an open document, as its own layer (p. 19) —
       `test_placing_an_image_adds_a_layer`
-- [x] An asset library to open from — `test_open_from_library`
-- [x] Merge several photos to a panorama, and several exposures to HDR —
+- [x] `B-05` An asset library to open from — `test_open_from_library`
+- [x] `B-06` Merge several photos to a panorama, and several exposures to HDR —
       `test_merge_to_panorama_and_hdr_offered`
-- [x] `.spp` is matched case-insensitively, so Jan's own `passports.Spp`
+- [x] `B-07` `.spp` is matched case-insensitively, so Jan's own `passports.Spp`
       is visible to the file filter — `test_spp_suffixes_are_matched_case_insensitively`
-- [x] A pre-X3 `.Spp` opens, layer by layer, at canvas size —
+- [x] `B-08` A pre-X3 `.Spp` opens, layer by layer, at canvas size —
       `test_spp_reader_reads_a_pre_x3_serif_document`
-- [x] **An X8-era `.spp` opens, layer by layer** — the target version's own
+- [x] `B-09` **An X8-era `.spp` opens, layer by layer** — the target version's own
       container, which is a ZIP of SerifXML parts with its pixels in JPEG XR and
       shares nothing with the pre-X3 one but the extension. Measured over all
       **45** `.spp`/`.Spp` files on this machine: **3 opened** before JAN-786
@@ -171,7 +217,7 @@ honest, is at `_dng_bytes` in `test_parity.py`.
       SerifXML container with no `document.xml`, both declined by name below.
       The reader is `serif/photoplus.py` in `serif-linux` —
       `test_spp_reader_opens_an_x8_serif_asset`
-- [x] The imported stack *is* the document, held against PhotoPlus itself. An
+- [x] `B-10` The imported stack *is* the document, held against PhotoPlus itself. An
       X3-or-later `.spp` carries `flattened.png`, Serif's own render of the whole
       document at its own pixel size, so this is measured rather than inspected:
       read in and composited by this app's own compositor, **all 40** of Serif's
@@ -179,16 +225,16 @@ honest, is at `_dng_bytes` in `test_parity.py`.
       or better and 21 at +0.9999 or better. The four below +0.99 each carry a
       drop shadow this import reports and does not apply, and nothing else —
       `test_spp_stack_matches_serifs_own_flattened_render`
-- [x] Layer offsets, visibility, opacity, blend modes and masks all arrive from
+- [x] `B-11` Layer offsets, visibility, opacity, blend modes and masks all arrive from
       the document rather than being defaulted. All fifteen of Serif's blend
       spellings map to this app's own; Dissolve is the one with no equivalent
       and arrives Normal saying so —
       `test_spp_stack_matches_serifs_own_flattened_render`,
       `test_spp_layer_lands_at_its_stored_offset`
-- [x] A container that still cannot be read is declined by name, saying what is
+- [x] `B-12` A container that still cannot be read is declined by name, saying what is
       wrong and what to do instead, rather than opening an empty window —
       `test_spp_reader_declines_a_container_it_cannot_read_by_name`
-- [ ] Adjustment layers and layer effects inside an X3-or-later `.spp`. Both are
+- [ ] `B-13` Adjustment layers and layer effects inside an X3-or-later `.spp`. Both are
       read and both keep their slot in the stack, so the numbering is the
       document's, but neither is *applied*: 2 of the 40 Serif-shipped assets
       carry a `CAdjustmentLayer` and 30 layers across them carry a `DropShadow`.
@@ -196,22 +242,22 @@ honest, is at `_dng_bytes` in `test_parity.py`.
       left of the residual against Serif's own render lives: 16 of the 40 assets
       carry a drop shadow, most of them score +0.99 or better anyway, and all
       four that do not are among those 16.
-- [ ] Blend Ranges read from an X3-or-later `.spp`. The app has blend-if
+- [ ] `B-14` Blend Ranges read from an X3-or-later `.spp`. The app has blend-if
       (`apply_blend_ranges`) and the container carries a `<BlendRanges>` block on
       every layer; they are not yet joined up.
-- [ ] `.psp` / `.pspimage` import (184 + 45 files in `~/psp-archive`). A
+- [ ] `B-15` `.psp` / `.pspimage` import (184 + 45 files in `~/psp-archive`). A
       different product and a different reader — PaintShop Pro, via
       `paintshop-pro-linux` — and a separate line on purpose, because the card
       calls that archive "Jan's own images as the corpus" and it is not Serif's
       format.
-- [ ] Getting images from TWAIN/WIA devices (p. 17). Windows-only interfaces;
+- [ ] `B-16` Getting images from TWAIN/WIA devices (p. 17). Windows-only interfaces;
       the Linux equivalent is SANE. Declined as written, open as *scanner
       acquisition*.
-- [ ] Using plugins (p. 19) — Photoshop-plugin hosting. No counterpart. X8's own
+- [ ] `B-17` Using plugins (p. 19) — Photoshop-plugin hosting. No counterpart. X8's own
       new-features page goes further than the chapter does and promises *16
       Bits/Channel* Photoshop-compatible plugin support; X3's promo sells plugin
       compatibility as a headline (`LSFf1uYgNbc`).
-- [ ] Organizing photos (p. 20). PhotoPlus's own answer here is to point at
+- [ ] `B-18` Organizing photos (p. 20). PhotoPlus's own answer here is to point at
       PhotoStack, and since JAN-793 (19 Dec 2026) PhotoStack is a mode of this
       application rather than another product — so this box no longer closes by
       naming a second program. **It closes when section L's chapter 2–5 lines
@@ -226,13 +272,13 @@ honest, is at `_dng_bytes` in `test_parity.py`.
       application, not this one, so they sharpen this box rather than add
       boxes: smart albums, image stacks, auto-reorientation on import, an
       editable date-taken for scans, and drag-and-drop ratings and tags.
-- [ ] **Animations.** X8's New Image dialog carries an Animation checkbox, and
+- [ ] `B-19` **Animations.** X8's New Image dialog carries an Animation checkbox, and
       an animation opens in its own window (guide pp. 11–13); both the X6 and
       the X5-era workspace tours open the startup wizard on "new animation"
       (`2jiutzJSKvw`, `5ON9j4MmypQ`). `paint.py` has no frame document and no
       animated export — the one `QVariantAnimation` in it animates the
       *interface*, not a picture.
-- [ ] **Batch processing a folder of files**: resize, convert and rename a whole
+- [ ] `B-20` **Batch processing a folder of files**: resize, convert and rename a whole
       set in one pass. None: the word `batch` occurs once in `paint.py`, in a
       comment about brush dabs, and every adjustment, filter and resize in
       **D**–**F** applies to the open document and nothing else. Rule 2 carries
@@ -246,54 +292,54 @@ honest, is at `_dng_bytes` in `test_parity.py`.
 
 ## C. Layers, Masks and Blending  (guide ch. 3, p. 21)
 
-- [x] Add and delete a layer (p. 22) — `test_add_and_delete_a_layer`
-- [x] Duplicate a layer — `test_duplicate_a_layer`
-- [x] Reorder a layer in the stack (p. 24) — `test_reorder_a_layer`
-- [x] Merge down (p. 25) — `test_merge_down_collapses_two_into_one`
-- [x] Layer opacity, honoured in the composite and not merely stored (p. 26) —
+- [x] `C-01` Add and delete a layer (p. 22) — `test_add_and_delete_a_layer`
+- [x] `C-02` Duplicate a layer — `test_duplicate_a_layer`
+- [x] `C-03` Reorder a layer in the stack (p. 24) — `test_reorder_a_layer`
+- [x] `C-04` Merge down (p. 25) — `test_merge_down_collapses_two_into_one`
+- [x] `C-05` Layer opacity, honoured in the composite and not merely stored (p. 26) —
       `test_opacity_is_honoured_in_the_composite`
-- [x] Layer visibility — `test_hidden_layer_leaves_the_composite_alone`
-- [x] Add a mask, and apply it to the pixels (p. 28) — `test_add_a_mask_and_apply_it`
-- [x] A mask from the current selection (p. 29) — `test_mask_from_selection`
-- [x] A black mask hides the layer, i.e. masks are composited —
+- [x] `C-06` Layer visibility — `test_hidden_layer_leaves_the_composite_alone`
+- [x] `C-07` Add a mask, and apply it to the pixels (p. 28) — `test_add_a_mask_and_apply_it`
+- [x] `C-08` A mask from the current selection (p. 29) — `test_mask_from_selection`
+- [x] `C-09` A black mask hides the layer, i.e. masks are composited —
       `test_a_black_mask_hides_the_layer`
-- [x] The guide's blend-mode set, de-duplicated (p. 30) —
+- [x] `C-10` The guide's blend-mode set, de-duplicated (p. 30) —
       `test_blend_mode_count_covers_the_guide`
-- [x] Multiply darkens and Screen lightens, through the real compositor —
+- [x] `C-11` Multiply darkens and Screen lightens, through the real compositor —
       `test_multiply_darkens_and_screen_lightens`
-- [x] The four non-separable modes (hue, saturation, colour, luminosity)
+- [x] `C-12` The four non-separable modes (hue, saturation, colour, luminosity)
       transfer luma per the W3C rule, rather than blending channel-wise —
       `test_non_separable_blends_respect_luminosity`
-- [x] X8's two added modes are present *and* arithmetically right: Linear Burn
+- [x] `C-13` X8's two added modes are present *and* arithmetically right: Linear Burn
       darkens through `blend_arrays` rather than merely appearing in the list —
       `test_x8_linear_burn_and_linear_light`
-- [x] Layer groups, composited as a unit — `test_layer_groups`
-- [x] Every case in `test_parity.py` is cited by some box here, and every case
+- [x] `C-14` Layer groups, composited as a unit — `test_layer_groups`
+- [x] `C-15` Every case in `test_parity.py` is cited by some box here, and every case
       cited here exists — checked both ways round rather than asserted —
       `test_every_case_is_cited_and_every_citation_exists`
-- [x] Layer offsets: an imported layer smaller than the canvas is placed where
+- [x] `C-16` Layer offsets: an imported layer smaller than the canvas is placed where
       the document put it, not at the top-left. Negative offsets included —
       Serif's own assets run to (-976, -1025) —
       `test_spp_layer_lands_at_its_stored_offset`
-- [ ] Layer offsets out of a **pre-X3** `.Spp`. The X3-or-later container keeps
+- [ ] `C-17` Layer offsets out of a **pre-X3** `.Spp`. The X3-or-later container keeps
       the offset in each layer's `Transform` and that is read; no field in
       `CLayer::Serialize` has been identified as one, and Jan's single pre-X3
       document is one full-canvas layer, so nothing in that tier could catch a
       wrong answer. Such a layer is still placed at the top-left and
       `spp_document` still says so as a note.
-- [ ] **Clip to Layer Below.** Right-click an adjustment layer and the
+- [ ] `C-18` **Clip to Layer Below.** Right-click an adjustment layer and the
       adjustment stops affecting the whole composite and affects only the one
       layer beneath it (`mE8b6UqWcIQ`). It is datable: `sZ1H8nLu-sU` is a video
       *about working around its absence in X4*, so it arrived in X5 and X8 has
       had it for three releases. `clip_to` appears nowhere in `paint.py`. This
       is the mechanism the second open box in **D** is missing.
-- [ ] Reveal All / Hide All as mask commands — Layers ▸ Mask ▸ Add ▸ Hide All,
+- [ ] `C-19` Reveal All / Hide All as mask commands — Layers ▸ Mask ▸ Add ▸ Hide All,
       then paint white to let the layer through (`S8U00gKD4Yc`, `lT2MEI0iw70`) —
       and the rule three videos state outright, that an adjustment layer arrives
       with a reveal-all mask already on it (`hMbp4JOfTFk`, `l3t2PS2x9D0`,
       `JGQ38Vv1hlM`). Masks here are added blank or from a selection; there is
       no all-black or all-white command and no mask by default.
-- [ ] **A layer's pixels cannot be moved at all, and this is the biggest thing
+- [ ] `C-20` **A layer's pixels cannot be moved at all, and this is the biggest thing
       the forum found.** There is no Move tool among the rail's 26, and
       `build_transform` — the whole of Free Transform's matrix — takes a scale,
       an angle and a skew and **no translation**, so its nine handles can make a
@@ -306,7 +352,7 @@ honest, is at `_dng_bytes` in `test_parity.py`.
       reposition the new layer as required"* — two A4 photos side by side on
       A3), t630 (*"Paste this onto the larger image, suitably positioned and
       sized"*), t811 (*"The new Layer can be moved to wherever you want it"*).
-- [ ] **The clipboard.** The Edit menu holds Undo and Redo and nothing else —
+- [ ] `C-21` **The clipboard.** The Edit menu holds Undo and Redo and nothing else —
       no Cut, no Copy, no Paste, no Paste as New Layer — and `paint.py` never
       touches `QApplication.clipboard()`. The app's own hover text says
       otherwise: `CONTROL_HINTS['edit']` reads *"Undo, the clipboard, and the
@@ -315,14 +361,14 @@ honest, is at `_dng_bytes` in `test_parity.py`.
       three topics as the box above reach for Ctrl+C and Ctrl+L by name, and
       t811's whole thread is two helpers talking a user through a copy/paste
       that cannot be performed here.
-- [ ] **A selection from a layer's own transparency.** Ctrl-clicking a layer
+- [ ] `C-22` **A selection from a layer's own transparency.** Ctrl-clicking a layer
       thumbnail to get a selection of its opaque pixels — the first thing
       t242's helper reaches for, and the quickest route to the register's
       already-ticked mask-from-selection. The Magic Wand gets there on a flat
       shape, which is the other half of the same answer, so t242's workflow does
       complete; what is missing is the exact one-click route and the only one
       that is reliable on an anti-aliased edge.
-- [ ] **Disabling a mask without deleting it, and the mask/layer link.** A
+- [ ] `C-23` **Disabling a mask without deleting it, and the mask/layer link.** A
       mask can be added, edited, applied and deleted; it cannot be switched off
       and left in place, and nothing links it to the layer's position (there
       being no position — see above). t272's author fixed his export by
@@ -332,55 +378,55 @@ honest, is at `_dng_bytes` in `test_parity.py`.
 
 ## D. Making Image Adjustments  (guide ch. 4, p. 31)
 
-- [x] The Adjust menu carries the guide's own list (p. 32) —
+- [x] `D-01` The Adjust menu carries the guide's own list (p. 32) —
       `test_adjust_menu_carries_the_guide_list`
-- [x] Greyscale — `test_greyscale_flattens_the_channels`
-- [x] Invert, and it is its own inverse — `test_invert_is_its_own_inverse`
-- [x] Sepia — `test_sepia_warms_a_grey`
-- [x] Brightness — `test_brightness_lightens`
-- [x] Contrast — `test_contrast_pushes_the_ends_apart`
-- [x] Levels: black point clips the dark end (p. 33) —
+- [x] `D-02` Greyscale — `test_greyscale_flattens_the_channels`
+- [x] `D-03` Invert, and it is its own inverse — `test_invert_is_its_own_inverse`
+- [x] `D-04` Sepia — `test_sepia_warms_a_grey`
+- [x] `D-05` Brightness — `test_brightness_lightens`
+- [x] `D-06` Contrast — `test_contrast_pushes_the_ends_apart`
+- [x] `D-07` Levels: black point clips the dark end (p. 33) —
       `test_levels_clips_the_black_point`
-- [x] Levels: gamma lifts the midtones — `test_levels_gamma_lifts_the_midtones`
-- [x] Curves: an identity LUT is a true no-op — `test_curves_identity_changes_nothing`
-- [x] Curves: an inverting LUT inverts — `test_curves_inversion_lut_inverts`
-- [x] Hue shift — `test_hue_shift_moves_the_hue`
-- [x] Saturation — `test_saturation_to_zero_is_grey`
-- [x] Vibrance, and it spares the already-saturated — which is the whole
+- [x] `D-08` Levels: gamma lifts the midtones — `test_levels_gamma_lifts_the_midtones`
+- [x] `D-09` Curves: an identity LUT is a true no-op — `test_curves_identity_changes_nothing`
+- [x] `D-10` Curves: an inverting LUT inverts — `test_curves_inversion_lut_inverts`
+- [x] `D-11` Hue shift — `test_hue_shift_moves_the_hue`
+- [x] `D-12` Saturation — `test_saturation_to_zero_is_grey`
+- [x] `D-13` Vibrance, and it spares the already-saturated — which is the whole
       difference from Saturation and the reason X8 ships both —
       `test_vibrance_spares_the_already_saturated`
-- [x] Threshold — `test_threshold_is_two_valued`
-- [x] Posterize — `test_posterize_reduces_the_level_count`
-- [x] Colour temperature, both directions — `test_colour_temperature_warms_and_cools`
-- [x] Colour balance — `test_colour_balance_moves_one_axis`
-- [x] Channel mixer, full 3×3 (p. 34) — `test_channel_mixer_swaps_channels`
-- [x] Channel mixer's monochrome mode — `test_channel_mixer_mono_flattens_the_channels`
-- [x] Shadow / Highlight — `test_shadow_highlight_lifts_the_shadows`
-- [x] Selective Colour, by CMYK percentages per colour family —
+- [x] `D-14` Threshold — `test_threshold_is_two_valued`
+- [x] `D-15` Posterize — `test_posterize_reduces_the_level_count`
+- [x] `D-16` Colour temperature, both directions — `test_colour_temperature_warms_and_cools`
+- [x] `D-17` Colour balance — `test_colour_balance_moves_one_axis`
+- [x] `D-18` Channel mixer, full 3×3 (p. 34) — `test_channel_mixer_swaps_channels`
+- [x] `D-19` Channel mixer's monochrome mode — `test_channel_mixer_mono_flattens_the_channels`
+- [x] `D-20` Shadow / Highlight — `test_shadow_highlight_lifts_the_shadows`
+- [x] `D-21` Selective Colour, by CMYK percentages per colour family —
       `test_selective_colour_nudges_one_family`
-- [x] Gradient Map — `test_gradient_map_recolours_by_luminance`
-- [x] Auto Contrast and Equalize — `test_auto_contrast_and_equalize_run`
-- [x] Adjustment layers are non-destructive: the pixels underneath do not
+- [x] `D-22` Gradient Map — `test_gradient_map_recolours_by_luminance`
+- [x] `D-23` Auto Contrast and Equalize — `test_auto_contrast_and_equalize_run`
+- [x] `D-24` Adjustment layers are non-destructive: the pixels underneath do not
       change, only the composite does (p. 35) —
       `test_adjustment_layers_are_non_destructive`
-- [x] Every adjustment-layer type in the submenu builds a working adjustment —
+- [x] `D-25` Every adjustment-layer type in the submenu builds a working adjustment —
       `test_every_adjustment_layer_type_builds_a_callable`
-- [x] PhotoFix studio (p. 43) — `test_photofix_studio_runs_a_pass`
-- [x] PhotoFix Auto proposes settings — `test_photofix_auto_proposes_settings`
-- [x] Lens correction keeps the frame (p. 41) — `test_lens_correction_keeps_the_frame`
-- [x] Lens correction's vignette darkens the corners —
+- [x] `D-26` PhotoFix studio (p. 43) — `test_photofix_studio_runs_a_pass`
+- [x] `D-27` PhotoFix Auto proposes settings — `test_photofix_auto_proposes_settings`
+- [x] `D-28` Lens correction keeps the frame (p. 41) — `test_lens_correction_keeps_the_frame`
+- [x] `D-29` Lens correction's vignette darkens the corners —
       `test_lens_correction_vignette_darkens_the_corners`
-- [x] Lens Correction Studio is reachable — `test_lens_correction_studio_reachable`
-- [x] Adjustment layers restricted by a mask: the adjustment reaches only where
+- [x] `D-30` Lens Correction Studio is reachable — `test_lens_correction_studio_reachable`
+- [x] `D-31` Adjustment layers restricted by a mask: the adjustment reaches only where
       the mask reveals, and the layers below are still untouched —
       `test_an_adjustment_layer_mask_restricts_it_to_the_masked_area`
-- [x] …through the Layers panel's own Add Mask, with the brush redirected to the
+- [x] `D-32` …through the Layers panel's own Add Mask, with the brush redirected to the
       mask — `test_an_adjustment_layer_takes_a_mask_from_the_layers_panel`
-- [x] …or from the selection —
+- [x] `D-33` …or from the selection —
       `test_an_adjustment_layer_mask_from_a_selection_follows_the_selection`
-- [x] A partial (feathered) mask gives a partial adjustment, not an on/off one —
+- [x] `D-34` A partial (feathered) mask gives a partial adjustment, not an on/off one —
       `test_a_partial_adjustment_layer_mask_gives_a_partial_adjustment`
-- [ ] **Makeover Studio** — a guided retouch studio that sequences whiten
+- [ ] `D-35` **Makeover Studio** — a guided retouch studio that sequences whiten
       teeth, remove blemishes, dark circles, smooth skin and suntan, with a
       "show me how" for each and a "do this for me" that carries the step out.
       X8's own promo names it beside Surface Blur and the Clone tool
@@ -390,11 +436,11 @@ honest, is at `_dng_bytes` in `test_parity.py`.
       sequences them is absent. Carried by rule 2 — but note that the witness
       is the X8 video, which makes this the one rule-2 line with target-version
       evidence behind it.
-- [ ] PhotoFix's own masking: a mask brush with Select and Protect modes and a
+- [ ] `D-36` PhotoFix's own masking: a mask brush with Select and Protect modes and a
       green overlay (`V1PHl6wOydc`), and the gradient masks X7 added to fade an
       adjustment into the photo (`oj_VRbfU7Wg`). The studio is ticked above;
       limiting what it touches is not in it.
-- [ ] Two X8 mechanisms for aiming an adjustment that are *not* the mask above,
+- [ ] `D-37` Two X8 mechanisms for aiming an adjustment that are *not* the mask above,
       and both stay open in **C**: the reveal-all mask every adjustment layer is
       created with, and Clip to Layer Below. Masking works; arriving already
       masked, and restricting to exactly one layer rather than the composite
@@ -409,47 +455,47 @@ Studio as the professional case (`A0FBv46J1v0`, `aPFQvDvBZfc`, `k9ryjylFA9c`,
 and Canon raw directly as why he uses it (`xJfYotsghSE`, JAN-784). JAN-789
 closed it.
 
-- [x] A camera raw file decodes to a picture, and the colour filter array is
+- [x] `D-38` A camera raw file decodes to a picture, and the colour filter array is
       read off the file — `test_a_raw_file_decodes_to_a_picture`
-- [x] The guide's extensions route to the raw path, and `.png`/`.jpg`/`.spp` do
+- [x] `D-39` The guide's extensions route to the raw path, and `.png`/`.jpg`/`.spp` do
       not — `test_the_open_path_recognises_the_raw_extensions`
-- [x] Opening one builds a real document, under `.dng`, `.cr2` and `.nef` alike
+- [x] `D-40` Opening one builds a real document, under `.dng`, `.cr2` and `.nef` alike
       — `test_opening_a_raw_file_builds_a_document`
-- [x] What Import Raw was set to is what ends up in the document —
+- [x] `D-41` What Import Raw was set to is what ends up in the document —
       `test_the_import_raw_settings_and_not_qts_defaults_are_what_open`
-- [x] Import Raw is on the File menu — `test_import_raw_is_on_the_file_menu`
-- [x] The dialog develops a preview, reads a histogram off it, and reports the
+- [x] `D-42` Import Raw is on the File menu — `test_import_raw_is_on_the_file_menu`
+- [x] `D-43` The dialog develops a preview, reads a histogram off it, and reports the
       size, the sensor and the clipping —
       `test_the_import_raw_dialog_builds_over_a_raw_file`
-- [x] All five of the guide's filters have a box, each enables and collapses on
+- [x] `D-44` All five of the guide's filters have a box, each enables and collapses on
       its own, and the boxes are what the decoder is told (p. 40) —
       `test_every_import_raw_filter_is_in_the_dialog_and_reaches_the_decoder`
-- [x] An enabled filter left alone is not the same as a disabled one, which is
+- [x] `D-45` An enabled filter left alone is not the same as a disabled one, which is
       what a per-filter Enable means —
       `test_a_disabled_filter_is_not_an_identity_filter`
-- [x] White balance moves the colour cast, and the as-shot multipliers come off
+- [x] `D-46` White balance moves the colour cast, and the as-shot multipliers come off
       the file — `test_white_balance_moves_the_colour_cast`
-- [x] As shot, Auto and Daylight are three different white balances —
+- [x] `D-47` As shot, Auto and Daylight are three different white balances —
       `test_the_white_balance_sources_are_not_all_the_same_develop`
-- [x] Lighting's exposure runs in stops — `test_raw_exposure_runs_in_stops`
-- [x] The guide's levels preprocessing (p. 39) is on by default and lifts an
+- [x] `D-48` Lighting's exposure runs in stops — `test_raw_exposure_runs_in_stops`
+- [x] `D-49` The guide's levels preprocessing (p. 39) is on by default and lifts an
       underexposed shot — `test_raw_auto_levelling_is_the_guides_preprocessing`
-- [x] Highlight recovery recovers a blown highlight —
+- [x] `D-50` Highlight recovery recovers a blown highlight —
       `test_highlight_recovery_changes_the_blown_corner`
-- [x] The histogram reports highlight clipping as a figure, which is what the
+- [x] `D-51` The histogram reports highlight clipping as a figure, which is what the
       guide asks it for — `test_the_histogram_reports_highlight_clipping`
-- [x] Noise reduction, before demosaic where the noise is —
+- [x] `D-52` Noise reduction, before demosaic where the noise is —
       `test_raw_noise_reduction_changes_the_pixels`
-- [x] Chromatic aberration removal —
+- [x] `D-53` Chromatic aberration removal —
       `test_raw_chromatic_aberration_rescales_the_outer_channels`
-- [x] Output Format ▸ Bit Depth, 16 by default and 8 on request (p. 40) —
+- [x] `D-54` Output Format ▸ Bit Depth, 16 by default and 8 on request (p. 40) —
       `test_the_output_bit_depth_is_honoured`
-- [x] Output Format ▸ Colour Space: sRGB, AdobeRGB, ProPhoto and WideGamut are
+- [x] `D-55` Output Format ▸ Colour Space: sRGB, AdobeRGB, ProPhoto and WideGamut are
       four different develops — `test_the_output_colour_space_is_honoured`
-- [x] With no decoder installed the file still opens, marked undeveloped, and
+- [x] `D-56` With no decoder installed the file still opens, marked undeveloped, and
       the message names what to install —
       `test_without_a_decoder_the_raw_file_still_opens_undeveloped`
-- [ ] **A 16-bits/channel document *from a raw file*.** The guide (p. 39) says
+- [ ] `D-57` **A 16-bits/channel document *from a raw file*.** The guide (p. 39) says
       opening a 16-bit raw automatically adopts a 16-bits/channel colour mode.
       The develop runs at 16 bits and the histogram and the clipping figure are
       read off that, and the document is still brought down to 8 and says so.
@@ -461,11 +507,11 @@ closed it.
       `convertToFormat(Format_ARGB32)`, which is 8-bit by construction. So this
       is no longer a missing mode waiting on another card; it is two finished
       halves not yet joined, and the join is the whole of it.
-- [ ] **Import Raw's multi-file queue.** The guide (p. 39) loads the next raw
+- [ ] `D-58` **Import Raw's multi-file queue.** The guide (p. 39) loads the next raw
       file automatically until all are loaded. PAINTcanvas holds one document at
       a time, so what a second one means here is a decision, not an omission, and
       it is not taken in this pass.
-- [ ] **Drag and drop a raw file onto the window** (p. 39). The app accepts no
+- [ ] `D-59` **Drag and drop a raw file onto the window** (p. 39). The app accepts no
       drops of any kind, raw or otherwise, so this is not a raw gap. Offscreen
       cannot answer it either.
 
@@ -486,76 +532,76 @@ it got into the file itself on day one.
 
 ## E. Adding Image Effects  (guide ch. 5, p. 47)
 
-- [x] The Filter menu carries the guide's list — `test_filter_menu_carries_the_guide_list`
-- [x] Gaussian blur actually softens an edge — `test_gaussian_blur_softens_an_edge`
-- [x] Unsharp mask — `test_unsharp_mask_keeps_the_size`
-- [x] Median / Despeckle removes a hot pixel — `test_median_removes_a_single_hot_pixel`
-- [x] Find Edges marks the edge and leaves the flat alone —
+- [x] `E-01` The Filter menu carries the guide's list — `test_filter_menu_carries_the_guide_list`
+- [x] `E-02` Gaussian blur actually softens an edge — `test_gaussian_blur_softens_an_edge`
+- [x] `E-03` Unsharp mask — `test_unsharp_mask_keeps_the_size`
+- [x] `E-04` Median / Despeckle removes a hot pixel — `test_median_removes_a_single_hot_pixel`
+- [x] `E-05` Find Edges marks the edge and leaves the flat alone —
       `test_find_edges_marks_the_edge_and_not_the_flat`
-- [x] Surface Blur is edge-preserving — it moves a pixel at a hard edge *less*
+- [x] `E-06` Surface Blur is edge-preserving — it moves a pixel at a hard edge *less*
       than a Gaussian of the same radius, which is the only thing that
       distinguishes the two — `test_surface_blur_is_edge_preserving`
-- [x] Add Noise, monochrome — `test_add_noise_mono_is_monochrome`
-- [x] Add Noise, colour — `test_add_noise_colour_is_not_monochrome`
-- [x] Filter Gallery (p. 53) — `test_filter_gallery_reachable`
-- [x] All eight 2D layer effects render (p. 56) — `test_2d_layer_effects_all_eight_render`
-- [x] Bevels & edges, Distort and Textures effect groups —
+- [x] `E-07` Add Noise, monochrome — `test_add_noise_mono_is_monochrome`
+- [x] `E-08` Add Noise, colour — `test_add_noise_colour_is_not_monochrome`
+- [x] `E-09` Filter Gallery (p. 53) — `test_filter_gallery_reachable`
+- [x] `E-10` All eight 2D layer effects render (p. 56) — `test_2d_layer_effects_all_eight_render`
+- [x] `E-11` Bevels & edges, Distort and Textures effect groups —
       `test_effects_menu_has_bevels_distort_and_textures`
-- [x] A Warp Studio counterpart — Liquify Studio (p. 59) —
+- [x] `E-12` A Warp Studio counterpart — Liquify Studio (p. 59) —
       `test_warp_studio_counterpart_is_reachable`
-- [x] Lens flare — `test_lens_flare_adds_light`
-- [x] Defringe / matting keeps the frame — `test_defringe_matting_keeps_the_frame`
-- [x] **Filter layers (p. 48)**, under Layer ▸ Add Filter Layer —
+- [x] `E-13` Lens flare — `test_lens_flare_adds_light`
+- [x] `E-14` Defringe / matting keeps the frame — `test_defringe_matting_keeps_the_frame`
+- [x] `E-15` **Filter layers (p. 48)**, under Layer ▸ Add Filter Layer —
       `test_filter_layer_menu_offers_the_guide_filters`
-- [x] …and they are non-destructive: the filter is in the stack, so the pixels
+- [x] `E-16` …and they are non-destructive: the filter is in the stack, so the pixels
       underneath are untouched and only the composite is filtered —
       `test_filter_layers_are_non_destructive`
-- [x] …and they stay re-editable: drop the radius on a filter layer already in
+- [x] `E-17` …and they stay re-editable: drop the radius on a filter layer already in
       the stack and the composite follows, with no second application and no
       undo — `test_filter_layer_is_re_editable_after_the_fact`
-- [x] Every filter-layer type resolves to a working filter, not merely to
+- [x] `E-18` Every filter-layer type resolves to a working filter, not merely to
       something callable — `test_every_filter_layer_type_builds_a_working_filter`
-- [x] A filter layer survives a `.pcanvas` round trip, because re-editable only
+- [x] `E-19` A filter layer survives a `.pcanvas` round trip, because re-editable only
       until the file closes is not re-editable —
       `test_filter_layer_survives_a_project_round_trip`
-- [x] **3D layer effects (p. 58)**, under Effects ▸ 3D Layer Effects —
+- [x] `E-20` **3D layer effects (p. 58)**, under Effects ▸ 3D Layer Effects —
       `test_3d_layer_effects_are_reachable`
-- [x] Bump Map takes its height from the layer's own luminance, so a tonal ramp
+- [x] `E-21` Bump Map takes its height from the layer's own luminance, so a tonal ramp
       comes back with relief and a flat layer has no height field at all —
       `test_3d_bump_map_lights_the_layers_own_luminance`
-- [x] Pattern Map is the other height source, and the difference is exactly
+- [x] `E-22` Pattern Map is the other height source, and the difference is exactly
       that it reliefs a layer holding no variation of its own; every pattern in
       the gallery does — `test_3d_pattern_map_reliefs_a_flat_layer`
-- [x] The 3D lighting model on its own: move the light to the opposite bearing
+- [x] `E-23` The 3D lighting model on its own: move the light to the opposite bearing
       and the render changes, and at depth 0 there is no surface so the same two
       bearings render identically — `test_3d_lighting_model_answers_to_the_light`
-- [x] **Effects as re-editable layer *properties*** rather than one-shot
+- [x] `E-24` **Effects as re-editable layer *properties*** rather than one-shot
       applications: the effect sits on the layer, the layer's own pixels are
       never written, and switching it off returns the composite to the plain
       layer — which is the test the Effects menu's destructive dialogs cannot
       pass — `test_layer_effects_are_re_editable_properties`
-- [x] …with a stack editor that adds, reorders, switches off and retunes each
+- [x] `E-25` …with a stack editor that adds, reorders, switches off and retunes each
       of the ten kinds, and whose Cancel takes a just-added effect back off —
       `test_layer_effect_stack_editor_opens_every_kind`
-- [x] …and selecting the other effect in the stack shows its controls and only
+- [x] `E-26` …and selecting the other effect in the stack shows its controls and only
       its controls —
       `test_layer_effect_editor_shows_only_the_selected_effects_rows`
-- [x] …and the stack round-trips through a project, order, params and off-flag
+- [x] `E-27` …and the stack round-trips through a project, order, params and off-flag
       alike, while an effect-free layer grows no `effects` key —
       `test_layer_effect_stack_round_trips_through_a_project`
-- [x] …and bakes down on a merge, because the effects belong to that layer's
+- [x] `E-28` …and bakes down on a merge, because the effects belong to that layer's
       own pixels — `test_layer_effects_bake_down_on_merge`
-- [ ] A Layer Effects *library*: a tab of saved effect combinations in user
+- [ ] `E-29` A Layer Effects *library*: a tab of saved effect combinations in user
       categories, with "add the current layer's effects" to put a new one into
       it and a click to apply one (`AgC_GA6Kt1A`). The eight 2D effects are
       ticked above; there is nowhere to save a combination of them by name.
-- [ ] A Spherize / polar-coordinate distort. Effects ▸ Distort holds Motion
+- [ ] `E-30` A Spherize / polar-coordinate distort. Effects ▸ Distort holds Motion
       Trail, Twirl, Depth of Field and Liquify Studio; a sphere is the one
       classic warp of the set that is absent. The forum's t655 wants a sphere
       montage, had notes for doing it in PhotoPlus and lost them, and the
       thread's only answer is a Photoshop video. Liquify can be driven there by
       hand, which is why this is small.
-- [ ] **How a filter layer presents itself**, which is the part of the
+- [ ] `E-31` **How a filter layer presents itself**, which is the part of the
       most-demonstrated feature in the video set that the mechanism above does
       not cover. Ten of the 88 say "filter layer" in so many words
       (`ycdIFAO5UHQ`, `t1dDZxXi5qY`, `3S7QzLsfJik`, `pmsJbKEOZRk`,
@@ -575,34 +621,34 @@ it got into the file itself on day one.
 
 ## F. Manipulating Images  (guide ch. 6, p. 61)
 
-- [x] Select all and deselect (p. 62) — `test_select_all_and_deselect`
-- [x] Invert a selection, and a full selection inverts to nothing (p. 64) —
+- [x] `F-01` Select all and deselect (p. 62) — `test_select_all_and_deselect`
+- [x] `F-02` Invert a selection, and a full selection inverts to nothing (p. 64) —
       `test_invert_a_selection`
-- [x] Grow and shrink a selection — `test_grow_and_shrink_a_selection`
-- [x] Feather a selection — `test_feather_a_selection`
-- [x] Magic wand selects by colour, and does not leak past the boundary
+- [x] `F-03` Grow and shrink a selection — `test_grow_and_shrink_a_selection`
+- [x] `F-04` Feather a selection — `test_feather_a_selection`
+- [x] `F-05` Magic wand selects by colour, and does not leak past the boundary
       (p. 63) — `test_magic_wand_selects_by_colour`
-- [x] Resize image (p. 65) — `test_resize_image_changes_the_document`
-- [x] Canvas size is not image size: growing the page does not rescale the
+- [x] `F-06` Resize image (p. 65) — `test_resize_image_changes_the_document`
+- [x] `F-07` Canvas size is not image size: growing the page does not rescale the
       picture — `test_canvas_size_is_not_image_size`
-- [x] Smart enlarge — `test_smart_enlarge_upscales`
-- [x] Rotate 90°, axes swapped (p. 76) — `test_rotate_ninety_swaps_the_axes`
-- [x] Rotate 180°, axes kept — `test_rotate_one_eighty_keeps_the_axes`
-- [x] Flip horizontally, pixels actually mirrored —
+- [x] `F-08` Smart enlarge — `test_smart_enlarge_upscales`
+- [x] `F-09` Rotate 90°, axes swapped (p. 76) — `test_rotate_ninety_swaps_the_axes`
+- [x] `F-10` Rotate 180°, axes kept — `test_rotate_one_eighty_keeps_the_axes`
+- [x] `F-11` Flip horizontally, pixels actually mirrored —
       `test_flip_horizontal_mirrors_the_pixels`
-- [x] Crop to selection (p. 69) — `test_crop_to_selection_shrinks_the_document`
-- [x] Trim a transparent border (p. 75) — `test_trim_removes_a_transparent_border`
-- [x] Straighten (p. 68) — `test_straighten_runs`
-- [x] Cutout Studio reachable (p. 77) — `test_cutout_studio_reachable`
-- [x] Cutout erases the background to transparency and spares the subject —
+- [x] `F-12` Crop to selection (p. 69) — `test_crop_to_selection_shrinks_the_document`
+- [x] `F-13` Trim a transparent border (p. 75) — `test_trim_removes_a_transparent_border`
+- [x] `F-14` Straighten (p. 68) — `test_straighten_runs`
+- [x] `F-15` Cutout Studio reachable (p. 77) — `test_cutout_studio_reachable`
+- [x] `F-16` Cutout erases the background to transparency and spares the subject —
       `test_cutout_erases_to_transparency`
-- [x] Smart Mask — `test_smart_mask_reachable`
-- [x] Undo restores the pixels — `test_undo_restores_the_pixels`
-- [x] Redo puts them back — `test_redo_puts_it_back`
-- [x] An adjustment stays inside the selection and does not leak outside it —
+- [x] `F-17` Smart Mask — `test_smart_mask_reachable`
+- [x] `F-18` Undo restores the pixels — `test_undo_restores_the_pixels`
+- [x] `F-19` Redo puts them back — `test_redo_puts_it_back`
+- [x] `F-20` An adjustment stays inside the selection and does not leak outside it —
       the guide's rule throughout chapter 4 —
       `test_an_adjustment_stays_inside_the_selection`
-- [ ] A named crop *definition* with a stored aspect and output size (guide
+- [ ] `F-21` A named crop *definition* with a stored aspect and output size (guide
       p. 71, and one of X8's new features). The crop tool is free-form with
       handles; there is no preset list. X8's promo is specific about what the
       re-engineered crop does — live feedback as the area moves, and cropping
@@ -611,13 +657,13 @@ it got into the file itself on day one.
       8×10 chosen to match a picture frame (`_bD1BIZMqkQ`), a print-size
       drop-down in Quick Fix Studio (`F-kXQJumhas`) and an aspect-ratio list
       inside PhotoFix (`Oe89gINXDLY`, `KwoXqa0NAmc`).
-- [ ] **Non-destructive crop**: re-cropping reveals the area the first crop
+- [ ] `F-22` **Non-destructive crop**: re-cropping reveals the area the first crop
       discarded. X6 shipped it as a headline — "click Reveal All and perform
       your crop again", even after several later edits (`ITtAIRbyyQk`,
       `6PKZkKTci4A`) — `8Opq6ubxZaQ` shows it *on by default* with a
       "destructive" checkbox to turn it off, and X8 re-engineered the tool
       around it (`2WC0JceVHho`). Crop here throws the pixels away.
-- [ ] Straightening against a drawn reference line rather than a typed angle
+- [ ] `F-23` Straightening against a drawn reference line rather than a typed angle
       (p. 68). `straighten(angle)` takes the number; the guide draws the line,
       and so do `ycdIFAO5UHQ`, `V1PHl6wOydc`, `KwoXqa0NAmc`, `F-kXQJumhas` and
       — inside Lens Correction — `gz8jkgv_uVk`. Where a typed angle appears at
@@ -625,9 +671,9 @@ it got into the file itself on day one.
 
 ## G. Painting, Drawing and Text  (guide ch. 7, p. 79)
 
-- [x] Brush and eraser (pp. 80–81) — `test_brush_and_eraser_are_tools`
-- [x] A brush stroke puts paint on the layer — `test_a_brush_stroke_puts_paint_on_the_layer`
-- [x] An eraser stroke takes it off — **on a standard layer, to transparency**
+- [x] `G-01` Brush and eraser (pp. 80–81) — `test_brush_and_eraser_are_tools`
+- [x] `G-02` A brush stroke puts paint on the layer — `test_a_brush_stroke_puts_paint_on_the_layer`
+- [x] `G-03` An eraser stroke takes it off — **on a standard layer, to transparency**
       (p. 83, "On other layers, they expose transparency") —
       `test_an_eraser_stroke_takes_paint_off`. This box used to read just "an
       eraser stroke takes it off", and its case built a one-layer document whose
@@ -638,69 +684,69 @@ it got into the file itself on day one.
       [`BACKGROUND-LAYER.md`](BACKGROUND-LAYER.md)) the sentence p. 83 actually
       writes is a conditional, and one box cannot hold a conditional. So it is
       two boxes, one per branch, with the assertion unchanged.
-- [x] Flood fill (p. 84) — `test_flood_fill_fills_a_region`
-- [x] Flood fill respects a boundary and does not escape it —
+- [x] `G-04` Flood fill (p. 84) — `test_flood_fill_fills_a_region`
+- [x] `G-05` Flood fill respects a boundary and does not escape it —
       `test_flood_fill_respects_a_boundary`
-- [x] Gradient fill — `test_gradient_fill_is_a_gradient`
-- [x] Line, rectangle and ellipse tools (p. 89) — `test_shape_tools_cover_the_guide`
-- [x] Clone tool, with a Ctrl-click source (p. 88) — `test_clone_tool_present`
-- [x] Text stays text: a text layer can be re-edited after the fact (p. 95) —
+- [x] `G-06` Gradient fill — `test_gradient_fill_is_a_gradient`
+- [x] `G-07` Line, rectangle and ellipse tools (p. 89) — `test_shape_tools_cover_the_guide`
+- [x] `G-08` Clone tool, with a Ctrl-click source (p. 88) — `test_clone_tool_present`
+- [x] `G-09` Text stays text: a text layer can be re-edited after the fact (p. 95) —
       `test_text_layer_stays_editable`
-- [x] And it renders ink rather than an empty layer — `test_text_renders_ink`
-- [x] The retouch set: dodge, burn, heal, sponge, red-eye —
+- [x] `G-10` And it renders ink rather than an empty layer — `test_text_renders_ink`
+- [x] `G-11` The retouch set: dodge, burn, heal, sponge, red-eye —
       `test_retouch_tools_cover_the_guide`
-- [x] Red-eye removal takes the red out — `test_red_eye_takes_the_red_out`
-- [x] **Editable vector shapes (p. 89).** A QuickShape lands on a shape layer
+- [x] `G-12` Red-eye removal takes the red out — `test_red_eye_takes_the_red_out`
+- [x] `G-13` **Editable vector shapes (p. 89).** A QuickShape lands on a shape layer
       that keeps its spec and re-renders, exactly as the text layer does —
       `test_a_quickshape_lands_on_an_editable_shape_layer`
-- [x] The Node Edit Tool is picked for you once a shape is drawn (p. 91), and
+- [x] `G-14` The Node Edit Tool is picked for you once a shape is drawn (p. 91), and
       dragging the top control handle right morphs the pentagon to a hexagon,
       heptagon, octagon (p. 92) — `test_dragging_a_node_handle_morphs_the_shape`
-- [x] "The rectangle has just one control, the polygon has two" (p. 91); an
+- [x] `G-15` "The rectangle has just one control, the polygon has two" (p. 91); an
       ellipse has no intelligent property and gets none —
       `test_a_rectangle_has_one_control_and_an_ellipse_none`
-- [x] Several shapes on one shape layer, meeting as New / Add / Subtract /
+- [x] `G-16` Several shapes on one shape layer, meeting as New / Add / Subtract /
       Intersect / Exclude (p. 90) — `test_shapes_combine_on_one_shape_layer`
-- [x] The three destinations on the context bar — Shape Layer, Paths, Fill
+- [x] `G-17` The three destinations on the context bar — Shape Layer, Paths, Fill
       Bitmaps (p. 89) — `test_a_shape_can_be_drawn_as_a_path_or_as_a_bitmap`
-- [x] A shape layer's nodes survive being saved and reopened —
+- [x] `G-18` A shape layer's nodes survive being saved and reopened —
       `test_a_shape_layer_survives_a_project_roundtrip`
-- [x] Rasterize a shape or text layer to a standard one (p. 96), keeping the
+- [x] `G-19` Rasterize a shape or text layer to a standard one (p. 96), keeping the
       pixels and dropping the nodes —
       `test_rasterizing_keeps_the_pixels_and_drops_the_nodes`
-- [x] **A brush library (p. 80)**, grouped into categories, every preset
+- [x] `G-20` **A brush library (p. 80)**, grouped into categories, every preset
       complete, and the number in each name is the diameter —
       `test_the_brush_library_is_grouped_and_fully_specified`
-- [x] Picking one out of the gallery loads it into the canvas —
+- [x] `G-21` Picking one out of the gallery loads it into the canvas —
       `test_picking_a_brush_from_the_library_paints_with_it`
-- [x] "You can also create your own brush from within the tab" (p. 80) —
+- [x] `G-22` "You can also create your own brush from within the tab" (p. 80) —
       `test_a_brush_of_your_own_joins_the_library`
-- [x] Per-brush **spacing**, and it changes the stroke —
+- [x] `G-23` Per-brush **spacing**, and it changes the stroke —
       `test_brush_spacing_changes_the_stroke`
-- [x] Per-brush **hardness**, from a soft fade to a hard disc —
+- [x] `G-24` Per-brush **hardness**, from a soft fade to a hard disc —
       `test_brush_hardness_changes_the_edge`
-- [x] Per-brush **texture** — chalk and spatter leave paper showing where a
+- [x] `G-25` Per-brush **texture** — chalk and spatter leave paper showing where a
       smooth tip is solid — `test_a_textured_tip_leaves_the_paper_showing`
-- [x] Per-brush **dynamics**: the Controller set to Pressure narrows the stroke
+- [x] `G-26` Per-brush **dynamics**: the Controller set to Pressure narrows the stroke
       as the pressure drops (pp. 81, 83) —
       `test_pressure_dynamics_narrow_the_stroke`
-- [x] "Each sample clearly shows the brush tip and stroke" (p. 80) — the
+- [x] `G-27` "Each sample clearly shows the brush tip and stroke" (p. 80) — the
       gallery row is rendered by the engine that paints —
       `test_a_brush_sample_shows_its_own_tip_and_stroke`
-- [ ] **Scratch Remover.** The guide's own retouch list is Red Eye, Smudge,
+- [ ] `G-28` **Scratch Remover.** The guide's own retouch list is Red Eye, Smudge,
       Blur, Sharpen, Dodge/Burn, Sponge and Scratch Remover (p. 32). Six are
       ticked above or in **K**; this is the seventh, and it is not the clone
       tool — `EfokccVJGdk` is explicit that it takes a source the same way but
       *blends and restores* instead of copying. Four more name it as a headline
       repair tool (`A0FBv46J1v0`, `aPFQvDvBZfc`, `posidZRoDQg`, `W7I4C8GqOZs`).
-- [ ] **The brush and the eraser show no outline, at any size.** The canvas
+- [ ] `G-29` **The brush and the eraser show no outline, at any size.** The canvas
       sets `Qt.CrossCursor` once in `__init__` and never changes it, so the
       pointer is the same few pixels of crosshair whether the tool in hand
       paints 1 px wide or 200 — which is the spin box's full range. The forum's
       t507 asks X8 to let him *recolour* the eraser's circle because on some
       images he cannot see where it is; here there is no circle to recolour,
       which makes this a gap one step behind the one he reported.
-- [ ] **A painting tool on a layer that cannot take paint says nothing.**
+- [ ] `G-30` **A painting tool on a layer that cannot take paint says nothing.**
       Measured: with a Levels adjustment layer active, a brush stroke writes
       red into that layer's `img`, consumes an undo slot, and changes the
       composite by nothing at all — `add_adjust_layer`'s own docstring calls
@@ -712,7 +758,7 @@ it got into the file itself on day one.
       expect the cursor to be a 'Not Allowed' symbol if there's any reason why
       the chosen operation can't currently be performed."* X8's cause was a
       locked layer, which PAINTcanvas does not have; the silence is ours.
-- [ ] **Tool and text defaults that persist.** Every new text layer starts from
+- [ ] `G-31` **Tool and text defaults that persist.** Every new text layer starts from
       `mousePressEvent`'s own literals, and the brush size, wand tolerance and
       the rest reset with the process. The forum's t407 is a user building
       twenty-odd movie titles and changing four things — colour, font, size,
@@ -721,7 +767,7 @@ it got into the file itself on day one.
       register (*defaults that do not persist*), reported in all five Serif
       apps, so the mechanism belongs to the suite and only the control list is
       this app's. Noted here, owned there.
-- [ ] **Pressure sensitivity from a graphics tablet (p. 81).** `Canvas` now has
+- [ ] `G-32` **Pressure sensitivity from a graphics tablet (p. 81).** `Canvas` now has
       a `tabletEvent` that reads `QTabletEvent.pressure()`, routes it through
       the brush's Controllers, and treats the pen's rubber end as the eraser —
       and the box above proves the *mapping* from a pressure to a stroke width
@@ -736,11 +782,11 @@ it got into the file itself on day one.
       as a "use pen pressure" checkbox (`b2CpvACIS-M`) and a working
       photographer names the tablet as part of his workflow (`xJfYotsghSE`,
       JAN-784).
-- [ ] Pressure Studio: calibrating the tablet and assigning its keys from
+- [ ] `G-33` Pressure Studio: calibrating the tablet and assigning its keys from
       inside the application (p. 81). Not started.
-- [ ] The Text Selection Tool (p. 97) — type on the image and get a selection
+- [ ] `G-34` The Text Selection Tool (p. 97) — type on the image and get a selection
       marquee in the shape of the glyphs, to fill unusually.
-- [ ] Edit Fill on a text layer: swap the solid colour for a linear, radial,
+- [ ] `G-35` Edit Fill on a text layer: swap the solid colour for a linear, radial,
       conical or square gradient (p. 96).
 
 **Text on a path and text in a reflowing frame moved to section K, and here is
@@ -758,15 +804,15 @@ the mistake the precedence rule at the top of this file exists to prevent
 
 ## H. Colour and Greyscale  (guide ch. 8, p. 99)
 
-- [x] A colour picker tool (p. 100) — `test_colour_picker_tool`
-- [x] X8's persistent colour samplers: placed on the image, read out in a tab —
+- [x] `H-01` A colour picker tool (p. 100) — `test_colour_picker_tool`
+- [x] `H-02` X8's persistent colour samplers: placed on the image, read out in a tab —
       `test_x8_colour_samplers_persist_and_read_out`
-- [x] A second click takes a sampler off again, which is the only way to remove
+- [x] `H-03` A second click takes a sampler off again, which is the only way to remove
       one — `test_a_second_click_removes_a_sampler`
-- [x] A histogram, which every Levels and Curves page leans on —
+- [x] `H-04` A histogram, which every Levels and Curves page leans on —
       `test_histogram_widget_constructs`
-- [x] Greyscale conversion offered — `test_greyscale_conversion_is_offered`
-- [x] **Colourising a black-and-white photograph** — wand-select a tone, mask a
+- [x] `H-05` Greyscale conversion offered — `test_greyscale_conversion_is_offered`
+- [x] `H-06` **Colourising a black-and-white photograph** — wand-select a tone, mask a
       colour layer to the selection, blend it as Colour, and the photograph's
       own luminance survives while the hue arrives: measured at 198.8 on a
       subject whose tone was 200, where flat blue would have dragged it to 78.
@@ -797,44 +843,44 @@ alone, both opening with Image ▸ Colour Mode ▸ Lab 16 Bits/Channel. X7's pro
 sells Lab as its headline (`oj_VRbfU7Wg`); X5's sells 16-bit editing, 16-bit
 export and 16-bit HD Photo (`k9ryjylFA9c`, `A0FBv46J1v0`) — all JAN-784.
 
-- [x] The six modes of the guide's table, and only those six (p. 105) —
+- [x] `H-07` The six modes of the guide's table, and only those six (p. 105) —
       `test_colour_mode_menu_is_the_guides_six`
-- [x] 16 Bits/Channel moves the buffers, not a flag: every layer comes out
+- [x] `H-08` 16 Bits/Channel moves the buffers, not a flag: every layer comes out
       `Format_RGBA64` — `test_sixteen_bit_mode_widens_every_layer`
-- [x] …and a filter or adjustment layer created *while* the document is deep is
+- [x] `H-09` …and a filter or adjustment layer created *while* the document is deep is
       deep too, which is the half the widening above does not cover —
       `test_a_live_layer_added_in_a_deep_mode_is_deep`
-- [x] …and the bits are really there: a gamma through the depth-aware tier
+- [x] `H-10` …and the bits are really there: a gamma through the depth-aware tier
       keeps all 1024 steps of a ramp where the 8-bit path collapses to 213 —
       `test_sixteen_bit_levels_keeps_more_than_eight_bits_of_tone`
-- [x] Lab mode really stores L\*/a\*/b\* and displays back as the colour it
+- [x] `H-11` Lab mode really stores L\*/a\*/b\* and displays back as the colour it
       holds — `test_lab_mode_really_encodes_and_decodes`
-- [x] Greyscale mode really desaturates every layer, which `Adjust ▸ Greyscale`
+- [x] `H-12` Greyscale mode really desaturates every layer, which `Adjust ▸ Greyscale`
       on one layer does not — `test_greyscale_mode_desaturates_the_pixels`
-- [x] A 16-bit document saves and reloads at 16 bits, to the exact numbers —
+- [x] `H-13` A 16-bit document saves and reloads at 16 bits, to the exact numbers —
       `test_sixteen_bit_project_round_trips`
-- [x] A 16-bit *file* opens as a 16-bit document, with no menu visit (p. 104) —
+- [x] `H-14` A 16-bit *file* opens as a 16-bit document, with no menu visit (p. 104) —
       `test_a_sixteen_bit_file_opens_as_a_sixteen_bit_document`
-- [x] The compositor blends at the document's depth — the place a depth is
+- [x] `H-15` The compositor blends at the document's depth — the place a depth is
       easiest to lose — `test_sixteen_bit_compositing_stays_sixteen_bit`
-- [x] The deep modes carry a smaller command set, as X8's do (p. 105) —
+- [x] `H-16` The deep modes carry a smaller command set, as X8's do (p. 105) —
       `test_deep_mode_restricts_the_command_set`
-- [x] …including the Adjustments panel, which is the second route to the same
+- [x] `H-17` …including the Adjustments panel, which is the second route to the same
       commands — `test_the_adjustments_panel_is_gated_with_the_menu`
-- [x] …and the funnel every 8-bit op reaches a layer through refuses rather
+- [x] `H-18` …and the funnel every 8-bit op reaches a layer through refuses rather
       than truncating one — `test_the_eight_bit_funnel_refuses_rather_than_truncating`
-- [x] …which is why the guard sits at the funnel and not at the menu: a live
+- [x] `H-19` …which is why the guard sits at the funnel and not at the menu: a live
       preview dialog reaches it directly, and leaves a deep layer alone —
       `test_a_live_preview_dialog_cannot_truncate_a_deep_layer`
-- [x] The title bar shows the mode after the file name, zoom and image size,
+- [x] `H-20` The title bar shows the mode after the file name, zoom and image size,
       in that order (p. 105) —
       `test_title_bar_carries_the_mode_after_name_zoom_and_size`
-- [x] A new image is created in a chosen Colour Mode and Bit Depth, from both
+- [x] `H-21` A new image is created in a chosen Colour Mode and Bit Depth, from both
       File ▸ New and the Startup Assistant (p. 105's table, first row) —
       `test_new_image_offers_colour_mode_and_bit_depth`
-- [x] A saveable palette: the swatch set takes a colour and gives it back —
+- [x] `H-22` A saveable palette: the swatch set takes a colour and gives it back —
       `test_the_swatch_set_takes_a_colour_and_gives_it_back`
-- [x] …and writes out to a file and reads back, a bad file leaving the loaded
+- [x] `H-23` …and writes out to a file and reads back, a bad file leaving the loaded
       set alone — `test_a_swatch_set_saves_and_loads`
 
 **The Colour tab, which is a panel and not a conversion (p. 100).** Everything
@@ -844,55 +890,55 @@ None of it converts anything about the document; the document's own six modes
 are the block above and [`COLOUR-MODES.md`](COLOUR-MODES.md). That separation is
 the whole of the correction JAN-788 made, and it is why CMYK is down here.
 
-- [x] **The guide's eight working colour models (p. 100).** "The Colour tab
+- [x] `H-24` **The guide's eight working colour models (p. 100).** "The Colour tab
       makes it possible to set the working colour model before colour selection:
       RGB; CMYK; HSB sliders; HSL sliders; HSL Colour Wheel; HSL Colour Box;
       Greyscale; or Lab." The drop-down carries those eight, in that order, and
       selecting one rebuilds the panel into *that model's* channels at X8's own
       ranges — CMYK in whole percent, Lab's L 0–100 with a and b signed, hue in
       degrees — `test_the_colour_tab_offers_the_guides_eight_working_models`
-- [x] …and each is a coordinate system you can put a colour back into, not a
+- [x] `H-25` …and each is a coordinate system you can put a colour back into, not a
       readout: all eight decompose a colour and recompose it, exactly in their
       own channels for seven and within one step for Lab, where sRGB's gamut
       edge clips. How far each moves a colour *in RGB* is that model's
       quantisation and is pinned to a measured worst case over 4 000 random
       colours rather than a guess —
       `test_every_working_colour_model_round_trips_a_colour`
-- [x] …and a channel moves the colour the way *that* channel means, which is
+- [x] `H-26` …and a channel moves the colour the way *that* channel means, which is
       what stops eight models being RGB sliders with other words on them: cyan
       takes red out, HSB's brightness darkens at a fixed hue where HSL's
       lightness runs to white, and Lab's L lightens without moving a or b —
       `test_a_working_model_edits_in_its_own_channels`
-- [x] …and switching model leaves the colour **alone**. This is the box the old
+- [x] `H-27` …and switching model leaves the colour **alone**. This is the box the old
       register got wrong by pinning CMYK to `Image ▸ Colour Mode`: picking in
       CMYK converts nothing, and a colour carried through all eight models comes
       out the colour it went in as —
       `test_switching_the_working_model_leaves_the_colour_alone`
-- [x] …and "set the working colour model *before* colour selection" is a
+- [x] `H-28` …and "set the working colour model *before* colour selection" is a
       setting about the next pick, so it outlives the session —
       `test_the_working_model_is_remembered`
-- [x] …and switching model really *takes the old model's rows away*. Found by
+- [x] `H-29` …and switching model really *takes the old model's rows away*. Found by
       looking at the panel rather than by the suite: taking an item out of a
       Qt layout does not unparent the widget, and a widget that still has a
       parent is still drawn — so CMYK's four rows survived a switch to
       Greyscale's one and were painted over it. The case is written now, and it
       fails against the code that had the defect —
       `test_switching_model_leaves_no_rows_of_the_old_one_behind`
-- [x] The **HSL Colour Wheel** and **HSL Colour Box** are surfaces over their
+- [x] `H-30` The **HSL Colour Wheel** and **HSL Colour Box** are surfaces over their
       channels and not decoration over the sliders: hue by angle and saturation
       by radius on the wheel, saturation across and lightness down on the box,
       with the third channel on the slider beside it as X8 has it —
       `test_the_hsl_wheel_and_box_are_surfaces_over_their_channels`
-- [x] The **Colour Spectrum** (p. 100): a band you drag a dropper around, left
+- [x] `H-31` The **Colour Spectrum** (p. 100): a band you drag a dropper around, left
       setting the foreground colour and right the background, driven through the
       real mouse handlers —
       `test_the_colour_spectrum_picks_with_both_buttons`
-- [x] …and the dropper picks the colour that is actually *under* it. Offscreen
+- [x] `H-32` …and the dropper picks the colour that is actually *under* it. Offscreen
       has no compositor to screenshot, so a painted widget can only be held up
       by reading what it painted: the surface renders from the same `colour_at`
       the dropper reads, and the case compares the two pixel by pixel —
       `test_the_colour_surface_is_drawn_from_the_same_mapping_it_picks_from`
-- [x] **The foreground and background colour *pair*.** The saveable swatch set
+- [x] `H-33` **The foreground and background colour *pair*.** The saveable swatch set
       above was the saved-set half of the old box; this is the other half. The
       Colour tab in the videos is a *pair* — set by left- and right-click, with
       a swap arrow and a reset button (`RE4zKqHtRcQ`, `nVUIpjyL6LU`,
@@ -900,13 +946,13 @@ the whole of the correction JAN-788 made, and it is why CMYK is down here.
       colour in `paint.py` at all. There is now, `Canvas.bg_color`, and the
       arrow exchanges the two while reset returns black over white —
       `test_the_colour_pair_swaps_and_resets`
-- [x] …and the pair is set on the **image** as well as on the panel: the colour
+- [x] `H-34` …and the pair is set on the **image** as well as on the panel: the colour
       picker tool's right-click sets the background colour. The right button on
       this canvas was already the pan candidate (JAN-417), so the pick rides
       `RightDragPan`'s `click` — a right *drag* still pans and a right *click*
       now picks, which is the half a helper-level assertion would have missed —
       `test_the_picker_tool_right_click_sets_the_background_colour`
-- [x] The scalar Lab pair the panel converts one colour through agrees with the
+- [x] `H-35` The scalar Lab pair the panel converts one colour through agrees with the
       NumPy pair the *image* converts through. Two implementations of one
       transform drift, and this register has no way to notice that from the
       outside, so the twins are pinned to each other —
@@ -927,39 +973,39 @@ Transparent` still makes a transparent-bottomed document, which is not the
 conflict it looked like — X8 has those too (p. 13, *"When creating an animation,
 Transparent is often ideal"*).
 
-- [x] **Erasing on the Background layer exposes the background colour** (p. 83,
+- [x] `H-36` **Erasing on the Background layer exposes the background colour** (p. 83,
       "On the Background layer, erased pixels expose the current background
       colour") — the other branch of the sentence **G** holds the first half of,
       measured as the same stroke on the same document in the same place, with
       only the kind of layer differing —
       `test_erasing_on_the_background_layer_exposes_the_background_colour`
-- [x] …and the **Background and Flood Erasers do not do that** — pp. 83–84 give
+- [x] `H-37` …and the **Background and Flood Erasers do not do that** — pp. 83–84 give
       both of them the same sentence instead: *"If you use the tool on the
       Background layer, it's promoted to a standard layer."* This is the
       distinction that decided the scope question: an eraser-only answer has no
       layer kind to promote *from*, so all three erasers would have painted the
       background colour and two of the three would have been wrong —
       `test_the_tolerance_erasers_promote_the_background_layer_instead`
-- [x] `Layer ▸ Promote to Layer` and `Layer ▸ Layer to Background` (p. 25), in
+- [x] `H-38` `Layer ▸ Promote to Layer` and `Layer ▸ Layer to Background` (p. 25), in
       both directions: promoting renames "Background" to "Layer \<number\>" and
       the layer really holds transparency afterwards; converting back fills what
       it held with the background colour, which is the whole of what the flag
       claims — `test_promote_to_layer_and_layer_to_background_round_trip`
-- [x] `File ▸ New` makes one and `File ▸ New ▸ Transparent` does not (p. 13's
+- [x] `H-39` `File ▸ New` makes one and `File ▸ New ▸ Transparent` does not (p. 13's
       Background drop-down, p. 22's definition) —
       `test_file_new_makes_a_background_layer_but_transparent_does_not`
-- [x] It refuses a mask and an effect stack, as p. 25's buttons are each
+- [x] `H-40` It refuses a mask and an effect stack, as p. 25's buttons are each
       qualified *"(not a Background layer)"* — both are transparency features,
       which is the one thing that layer promises not to hold, so this is the
       layer model agreeing with itself rather than three greyed-out buttons —
       `test_the_background_layer_refuses_a_mask_and_effects`
-- [x] A grown canvas fills it with the background colour and fills the standard
+- [x] `H-41` A grown canvas fills it with the background colour and fills the standard
       layers with transparency (p. 68), both halves in one document —
       `test_growing_the_canvas_fills_the_background_layer_with_the_colour`
-- [x] …and the flag survives a project round-trip, a file written before it
+- [x] `H-42` …and the flag survives a project round-trip, a file written before it
       existed loading as the standard layer it honestly was —
       `test_the_background_flag_survives_a_project_round_trip`
-- [x] …and survives an **undo**. Found while wiring the flag through the
+- [x] `H-43` …and survives an **undo**. Found while wiring the flag through the
       history: `_copy_layers` copied a layer's fields by *position* and the list
       was one short of the signature, so a re-editable effect stack was copied
       into `shape` and the layer came back off the undo stack with no effects at
@@ -967,7 +1013,7 @@ Transparent is often ideal"*).
       lost the same way. Measured, fixed by passing every field by keyword, and
       pinned so the next field cannot repeat it —
       `test_an_undo_keeps_the_background_flag_and_the_effect_stack`
-- [ ] **ICC colour management (p. 40) — re-cited, and then declined, because
+- [ ] `H-44` **ICC colour management (p. 40) — re-cited, and then declined, because
       there is nothing left to tick.** The old box said "ICC colour management
       and soft-proofing (p. 105)" and p. 105 says neither word. Measured over
       the whole 123-page guide there is **one** colour-management sentence, on
@@ -988,13 +1034,13 @@ Transparent is often ideal"*).
 
 ## I. Printing and Exporting  (guide ch. 9, p. 107)
 
-- [x] Export to another file format, read back off disk (p. 112) —
+- [x] `I-01` Export to another file format, read back off disk (p. 112) —
       `test_export_writes_a_readable_png`
-- [x] An export dialog — `test_export_dialog_reachable`
-- [x] An export optimiser (Reduce File Size) — `test_optimiser_reachable`
-- [x] And it optimises: quality 20 comes out smaller than quality 95 —
+- [x] `I-02` An export dialog — `test_export_dialog_reachable`
+- [x] `I-03` An export optimiser (Reduce File Size) — `test_optimiser_reachable`
+- [x] `I-04` And it optimises: quality 20 comes out smaller than quality 95 —
       `test_optimiser_actually_shrinks`
-- [x] **What is on screen is what is written.** The display and the save path
+- [x] `I-05` **What is on screen is what is written.** The display and the save path
       call the same `composited()`, so there is no second flattener to disagree
       with the first — but the register does not tick arguments, so the case
       builds the forum's own shape (a layer masked over half its width), takes
@@ -1003,44 +1049,44 @@ Transparent is often ideal"*).
       that looked right on screen, published right to PDF, and came out of the
       JPEG with half the image unmasked —
       `test_the_screen_and_the_exported_file_are_the_same_composite`
-- [x] **Printing the image (p. 108).** File ▸ Print Studio… (Ctrl+P) and
+- [x] `I-06` **Printing the image (p. 108).** File ▸ Print Studio… (Ctrl+P) and
       File ▸ Print Image… (Shift+Ctrl+P). Until JAN-787 there was no print path
       for the document at all — `QPrinter` appeared exactly once in `paint.py`,
       inside the help viewer, printing the *manual*. The case drives a real
       `QPrinter` writing a PDF and reads the file back off disk —
       `test_print_puts_a_page_through_a_real_printer`
-- [x] Print Studio's three print modes: single image, print layout, contact
+- [x] `I-07` Print Studio's three print modes: single image, print layout, contact
       sheet (pp. 108–109) — `test_print_studio_offers_the_three_modes`
-- [x] Multiple-up: several pictures to one sheet, in cells that do not overlap
+- [x] `I-08` Multiple-up: several pictures to one sheet, in cells that do not overlap
       (p. 110) — `test_multiple_up_fills_one_sheet_with_cells`
-- [x] The contact sheet is the same engine at a finer grid (p. 109) —
+- [x] `I-09` The contact sheet is the same engine at a finer grid (p. 109) —
       `test_contact_sheet_is_a_grid_of_thumbnails`
-- [x] Standard print sizes — ask for 6×4 in, measure 6×4 in (p. 109) —
+- [x] `I-10` Standard print sizes — ask for 6×4 in, measure 6×4 in (p. 109) —
       `test_a_standard_print_size_is_honoured`
-- [x] Tiling: one picture across several sheets, every sheet at one scale and
+- [x] `I-11` Tiling: one picture across several sheets, every sheet at one scale and
       the picture wholly covered (p. 109) —
       `test_tiling_spreads_one_picture_over_several_sheets`
-- [x] …with an overlap between neighbouring tiles, to trim to when they are
+- [x] `I-12` …with an overlap between neighbouring tiles, to trim to when they are
       pasted up — `test_tiling_leaves_an_overlap_to_trim_to`
-- [x] …and a tiled print drops the border and the caption, which would land in
+- [x] `I-13` …and a tiled print drops the border and the caption, which would land in
       the middle of the pasted-up picture —
       `test_a_tiled_print_drops_the_border_and_the_caption`
-- [x] Fit image to cell / fill cell with image (p. 110) —
+- [x] `I-14` Fit image to cell / fill cell with image (p. 110) —
       `test_fit_to_cell_and_fill_cell_differ_as_the_guide_says`
-- [x] Rotate for best fit, and only when it buys area (p. 111) —
+- [x] `I-15` Rotate for best fit, and only when it buys area (p. 111) —
       `test_rotate_for_best_fit_turns_a_portrait_into_a_landscape_cell`
-- [x] …and the picture really lands on its side on the paper, read off the
+- [x] `I-16` …and the picture really lands on its side on the paper, read off the
       pixels — `test_rotated_picture_really_lands_on_its_side`
-- [x] A border of a configurable width and colour (p. 111) —
+- [x] `I-17` A border of a configurable width and colour (p. 111) —
       `test_a_border_is_drawn_in_the_chosen_colour`
-- [x] A label under each picture: date, filename, sequence number, or a custom
+- [x] `I-18` A label under each picture: date, filename, sequence number, or a custom
       combination of tokens (p. 111) —
       `test_labels_say_date_filename_sequence_or_custom`
-- [x] …and the caption reaches the paper —
+- [x] `I-19` …and the caption reaches the paper —
       `test_a_label_is_actually_printed_under_the_picture`
-- [x] Close saves the settings without printing (p. 111, step 9) —
+- [x] `I-20` Close saves the settings without printing (p. 111, step 9) —
       `test_print_studio_keeps_its_settings_when_closed`
-- [x] The preview is the print: one plan feeds both, so it cannot show one
+- [x] `I-21` The preview is the print: one plan feeds both, so it cannot show one
       thing and print another — `test_the_preview_is_the_print`
 
 **Two things section I deliberately does not claim.**
@@ -1070,21 +1116,21 @@ their number suggests: see the precedence rule at the top — only one of the 88
 PhotoPlus videos on this machine is about X8, so this section is the only place
 the register can be sure it is measuring the target and not its ancestor.
 
-- [x] Colour samplers placed and positioned on the image — `test_colour_samplers`
-- [x] Crop to remove transparent edges — `test_crop_to_remove_transparent_edges`
-- [x] Supplementary photos added into an open document —
+- [x] `J-01` Colour samplers placed and positioned on the image — `test_colour_samplers`
+- [x] `J-02` Crop to remove transparent edges — `test_crop_to_remove_transparent_edges`
+- [x] `J-03` Supplementary photos added into an open document —
       `test_supplementary_photos_into_an_open_document`
-- [x] HSL gains Add Colour / Subtract Colour — `test_hsl_add_and_subtract_colour`
-- [x] …and it moves only the hue band that was picked —
+- [x] `J-04` HSL gains Add Colour / Subtract Colour — `test_hsl_add_and_subtract_colour`
+- [x] `J-05` …and it moves only the hue band that was picked —
       `test_hsl_shift_leaves_other_colours_alone`
-- [x] Blend modes gain Linear Burn and Linear Light — `test_linear_burn_and_linear_light`
-- [x] A matting option to kill fringe pixels at a layer edge —
+- [x] `J-06` Blend modes gain Linear Burn and Linear Light — `test_linear_burn_and_linear_light`
+- [x] `J-07` A matting option to kill fringe pixels at a layer edge —
       `test_matting_to_kill_fringe_pixels`
-- [x] Add Noise gains monochrome noise — `test_monochrome_noise`
-- [x] New Fill Layer: solid, gradient, pattern — `test_fill_layers`
-- [x] Blend Ranges — `test_blend_ranges`
-- [x] Transfer Colour — `test_transfer_colour`
-- [ ] **A new filter engine — declined, with a measured reason (JAN-790).** This
+- [x] `J-08` Add Noise gains monochrome noise — `test_monochrome_noise`
+- [x] `J-09` New Fill Layer: solid, gradient, pattern — `test_fill_layers`
+- [x] `J-10` Blend Ranges — `test_blend_ranges`
+- [x] `J-11` Transfer Colour — `test_transfer_colour`
+- [ ] `J-12` **A new filter engine — declined, with a measured reason (JAN-790).** This
       is a *comparative* performance claim: X8's filters are faster than X7's.
       Settling it needs a PhotoPlus binary to run against, and the clean-room
       rule this app is built under forbids one, so it cannot be made here
@@ -1098,9 +1144,9 @@ the register can be sure it is measuring the target and not its ancestor.
       `test_filter_engine_benchmark_meets_the_interactive_floor`; the numbers
       themselves are not asserted, because a wall-clock assertion tight enough
       to pin them is an assertion that fails on a busy machine.
-- [ ] Web-oriented crop with a stored crop *definition* — the same gap as the
+- [ ] `J-13` Web-oriented crop with a stored crop *definition* — the same gap as the
       crop presets in **F**.
-- [ ] The HSL dropper is not a true no-op outside its band. Measured: it works
+- [ ] `J-14` The HSL dropper is not a true no-op outside its band. Measured: it works
       in Pillow's 8-bit HSV, so every pixel makes an RGB→HSV→RGB round trip
       whether the hue band selected it or not, and an unselected blue pixel
       comes back `(21, 21, 220)` from `(20, 20, 220)`. One level is invisible
@@ -1115,27 +1161,27 @@ features and resources", so these are parity lines too — and pinning them is
 what stops a later refactor dropping them silently, which is exactly what
 happened to WEBcreator's watermarker before JAN-677 found it.
 
-- [x] Smart Mask: scribble keep/remove, then cut out — `test_smart_mask_scribble_cutout`
-- [x] Free Transform: scale, rotate, skew, with handles — `test_free_transform_tool`
-- [x] Lasso and polygon selection — `test_polygon_and_lasso_selection`
-- [x] Local blur and sharpen brushes — `test_local_blur_and_sharpen_brushes`
-- [x] Natural-media wet brushes: oil and smudge — `test_natural_media_brushes`
-- [x] Film Look and Art Style — `test_film_look_and_art_style`
-- [x] Smooth Skin portrait retouch — `test_smooth_skin_retouch`
-- [x] Smart enlarge, which X8's Image Size dialog has no answer to —
+- [x] `K-01` Smart Mask: scribble keep/remove, then cut out — `test_smart_mask_scribble_cutout`
+- [x] `K-02` Free Transform: scale, rotate, skew, with handles — `test_free_transform_tool`
+- [x] `K-03` Lasso and polygon selection — `test_polygon_and_lasso_selection`
+- [x] `K-04` Local blur and sharpen brushes — `test_local_blur_and_sharpen_brushes`
+- [x] `K-05` Natural-media wet brushes: oil and smudge — `test_natural_media_brushes`
+- [x] `K-06` Film Look and Art Style — `test_film_look_and_art_style`
+- [x] `K-07` Smooth Skin portrait retouch — `test_smooth_skin_retouch`
+- [x] `K-08` Smart enlarge, which X8's Image Size dialog has no answer to —
       `test_smart_enlarge`
-- [x] A seasonal sticker library — resources X8 never shipped —
+- [x] `K-09` A seasonal sticker library — resources X8 never shipped —
       `test_sticker_library_renders`
-- [x] Text in a frame that reflows when the frame is narrowed — **not an X8
+- [x] `K-10` Text in a frame that reflows when the frame is narrowed — **not an X8
       feature**, see the note at the end of section G —
       `test_a_text_frame_reflows_when_it_is_narrowed`
-- [x] Text on a path, glyph by glyph along the tangent — also not in the X8
+- [x] `K-11` Text on a path, glyph by glyph along the tangent — also not in the X8
       guide — `test_text_runs_along_a_path`
-- [x] Auto-hiding dock edges — `test_autohiding_panels`
-- [x] Crop marks on a printed sheet — X8's Print Studio has none, and the
+- [x] `K-12` Auto-hiding dock edges — `test_autohiding_panels`
+- [x] `K-13` Crop marks on a printed sheet — X8's Print Studio has none, and the
       sheet it tiles or cuts up is the sheet that wants them —
       `test_crop_marks_land_outside_the_picture`
-- [x] Every menu entry explains itself in a sentence (JAN-727) —
+- [x] `K-14` Every menu entry explains itself in a sentence (JAN-727) —
       `test_menu_entries_explain_themselves`
 
 ## L. PhotoStack X8 — the organiser, which is a mode of this app
@@ -1179,23 +1225,23 @@ Ticks here follow the file's ordinary rule: every one names a case in
 
 ### Chapter 1 — Welcome (front matter)
 
-- [ ] **Welcome to PhotoStack** (p. 3). **Declined**: a product blurb. It names
+- [ ] `L-01` **Welcome to PhotoStack** (p. 3). **Declined**: a product blurb. It names
       no behaviour, and the three programs it calls PhotoStack "the ideal
       companion to" are PhotoPlus (this app), PanoramaPlus (Merge to Panorama,
       ticked in **B**) and CraftArtist (not in the collection — see chapter 6).
-- [ ] **Key Features** (p. 4). **Declined as a box**: it is a contents page for
+- [ ] `L-02` **Key Features** (p. 4). **Declined as a box**: it is a contents page for
       chapters 2–7, the way guide pp. 3–5 are for PhotoPlus, and every bullet in
       it resolves to a numbered section below — except three, which no numbered
       section documents and which are therefore boxes of their own at the end of
       this register rather than bullets nobody reads.
-- [ ] **Installation** (p. 9). **Declined**: not a feature of the organiser.
+- [ ] `L-03` **Installation** (p. 9). **Declined**: not a feature of the organiser.
       This app already has an installer, `apps/paint/install.sh`, and JAN-793
       forbids a second one. The organiser adds files to that installer, not an
       installer.
 
 ### Chapter 2 — Importing
 
-- [ ] **Importing photos** (p. 13). Bring photos into the Library from a card,
+- [ ] `L-04` **Importing photos** (p. 13). Bring photos into the Library from a card,
       a camera, a USB drive, a disc or another local drive: a device picker, a
       grid of what is on it with a per-photo include tick and Check All /
       Uncheck All, transfer options (copy to a chosen folder, rename, delete
@@ -1215,7 +1261,7 @@ Ticks here follow the file's ordinary rule: every one names a case in
       *test_the_import_dialog_picks_a_device_and_greys_the_transfer_options*.
       The box stays open until that lands, because a ticked box whose dialog
       does not exist is exactly what this file is written to make impossible.
-- [x] **Adding and watching folders** (p. 16). *Include folder* does two things:
+- [x] `L-05` **Adding and watching folders** (p. 16). *Include folder* does two things:
       every photo in it joins the Library, and the folder is watched, so
       anything added later appears "as soon as they appear". How that is noticed
       on Linux — and why a `QFileSystemWatcher` on its own is not enough — is
@@ -1230,7 +1276,7 @@ Ticks here follow the file's ordinary rule: every one names a case in
 
 ### Chapter 3 — Organizing: the core of the thing
 
-- [ ] **Managing folders** (p. 21). Create, rename, open, and remove a folder
+- [ ] `L-06` **Managing folders** (p. 21). Create, rename, open, and remove a folder
       from the Organize tab, with photos dragged between them — and the guide is
       explicit that this is the *real* folder hierarchy, not a view of it:
       "Rename Folder: Changes the folder's name in PhotoStack and Windows", and
@@ -1238,7 +1284,7 @@ Ticks here follow the file's ordinary rule: every one names a case in
       file must move the catalogue row with it rather than orphaning it —
       *test_renaming_a_folder_renames_it_on_disk_and_keeps_the_rows*,
       *test_removing_a_folder_from_the_library_leaves_the_files_alone_by_default*.
-- [x] **Viewing photos in the Library** (p. 22). The thumbnail grid itself: a
+- [x] `L-07` **Viewing photos in the Library** (p. 22). The thumbnail grid itself: a
       hover flyout carrying the file's metadata, double-click to maximise within
       the Library and again to come back, Page Up / Page Down through the grid
       and through the maximised view, and a magnification slider with Zoom In /
@@ -1251,7 +1297,7 @@ Ticks here follow the file's ordinary rule: every one names a case in
       app does not — `docs/ORGANISER-DESIGN.md` part 2, and the first case
       reads the `Thumb::URI` and `Thumb::MTime` chunks back off the disk and
       checks the staleness rule in both directions (JAN-849).
-- [x] **Selecting photos** (p. 24). Click, rubber-band drag across several,
+- [x] `L-08` **Selecting photos** (p. 24). Click, rubber-band drag across several,
       Ctrl+A for everything displayed, and double-click a group's title bar for
       everything in that group. "Selection is the precursor to performing an
       operation", so every other box in chapters 3–7 is written against this one
@@ -1261,7 +1307,7 @@ Ticks here follow the file's ordinary rule: every one names a case in
       here only as far as the title-bar gesture needs it — grouping by folder,
       date, file type and rating. The *Grouping photos* box below owns the other
       keys, the collapse, the arrows and the Auto, and is not ticked by this one.
-- [ ] **Creating albums** (p. 25). Named albums that are independent of folder,
+- [ ] `L-09` **Creating albums** (p. 25). Named albums that are independent of folder,
       date, tag and rating, with a photo free to be in several of them without
       being copied; create empty, from the selection, or from the Quick album;
       rename and delete; populate by dragging either way round; *Delete from
@@ -1270,7 +1316,7 @@ Ticks here follow the file's ordinary rule: every one names a case in
       corner of a thumbnail — *test_a_photo_can_sit_in_two_albums_without_being_copied*,
       *test_removing_from_an_album_keeps_the_photo*,
       *test_the_quick_album_cannot_be_renamed_or_deleted*.
-- [ ] **Creating smart albums** (p. 29). A saved search, not a list: conditions
+- [ ] `L-10` **Creating smart albums** (p. 29). A saved search, not a list: conditions
       over Date Taken (on / before / after / between / since), File Format, Name,
       Tag, Rating and map boundary (p. 57), combined with AND or OR, re-evaluated
       so that a photo imported later and matching joins the album by itself.
@@ -1278,7 +1324,7 @@ Ticks here follow the file's ordinary rule: every one names a case in
       schema exists for — *test_a_smart_album_is_a_query_not_a_list*,
       *test_a_photo_imported_later_joins_a_smart_album_it_matches*,
       *test_smart_album_conditions_combine_with_and_and_or*.
-- [x] **Changing thumbnail display** (p. 32). View ▸ Photo Details, per detail
+- [x] `L-11` **Changing thumbnail display** (p. 32). View ▸ Photo Details, per detail
       and an All: Rating, Date Taken, Time Taken and the rest written on the
       thumbnail, plus the overlay badges that say a photo is tagged, in an
       album, geo-tagged, edited in Develop view, or in the Quick album. Clicking
@@ -1291,13 +1337,13 @@ Ticks here follow the file's ordinary rule: every one names a case in
       badge **asks** for Map view and gets told it is not built — the jump lands
       when the *Mapping* box below does, and is that box's to tick, not a second
       gap here.
-- [ ] **Sorting photos** (p. 34). View ▸ Sort By over Date Taken (from Exif),
+- [ ] `L-12` **Sorting photos** (p. 34). View ▸ Sort By over Date Taken (from Exif),
       File Creation Date, File Modified Date, Rating, File name and Duration,
       ascending or descending. Three distinct dates, which is why the catalogue
       keeps three and not one —
       *test_sort_by_offers_the_guides_six_criteria*,
       *test_the_three_dates_are_three_different_sorts*.
-- [ ] **Grouping photos** (p. 35). The grid breaks into bands under grey title
+- [ ] `L-13` **Grouping photos** (p. 35). The grid breaks into bands under grey title
       bars: by Album, Folder, Date Taken, File Type, Rating, Tag, QuickTag, Music
       Genre, or None, ascending or descending, with an Auto that follows what is
       selected on the Organize tab. Each band collapses and expands and carries
@@ -1308,7 +1354,7 @@ Ticks here follow the file's ordinary rule: every one names a case in
       and the Auto are what is left — *test_grouping_bands_the_grid_by_the_chosen_key*,
       *test_auto_grouping_follows_the_organize_tab*,
       *test_a_group_collapses_and_expands*.
-- [ ] **Stacking photos** (p. 38). Several thumbnails collapsed to one, which
+- [ ] `L-14` **Stacking photos** (p. 38). Several thumbnails collapsed to one, which
       the guide wants for bracketed exposures and for a generated panorama kept
       with its sources — create, unstack, Set Stack Top, add by dragging onto
       the stack, Remove from Stack, expand and collapse. The panorama case is
@@ -1317,7 +1363,7 @@ Ticks here follow the file's ordinary rule: every one names a case in
       *test_a_stack_shows_one_thumbnail_and_expands_to_all_of_them*,
       *test_set_stack_top_chooses_the_face_of_the_stack*,
       *test_a_merged_panorama_is_stacked_with_its_sources*.
-- [ ] **Tagging photos** (p. 40). Descriptive tags assigned and detached by
+- [ ] `L-15` **Tagging photos** (p. 40). Descriptive tags assigned and detached by
       dragging either way round, created and renamed from the Organize tab, and
       nested to any depth by dragging one tag onto another — with promotion back
       up by dragging to a grandparent or to the top-level label. Plus the preset
@@ -1328,11 +1374,11 @@ Ticks here follow the file's ordinary rule: every one names a case in
       *test_dragging_a_tag_to_the_top_level_promotes_it*,
       *test_tags_on_an_imported_file_arrive_as_tags*,
       *test_rejecting_a_photo_deletes_nothing*.
-- [ ] **Rating photos** (p. 43). Nought to five stars, set by dragging either
+- [ ] `L-16` **Rating photos** (p. 43). Nought to five stars, set by dragging either
       way round or by the 0–5 keys, with 0 as unrated and a Not rated bucket —
       *test_the_number_keys_rate_the_selection*,
       *test_zero_unrates_and_lands_in_not_rated*.
-- [ ] **Changing date and time** (p. 45). Date Taken edited in the Metadata tab
+- [ ] `L-17` **Changing date and time** (p. 45). Date Taken edited in the Metadata tab
       one photo at a time, and Edit ▸ Time Zone in bulk — *relative* (add or
       remove days, hours, minutes, preserving the differences between shots,
       which is the whole point) or *specific* (every selected photo to one
@@ -1342,13 +1388,13 @@ Ticks here follow the file's ordinary rule: every one names a case in
       *test_a_relative_time_shift_preserves_the_gaps_between_shots*,
       *test_a_specific_date_sets_them_all_to_one_instant*,
       *test_changing_date_taken_writes_the_exif_not_just_the_catalogue*.
-- [ ] **Deleting photos** (p. 49). The Delete key with a confirmation, and the
+- [ ] `L-18` **Deleting photos** (p. 49). The Delete key with a confirmation, and the
       guide is specific that Yes sends the file to the recycle bin and not to
       nowhere — on Linux that is the XDG trash spec, `~/.local/share/Trash`,
       with the `.trashinfo` that makes "restore from there" work —
       *test_deleting_a_photo_trashes_it_rather_than_unlinking_it*,
       *test_deleting_a_photo_removes_its_catalogue_row*.
-- [ ] **Viewing and adding metadata** (p. 49). The Metadata tab: file properties,
+- [ ] `L-19` **Viewing and adding metadata** (p. 49). The Metadata tab: file properties,
       Date Taken, Caption, Tags, Rating, Author, Copyright, camera make and
       model, and the shoot details (ISO, focal length, exposure, aperture,
       shutter speed, flash, white balance), with uneditable fields greyed out and
@@ -1361,7 +1407,7 @@ Ticks here follow the file's ordinary rule: every one names a case in
 
 ### Chapter 4 — Mapping
 
-- [ ] **Mapping** (p. 53). A Map view beside the Library, with pan, zoom, a type
+- [ ] `L-20` **Mapping** (p. 53). A Map view beside the Library, with pan, zoom, a type
       toolbar, pins for geo-tagged photos and a Photos pane beneath. The guide's
       map is a Google™ map and its Street View tool; **declined as written** —
       the 2013 embedded-Google-Maps path needs a key and terms this app cannot
@@ -1371,7 +1417,7 @@ Ticks here follow the file's ordinary rule: every one names a case in
       half (where a photo *is*) is section **L**'s next box —
       *test_map_view_places_a_pin_per_geotagged_photo*,
       *test_map_view_and_library_view_are_two_modes_of_one_window*.
-- [ ] **Geo-Tagging** (p. 54). Latitude and longitude read out of the photo's own
+- [ ] `L-21` **Geo-Tagging** (p. 54). Latitude and longitude read out of the photo's own
       Exif, photos placed on the map by dragging from the Photos pane, a single
       pin repositioned by dragging (a grouped pin not), and Delete Geo-Tag from
       either the pin's bubble or the thumbnail's context menu. The Exif half
@@ -1379,7 +1425,7 @@ Ticks here follow the file's ordinary rule: every one names a case in
       *test_a_geotag_is_read_out_of_the_files_own_exif*,
       *test_placing_a_photo_on_the_map_writes_the_geotag_back_to_the_file*,
       *test_deleting_a_geotag_clears_it_in_the_file*.
-- [ ] **Map boundaries** (p. 57). A named polygon drawn segment by segment and
+- [ ] `L-22` **Map boundaries** (p. 57). A named polygon drawn segment by segment and
       closed on its first point, then used as a smart-album condition so an album
       can be "photos taken on Paradise Island". The geometry — point in polygon,
       over the catalogue's latitude and longitude — needs no map to test and is
@@ -1394,28 +1440,28 @@ Library to it, with Shift-click and Ctrl-click for several, and the filters
 compose. They are five boxes because the guide gives them five sections and
 because each has a wrinkle of its own.
 
-- [ ] **Filter by album** (p. 61), and smart albums filter identically —
+- [ ] `L-23` **Filter by album** (p. 61), and smart albums filter identically —
       *test_filtering_by_album_shows_only_that_albums_photos*.
-- [ ] **Filter by folder** (p. 62), over the folders included on p. 16 —
+- [ ] `L-24` **Filter by folder** (p. 62), over the folders included on p. 16 —
       *test_filtering_by_folder_shows_only_that_folders_photos*.
-- [ ] **Filter by date** (p. 63), off the Date taken category, which is collapsed
+- [ ] `L-25` **Filter by date** (p. 63), off the Date taken category, which is collapsed
       by default and expands to the dates actually present —
       *test_the_date_category_lists_the_dates_actually_present*.
-- [ ] **Filter by tag** (p. 64), including the **Not tagged** bucket — the guide
+- [ ] `L-26` **Filter by tag** (p. 64), including the **Not tagged** bucket — the guide
       sells it as how you tell processed photos from unprocessed ones — and the
       Quick tags in any combination —
       *test_filtering_by_tag_includes_the_not_tagged_bucket*.
-- [ ] **Filter by rating** (p. 66), matching the level *exactly* rather than
+- [ ] `L-27` **Filter by rating** (p. 66), matching the level *exactly* rather than
       "or better", and with an unrated bucket —
       *test_filtering_by_rating_matches_the_level_exactly*.
-- [ ] …and **two filters compose**, which the chapter states rather than
+- [ ] `L-28` …and **two filters compose**, which the chapter states rather than
       sections — "combine search criteria as filters for fine control" (p. 5) —
       so an album and a rating together is an intersection and not the last one
       clicked — *test_an_album_filter_and_a_rating_filter_intersect*.
 
 ### Chapter 6 — Developing, Adjusting & Creating: mostly already shipped
 
-- [x] **Manipulating photos** (p. 69) — the chapter's own summary of what
+- [x] `L-29` **Manipulating photos** (p. 69) — the chapter's own summary of what
       PhotoStack can do to a picture, and every item on it is a PAINTcanvas
       feature: Develop view's retouch tools and essential adjustments, its
       sharpen, blur, black-and-white, lens and colour effects, flip, rotate in
@@ -1425,7 +1471,7 @@ because each has a wrinkle of its own.
       `test_retouch_tools_cover_the_guide`,
       `test_rotate_ninety_swaps_the_axes`,
       `test_flip_horizontal_mirrors_the_pixels`
-- [x] **Applying adjustments** (p. 70) — Develop view is a Presets tab, an
+- [x] `L-30` **Applying adjustments** (p. 70) — Develop view is a Presets tab, an
       Adjustments tab, a Histogram tab and a History tab over one picture. All
       four exist here: the Adjust menu carries the guide's list, PhotoFix Studio
       is the one-dialog equivalent with an Auto that proposes settings, Film Look
@@ -1440,12 +1486,12 @@ because each has a wrinkle of its own.
       *What this tick does not cover*: PhotoStack's **custom presets** — save
       your own cumulative adjustment and reapply it — which is the same gap as
       section **A**'s Macros tab box and is not counted a second time here.
-- [x] **Retouching adjustments** (p. 76) — red-eye, spot repair, clone, and
+- [x] `L-31` **Retouching adjustments** (p. 76) — red-eye, spot repair, clone, and
       crop/straighten, all of them present and all of them measured on pixels
       rather than on a menu — `test_retouch_tools_cover_the_guide`,
       `test_red_eye_takes_the_red_out`, `test_clone_tool_present`,
       `test_crop_to_selection_shrinks_the_document`, `test_straighten_runs`
-- [x] **Adjustment masks** (p. 83) — "masking is used to paint regions of your
+- [x] `L-32` **Adjustment masks** (p. 83) — "masking is used to paint regions of your
       photo to which adjustments are either applied to or protected from", in
       two kinds: standard, which applies the adjustment uniformly inside the
       painted region, and gradient, which ramps it. Both hold here, and the
@@ -1457,7 +1503,7 @@ because each has a wrinkle of its own.
       `test_an_adjustment_layer_mask_from_a_selection_follows_the_selection`,
       `test_a_partial_adjustment_layer_mask_gives_a_partial_adjustment`,
       `test_feather_a_selection`
-- [x] **Rotating and flipping photos** (p. 88) — Rotate Left 90°, Rotate Right
+- [x] `L-33` **Rotating and flipping photos** (p. 88) — Rotate Left 90°, Rotate Right
       90°, Horizontal Flip and Vertical Flip, each measured on the pixels —
       `test_rotate_ninety_swaps_the_axes`,
       `test_rotate_one_eighty_keeps_the_axes`,
@@ -1466,7 +1512,7 @@ because each has a wrinkle of its own.
       selection without opening anything, which is the Library's own work and
       belongs to the *Selecting photos* and *Viewing photos in the Library*
       boxes above rather than to a second box here.
-- [x] **Editing photos in Serif PhotoPlus** (p. 89). **This is the section that
+- [x] `L-34` **Editing photos in Serif PhotoPlus** (p. 89). **This is the section that
       changed shape.** In PhotoStack it launches another program, waits for it
       to save and refreshes the thumbnail. Under JAN-793's answer there is no
       other program: the organiser asks the one window to show the editor with
@@ -1483,13 +1529,13 @@ because each has a wrinkle of its own.
       and not the staleness check is the mechanism on purpose, and the second
       case says why: a save inside the same second as the original write leaves
       `Thumb::MTime` matching (JAN-849).
-- [x] **Creating panoramas** (p. 90) — PhotoStack stitches by handing the
+- [x] `L-35` **Creating panoramas** (p. 90) — PhotoStack stitches by handing the
       selection to PanoramaPlus; PAINTcanvas stitches in its own process, which
       is strictly the stronger position —
       `test_merge_to_panorama_and_hdr_offered`.
       The part PhotoStack does that this does not is stacking the result with
       its sources, which is the *Stacking photos* box above.
-- [ ] **Adding photos to CraftArtist** (p. 91). **Declined**: CraftArtist is not
+- [ ] `L-36` **Adding photos to CraftArtist** (p. 91). **Declined**: CraftArtist is not
       in this collection. JAN-220 names six applications and CraftArtist is none
       of them, there is no CraftArtist guide in `~/Documents/`, and nothing in
       the house has one installed to hand a photo to. The nearest living
@@ -1500,20 +1546,20 @@ because each has a wrinkle of its own.
 
 ### Chapter 7 — Sharing
 
-- [ ] **Sharing photos** (p. 95). The hub: one Share dialog over export, print,
+- [ ] `L-37` **Sharing photos** (p. 95). The hub: one Share dialog over export, print,
       email and upload, which reshapes itself per method, and which always asks
       *what* — Selection, Quick album, or a named album — before it asks *how*.
       The export and print it sits on top of are ticked in **I**; the dialog, and
       the "items to share" question that none of **I**'s paths ask, are not —
       *test_the_share_dialog_shares_a_selection_an_album_or_the_quick_album*.
-- [x] **Exporting to another file format** (p. 100) — `test_export_writes_a_readable_png`,
+- [x] `L-38` **Exporting to another file format** (p. 100) — `test_export_writes_a_readable_png`,
       `test_export_dialog_reachable`, `test_optimiser_reachable`,
       `test_optimiser_actually_shrinks`.
       *What this tick does not cover*: PhotoStack exports a whole *set* at a
       chosen size-and-quality preset. PAINTcanvas exports the open document, and
       exporting many files in one pass is section **B**'s batch-processing box —
       the same gap, not a second one.
-- [x] **Printing** (p. 102) — and this one is stronger here than in the source:
+- [x] `L-39` **Printing** (p. 102) — and this one is stronger here than in the source:
       PhotoStack prints a selection to a local printer, and PAINTcanvas's Print
       Studio does single image, print layout and contact sheet, with tiling,
       multiple-up, standard sizes, borders and labels —
@@ -1525,38 +1571,38 @@ because each has a wrinkle of its own.
       answers it: a contact sheet of a Library selection is several *different*
       pictures on one sheet, which is the thing **I** says this app cannot do.
       Named here, counted there.
-- [ ] **Using email** (p. 103). Attach the selection to a new message in the
+- [ ] `L-40` **Using email** (p. 103). Attach the selection to a new message in the
       user's own mail program, or Save to folder instead — on Linux that is
       `xdg-email --attach`, which is in the same `xdg-utils` the collection
       already leans on for `xdg-mime` and `xdg-open`. Small, and it is the only
       one of chapter 7's four hand-offs that still has a working mechanism —
       *test_email_attaches_the_selection_through_xdg_email*,
       *test_save_to_folder_is_the_offline_half_of_the_email_path*.
-- [ ] **Uploading to Facebook** (p. 105). **Declined**: the path the guide
+- [ ] `L-41` **Uploading to Facebook** (p. 105). **Declined**: the path the guide
       documents — a desktop login dialog taking an email and password, then a
       Destination Album chooser — does not exist any more and cannot be rebuilt.
       Facebook has not accepted a password from a desktop client in a decade, and
       uploading a user's photos now needs a reviewed app with
       `user_photos`-class permissions. Declined on the API, not on the feature.
-- [ ] **Uploading to Flickr** (p. 107). **Declined as written**: the guide's
+- [ ] `L-42` **Uploading to Flickr** (p. 107). **Declined as written**: the guide's
       Yahoo!-ID login dialog is gone. Flickr's API does still exist, so unlike
       Facebook this is declined rather than impossible — it needs a registered
       API key and per-user OAuth 1.0a, which is a decision about shipping a
       credential in an installer and therefore Jan's to take, on its own card,
       not a box this register can tick.
-- [ ] **Uploading to Dropbox** (p. 109). **Declined as written**: the guide's
+- [ ] `L-43` **Uploading to Dropbox** (p. 109). **Declined as written**: the guide's
       path requires the Dropbox desktop program installed and its 2013 sign-in
       page. The modern equivalent is an OAuth 2 app key, i.e. the same decision
       as Flickr; and Jan already syncs through `rclone` (JAN-50), which is a
       better answer than an upload button in a photo organiser.
-- [ ] **Creating slideshows** (p. 112). **A real gap.** All or selected photos
+- [ ] `L-44` **Creating slideshows** (p. 112). **A real gap.** All or selected photos
       full-screen with a panning transition between them, a playback control
       with Previous / Pause-Play / Next, and Esc to leave. There is nothing
       full-screen in `paint.py` at all, and the Map view's pin bubble offers
       "view slideshow" too (p. 57), so chapter 4 wants it as well —
       *test_a_slideshow_runs_full_screen_over_the_selection*,
       *test_the_slideshow_control_steps_pauses_and_escapes*.
-- [ ] **Watermarking photos** (p. 112). **A real gap**, and the one with prior
+- [ ] `L-45` **Watermarking photos** (p. 112). **A real gap**, and the one with prior
       art in the house: WEBcreator has a watermarker, which JAN-677 found had
       been silently dropped by a refactor and put back. The guide's shape is a
       Presets tab of watermarks chosen at share time, a Custom tab that adds
@@ -1568,11 +1614,11 @@ because each has a wrinkle of its own.
 
 ### Chapter 8 — Additional Information (front matter)
 
-- [ ] **Contacting Serif** (p. 119). **Declined**: support addresses and phone
+- [ ] `L-46` **Contacting Serif** (p. 119). **Declined**: support addresses and phone
       numbers for a company that stopped selling this in 2015. The collection's
       own answer to "where does help come from" is Help ▸ User Guide and Help ▸
       Quick Start, ticked in **A**.
-- [ ] **Credits** (p. 120). **Declined**: third-party notices for Serif's build.
+- [ ] `L-47` **Credits** (p. 120). **Declined**: third-party notices for Serif's build.
 
 ### The three Key Features bullets that are nobody's section
 
@@ -1581,7 +1627,7 @@ bullet, with three exceptions. They are boxes rather than prose because a
 capability named only on a marketing page is exactly the kind of thing a
 register loses.
 
-- [x] **Archive the collection** (p. 6). "Back up your collection to an external
+- [x] `L-48` **Archive the collection** (p. 6). "Back up your collection to an external
       drive or other media with a simple process for your whole collection, or
       just new photos added since your last back up." The incremental half is the
       interesting one and the catalogue is what makes it cheap — it already knows
@@ -1598,12 +1644,12 @@ register loses.
       use the migration path rule 2 of the design note bought on day one, which
       is its own case: `test_the_catalogue_migrates_a_schema_1_library_rather_than_losing_it`
       (JAN-856).
-- [ ] **Smart search** (p. 5). A keyword box that searches the collection,
+- [ ] `L-49` **Smart search** (p. 5). A keyword box that searches the collection,
       distinct from chapter 5's click-a-thing-to-narrow filters: "key words
       helping you drill down". Chapter 5 filters by things you clicked;
       this is typing. Over the catalogue it is one query —
       *test_typing_a_word_searches_names_captions_and_tags*.
-- [x] **Lifelong edit history** (p. 6). "Make as many changes as you like without
+- [x] `L-50` **Lifelong edit history** (p. 6). "Make as many changes as you like without
       original photos being overwritten. All edits are permanently available in a
       History, beyond your current editing session." This app's History dock is
       per-session undo and its adjustment layers are non-destructive *within a
