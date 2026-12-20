@@ -3744,6 +3744,7 @@ class GroupedFontCombo(_QComboBox):
         from PySide6.QtCore import Qt
         fams = [f for f in QFontDatabase.families() if not f.startswith('.')]
         model = self.model()
+        rows = []
         for cat, group in group_fonts_by_style(fams).items():
             hdr = _QStandardItem(cat)
             hf = QFont(); hf.setBold(True); hf.setPointSize(8)
@@ -3751,17 +3752,64 @@ class GroupedFontCombo(_QComboBox):
             hdr.setForeground(QBrush(QColor('#888888')))
             hdr.setFlags(Qt.NoItemFlags)   # disabled + non-selectable header
             model.appendRow(hdr)
+            rows.append(hdr)
             for fam in group:
                 it = _QStandardItem(fam)
                 pf = QFont(fam); pf.setPointSize(11)
                 it.setFont(pf)
                 it.setData(fam, Qt.UserRole)
                 model.appendRow(it)
+                rows.append(it)
+        self._freeze_row_sizes(rows)
         # start on the first real family, never on a header row
         for i in range(self.count()):
             if self.itemData(i, Qt.UserRole):
                 self.setCurrentIndex(i)
                 break
+
+    def _freeze_row_sizes(self, rows):
+        """Measure every row once, and keep the answer, so a restyle cannot re-ask.
+
+        Each row here previews in a typeface of its own, and a row with a font
+        of its own is sized by measuring that font. Qt does not cache that
+        measurement: asking the delegate for all 711 families costs 2.7s, and
+        asking a second time costs 2.7s again, while asking 711 times for the
+        same row costs 12ms. So the price is per family per pass, ~4ms, and
+        nothing makes the next pass cheaper.
+
+        QListView drops its cached geometry on a style change and so takes
+        another pass; and `theme_repolish()` sets a stylesheet on the main
+        window on every light<->dark switch, which re-polishes every descendant
+        it has. Measured on JAN-874, that put one switch at 5.9s in WEBcreator,
+        5.2s in DRAWmaster and 6.0s in PAINTcanvas -- the three apps carrying
+        one of these in the main window rather than in a dialog -- against
+        0.17s with the rows already sized. PAGEcreator, which has no font combo
+        in its window, was 0.22s throughout.
+
+        This does not make the measurement cheaper, it makes it happen once:
+        the pass it costs is one this list was already taking when it first laid
+        itself out, so startup is where it was and every switch after it is
+        free. The delegate does the measuring, so what is frozen is the geometry
+        this list already had and not a height invented here -- a row stays as
+        tall as its own typeface wants it, and only the re-asking is gone.
+        """
+        from PySide6.QtCore import QRect
+        from PySide6.QtWidgets import QStyleOptionViewItem
+        view = self.view()
+        delegate = view.itemDelegate() if view is not None else None
+        if delegate is None:
+            return
+        opt = QStyleOptionViewItem()
+        opt.initFrom(view)
+        # initFrom copies the view's current geometry, and the delegate reads it
+        # when it decides how wide a row wants to be -- so measuring against it
+        # would freeze whatever width the popup happened to have at build time,
+        # which is the screen's and not the text's (691px under the offscreen
+        # platform, 381 under vnc, for the same list). Null it and the width
+        # comes from the family name, which is what it is meant to come from.
+        opt.rect = QRect()
+        for it in rows:
+            it.setSizeHint(delegate.sizeHint(opt, it.index()))
 
     def _on_index(self, idx):
         fam = self.currentFamily()
