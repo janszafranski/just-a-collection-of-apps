@@ -4,15 +4,49 @@
 
 | | runs | covers | authoritative? |
 |---|---|---|---|
-| `pre-push` (this directory) | all **14**, `--push`, **77s** | the clone it is installed into | **yes** |
-| `.github/workflows/guards.yml` | **11**, `--push --portable`, ~35s | every clone, including one nobody installed the hook into | no — required on `main`, bypassable |
+| `pre-push` (this directory) | **every** guard, `--push` | the clone it is installed into | **yes** |
+| `.github/workflows/guards.yml` | every guard **except `NOT_PORTABLE`**, `--push --portable` | every clone, including one nobody installed the hook into | no — required on `main`, bypassable |
+
+Neither row carries a count on purpose. Guards are discovered by glob
+(`TOOLS.glob("check-*.py")`), the number has gone 13 → 14 → 16 → 22 since
+JAN-723, and every place that wrote it out in English drifted without anything
+noticing. Ask the repository instead:
+
+```
+$ ls tools/check-*.py | grep -vc check-all.py     # every guard: 22 on 20 Dec 2026
+$ python3 tools/check-all.py --portable --list    # and which ones CI leaves out
+```
+
+**Both pick the mode from where the push is going** (JAN-840), and that is the
+one thing to know before reading the rest:
+
+| push target | mode |
+|---|---|
+| a branch | `--push` |
+| `main` | no mode flag — every guard in its default mode |
+
+One guard differs between them, and it is the whole of the difference:
+`check-webmanual-fresh.py` measured **31.9s** rebuilding WEBcreator's guides
+and comparing them, against **1.5s** for `--branch`. About thirty seconds, and
+nothing else changes. On a branch that rebuild cannot be green and must not be
+attempted; on `main` it is the only question worth asking —
+[Which mode a push runs](#which-mode-a-push-runs) has the measurement that
+settles it.
+
+Whole-run totals are not quoted here on purpose. Two were taken on 20 December
+2026 — 156.5s for the default mode and 173.5s for `--push`, which is the wrong
+way round — and the second one ran while another agent held the build lock, at
+load 5.9 against 2.3: `check-flat.py` alone read 62.3s against 41.7s in the
+first. On a shared box the per-guard delta is the comparable number and a pair
+of totals taken twenty minutes apart is not.
 
 Install the hook with `tools/install-hooks.sh`; `--check` says how it stands and
 `--uninstall` takes it off. One run covers every worktree of the clone, because
 `core.hooksPath` lives in the shared `.git/config` — and this fleet had
 nineteen worktrees of this repository live when it was installed on 19 December
 2026 — `install-hooks.sh` counts them back at you rather than leaving that as a
-claim.
+claim. **A clone nobody has run it in now says so**: see [An ungated clone says
+so](#an-ungated-clone-says-so).
 
 ## Why that way round and not the other
 
@@ -80,17 +114,136 @@ measured reason, in the log on the way past**, so "not run here" never reads as
 "passed". None of the four is excused anywhere: all sixteen run in the full
 run and in `--push`, which is the gate.
 
+## Which mode a push runs
+
+`--push` substitutes `check-webmanual-fresh.py --branch` for its default mode,
+and the reason is sound: since JAN-715 the committed guides are refreshed on
+`main` by `--publish`, so a branch that touched WEBcreator's source cannot make
+them match and must not try. The default mode on a branch is red by
+construction, and a check that is red by construction is a check people pass
+`--no-verify` to.
+
+**But `--push` is named for a push to a branch, and until JAN-840 it was what
+both gates ran for a push to `main` as well.** The sentence
+`tools/check-all.py` used to end that argument on — *"the default mode still
+runs on `main`, where it is the thing that says the refresh is due"* — was
+describing something nothing ran.
+
+It is not that `--branch` passes trivially on `main`. It is worse than that.
+`--branch` is a `git diff --name-only origin/main...HEAD`, and at pre-push time
+on a refresh push `origin/main` is the commit *before* the refresh — so the
+range is exactly the refresh commit, and the guard reports its own four guides
+as the JAN-715 fault. Measured at `c94e3d9` with `origin/main` at `c94e3d9^`:
+
+```
+$ python3 tools/check-webmanual-fresh.py --branch
+webmanual-fresh: this branch carries committed guides (JAN-715)
+  this branch changes 4 committed guide(s), ...
+      apps/webcreator/manual.html
+      apps/webcreator/manual.pdf
+      apps/webcreator/quickstart.html
+      apps/webcreator/quickstart.pdf
+      drop them from the branch ... and rebuild for yourself ...
+exit=1
+```
+
+So with the hook installed, the one commit the guides are *allowed* to come in
+on is the one commit the gate stops, and the only way past is
+`git push --no-verify`, which drops all sixteen guards rather than the one
+asking the wrong question. `c94e3d9` did not hit that, because it went in from a
+clone with no hook — which is the other half of this card.
+
+The default mode on **the same commit** is the other side of the A/B, and it is
+why this is a correction and not merely a different answer:
+
+```
+$ python3 tools/check-all.py --push --only webmanual     # the old gate
+     0.4s  check-webmanual-fresh.py --branch  RED
+$ python3 tools/check-all.py --only webmanual            # the new one
+    35.6s  check-webmanual-fresh.py  webmanual-fresh: OK -- manual.html and
+                                     quickstart.html match a fresh run
+```
+
+The fix is that both gates read the target and choose:
+
+* `tools/hooks/pre-push` already has `<local ref> <local sha> <remote ref>
+  <remote sha>` on its stdin, and sets the mode from whether any `<remote ref>`
+  is `refs/heads/main`. A **deletion sets no mode** — it carries no tree — so
+  `git push origin :main` alongside a branch still runs the branch mode.
+  A push carrying `main` **and** a branch runs the `main` mode, which is the
+  stricter of the two for the one guard that differs.
+* `guards.yml` passes `--push` on `pull_request` and nothing on `push: main` or
+  `workflow_dispatch`. **This half is nearly free and depends on nobody having
+  installed anything**, which is the point: the authoritative gate is per clone
+  and CI is not.
+
+**No third mode flag was added, and that is deliberate.** `--push` differs from
+a plain run by exactly one `PUSH_ARGS` substitution, so "default mode for a push
+to main" is already spelled "no mode flag". A `--main` would have been a third
+name for one thing and a fourth place to keep in step.
+
+The selection has its own test, `tools/test-pre-push.sh` — eight cases, about a
+second, no guard run. It is there because the mode is now parsed out of stdin,
+and a decision made from parsed input can quietly start coming out the other
+way. It was checked against a hook deliberately broken to never match `main`:
+three of the eight fail.
+
+`check-site-fresh.py` needed nothing, and that was checked rather than assumed:
+it has no `--branch` mode and is not in `PUSH_ARGS`, so `--push` has always run
+it in its default mode. What keeps it off a runner is `--portable`, a different
+question with a different answer.
+
+### The one behaviour change, which has teeth
+
+On a push to `main` the default mode rebuilds and compares, so **a merge to
+`main` that changes WEBcreator's guide source is red until the refresh commit is
+in the same push.** That is the behaviour that makes the window JAN-814 found —
+`main`'s guides behind `main`'s source for a day and five source commits —
+impossible rather than noticed afterwards. The sequence is: do the merge, run
+`python3 tools/build-webmanual.py --publish`, commit `apps/webcreator/` on its
+own as a single-parent commit (JAN-715), push the two together. `--no-verify`
+remains the deliberate override, and the hook still asks you to name it in the
+pull request.
+
+## An ungated clone says so
+
+`core.hooksPath` lives in `.git/config` and `git clone` does not copy hooks, so
+**a clone nobody has run `tools/install-hooks.sh` in has no gate at all.** That
+was measured the hard way: JAN-814 pushed `c94e3d9` — 8 MB of published
+artefact, four files — to `main` from a clone made minutes earlier, and nothing
+ran. The push-to-`main` workflow run that followed is a record after the fact,
+not a gate. The commit was fine, but only because `check-all.py` was run on it
+by hand, which is the failure mode this whole directory exists to end.
+
+So every run of `tools/check-all.py` now ends by saying whether the clone it is
+in has the hook:
+
+```
+note: this clone has no pre-push gate -- core.hooksPath is unset, so a push from
+here runs none of the above. `tools/install-hooks.sh` installs it, once per
+clone and for every worktree of it (JAN-840)
+```
+
+It is a **note and never a verdict** — it does not touch the exit status, and
+`CI` suppresses it, because a GitHub runner's clone has no hook and never will.
+A red line nobody on a runner can act on is a red line people learn to scroll
+past, which is the same argument `--portable` is built on. A clone pointed at
+some other hooks directory on purpose gets a different sentence rather than
+being told it is unprotected.
+
 ## What each one does not cover, said plainly
 
 **The hook** is per clone and cannot be committed: `core.hooksPath` lives in
 `.git/config`, so a fresh clone has no gate until somebody runs
-`tools/install-hooks.sh`. It is also bypassable with `git push --no-verify`.
+`tools/install-hooks.sh` — it now says so on every `check-all.py` run, but
+saying so is not gating. It is also bypassable with `git push --no-verify`.
 That is what the workflow is for — it covers the clone nobody installed, and it
 is why the hook's own message asks you to say in the pull request which guard
 you overrode.
 
 **The workflow** cannot answer for the four guards above, and it runs after the
-push rather than before it.
+push rather than before it. On `push: main` it now asks the right question — the
+guide rebuild — but it asks it after the commit has landed.
 
 It is also a *required* status check on `main` since JAN-842, and the honest
 reading of that word is narrower than it sounds. Branch protection there sets
@@ -109,7 +262,10 @@ identity, which is JAN-863.
 
 Between them: nothing reaches `main` without all sixteen having been asked on
 the machine that can answer them, or without a `--no-verify` somebody has to
-admit to.
+admit to — **and on a clone where somebody ran `tools/install-hooks.sh`.** That
+last clause is the honest limit of the hook and no amount of code in this
+repository removes it; what JAN-840 changed is that an ungated clone now says
+which it is.
 
 ## A newcomer is never skipped
 

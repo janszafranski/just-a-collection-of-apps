@@ -22,6 +22,9 @@ name: Guards
 # which runs the same runner on the machine that produced the artefacts --
 # read tools/hooks/README.md for the measured reason the two are that way
 # round rather than the other.
+#
+# The mode depends on the event, because the question does: see the "Run every
+# guard" step. JAN-840.
 
 on:
   pull_request:
@@ -113,9 +116,25 @@ jobs:
       - name: Run every guard
         env:
           QT_QPA_PLATFORM: offscreen
-        # --push: on a pull request the question check-webmanual-fresh.py can
-        # answer is "did this branch commit a guide it should not have", not
-        # "are main's guides due a refresh".
+          # --push, on a pull request only. The question check-webmanual-fresh.py
+          # can answer about a branch is "did this branch commit a guide it should
+          # not have", not "are main's guides due a refresh" -- main's guides are
+          # refreshed on main by --publish (JAN-715), so a branch cannot make them
+          # match and must not try.
+          #
+          # On `push: main` and on workflow_dispatch, no --push, which runs that
+          # guard in its default mode: rebuild the guides and compare them. That
+          # is the question the refresh commit exists to settle and the only place
+          # it is answerable -- and `--branch` there is not merely useless but
+          # wrong, because `origin/main...HEAD` on a refresh push is exactly the
+          # refresh commit, so the guard reports its own four guides as the
+          # JAN-715 fault. Measured on JAN-840; the hook makes the same choice,
+          # from the target ref on its stdin.
+          #
+          # This half is nearly free and does not depend on anyone having run
+          # tools/install-hooks.sh, which is the hole JAN-840 opened with: the
+          # authoritative gate is per clone and a fresh clone has none.
+          MODE: ${{ github.event_name == 'pull_request' && '--push' || '' }}
         #
         # --portable: four guards cannot answer here. check-banners.py and
         # check-site-fresh.py compare a re-render against a committed artefact,
@@ -131,4 +150,7 @@ jobs:
         # that hangs on a runner should cost three minutes rather than the ten
         # check-hints.py cost before it was marked unportable. The hook keeps
         # the looser default, because a slow box there is Jan's box being busy.
-        run: python3 tools/check-all.py --push --portable --timeout 180
+        #
+        # $MODE is deliberately unquoted: it is one word or none, and quoting it
+        # would hand check-all.py an empty argument to reject.
+        run: python3 tools/check-all.py $MODE --portable --timeout 180

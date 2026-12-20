@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Run every guard in tools/ and say which ones are red.
 
-    tools/check-all.py             # all of them, ~96s, non-zero if any is red
-    tools/check-all.py --fast      # the nine cheap ones, ~6s
-    tools/check-all.py --push      # what the pre-push hook runs
-    tools/check-all.py --portable  # what CI runs: the eleven a foreign machine
+    tools/check-all.py             # all of them in their default modes, ~96s,
+                                   # non-zero if any is red. What a push to
+                                   # `main` runs -- see "Which mode a push runs"
+    tools/check-all.py --fast      # the cheap ones, ~6s
+    tools/check-all.py --push      # what a push to a *branch* runs
+    tools/check-all.py --portable  # what CI runs: the ones a foreign machine
                                    # can answer
     tools/check-all.py --list      # what would run, and what each one costs
     tools/check-all.py --only hints --only theme   # substring match, for a loop
@@ -70,10 +72,59 @@ WEBcreator's content the default mode is red by construction, for something
 that is not that branch's fault and that the branch must not fix. A gate that
 is red by construction is a gate people pass `--no-verify` to.
 
-The question that *is* answerable at push time is the one the guard's own
+The question that *is* answerable about a branch is the one the guard's own
 `--branch` mode asks: "did this branch commit a guide it should not have?"
-So `--push` substitutes it, and nothing is dropped -- the default mode still
-runs on `main`, where it is the thing that says the refresh is due.
+So `--push` substitutes it.
+
+Which mode a push runs, and why `--push` is not the mode for `main`
+-------------------------------------------------------------------
+`--push` is named for a push to a **branch**, and the sentence this docstring
+used to end on -- "the default mode still runs on `main`, where it is the thing
+that says the refresh is due" -- was describing something nothing ran. JAN-840
+measured what the two gates actually asked of a push to `main`, and the answer
+was: `--push` on both sides, so `--branch` on both sides, so on the one commit
+that is allowed to touch the guides the guard asked the one question it must
+not.
+
+It does not merely pass trivially there. `--branch` is a
+`git diff --name-only origin/main...HEAD`, and at pre-push time on a refresh
+push `origin/main` is the commit *before* the refresh -- so the range is exactly
+the refresh commit, and the guard names its four guides as the JAN-715 fault and
+stops the push. Measured at `c94e3d9` with `origin/main` at `c94e3d9^`: *"this
+branch changes 4 committed guide(s)"*, exit 1. The only way past would be
+`git push --no-verify`, which drops all sixteen guards rather than the one that
+is asking the wrong question. (`c94e3d9` itself went in from a clone with no
+hook installed, so nothing asked -- which is the other half of JAN-840.)
+
+So the mode is chosen by the push's target ref, and both gates choose the same
+way:
+
+    push to a branch   tools/check-all.py --push       (hook; CI on pull_request)
+    push to main       tools/check-all.py              (hook; CI on push: main)
+
+`tools/hooks/pre-push` already has the target ref on its stdin, and
+`guards.yml` reads `github.event_name`. **No third mode flag is needed**, and
+that is worth saying because it was the obvious design and it is wrong: `--push`
+differs from a plain run by exactly the one `PUSH_ARGS` substitution, so
+"default mode for a push to main" is already spelled "no mode flag". A `--main`
+that was a synonym for no flags would be a third name for one thing and a fourth
+place to keep in step.
+
+The cost is one guard getting slower and nothing else: check-webmanual-fresh.py
+measured 31.9s rebuilding and comparing, against 1.5s for `--branch`. And one
+behaviour change with teeth: **a merge to `main` that changes WEBcreator's guide
+source is now red until the refresh commit is in the same push.** That is
+deliberate. It is
+the behaviour that makes the window JAN-814 found -- main's guides behind main's
+source for a day and five source commits -- impossible rather than merely
+noticed afterwards. Do the merge, run
+`python3 tools/build-webmanual.py --publish`, commit `apps/webcreator/` on its
+own as a single-parent commit (JAN-715), and push the two together.
+
+check-site-fresh.py needs none of this, and that was checked rather than
+assumed: it has no `--branch` mode, it is not in `PUSH_ARGS`, and so `--push`
+has always run it in its default mode. It is `--portable` that keeps it off a
+foreign runner, which is a different question with a different answer.
 
 What the fourteen cost, measured 19 December 2026
 -------------------------------------------------
@@ -144,14 +195,42 @@ a pull request means something. Note what the split is *not* -- those four are
 not excused anywhere. They run in the full run and in `--push`, which is the
 gate, and `--portable` names each of them in its output on the way past.
 
-The two guards-on-the-guard
----------------------------
+An ungated clone says so
+------------------------
+The authoritative gate is per clone and cannot be committed -- `core.hooksPath`
+lives in `.git/config` -- so a fresh clone of this repository has no gate at all
+until somebody runs `tools/install-hooks.sh`. That is not hypothetical: JAN-840
+pushed `c94e3d9`, 8 MB of published artefact, to `main` from a clone made
+minutes earlier, and nothing ran. This fleet makes a lot of fresh clones --
+nineteen worktrees of this repository were live the day the hook was installed,
+and the install covered the clone they shared, not the next one anybody makes.
+
+So every run of this file ends by saying whether the clone it is in has the
+hook. It is a **note and not a verdict**: it never touches the exit status, and
+it is suppressed when `CI` is set, because a GitHub runner's clone has no hook
+and never will. Making it red would be a check that is red by construction,
+which is the thing `--portable` exists to avoid and the thing `--no-verify`
+gets taught by.
+
+The three guards-on-the-guard
+-----------------------------
 `test-check-site-fresh.sh` (~9 min) and `test-check-webmanual-fresh.sh` (~1
 min) break those two guards on purpose and check they notice. They are tests of
 a guard rather than guards, they mutate the working tree and require it clean,
-and they take six times what everything here takes together -- so they are not
-globbed (`check-*.py` does not match `test-check-*.sh`) and not run from a
-push. Run them when you change the guard they test.
+and they take six times what everything here takes together.
+
+`test-pre-push.sh` (~1s) is the third and is about "Which mode a push runs"
+rather than about a guard: it feeds `tools/hooks/pre-push` the ref lines git
+would, and checks which mode comes out. Eight cases, no guard run -- the hook finds its
+runner through `git rev-parse --show-toplevel`, so each case runs the real hook
+inside a scratch `git init` whose `tools/check-all.py` records its arguments
+instead of doing anything. It exists because the mode is now parsed from input,
+and a decision made from parsed input can quietly start coming out the other
+way.
+
+None of the three is globbed (`check-*.py` matches neither `test-check-*.sh`
+nor `test-pre-push.sh`) and none is run from a push. Run the one whose subject
+you changed.
 """
 
 from __future__ import annotations
@@ -266,11 +345,53 @@ NOT_PORTABLE = {
 #: the gate. Raise it with --timeout rather than editing it.
 TIMEOUT = 600
 
+#: What tools/install-hooks.sh sets core.hooksPath to. Relative on purpose, so
+#: that every worktree of a clone resolves it against its own top -- see that
+#: file for why an absolute path would be wrong.
+HOOKS_PATH = "tools/hooks"
+
 
 def guards() -> list[Path]:
     """Every guard in tools/ except this file, which the glob also matches."""
     return sorted(p for p in TOOLS.glob("check-*.py")
                   if p.name != Path(__file__).name)
+
+
+def gate_note() -> str | None:
+    """Whether this clone has the pre-push gate, as a line to print, or None.
+
+    This is the answer to "a clone nobody has run tools/install-hooks.sh in has
+    no gate at all, and nothing says so" (JAN-840). The run that notices is this
+    one, because this file is what everything goes through.
+
+    A note and never a verdict: the caller must not let it reach the exit
+    status. CI's clone has no hook and never will, so `CI` suppresses it
+    entirely rather than printing a line every GitHub run that nobody can act
+    on.
+
+    Reading the config and not `.git/hooks/pre-push`: core.hooksPath is what
+    install-hooks.sh sets and what git obeys, and it is shared by every worktree
+    of the clone. A clone pointed somewhere else on purpose gets a different
+    sentence rather than being told it is unprotected -- install-hooks.sh
+    refuses to overwrite that case too.
+    """
+    if os.environ.get("CI"):
+        return None
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(ROOT), "config", "--get", "core.hooksPath"],
+            capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None  # no git, or no repository: not this file's business
+    have = done.stdout.strip()
+    if have == HOOKS_PATH:
+        return None
+    if have:
+        return (f"this clone's core.hooksPath is {have}, not {HOOKS_PATH}, so "
+                f"tools/hooks/pre-push is not what runs on a push here")
+    return ("this clone has no pre-push gate -- core.hooksPath is unset, so a "
+            "push from here runs none of the above. `tools/install-hooks.sh` "
+            "installs it, once per clone and for every worktree of it (JAN-840)")
 
 
 def verdict_line(output: str) -> str:
@@ -323,8 +444,10 @@ def main() -> int:
                     help=f"skip the {len(SLOW)} guards measured over 10s "
                          f"(~6s instead of ~96s); they are named when skipped")
     ap.add_argument("--push", action="store_true",
-                    help="run what the pre-push hook runs: every guard, with "
-                         "check-webmanual-fresh.py in its --branch mode")
+                    help="what a push to a *branch* runs: every guard, with "
+                         "check-webmanual-fresh.py in its --branch mode. A push "
+                         "to main runs no mode flag at all -- see this file's "
+                         "'Which mode a push runs'")
     ap.add_argument("--portable", action="store_true",
                     help=f"skip the {len(NOT_PORTABLE)} guards that can only "
                          f"answer on the machine that committed the artefacts; "
@@ -367,6 +490,8 @@ def main() -> int:
 
     argv_for = (lambda n: PUSH_ARGS.get(n, [])) if args.push else (lambda n: [])
 
+    gate = gate_note()
+
     if args.list:
         for path in selected:
             extra = " ".join(argv_for(path.name))
@@ -374,6 +499,8 @@ def main() -> int:
             print(f"  {path.name}{' ' + extra if extra else ''}{cost}")
         for name, why in skipped:
             print(f"  {name}  -- skipped: {why}")
+        if gate:
+            print(f"\nnote: {gate}")
         return 0
 
     width = max(len(p.name) for p in selected)
@@ -413,6 +540,10 @@ def main() -> int:
     # guard nobody runs, which is the thing this file exists to stop.
     for name, why in skipped:
         print(f"not run: {name} -- {why}")
+    # Same block and the same reason: what this run did not cover. A clone with
+    # no hook means every line above was voluntary. Never part of `bad`.
+    if gate:
+        print(f"note: {gate}")
     tally = (f"{len(results)} of {len(found)} guard(s), "
              f"{len(results) - len(bad)} ok, {len(bad)} not ok, {total:.1f}s")
     if not bad:
