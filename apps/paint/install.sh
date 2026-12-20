@@ -102,6 +102,10 @@ if [[ -z "$JACA_REFERENCE" ]] && ! "$PYRUN" -c 'import rawpy' 2>/dev/null; then
 fi
 log "Installing the app"
 install -Dm755 "$SELF/paint.py" "$DATA/paint/paint.py"
+# The organiser mode's catalogue, scanner and watched folders. Beside paint.py and
+# not in it (docs/ORGANISER-DESIGN.md part 5), the same way pagecreator.py imports
+# page_templates.py — one app and one installer, which is AC 5 of JAN-829.
+install -Dm644 "$SELF/organiser.py" "$DATA/paint/organiser.py"
 # Bundled fonts (shared across the just a... suite): a copy beside the app so it loads
 # them even where they aren't installed, plus desktop-wide registration via fontconfig.
 if compgen -G "$SELF/fonts/*.ttf" >/dev/null 2>&1; then

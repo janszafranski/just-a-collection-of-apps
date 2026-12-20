@@ -6,11 +6,22 @@ name: Guards
 # prove its own point, and nothing that ran any of them. See tools/check-all.py
 # for what it runs and why.
 #
-# On a pull request this is advisory and on `main` it is the record. The
-# authoritative gate is the pre-push hook in tools/hooks/pre-push, which runs
-# the same runner on the machine that produced the artefacts -- read
-# tools/hooks/README.md for the measured reason the two are that way round
-# rather than the other.
+# This job is a required status check on `main` as of JAN-842, which is why
+# the job name below is load-bearing: branch protection names the context
+# `tools/check-all.py`, so renaming the job silently stops requiring it.
+#
+# Required here does not mean impassable. `enforce_admins` is deliberately
+# false so Jan is never locked out of his own repository, and janszafranski is
+# the only account with push -- the agents push as him too -- so the bypass is
+# in reach of everyone who can push. What it buys is that passing it is now a
+# deliberate act that git reports as "Bypassed rule violations" rather than
+# silence: the same admitted escape hatch as `git push --no-verify`. Twelve
+# pull requests were merged over a red run before it existed (JAN-841).
+#
+# The authoritative gate is still the pre-push hook in tools/hooks/pre-push,
+# which runs the same runner on the machine that produced the artefacts --
+# read tools/hooks/README.md for the measured reason the two are that way
+# round rather than the other.
 
 on:
   pull_request:
