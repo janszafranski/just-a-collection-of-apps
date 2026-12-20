@@ -113,6 +113,35 @@ Two rules go with it, and both are there to be testable:
    3 p. 49 says PhotoStack's metadata tab *is* EXIF and IPTC, and the forum's
    t699 is a user asking whether the tag hierarchy can be carried to a new PC;
    writing back is how that answer is yes even if the catalogue is lost.
+
+   Rule 1's write-back landed on JAN-852, and three decisions in it are worth
+   naming here because they are the sort a later card would otherwise have to
+   rediscover from the code:
+
+   * **A JPEG is rewritten segment by segment, never re-encoded.**
+     `_rewrite_jpeg` replaces the APP1 (Exif) and APP13 (Photoshop/IPTC)
+     segments and copies the entropy-coded scan across byte for byte. Loading a
+     photo into Pillow and saving it again recompresses it, which is a visible
+     and *cumulative* loss every time somebody corrects a caption. The suite
+     compares the bytes from `SOS` on, either side of a write.
+   * **The modification time is put back.** A caption is not the photo being
+     modified: the pixels did not change, so the shared thumbnail's
+     `Thumb::MTime` (part 2) is still true and *File Modified Date* should not
+     jump to today because somebody fixed a name. The one exception is a write
+     that *is* a change to File Modified Date.
+   * **File Creation Date lives in EXIF's `DateTimeDigitized`.** Linux has no
+     settable creation stamp — `st_ctime` is the inode's change time and the
+     kernel moves it on every write — so p. 45's change to it could not stick
+     anywhere but the file's own tag. `read_metadata` prefers that tag and falls
+     back to the stat, which is also why the same read is where the honesty of
+     "the change is permanent" is tested: throw the catalogue away, rescan, and
+     the date is still there.
+
+   Where the format has no field, nothing is invented. PNG carries EXIF in an
+   `eXIf` chunk and has nowhere at all for IPTC; a BMP has neither, and the
+   panel greys the six out rather than taking an edit the file could not hold.
+   `write_metadata` reports what reached the disk and what the format could not
+   keep, so "it writes the file" never quietly becomes false.
 2. **`schema_version` from the first commit.** A migration path that exists
    before there is anything to migrate costs one table and one `if`; added later
    it costs somebody's photo library.
@@ -280,3 +309,14 @@ them: `SCHEMA_SQL`, `SCHEMA_VERSION` and `catalogue_path` are read off
 no-Qt probe (`import organiser` with `PySide6` set to `None`) must keep passing,
 so the shim has to re-export the store eagerly and the widgets lazily — which is
 what `__getattr__` already does for the three widget classes.
+
+JAN-852 — the metadata panel, the date changes and deleting — took it to roughly
+5,200, and the debt grew rather than being paid for the same reason: three more
+boxes buried in a move is three boxes nobody reviewed. The split is JAN-890's
+card. It has gained one more thing it must get right, and this is the natural
+seam for it: everything
+from *Viewing and adding metadata* to *Deleting photos* is the file-writing
+half, and `organiser_store.py` should take it whole — the EXIF/IPTC writer, the
+JPEG segment rewriter and the IRB codec have no reader outside it, and
+`MetadataPanel` reaches them only through `metadata_panel`, `raw_metadata` and
+`set_metadata`. There are now **four** widget classes behind `__getattr__`.
