@@ -36,12 +36,15 @@ imaginary users.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import os
+import random
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 # PAGEdesigner's and WEBcreator's document code is imported below for its own
@@ -219,11 +222,23 @@ def movie_media(home: Path):
     if not clip.exists():
         # A moving subject rather than a test card: the preview pane is most of
         # this screenshot, and a colour-bar frame in it reads as a fault.
+        #
+        # Both `seed=` are load-bearing and both default to -1, which is "pick a
+        # random one" (`ffmpeg -h filter=life`, `-h filter=gradients`). This file
+        # is regenerated into a fresh farm on every run -- `tools/shoot-site.sh`
+        # rebuilds `Pictures/just a...` rather than linking it through -- so an
+        # unseeded `life` grid meant a DIFFERENT nine seconds of video every
+        # time, and `docs/assets/shot-movie.png` is mostly a preview pane with a
+        # frame of it in. That was 6.4% of the shot changing between two runs
+        # from one commit, in a 478x268 box over the preview, after the
+        # compositor side of JAN-837 had been fixed and the other three files
+        # had gone byte-identical. 20261220 is the card's date and means nothing
+        # else; any constant would do, and only being constant matters.
         _ffmpeg(["-f", "lavfi", "-i",
                  "gradients=s=1280x720:c0=0x14233c:c1=0xc8743c:x0=0:y0=0:x1=1280:y1=720"
-                 ":d=9:speed=0.12,format=yuv420p",
+                 ":d=9:speed=0.12:seed=20261220,format=yuv420p",
                  "-f", "lavfi", "-i", "life=s=1280x720:mold=10:r=30:ratio=0.08:death_color=#101820"
-                 ":life_color=#f0c98a:stitch=0",
+                 ":life_color=#f0c98a:stitch=0:seed=20261220",
                  "-filter_complex", "[1:v]format=yuva420p,colorchannelmixer=aa=0.22[o];"
                                     "[0:v][o]overlay=shortest=1,format=yuv420p",
                  "-t", "9", "-r", "30", str(clip)])
@@ -352,7 +367,58 @@ def web_document(path: Path, template: str):
 # ----------------------------------------------------------------- build
 
 
+@contextlib.contextmanager
+def _settled_ids(seed: int = 20261220):
+    """`uuid.uuid4` made a function of `seed` for the length of a build.
+
+    Every object both apps put in a document gets its id from
+    `uuid.uuid4().hex[:8]` -- `apps/webcreator/webcreator.py` line 3512 and
+    `apps/pagecreator/pagecreator.py` line 3652 -- so two builds of
+    `harbour-studio.webc` from one commit differ in every id in the file, and
+    the four `.pagc` documents the same way. uuid4 draws from
+    `os.urandom` and so cannot be seeded; replacing it for the duration is the
+    way to hold it still, and these ids are the app's internal handles, not
+    anything the reader of a document sees.
+
+    It does NOT reach the pixels, and that was measured rather than assumed:
+    two farms built with different seeds, so every id in
+    `harbour-studio.webc` differs, photographed through the same shooter, came
+    back **byte-identical**. `refresh_assets()` walks `site['assets']` in
+    insertion order, not id order, so nothing on screen is keyed to these.
+
+    It is held constant anyway, for the one reason that survives that result:
+    without it, two builds of the farm differ in every id in four documents, and
+    anybody diffing two farms to find out why a shot moved has to read past that
+    noise first. This run spent a chunk of JAN-837 doing exactly that before the
+    seed test ruled it out. Fixing it costs ten lines and retires the question.
+
+    Patched on the `uuid` module rather than in the apps: both reach it through
+    the one module object, and the apps are not the thing with a reproducibility
+    requirement. 20261220 is the card's date and only being constant matters.
+
+    `recents.json`'s `time.time()` below is deliberately NOT frozen. It is
+    nondeterministic in the same way and does not reach any of the four shots --
+    `shot-hub.png` is the one that renders those rows and it has come back
+    byte-identical on every run of this fix -- and a pinned epoch would make the
+    launcher's own relative-time labels drift as the wall clock left it behind,
+    which would be a worse kind of unreproducible: one that needs a calendar
+    rather than a second run to see.
+    """
+    rng = random.Random(seed)
+    real = uuid.uuid4
+    uuid.uuid4 = lambda: uuid.UUID(int=rng.getrandbits(128), version=4)
+    try:
+        yield
+    finally:
+        uuid.uuid4 = real
+
+
 def build(home: Path):
+    with _settled_ids():
+        return _build(home)
+
+
+def _build(home: Path):
     paint_harbour_sunset(home / DOCS["paint"])
     paint_garden_steps(home / "Pictures/just a.../garden-steps.png")
     movie_project(home, home / DOCS["movie"])
