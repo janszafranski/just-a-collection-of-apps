@@ -5,7 +5,10 @@ is **a mode inside PAINTcanvas**, not a second application. One app, one
 installer, JAN-220's build order unchanged. What is being built is section **L**
 of `FEATURE-PARITY.md` beside this file; this note answers the five questions
 that have to be settled before the first line of it, because each of them is
-cheap now and expensive after there is a catalogue full of Jan's photos.
+cheap now and expensive after there is a catalogue full of Jan's photos. A sixth
+has since been added at the end — what the Map view's tiles come from — because
+the register leaves that open rather than deciding it, and a choice the register
+defers is a choice this note is where to record.
 
 It is deliberately short. It is not a specification of the Library view — that
 is the register's job, section by section.
@@ -356,6 +359,14 @@ both halves: the SQL in `dates_present`, the filter in `filter_rows`, and
 `group_title` in the view's row shaping. Whichever file the connection lands in,
 that function has to be reachable from the other.
 
+JAN-854 added a **fourth** registered function, `inside_boundary`, on exactly
+the same footing and with exactly the same hazard: it is registered in
+`Catalogue.__init__` and spent in a SQL string built by `_boundary_condition`,
+which is in the smart-album section a long way above. The Map view's maths
+(`project`, `tiles_for`, `map_pins`, `graticule_lines`, `fit_bounds`) belongs
+with the Library view's layout arithmetic rather than with the store: it is read
+by `MapCanvas` and by the register's cases and by nothing else.
+
 JAN-855 — chapter 7's sharing — took it to roughly **8,700**, and gave JAN-890 a
 fourth thing to get right along with a clean seam to do it on. The sharing half
 is self-contained: `share_items`, the watermarker, `share_export`, the two halves
@@ -381,3 +392,73 @@ WEBcreator's is `QImage`/`QPainter` and resolves its logo out of `site['assets']
 meets it is Share ▸ Print, and `OrganiserView._stamp` makes the round trip
 through Pillow rather than growing a second implementation: three lines against
 the exact failure JAN-677 is a card about.
+
+Counting JAN-854's three — `TileLoader`, `MapCanvas` and `MapView` — there are
+now **nine** widget classes behind `__getattr__`.
+
+## 6. What the map is drawn on — the tile source, decided on JAN-854
+
+This was not one of the five. It became a sixth because the register declines
+the guide's map *as written* and leaves the box open over "a tile source that
+does not" need a key or terms, which is a decision somebody has to take and
+write down rather than a thing to pick in a paint handler. JAN-854's card said:
+pick it, write the choice down, and raise it only if it is a decision Jan has to
+take. It is not, and this section is why.
+
+**PAINTcanvas ships with no tile source configured.** The Map view opens on a
+latitude/longitude **graticule** this app draws itself, in the window's own
+palette, and the pins, the panning, the zoom, the drag-to-place, the pin bubble
+and the Photos pane work over it exactly as they would over photographs of the
+ground.
+
+*Why that is the default and not a fallback.* The question the Map view answers
+is *where were these photos taken, relative to each other and to a coordinate*,
+and a labelled grid answers it. What tiles add is recognising the coastline,
+which is worth having and is not worth a key, an account, a terms-of-service
+this app accepts on Jan's behalf, or a feature that stops working on a train.
+A default of "nothing is fetched" also means the Map view cannot leak which
+photographs somebody is looking at to a tile server, which is a thing to decide
+on purpose rather than by importing a widget.
+
+*How a source is turned on.* `organiser.MAP_TYPES` is the *map type* control
+p. 53 names, and it has three entries: **No Map (grid)**, the default; **Street
+Map**, OpenStreetMap's standard layer, which needs no key and no account —
+choosing it is the user's own acceptance of its tile usage policy, and when it
+is on the canvas draws the attribution the policy asks for and every request
+carries `TILE_USER_AGENT`, an identifying User-Agent, without which the service
+refuses outright; and **Custom Tiles…**, any `{z}/{x}/{y}` template out of the
+`map/tiles` setting or `PAINT_MAP_TILES`. A tile is fetched once, through
+`urllib` — no sixth dependency — onto `$XDG_CACHE_HOME/justapps/paint/tiles/`,
+keyed by a digest of the template so two sources never overwrite each other, and
+a fetch that fails is remembered as failed so panning over a hole does not
+re-ask on every repaint.
+
+*Why `file://` matters more than it looks.* `fetch_tile` goes through
+`urllib.request`, so a template may be a `file://` one — a directory of tiles on
+a drive. That is the wholly offline map for somebody who wants real ground under
+the pins and no network at all, and it is also what makes the register's tile
+case real evidence: the fetcher, the disk cache and the painter under test are
+the shipping ones, and the suite touches no network.
+
+*What stays declined.* Street View. It needs an account, and unlike tiles there
+is no keyless equivalent to put in its place, so there is nothing to leave the
+box open over.
+
+*Why this is not a question for Jan.* The default takes on no key, no terms, no
+account and no network, so nothing here costs him money, data or a commitment he
+would have to undo. Turning a source on is one click in the type toolbar and
+reversible, and it is his to make when he wants ground under the pins — which is
+a preference, not a fork in the build.
+
+The projection is **Web Mercator** (EPSG:3857), because that is what every
+`{z}/{x}/{y}` tile set on Earth is drawn in, a local one included. Everything
+the canvas draws with — where a pin lands, which tiles a viewport covers, which
+pins group into one, where a graticule line falls, what a drop means in degrees —
+is a pure function above the Qt boundary in `organiser.py`, so the hard half of
+this view is tested with no window and the painting is arithmetic somebody else
+already checked. Two of those functions carry a decision worth naming here
+because the obvious version of each is wrong: a pin is wrapped to the copy
+nearest the **viewport** rather than nearest zero, or a view panned east loses
+its pins off the left edge; and a *grouped* pin is not draggable, per p. 54,
+which is `len(pin['paths']) == 1` and is decided in `map_pins` rather than in a
+mouse handler.
