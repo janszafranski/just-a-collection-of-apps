@@ -96,19 +96,51 @@ branch changes 4 committed guide(s)"*, exit 1. The only way past would be
 is asking the wrong question. (`c94e3d9` itself went in from a clone with no
 hook installed, so nothing asked -- which is the other half of JAN-840.)
 
-So the mode is chosen by the push's target ref, and both gates choose the same
-way:
+So **the hook** chooses by the push's target ref:
 
-    push to a branch   tools/check-all.py --push       (hook; CI on pull_request)
-    push to main       tools/check-all.py              (hook; CI on push: main)
+    push to a branch   tools/check-all.py --push
+    push to main       tools/check-all.py
 
-`tools/hooks/pre-push` already has the target ref on its stdin, and
-`guards.yml` reads `github.event_name`. **No third mode flag is needed**, and
-that is worth saying because it was the obvious design and it is wrong: `--push`
-differs from a plain run by exactly the one `PUSH_ARGS` substitution, so
-"default mode for a push to main" is already spelled "no mode flag". A `--main`
-that was a synonym for no flags would be a third name for one thing and a fourth
-place to keep in step.
+`tools/hooks/pre-push` already has the target ref on its stdin. **No third mode
+flag is needed**, and that is worth saying because it was the obvious design and
+it is wrong: `--push` differs from a plain run by exactly the one `PUSH_ARGS`
+substitution, so "default mode for a push to main" is already spelled "no mode
+flag". A `--main` that was a synonym for no flags would be a third name for one
+thing and a fourth place to keep in step.
+
+**CI does not choose, and that asymmetry is measured.** It runs `--push
+--portable` on every event, `push: main` included. JAN-840's option (2) was to
+make `push: main` run the default mode there, on the reasoning that CI is the
+half that covers a clone nobody installed the hook into. That was tried, through
+`workflow_dispatch` on `jan840-gate-mode` (run `50562694987`), and came back:
+
+    webmanual-fresh: 16 problem(s)
+      apps/webcreator/manual.html: stale (pictures only -- the prose matches, a
+        capture has changed); 3769740 -> 3821744 bytes
+      apps/webcreator/quickstart.html: stale (pictures only ...); 513102 -> 517290
+    check-all: 12 of 16 guard(s), 11 ok, 1 not ok, 62.8s
+
+*"pictures only -- the prose matches"* is the guard naming the cause itself.
+`build-webmanual.py` does not embed committed pictures; it grabs them from live
+offscreen windows (`widget.grab()`, its line 114). So its **default mode is
+cause 1 in `NOT_PORTABLE`'s commentary below** -- a re-render compared against a
+committed artefact, which asks about one machine's rasteriser -- and the default
+mode on a runner is a check red by construction, which `--portable` exists to
+prevent.
+
+That is not an argument for a `NOT_PORTABLE` line, because the guard is
+perfectly portable in its `--branch` mode: that mode is a `git diff` and it runs
+in CI today. **Portability is a property of the mode and not of the file**, and
+`NOT_PORTABLE` is keyed by filename. One entry does not earn a second mechanism
+for that, so the asymmetry lives here, in prose, measured: the rebuild is the
+hook's, on the machine that can answer it, and CI asks the branch question
+everywhere.
+
+The cost of that is stated plainly rather than papered over: **CI does not cover
+the refresh commit.** An ungated clone can still push a stale refresh to `main`
+and the workflow will not say so. Nothing in this repository can fix that --
+`core.hooksPath` cannot be committed -- which is why "An ungated clone says so"
+below is not a nicety.
 
 The cost is one guard getting slower and nothing else: check-webmanual-fresh.py
 measured 31.9s rebuilding and comparing, against 1.5s for `--branch`. And one
@@ -187,6 +219,16 @@ chooser.png: it renders differently offscreen, so checking it "would fail
 forever on anything but the machine that committed" it. A guard that compares a
 re-render against a committed artefact is asking about this machine's
 rasteriser, and only this machine can answer.
+
+A fifth would be here if portability were a property of files rather than of
+modes. `check-webmanual-fresh.py` in its **default** mode is the same wall
+again: `build-webmanual.py` grabs its pictures from live offscreen windows
+rather than embedding committed ones, and on `ubuntu-latest` that mode reported
+16 problems, every one of them *"stale (pictures only -- the prose matches, a
+capture has changed)"* (run `50562694987`, JAN-840). It is not in `NOT_PORTABLE`
+because the mode CI actually runs it in -- `--branch`, a `git diff` -- is
+perfectly portable, and it passes there on every pull request. See "Which mode a
+push runs" above for what that costs.
 
 Hence two gates rather than one, and `tools/hooks/README.md` for why they are
 that way round: the pre-push hook is authoritative because it runs on the

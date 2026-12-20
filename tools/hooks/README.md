@@ -5,7 +5,7 @@
 | | runs | covers | authoritative? |
 |---|---|---|---|
 | `pre-push` (this directory) | **every** guard, `--push` | the clone it is installed into | **yes** |
-| `.github/workflows/guards.yml` | every guard **except `NOT_PORTABLE`**, `--push --portable` | every clone, including one nobody installed the hook into | no — required on `main`, bypassable |
+| `.github/workflows/guards.yml` | every guard **except `NOT_PORTABLE`**, `--push --portable` | every clone, including one nobody installed the hook into — but never the refresh commit's own question | no — required on `main`, bypassable |
 
 Neither row carries a count on purpose. Guards are discovered by glob
 (`TOOLS.glob("check-*.py")`), the number has gone 13 → 14 → 16 → 22 since
@@ -17,15 +17,21 @@ $ ls tools/check-*.py | grep -vc check-all.py     # every guard: 22 on 20 Dec 20
 $ python3 tools/check-all.py --portable --list    # and which ones CI leaves out
 ```
 
-**Both pick the mode from where the push is going** (JAN-840), and that is the
-one thing to know before reading the rest:
+**The hook picks the mode from where the push is going** (JAN-840), and that is
+the one thing to know before reading the rest:
 
-| push target | mode |
-|---|---|
-| a branch | `--push` |
-| `main` | no mode flag — every guard in its default mode |
+| push target | the hook runs | CI runs |
+|---|---|---|
+| a branch | `--push` | `--push --portable` |
+| `main` | no mode flag — every guard in its default mode | `--push --portable`, **the same as a branch** |
 
-One guard differs between them, and it is the whole of the difference:
+CI not following the hook here is measured and not an oversight — the one guard
+that differs cannot answer on a runner in that mode. [Which mode a push
+runs](#which-mode-a-push-runs) has both measurements, and the plain consequence:
+**CI does not cover the refresh commit.**
+
+One guard differs between the two hook modes, and it is the whole of the
+difference:
 `check-webmanual-fresh.py` measured **31.9s** rebuilding WEBcreator's guides
 and comparing them, against **1.5s** for `--branch`. About thirty seconds, and
 nothing else changes. On a branch that rebuild cannot be green and must not be
@@ -164,18 +170,50 @@ $ python3 tools/check-all.py --only webmanual            # the new one
                                      quickstart.html match a fresh run
 ```
 
-The fix is that both gates read the target and choose:
+The fix is that `tools/hooks/pre-push` reads the target and chooses. It already
+has `<local ref> <local sha> <remote ref> <remote sha>` on its stdin, and sets
+the mode from whether any `<remote ref>` is `refs/heads/main`. A **deletion sets
+no mode** — it carries no tree — so `git push origin :main` alongside a branch
+still runs the branch mode. A push carrying `main` **and** a branch runs the
+`main` mode, which is the stricter of the two for the one guard that differs.
 
-* `tools/hooks/pre-push` already has `<local ref> <local sha> <remote ref>
-  <remote sha>` on its stdin, and sets the mode from whether any `<remote ref>`
-  is `refs/heads/main`. A **deletion sets no mode** — it carries no tree — so
-  `git push origin :main` alongside a branch still runs the branch mode.
-  A push carrying `main` **and** a branch runs the `main` mode, which is the
-  stricter of the two for the one guard that differs.
-* `guards.yml` passes `--push` on `pull_request` and nothing on `push: main` or
-  `workflow_dispatch`. **This half is nearly free and depends on nobody having
-  installed anything**, which is the point: the authoritative gate is per clone
-  and CI is not.
+### Why CI does not do the same, which was tried and measured
+
+JAN-840's second option was to make `guards.yml` run the default mode on
+`push: main` — nearly free, and depending on nobody having installed anything,
+which is exactly the right shape given the hook is per clone. **It does not
+work.** Because the change also sends `workflow_dispatch` down the default-mode
+path, it could be measured without merging, on `jan840-gate-mode`
+([run `50562694987`](https://github.com/janszafranski/just-a-collection-of-apps/actions/runs/50562694987)):
+
+```
+webmanual-fresh: 16 problem(s)
+  apps/webcreator/manual.html: stale (pictures only -- the prose matches,
+    a capture has changed); 3769740 -> 3821744 bytes
+  apps/webcreator/quickstart.html: stale (pictures only ...); 513102 -> 517290
+check-all: 12 of 16 guard(s), 11 ok, 1 not ok, 62.8s
+  RED      check-webmanual-fresh.py
+```
+
+*"pictures only — the prose matches"* is the guard naming the cause itself.
+`build-webmanual.py` does not embed committed pictures — it grabs them from
+live offscreen windows (`widget.grab()`, its line 114) — so its default mode is
+the same wall as `check-banners.py` and `check-site-fresh.py`: a re-render
+compared against a committed artefact asks about one machine's rasteriser.
+The default mode on `push: main` would therefore be a check **red by
+construction on every push to main**, which is the precise failure `--portable`
+exists to prevent.
+
+It gets no `NOT_PORTABLE` line either, because the guard is perfectly portable
+in the mode CI actually runs it in: `--branch` is a `git diff` and it passes on
+every pull request. **Portability is a property of the mode, not of the file**,
+and `NOT_PORTABLE` is keyed by filename. One entry does not earn a second
+mechanism, so this stays written down rather than encoded.
+
+**The consequence, said plainly: CI does not cover the refresh commit.** An
+ungated clone can still push a stale refresh to `main` and the workflow will not
+say so. Nothing in this repository fixes that — `core.hooksPath` cannot be
+committed — which is why the next section is not a nicety.
 
 **No third mode flag was added, and that is deliberate.** `--push` differs from
 a plain run by exactly one `PUSH_ARGS` substitution, so "default mode for a push
@@ -241,9 +279,10 @@ That is what the workflow is for — it covers the clone nobody installed, and i
 is why the hook's own message asks you to say in the pull request which guard
 you overrode.
 
-**The workflow** cannot answer for the four guards above, and it runs after the
-push rather than before it. On `push: main` it now asks the right question — the
-guide rebuild — but it asks it after the commit has landed.
+**The workflow** cannot answer for the four guards above, it runs after the push
+rather than before it, and — measured on JAN-840 — it cannot ask the refresh
+commit's own question either, in any mode it can run. On `push: main` it asks
+the branch question, which on `main` is trivially true.
 
 It is also a *required* status check on `main` since JAN-842, and the honest
 reading of that word is narrower than it sounds. Branch protection there sets
