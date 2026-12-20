@@ -92,8 +92,8 @@ push `origin/main` is the commit *before* the refresh -- so the range is exactly
 the refresh commit, and the guard names its four guides as the JAN-715 fault and
 stops the push. Measured at `c94e3d9` with `origin/main` at `c94e3d9^`: *"this
 branch changes 4 committed guide(s)"*, exit 1. The only way past would be
-`git push --no-verify`, which drops all sixteen guards rather than the one that
-is asking the wrong question. (`c94e3d9` itself went in from a clone with no
+`git push --no-verify`, which drops every guard rather than the one that is
+asking the wrong question. (`c94e3d9` itself went in from a clone with no
 hook installed, so nothing asked -- which is the other half of JAN-840.)
 
 So **the hook** chooses by the push's target ref:
@@ -187,11 +187,12 @@ failure this whole file exists to stop is a guard nobody runs.
 
 Which of them a foreign machine can answer
 ------------------------------------------
-Four cannot, and this was run rather than assumed -- four `ubuntu-latest` runs,
+Five cannot, and this was run rather than assumed -- four `ubuntu-latest` runs,
 installing every library the guards turned out to need, each one added because a
 *named* guard failed without it: Noto for the banner draw, poppler-utils for the
-PDF covers, gstreamer and libva for QtMultimedia. Twelve of the sixteen then
-pass there. The four that do not are not faults:
+PDF covers, gstreamer and libva for QtMultimedia. Every other guard passes
+there. The five that do not are not faults, and `NOT_PORTABLE` below is the
+list rather than this paragraph's count:
 
   * `check-banners.py` re-renders each banner through Pillow/FreeType and
     compares the bytes. Both of the two it re-renders differ there, with
@@ -233,9 +234,10 @@ push runs" above for what that costs.
 Hence two gates rather than one, and `tools/hooks/README.md` for why they are
 that way round: the pre-push hook is authoritative because it runs on the
 machine that owns the artefacts, and `--portable` is what CI runs so a red X on
-a pull request means something. Note what the split is *not* -- those four are
-not excused anywhere. They run in the full run and in `--push`, which is the
-gate, and `--portable` names each of them in its output on the way past.
+a pull request means something. Note what the split is *not* -- the
+`NOT_PORTABLE` entries are not excused anywhere. They run in the full run and in
+`--push`, which is the gate, and `--portable` names each of them in its output
+on the way past.
 
 An ungated clone says so
 ------------------------
@@ -318,23 +320,26 @@ PUSH_ARGS = {
 #: pull request and somebody adds a line -- which is the direction to fail in.
 #: That is exactly how check-hints.py got its line.
 #:
-#: **Four of sixteen is not drift; it is two causes, and both are known in
-#: advance.** JAN-841 asked whether a quarter of the guards being unanswerable
-#: means the gate is not worth the name, and the answer is in what the four have
-#: in common rather than in how many there are:
+#: **A handful out of the whole set is not drift; it is two causes, and both are
+#: known in advance.** JAN-841 asked whether a quarter of the guards being
+#: unanswerable means the gate is not worth the name, and the answer is in what
+#: these entries have in common rather than in how many there are -- which is
+#: also why no count is written out here, since `len(NOT_PORTABLE)` against
+#: `len(guards())` is the only one that cannot go stale:
 #:
 #:   1. it compares a re-render against a committed artefact -- check-banners.py
 #:      and check-site-fresh.py. That asks about one machine's rasteriser, so by
 #:      construction only that machine can answer it. Unfixable, and known
 #:      before the guard is written.
 #:   2. it `exec_module`s an app's own source and builds that app's MainWindow,
-#:      *for `movie`* -- check-hints.py and check-canvas-desk.py. MOVIEeditor's
+#:      *for `movie`* -- check-hints.py, check-canvas-desk.py and
+#:      check-about-links.py. MOVIEeditor's
 #:      MainWindow builds a QMediaPlayer and a QVideoWidget, and that
 #:      construction has never returned on ubuntu-latest: 600s for one guard,
 #:      180s for the other, against 12.5s and 23.6s here.
 #:
-#: Note what cause 2 is *not*: "touches Qt". Seven of the twelve CI does run
-#: build a real QApplication and real widgets and finish in seconds, and
+#: Note what cause 2 is *not*: "touches Qt". Most of what CI does run
+#: builds a real QApplication and real widgets and finishes in seconds, and
 #: check-flat.py builds QMainWindows by the dozen. The line is MOVIEeditor's
 #: own window, and a guard that builds it will hang here -- so write the line
 #: when the guard is written rather than after twelve red runs, which is what

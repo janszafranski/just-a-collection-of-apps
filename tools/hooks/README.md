@@ -8,12 +8,13 @@
 | `.github/workflows/guards.yml` | every guard **except `NOT_PORTABLE`**, `--push --portable` | every clone, including one nobody installed the hook into — but never the refresh commit's own question | no — required on `main`, bypassable |
 
 Neither row carries a count on purpose. Guards are discovered by glob
-(`TOOLS.glob("check-*.py")`), the number has gone 13 → 14 → 16 → 22 since
+(`TOOLS.glob("check-*.py")`), the number has gone 13 → 14 → 16 → 23 since
 JAN-723, and every place that wrote it out in English drifted without anything
-noticing. Ask the repository instead:
+noticing. It went 22 → 23 in the hour it took to write this paragraph, when
+`check-howto.py` landed in `c7e36cb`. So ask the repository instead:
 
 ```
-$ ls tools/check-*.py | grep -vc check-all.py     # every guard: 22 on 20 Dec 2026
+$ ls tools/check-*.py | grep -vc check-all.py     # every guard
 $ python3 tools/check-all.py --portable --list    # and which ones CI leaves out
 ```
 
@@ -70,7 +71,8 @@ template:
 | `libgstreamer1.0-0`, `libgstreamer-plugins-base1.0-0`, `libva2`, `libva-drm2` | `check-hints.py`. `from PySide6.QtMultimedia import ...` raised `libva-drm.so.2: cannot open shared object file`, MOVIEeditor exited on its own dependency message, and the guard could only say `movie: could not be measured`. |
 | `libegl1`, `libxkbcommon0`, `libnss3` and the rest | the offscreen platform plugin, and QtWebEngine for the two generators. |
 
-**Twelve of the sixteen then pass on a foreign machine. Four cannot:**
+**All but the five in `NOT_PORTABLE` then pass on a foreign machine. Those
+five cannot:**
 
 * `check-banners.py` re-renders each banner through Pillow/FreeType and
   compares the bytes. With identical Noto faces installed, **both** of the two
@@ -99,6 +101,13 @@ template:
   design working late rather than not working — CI did say so on the first pull
   request — and it is the measured cost of nobody writing the line down for a
   day.
+* `check-about-links.py` is the third in that family, and it is the one that
+  shows the lesson took: it opens each app's real Help ▸ About and triggers the
+  real Help menu item, twice per app, so it holds MOVIEeditor's window the same
+  way. Its line went into `NOT_PORTABLE` **on the day the guard landed**
+  (JAN-750), from cause 2 below rather than from a red run — 37.7s here, never
+  attempted there. This section had no bullet for it until JAN-840's rebase,
+  which is the same drift the counts above had.
 
 The first two are not news to the repository. `tools/test-check-site-fresh.sh`
 already excludes the two `chooser.png` photographs for exactly this, in as many
@@ -111,13 +120,13 @@ words:
 A guard that compares a re-render against a committed artefact is asking a
 question about one machine's rasteriser, and only that machine can answer it.
 
-So the hook is the gate. Put those four guards on a foreign runner and every
+So the hook is the gate. Put those five guards on a foreign runner and every
 pull request carries a red X for something that is not a fault — and a check
 that is red by construction is a check people learn to scroll past, which is
 the precise failure this whole card exists to end. The workflow therefore runs
-`--portable`, which skips those four **and names each of them, with its
+`--portable`, which skips those five **and names each of them, with its
 measured reason, in the log on the way past**, so "not run here" never reads as
-"passed". None of the four is excused anywhere: all sixteen run in the full
+"passed". None of the five is excused anywhere: every guard runs in the full
 run and in `--push`, which is the gate.
 
 ## Which mode a push runs
@@ -155,8 +164,8 @@ exit=1
 
 So with the hook installed, the one commit the guides are *allowed* to come in
 on is the one commit the gate stops, and the only way past is
-`git push --no-verify`, which drops all sixteen guards rather than the one
-asking the wrong question. `c94e3d9` did not hit that, because it went in from a
+`git push --no-verify`, which drops every guard rather than the one asking the
+wrong question. `c94e3d9` did not hit that, because it went in from a
 clone with no hook — which is the other half of this card.
 
 The default mode on **the same commit** is the other side of the A/B, and it is
@@ -279,27 +288,59 @@ That is what the workflow is for — it covers the clone nobody installed, and i
 is why the hook's own message asks you to say in the pull request which guard
 you overrode.
 
-**The workflow** cannot answer for the four guards above, it runs after the push
+**The workflow** cannot answer for the five guards above, it runs after the push
 rather than before it, and — measured on JAN-840 — it cannot ask the refresh
 commit's own question either, in any mode it can run. On `push: main` it asks
 the branch question, which on `main` is trivially true.
 
 It is also a *required* status check on `main` since JAN-842, and the honest
-reading of that word is narrower than it sounds. Branch protection there sets
-`enforce_admins: false`, so that a gate we added can never lock Jan out of his
-own repository — and `janszafranski` is the only account on the repository,
-with the agents pushing as him as well, so the admin bypass is in reach of
-every actor that exists here. Both halves were measured on a throwaway
-protected branch on 20 December 2026: with `enforce_admins: false` a push over
-an absent required check succeeded and printed `Bypassed rule violations`;
-with it true the identical push was rejected `GH006`. So the check does not
-stop a merge over a red run. It makes one a deliberate, named act instead of
-the silence under which twelve pull requests went in (JAN-841), which is the
-same bargain `--no-verify` already strikes above. A check that actually binds
-the agents and still leaves Jan alone needs them to stop sharing his GitHub
-identity, which is JAN-863.
+reading of that word is narrower than it sounds. The required context is
+`tools/check-all.py` — the `job.name` below, which is why renaming the job
+would silently stop requiring it.
 
-Between them: nothing reaches `main` without all sixteen having been asked on
+**It is now a repository ruleset rather than classic branch protection**, and
+that swap is the part JAN-842's wording got wrong. Measured on 20 December
+2026:
+
+```
+$ gh api repos/.../branches/main/protection
+Branch not protected (HTTP 404)
+$ gh api repos/.../rulesets --jq '.[].name'
+main: required checks (JAN-863)          # active since 10:21 that morning
+```
+
+Under the **classic** protection JAN-842 described, a push over a red or absent
+required check succeeded with `enforce_admins: false` and printed `Bypassed
+rule violations`, and was rejected `GH006` with it true — both halves measured
+on a throwaway protected branch. But that printed line went to the *pushing
+client's stderr and nowhere else*: GitHub kept no server-side record of it, so
+"a deliberate, named act instead of silence" was true only for whoever typed it
+and for nobody who came later. JAN-842 claimed more than it had.
+
+A ruleset does keep that record, and the record is queryable:
+
+```
+$ gh api 'repos/.../rulesets/rule-suites?ref=refs/heads/main' \
+    --jq '.[]|"\(.pushed_at) \(.actor_name) \(.result)"'
+2026-12-20T14:39:53+00:00 janszafranski pass
+...                                          # six entries, every one `pass`
+```
+
+That field's documented values include `bypass`, and nothing has bypassed the
+ruleset since the swap, so this repository has not yet produced one to look at
+— the record exists and has not been exercised. Claim no more than that.
+
+What has *not* changed: `bypass_actors` is `RepositoryRole 5` (admin) at
+`bypass_mode: always`, so `current_user_can_bypass` reads `always` for the only
+account that exists here. `janszafranski` is the whole access list and the
+agents push as him, so the bypass is in reach of every actor on the repository.
+The check still does not stop a merge over a red run; it is the same bargain
+`--no-verify` strikes above, now with a server-side ledger behind it rather
+than a line on one terminal. A check that actually binds the agents and still
+leaves Jan alone needs them to stop sharing his GitHub identity, which is the
+rest of JAN-863.
+
+Between them: nothing reaches `main` without every guard having been asked on
 the machine that can answer them, or without a `--no-verify` somebody has to
 admit to — **and on a clone where somebody ran `tools/install-hooks.sh`.** That
 last clause is the honest limit of the hook and no amount of code in this
