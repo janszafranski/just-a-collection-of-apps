@@ -10,18 +10,27 @@ name: Guards
 # the job name below is load-bearing: branch protection names the context
 # `tools/check-all.py`, so renaming the job silently stops requiring it.
 #
-# Required here does not mean impassable. `enforce_admins` is deliberately
-# false so Jan is never locked out of his own repository, and janszafranski is
-# the only account with push -- the agents push as him too -- so the bypass is
-# in reach of everyone who can push. What it buys is that passing it is now a
-# deliberate act that git reports as "Bypassed rule violations" rather than
-# silence: the same admitted escape hatch as `git push --no-verify`. Twelve
-# pull requests were merged over a red run before it existed (JAN-841).
+# Required here does not mean impassable, and the shape of the escape changed
+# on 20 December 2026: `main` is now governed by the repository ruleset
+# "main: required checks (JAN-863)" and classic branch protection is gone
+# (`branches/main/protection` answers 404). Its bypass_actors is RepositoryRole
+# 5 at bypass_mode "always", and janszafranski is the whole access list with the
+# agents pushing as him, so the bypass is still in reach of everyone who can
+# push. What the ruleset adds over the classic protection JAN-842 set up is a
+# server-side record -- `rulesets/rule-suites?ref=refs/heads/main` lists one
+# row per push with a `result` -- where classic protection printed "Bypassed
+# rule violations" to the pusher's terminal and kept nothing. Nothing has
+# bypassed it yet, so the six rows there all read `pass`; the ledger exists and
+# has not been exercised. Twelve pull requests were merged over a red run before
+# any of this existed (JAN-841).
 #
 # The authoritative gate is still the pre-push hook in tools/hooks/pre-push,
 # which runs the same runner on the machine that produced the artefacts --
 # read tools/hooks/README.md for the measured reason the two are that way
 # round rather than the other.
+#
+# This workflow runs the same mode on every event, and the hook does not: see
+# the "Run every guard" step for the measurement that made it so. JAN-840.
 
 on:
   pull_request:
@@ -113,9 +122,37 @@ jobs:
       - name: Run every guard
         env:
           QT_QPA_PLATFORM: offscreen
-        # --push: on a pull request the question check-webmanual-fresh.py can
-        # answer is "did this branch commit a guide it should not have", not
-        # "are main's guides due a refresh".
+        # --push, on every event, including `push: main`. The question
+        # check-webmanual-fresh.py can answer about a *branch* is "did this branch
+        # commit a guide it should not have", not "are main's guides due a
+        # refresh" -- main's guides are refreshed on main by --publish (JAN-715),
+        # so a branch cannot make them match and must not try.
+        #
+        # **The hook drops --push for a push to main; this workflow does not, and
+        # that asymmetry is measured rather than an oversight.** JAN-840's option
+        # (2) was to run the default mode here on `push: main`, on the reasoning
+        # that CI covers the clone nobody installed the hook into. It was tried,
+        # through workflow_dispatch on jan840-gate-mode, run 50562694987:
+        #
+        #   webmanual-fresh: 16 problem(s)
+        #     apps/webcreator/manual.html: stale (pictures only -- the prose
+        #       matches, a capture has changed); 3769740 -> 3821744 bytes
+        #     apps/webcreator/quickstart.html: stale (pictures only ...)
+        #   check-all: 12 of 16 guard(s), 11 ok, 1 not ok, 62.8s
+        #
+        # "pictures only -- the prose matches" is the guard naming the cause
+        # itself. build-webmanual.py does not embed committed pictures, it grabs
+        # them from live offscreen windows (its line 114, `widget.grab()`), so its
+        # default mode is cause 1 in tools/check-all.py's NOT_PORTABLE commentary
+        # -- a re-render compared against a committed artefact, which asks about
+        # one machine's rasteriser. check-banners.py and check-site-fresh.py are
+        # already excluded here for exactly that, and this is the same wall.
+        #
+        # So the default mode on `push: main` would be a check red by
+        # construction on every push to main, which is the precise failure this
+        # workflow's --portable exists to avoid. The guard stays here in its
+        # `--branch` mode, which is a `git diff` and portable; the rebuild is the
+        # hook's, on the machine that can answer it.
         #
         # --portable: four guards cannot answer here. check-banners.py and
         # check-site-fresh.py compare a re-render against a committed artefact,
@@ -125,7 +162,7 @@ jobs:
         # are not faults -- measured, see tools/hooks/README.md -- and a pull
         # request that is red by construction is a pull request nobody reads the
         # check on. They are named in the log on the way past and they are
-        # covered by the pre-push hook, which runs all sixteen.
+        # covered by the pre-push hook, which runs every guard.
         #
         # --timeout 180: the slowest guard that runs here took 23s, and a guard
         # that hangs on a runner should cost three minutes rather than the ten
