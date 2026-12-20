@@ -15,9 +15,10 @@ import os, re, sys, subprocess, json, shutil
 try:
     from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, QPushButton,
                                    QVBoxLayout, QHBoxLayout, QFrame, QScrollArea, QSizePolicy,
-                                   QListWidget, QListWidgetItem, QToolButton)
+                                   QListWidget, QListWidgetItem, QToolButton, QScrollBar)
     from PySide6.QtGui import QPixmap, QIcon, QCursor, QColor, QPainter, QFont, QAction, QDesktopServices
-    from PySide6.QtCore import Qt, QUrl, QProcess, QTimer, QSize, QFileSystemWatcher, QSettings
+    from PySide6.QtCore import (Qt, QUrl, QProcess, QTimer, QSize, QFileSystemWatcher, QSettings,
+                                QObject, QEvent)
     from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest, QNetworkReply
 except ImportError:
     sys.stderr.write("just a... CREATORsuite needs PySide6 (use your distro package):\n"
@@ -2701,7 +2702,11 @@ GRAPHIC_SLOT = native_slot(DRAW_PY, DRAW_QT)
 PAGE_PY = dict(
     key='pagecreator', dir='apps/pagecreator', name='just a... PAGEdesigner',
     winexe='just.a.PAGEdesigner.exe',
-    desc='Design print documents page by page, then export them as PDF.')
+    # "posters", here and in PAGE_QT below, is Jan's (18 December). Either build
+    # can be the row in this slot, so the word has to be on both or it is there
+    # only on the machines that happen to be running that one.
+    desc='Design print documents and posters page by page, then export them '
+         'as PDF.')
 
 #: The native rebuild. Everything said about DRAW_QT above applies: a compiled
 #: binary in its own repository, so the row neither offers Install nor checks
@@ -2718,8 +2723,8 @@ PAGE_PY = dict(
 PAGE_QT = dict(
     key='pagedesigner', native=True, bannerdir='apps/pagecreator',
     name='just a... PAGEdesigner',
-    desc='Design print documents page by page — just as you would in Serif\'s '
-         'PagePlus — and export a vector PDF.')
+    desc='Design print documents and posters page by page — just as you would '
+         'in Serif\'s PagePlus — and export a vector PDF.')
 
 PAGE_SLOT = native_slot(PAGE_PY, PAGE_QT)
 
@@ -2729,7 +2734,15 @@ PAGE_SLOT = native_slot(PAGE_PY, PAGE_QT)
 APPS = [
     dict(key='webcreator',  dir='apps/webcreator',  name='just a... WEBcreator',
          winexe='just.a.WEBcreator.exe',
-         desc='Design a website by laying pages out, then publish it as plain HTML.'),
+         # Jan, 18 December: *"Rework the description of WEB (so that it is 3
+         # lines long and is more meaningful)."* Three lines is what PAINT,
+         # DIGITAL and MOVIE below already measure at in this 196px-wide
+         # caption, so the old two-line sentence was the short one as well as
+         # the vaguest — "by laying pages out" described how you work, not what
+         # you end up with. This names what goes on the pages and what comes
+         # off the end.
+         desc='Lay out a website page by page — text, pictures, menus and '
+              'links — then publish plain HTML.'),
     PAGE_SLOT,
     dict(key='paint', dir='apps/paint', name='just a... PAINTcanvas',
          winexe='just.a.PAINTcanvas.exe',
@@ -3501,6 +3514,126 @@ class AppRow(QFrame):
             self._place_btn(self.install_btn)
 
 
+class HiddenBar(QScrollBar):
+    """A scroll bar that asks for no room, so the scroll area never shows it.
+
+    A scroll area reserves the strip for a bar from the bar's own `sizeHint`,
+    and hides a bar whose extent comes out zero — so a bar that asks for
+    nothing is gone, and the viewport keeps the height it would have given up.
+    Its *range* is untouched, which is the whole reason it is this and not
+    `Qt.ScrollBarAlwaysOff`: see `drag_scroll`.
+
+    A widget rather than a stylesheet because the look owns the stylesheets.
+    Every bar in the suite is `flat_scroll`'s one application-wide sheet (Jan,
+    4 December), `check-flat.py` counts a `QScrollBar` rule written anywhere
+    else as a bar escaping that look, and it would be right: a rule here would
+    have to out-specify the kit's, and `flat_list` re-sets this list's sheet on
+    every desktop scheme change anyway. A bar with no size needs none of that
+    and cannot drift from the look, because it is never drawn.
+    """
+
+    def sizeHint(self):
+        return QSize(0, 0)
+
+    def minimumSizeHint(self):
+        return QSize(0, 0)
+
+
+class HandDrag(QObject):
+    """Pull the body of a list about to scroll it, like a hand on paper.
+
+    Jan, 18 December: *"Remove the bottom left<>right scroll bar, and replace
+    with drag the 'file' list box with click+drag instead."*
+
+    The filter sits on the viewport and only ever claims **move** events, and
+    only once the pointer has travelled Qt's own press-or-drag threshold with
+    the button down. Press, release and double-click are never touched, so the
+    one thing this list is for — double-click a file to open it — is left
+    exactly as it was, and a click that never moves is still a plain click.
+    Claiming the moves is the point of the filter rather than a side effect: a
+    list with the button held sweeps a selection across the rows the pointer
+    crosses, and that is the gesture being taken over.
+
+    The two publishing apps pan their panels with `QScroller`'s left-button
+    gesture instead (`_enable_hdrag`, pagecreator.py). It was tried here first
+    and is wrong for *this* list: the flick recogniser swallows the press for a
+    quarter of a second to find out whether a drag follows, and measured on
+    this window it swallowed the double-click with it — nothing opened. Those
+    panels can afford that and a file list cannot.
+    """
+
+    def __init__(self, view):
+        super().__init__(view)
+        self.view = view
+        self._from = None          # where the button went down, or None
+        self._at = (0, 0)          # what the two bars read when it went down
+        self._panning = False      # has it passed the threshold yet
+
+    def eventFilter(self, obj, e):
+        t = e.type()
+        if t == QEvent.MouseButtonPress and e.button() == Qt.LeftButton:
+            self._from = e.position().toPoint()
+            self._at = (self.view.horizontalScrollBar().value(),
+                        self.view.verticalScrollBar().value())
+            self._panning = False
+        elif t == QEvent.MouseMove and self._from is not None and (e.buttons() & Qt.LeftButton):
+            d = e.position().toPoint() - self._from
+            if not self._panning:
+                # Qt's own press-or-drag line, measured as Qt measures it, and
+                # falling back to Qt's documented 10px for a platform theme
+                # that reports zero — the same threshold the six canvases take
+                # their right-drag pan from (`pan_drag_threshold`, JAN-417).
+                if d.manhattanLength() < (QApplication.startDragDistance() or 10):
+                    return False               # still a click, not yet a drag
+                self._panning = True
+                self.view.viewport().setCursor(Qt.ClosedHandCursor)
+            # Measured from where the press was, not from the last move, so a
+            # drag that goes out past the end and comes back lands where the
+            # pointer says rather than drifting.
+            self.view.horizontalScrollBar().setValue(self._at[0] - d.x())
+            self.view.verticalScrollBar().setValue(self._at[1] - d.y())
+            return True
+        elif t == QEvent.MouseButtonRelease:
+            if self._panning:
+                self.view.viewport().unsetCursor()
+            self._from = None
+            self._panning = False
+            # Not consumed even after a pan: the view went into its drag-select
+            # state on the press and the release is what takes it out again.
+        return False
+
+
+def drag_scroll(lst):
+    """Scroll a list by dragging its body, and take its bottom scroll bar away.
+
+    The bar is the file list's own horizontal one — the list is the last widget
+    in the pane, so that bar is the bottom edge of the window — and it turns up
+    whenever a filename is wider than the column, which on Jan's machine is
+    most of them.
+
+    Only the horizontal bar goes. The vertical one is how you see there is more
+    below, which is not what Jan asked to lose, and dragging is now a second way
+    to move it rather than the only one.
+
+    The bar goes by being given no size (`HiddenBar`) and *not* by
+    `Qt.ScrollBarAlwaysOff`, which is the trap: a QListView reads that policy as
+    "there is nowhere to the right to be" and zeroes the horizontal range
+    (measured — 211 down to 0 on this very list), so the bar would go and the
+    end of the long filename would go with it, dragging or not. A bar with no
+    size is still a bar with a range.
+    """
+    from PySide6.QtWidgets import QAbstractItemView
+    lst.setHorizontalScrollBar(HiddenBar(Qt.Horizontal, lst))
+    # Pixel scrolling, because a hand-drag is pixels: per item, which is a
+    # list's default vertically, the rows jump under the pointer.
+    lst.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+    lst.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+    lst.setDragEnabled(False)
+    lst.setDragDropMode(QAbstractItemView.NoDragDrop)
+    # Parented to the list, which is what keeps it alive.
+    lst.viewport().installEventFilter(HandDrag(lst))
+
+
 class FilePane(QWidget):
     """The right-hand hub: a collapsible Recent list and a full file list for the
     two 'just a...' folders, filtered to the selected app. Open a file to launch it."""
@@ -3564,6 +3697,9 @@ class FilePane(QWidget):
         # level 2: the pane itself is a card one step up from the app column, so
         # its lists have to be that same tone or the seam R4 removes comes back.
         self.rec_list.setIconSize(QSize(32, 32)); flat_list(self.rec_list, 2)
+        # Recent holds the same rows, wider than the column in the same way, and
+        # is the twin of the list below in every other respect.
+        drag_scroll(self.rec_list)
         self.rec_list.itemActivated.connect(self.open_item); self.rec_list.itemDoubleClicked.connect(self.open_item)
         v.addWidget(self.rec_list)
 
@@ -3589,6 +3725,7 @@ class FilePane(QWidget):
         v.addWidget(self.files_lbl)
         self.files_list = QListWidget(); self.files_list.setObjectName('filelist'); self.files_list.setIconSize(QSize(32, 32))
         flat_list(self.files_list, 2)
+        drag_scroll(self.files_list)
         self.files_list.itemActivated.connect(self.open_item); self.files_list.itemDoubleClicked.connect(self.open_item)
         v.addWidget(self.files_list, 1)
         self.empty = QLabel(''); self.empty.setObjectName('empty'); self.empty.setWordWrap(True)
@@ -4162,6 +4299,17 @@ class Launcher(QMainWindow):
                 banner_path = os.path.join(app_dir, 'banner.png')
                 installed = os.path.isfile(launcher)
                 name = (read_desktop_name(key) if installed else None) or info.get('name') or key
+                # Jan, 18 December: *"Remove 'Rebuild' from PAGE."* That word
+                # reaches the row from the desktop entry the Qt PAGEdesigner's
+                # installer wrote — `Name=just a... PAGEdesigner (rebuild)`,
+                # which `--replace` offers — and AppRow turns anything in
+                # trailing brackets into the badge on the banner, so the row
+                # was wearing a "rebuild" pill. The badge exists to tell two
+                # rows of one product apart and there are no longer two:
+                # `native_slot` gives each rebuilt app a single row, so on this
+                # row the word labels nothing. Dropped from the launcher only
+                # — the app menu keeps whichever Name= Jan chose.
+                name = re.sub(r'\s*\(rebuild\)\s*$', '', name, flags=re.I) or name
             else:
                 app_dir = os.path.join(SHARE, key)
                 py_path = os.path.join(app_dir, key + '.py')
