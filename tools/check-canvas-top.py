@@ -64,12 +64,27 @@ What holds the frame is `_pin_top`/`_unpin`/`viewportEvent`/`_refit_pinned` on
 deletes. The static pass requires them by name, so deleting them fails on the
 commit that does it rather than three screenshot refreshes later.
 
-**PAGEcreator is deliberately not in APPS.** `apps/pagecreator` carries the same
-`set_zoom`, the same `fit_width` and the same `AnchorViewCenter`, so it has the
-same race -- but its opening frame is not this one (`after_show` ends on
-`centerOn(width/2, 300)` and `set_site` does not park at the top at all), so the
-pin cannot simply be copied across. It is not photographed for the site either.
-JAN-891's follow-up card owns it; do not "fix" it by adding it to APPS here.
+**PAGEcreator is in APPS as of JAN-904.** It carries the same `set_zoom`, the same
+`fit_width` and the same `AnchorViewCenter`, so it had the same race -- but when
+JAN-891 was fixed its opening frame was a *different* frame and the pin could not
+simply be copied across: `after_show` fitted, parked at the top, and then undid the
+park on the very next line with `centerOn(width/2, 300)`, while `set_site` queued a
+bare `fit_width` that parked nowhere at all. The two entry points disagreed with
+each other, and neither showed the page top.
+
+That turned out not to be a design difference to be reconciled but *pre-JAN-579
+code*: WEBcreator's `after_show` had those exact two lines, JAN-579 (`253b693`)
+replaced them with `fit_width_from_top()`, and `apps/pagecreator` was forked from
+WEBcreator before that fix landed and inherited the defect verbatim. So JAN-904
+settled the opening frame as the same one -- the page's own top, fitted to the
+width -- by carrying JAN-579 and then JAN-891 across together, and both apps are
+checked here by the same two halves.
+
+One thing that is genuinely this app's own: it has **two** scene rects. A normal
+publication gets `QRectF(-300, -200, W + 600, H + 400)` and so a top of -200, and
+booklet mode rebuilds the scene as a spread with a top of -60. `fit_width_from_top`
+asks `sceneRect().top()` rather than naming a constant, and the live half below
+reads the same, so it is right in both.
 """
 
 from __future__ import annotations
@@ -84,13 +99,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-#: The apps whose canvas holds its opening frame. See the docstring before adding
-#: PAGEcreator: its opening frame is a different one.
-APPS = ("webcreator",)
+#: The apps whose canvas holds its opening frame.
+APPS = ("webcreator", "pagecreator")
 
 #: The document to open. One of the app's own templates, so this needs no file and
 #: no farm -- `tools/make-shot-docs.py` builds `harbour-studio.webc` from the same
 #: one, which is the document `docs/assets/screenshot.png` is a photograph of.
+#: Both apps ship a template of this name, PAGEcreator's by way of the fork.
 TEMPLATE = "Harbour"
 
 #: Window sizes to walk, in order. The first is where the window MAPS -- Qt's own
