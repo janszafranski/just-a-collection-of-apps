@@ -280,7 +280,9 @@ copy of all of it, and the first bug would be the two disagreeing.
 `install -Dm644` line in `apps/paint/install.sh`. That is one app and one
 installer — AC 5 of JAN-829, JAN-220 untouched — and it is the collection's
 existing pattern: `pagecreator.py` already imports `page_templates.py` and
-`page_assets.py`, both installed exactly that way.
+`page_assets.py`, both installed exactly that way. It is three files and three
+such lines since JAN-893, on the rule at the foot of this part; `organiser.py`
+is still the only name anything outside the organiser says.
 
 Three reasons, in the order they matter:
 
@@ -313,34 +315,81 @@ cases stay in `test_parity.py` either way: `test_every_case_is_cited_and_every_c
 reads that file and that file only, and a second suite would put the organiser
 outside the check that holds the register up.
 
-**That threshold has been passed.** JAN-850 — folders, albums and smart albums —
-took the file to roughly 3,900 lines, and the split is owed. It is deliberately
-*not* in that card: the split is a move of whole sections with no behaviour in
-it, and doing it in the same commit as three new boxes would bury the three
-boxes in a diff nobody can read. The two things it has to get right when it
-happens are named here so the card that does it does not have to rediscover
-them: `SCHEMA_SQL`, `SCHEMA_VERSION` and `catalogue_path` are read off
-`organiser` by name from `test_parity.py` and must stay reachable there, and the
-no-Qt probe (`import organiser` with `PySide6` set to `None`) must keep passing,
-so the shim has to re-export the store eagerly and the widgets lazily — which is
-what `__getattr__` already does for the three widget classes.
+### The split, as done on JAN-893
 
-JAN-852 — the metadata panel, the date changes and deleting — took it to roughly
-5,200, and the debt grew rather than being paid for the same reason: three more
-boxes buried in a move is three boxes nobody reviewed. The split is JAN-890's
-card. It has gained one more thing it must get right, and this is the natural
-seam for it: everything
-from *Viewing and adding metadata* to *Deleting photos* is the file-writing
-half, and `organiser_store.py` should take it whole — the EXIF/IPTC writer, the
-JPEG segment rewriter and the IRB codec have no reader outside it, and
-`MetadataPanel` reaches them only through `metadata_panel`, `raw_metadata` and
-`set_metadata`. There are now **four** widget classes behind `__getattr__`.
+That threshold was passed during JAN-850 at roughly 3,900 lines and the split
+was deferred four times — by JAN-850, JAN-851, JAN-852 and JAN-855 — each time
+for the same good reason, that a move of whole sections in the same commit as
+three new boxes buries the three boxes in a diff nobody can read. By the time it
+was done the file was **11,164 lines**, and it was done on its own card with no
+box ticked and no behaviour in it. What each deferral recorded as "the thing the
+card that does it must get right" is kept below, in the past tense, because
+those facts are still the reasons the seam is where it is.
 
-JAN-851 and JAN-853 took it to roughly **7,400**, and JAN-890 has gained a third
-thing it must get right, which is the one the module boundary makes easy to get
-wrong. **Three functions are registered on the SQLite connection** —
-`basename`, `localday` and `casefold` — and each of them is the *Python* answer
-to a question SQL would answer differently:
+**What landed.** Three files, all three installed by `apps/paint/install.sh`:
+
+* **`organiser.py`**, 100 lines, is the name `paint.py` and `test_parity.py`
+  still import. It binds every module-level name of both halves into its own
+  namespace — private ones included, and by copying `vars()` rather than by
+  listing, because a hand-maintained `__all__` is a third place to remember a
+  name and `tools/check-all.py` globs its guards rather than listing them for
+  exactly that reason. Not one call site in `paint.py` or `test_parity.py`
+  changed, which is what kept this a move.
+* **`organiser_store.py`**, ~5,550 lines: the catalogue, the scanner, what the
+  user puts on a photo, the keyword and EXIF readers, the EXIF/IPTC writer and
+  the JPEG segment rewriter, Import and Include, folders and albums, the date
+  changes, deleting, geo-tagging, the archive, the edit history, sharing without
+  its window, the two Qt-shaped scanner pieces, and the thumbnail cache on disk.
+* **`organiser_view.py`**, ~5,690 lines: the Library's arithmetic, the map's
+  arithmetic, and the eleven widget classes behind `__getattr__`.
+
+**The dependency runs one way.** `organiser_view` imports `organiser_store` by
+name and `organiser_store` imports nothing of the view, which is the property
+the whole arrangement is for and the only one a later card can break by
+accident. Two leaves had to move to get it: `human_size`, because the metadata
+panel's *File Size* row reads it as well as the grid's detail lines, and
+`GROUP_EMPTY`, because `day_label` reads its `'date'` entry. Both went to the
+**store**, away from the neighbours they read best beside, and both say so in a
+comment where they now are. They are the whole of the diff that is not a move.
+
+**The thumbnail cache went to the store**, not to the view as the deferral notes
+assumed. It is a function of a path and a size, it touches no Qt, and
+`delete_photos` and the editor's `Main._write` both call `invalidate_thumbnail`
+— so putting it with the grid that draws from it would have made the store
+import the view, which is the one circle this part exists to prevent. The
+*in-memory* half, `ThumbnailLoader` and its `QPixmapCache`, is Qt and is in the
+view where it belongs.
+
+**And `mock.patch.object(organiser, …)` still means what it meant.** This is the
+one hazard none of the four deferrals saw. A re-exported name has more than one
+binding — `email_photos` is defined in the store, imported by name into the view
+so `ShareDialog.share` can call it, and copied into `organiser` — so patching
+the copy would have left the dialog calling the original, and the case would
+have passed or failed having proved nothing. `organiser.py` therefore writes a
+set attribute through to every half that holds the name. Three cases rest on it
+(`_free_name`, `email_photos` and `shutil`); the mechanism is in the shim so the
+fourth does not have to know.
+
+**What the rule now says about the halves.** Both are over 3,000 lines, so on its
+own terms this rule points at a further split. It should not be taken on the
+strength of the line count alone: the next seam that is a *move* rather than a
+rewrite is the map, which is a self-contained `organiser_map.py` of about 400
+lines of arithmetic plus `TileLoader`, `MapCanvas` and `MapView`, and the one
+after it is the sharing half. Neither is owed until a card has a reason beyond
+arithmetic, and the four deferrals above are the record of what happens when one
+is taken for its own sake while other cards are open on the file.
+
+**The four things the deferrals said to get right, and how they were.**
+`SCHEMA_SQL`, `SCHEMA_VERSION` and `catalogue_path` are reachable off
+`organiser` by name, with 108 of the names `paint.py` and `test_parity.py` use
+checked explicitly. The no-Qt probe passes for all three modules, not just the
+one it drives. The file-writing half went to the store whole, as the JAN-852
+note asked. And the SQLite functions below stayed with their queries, which is
+the next paragraph.
+
+**Three functions are registered on the SQLite connection** — `basename`,
+`localday` and `casefold` — and each of them is the *Python* answer to a question
+SQL would answer differently:
 
 * `basename` because the `rtrim`/`replace` idiom misreads a path whose
   directory name repeats inside it;
@@ -352,32 +401,34 @@ to a question SQL would answer differently:
   find `Café` from `café`.
 
 They are registered in `Catalogue.__init__` and spent in SQL strings a long way
-from it, so a split that moves the connection and leaves a query behind — or the
-reverse — fails as a bare `no such function` at the moment somebody filters by
-date. `local_day` in particular has **three** callers across what would become
-both halves: the SQL in `dates_present`, the filter in `filter_rows`, and
-`group_title` in the view's row shaping. Whichever file the connection lands in,
-that function has to be reachable from the other.
+from it, so a split that moved the connection and left a query behind — or the
+reverse — would have failed as a bare `no such function` at the moment somebody
+filtered by date. `local_day` in particular has **three** callers across the two
+halves: the SQL in `dates_present`, the filter in `filter_rows`, and
+`group_title` in the view's row shaping. It is defined in `organiser_store.py`
+beside the connection that registers it and imported by name into
+`organiser_view.py`, so all three read the same function.
 
 JAN-854 added a **fourth** registered function, `inside_boundary`, on exactly
 the same footing and with exactly the same hazard: it is registered in
 `Catalogue.__init__` and spent in a SQL string built by `_boundary_condition`,
-which is in the smart-album section a long way above. The Map view's maths
-(`project`, `tiles_for`, `map_pins`, `graticule_lines`, `fit_bounds`) belongs
-with the Library view's layout arithmetic rather than with the store: it is read
-by `MapCanvas` and by the register's cases and by nothing else.
+which is in the smart-album section a long way above. Both are in the store,
+together with the polygon geometry they stand on — `close_polygon`,
+`point_in_polygon` and the ring cache — because a smart album's `WHERE` clause
+needs it and a map does not. The Map *view's* maths (`project`, `tiles_for`,
+`map_pins`, `graticule_lines`, `fit_bounds`) went with the Library view's layout
+arithmetic instead: it is read by `MapCanvas` and by the register's cases and by
+nothing else.
 
-JAN-855 — chapter 7's sharing — took it to roughly **8,700**, and gave JAN-890 a
-fourth thing to get right along with a clean seam to do it on. The sharing half
-is self-contained: `share_items`, the watermarker, `share_export`, the two halves
+JAN-855 — chapter 7's sharing — took the file to roughly **8,700**, and gave the
+split a clean seam along with a fourth thing to get right. The sharing half is
+self-contained: `share_items`, the watermarker, `share_export`, the two halves
 of the email hand-off and `pan_source_rect` read nothing of the catalogue beyond
-`album_photos` and `quick_album`, so they can go either way — but they should go
-with the **store**, because `share_export` is the third function in the file
-that writes a photo to disk and it is written to the same two rules `develop`
-and `archive` are (`_free_name`, then `.part` and `os.replace`), which a reader
-checking one of the three should find beside the other two. There are now
-**six** widget classes behind `__getattr__`, two of them new: `Slideshow` and
-`ShareDialog`.
+`album_photos` and `quick_album`, so they could have gone either way — and they
+went with the **store**, because `share_export` is the third function in the
+organiser that writes a photo to disk and it is written to the same two rules
+`develop` and `archive` are (`_free_name`, then `.part` and `os.replace`), which
+a reader checking one of the three should find beside the other two.
 
 And one decision in the sharing half is worth naming here, because it is the
 sort a later card would otherwise re-derive wrongly. **The watermarker is a port
@@ -393,8 +444,13 @@ meets it is Share ▸ Print, and `OrganiserView._stamp` makes the round trip
 through Pillow rather than growing a second implementation: three lines against
 the exact failure JAN-677 is a card about.
 
-Counting JAN-854's three — `TileLoader`, `MapCanvas` and `MapView` — there are
-now **nine** widget classes behind `__getattr__`.
+There are **eleven** widget classes behind `__getattr__`: `ThumbnailLoader`,
+`LibraryGrid`, `MetadataPanel`, `Slideshow`, `ShareDialog`, JAN-854's
+`TileLoader`, `MapCanvas` and `MapView`, JAN-864's `ImportGrid` and
+`ImportDialog`, and `OrganiserView` over all of them. They are in
+`organiser_view.py` now, and `organiser.py` resolves them one module further
+along — the lazy half of the re-export, so that importing the organiser still
+needs no Qt.
 
 ## 6. What the map is drawn on — the tile source, decided on JAN-854
 
