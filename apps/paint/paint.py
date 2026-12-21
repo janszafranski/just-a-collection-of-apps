@@ -16644,7 +16644,19 @@ class HistogramWidget(QWidget):
         elif self._mode == 'Blue':
             chans = [('b', QColor(90, 120, 255, 200))]
         else:
-            chans = [('lum', QColor(210, 210, 210, 200))]
+            # Luminosity is the one fill that cannot be a fixed grey. It is the
+            # channel the widget opens on, so it is what is on screen until
+            # somebody changes it, and the 210 grey it used to wear is a graph
+            # on the dark scheme's plate and an empty box on the light one --
+            # measured dL* 0.0 against the light plate, which is itself a 210
+            # grey, and dL* 0.7 against the light scheme Jan runs (JAN-887).
+            # The three RGB fills are hues and keep theirs; this one is a tone,
+            # and a tone has to come off the plate it is drawn on. Ten rungs of
+            # the ladder towards the ink is the same graph in either scheme:
+            # dL* 43-48 on dark, which is where the old grey already read and
+            # is why a naive darkening was not the fix, and dL* 42-49 on light,
+            # which is where it did not.
+            chans = [('lum', flat_step(pal.base().color(), 10, pal.text().color()))]
         mx = max(1, max(int(self._bins[c].max()) for c, _ in chans))
         p.setPen(Qt.NoPen)
         for key, col in chans:
