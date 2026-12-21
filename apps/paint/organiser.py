@@ -49,6 +49,7 @@ The three pieces, in the order the guide introduces them:
 """
 
 import contextlib
+import getpass
 import hashlib
 import json
 import math
@@ -2645,13 +2646,138 @@ def _like_prefix(prefix):
 # Chapter 2 — Importing (p. 13) and Including (p. 16)
 # --------------------------------------------------------------------------
 
+#: The transfer options p. 16 greys out for *Include*, as ``(keyword, label)``
+#: pairs in the guide's own order. **One table, read from both ends**:
+#: :func:`import_photos` builds its refusal from it and ``ImportDialog`` greys
+#: exactly these controls from it. The card that asked for the dialog put it
+#: best — a dialog that greys a control the model would also reject is one bug,
+#: not two — and the only way to keep that true as either side changes is for
+#: there to be one list and not a copy of it in the window.
+TRANSFER_OPTIONS = (('dest', 'a destination folder'),
+                    ('rename', 'rename'),
+                    ('delete_from_device', 'delete from the device'))
+
+#: Where a card, a camera, a USB drive or a disc lands on this desktop, with
+#: ``{user}`` for the account that mounted it. udisks2 uses the first; the
+#: second and third are what older automounters and ``/etc/fstab`` entries use,
+#: and Jan's machine has only the first — which is precisely why the picker
+#: reads the directories rather than assuming one of them.
+MEDIA_ROOTS = ('/run/media/{user}', '/media/{user}', '/media')
+
+#: The filesystems a mounted disc has. A disc under ``/run/media`` would
+#: otherwise be indistinguishable from a memory card, and p. 13 lists them
+#: separately because ejecting one and unplugging the other are different acts.
+OPTICAL_FILESYSTEMS = ('iso9660', 'udf')
+
+
+class ImportSource:
+    """One entry in the device picker: where it is, what to call it, what it is.
+
+    *kind* is ``'disc'`` for an optical mount and ``'device'`` for everything
+    else the desktop has mounted — which is all p. 13's card, camera and USB
+    drive, because on Linux all three are a mounted directory and only the label
+    tells them apart. ``'folder'`` is what *Browse…* hands back.
+    """
+
+    __slots__ = ('path', 'label', 'kind')
+
+    def __init__(self, path, label=None, kind='device'):
+        self.path = os.path.abspath(path)
+        self.label = label or os.path.basename(self.path) or self.path
+        self.kind = kind
+
+    def __eq__(self, other):
+        return (isinstance(other, ImportSource) and other.path == self.path
+                and other.label == self.label and other.kind == self.kind)
+
+    def __hash__(self):
+        return hash((self.path, self.label, self.kind))
+
+    def __repr__(self):
+        return 'ImportSource(%r, %r, %r)' % (self.path, self.label, self.kind)
+
+
+def mount_table(path='/proc/mounts'):
+    """``[(device, mountpoint, filesystem), …]`` as the kernel reports it.
+
+    A parameter rather than a constant so a case can hand in a table of its own:
+    there is no way to mount a disc on the machine the suite runs on, and a
+    picker that could only be tested by inserting a CD is a picker that is not
+    tested.
+
+    The mountpoint is unescaped: the kernel writes a space as ``\\040`` and a
+    tab, a newline and a backslash as their octal too, and those four are all it
+    escapes. Substituting just those rather than running the field through
+    ``unicode_escape`` is deliberate — the latter would decode the UTF-8 bytes of
+    a volume called *Zdjęcia* as Latin-1 and hand back a name no directory has.
+    """
+    out = []
+    try:
+        with open(path, encoding='utf-8') as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        point = re.sub(r'\\(0[0-7][0-7]|134)',
+                       lambda m: chr(int(m.group(1), 8)), parts[1])
+        out.append((parts[0], point, parts[2]))
+    return out
+
+
+def optical_mounts(mounts=None):
+    """Which mounted directories are a disc — p. 13's fifth source."""
+    table = mount_table() if mounts is None else list(mounts)
+    return [point for _device, point, kind in table
+            if kind in OPTICAL_FILESYSTEMS]
+
+
+def import_sources(user=None, roots=None, mounts=None):
+    """The device picker's list, read off the running desktop. Guide p. 13.
+
+    Every folder the desktop has mounted for this user under
+    :data:`MEDIA_ROOTS`, plus any disc in :func:`optical_mounts` that is not
+    already one of them. *Browse…* is the dialog's own button and is not in here,
+    because it is a gesture rather than a device.
+
+    A disc mounted by udisks appears twice — once as a directory under
+    ``/run/media/<user>`` and once in the mount table as ``iso9660`` — and comes
+    back **once**, as a disc: "eject the disc" and "unplug the card" are
+    different sentences and the picker has to pick one.
+    """
+    user = user or getpass.getuser()
+    roots = MEDIA_ROOTS if roots is None else roots
+    discs = {os.path.abspath(p) for p in optical_mounts(mounts)}
+    found, out = set(), []
+    for template in roots:
+        root = template.format(user=user)
+        try:
+            names = sorted(os.listdir(root))
+        except OSError:                 # not there, or not ours to read
+            continue
+        for name in names:
+            path = os.path.join(root, name)
+            if not os.path.isdir(path) or path in found:
+                continue
+            found.add(path)
+            out.append(ImportSource(path, name,
+                                    'disc' if path in discs else 'device'))
+    for path in sorted(discs):
+        if path not in found and os.path.isdir(path):
+            found.add(path)
+            out.append(ImportSource(path, os.path.basename(path) or path, 'disc'))
+    return out
+
+
 class ImportSelection:
     """The import dialog's grid, without the dialog.
 
     The guide's p. 13 grid is "what is on the device" with a tick per photo and
     Check All / Uncheck All over it. That is a model, and keeping it one means
-    the tick is testable without a window and the dialog that lands in phase 10b
-    is a view of it rather than the thing itself.
+    the tick is testable without a window and :class:`ImportDialog` below is a
+    view of it rather than the thing itself.
     """
 
     def __init__(self, paths, ticked=True):
@@ -2728,7 +2854,9 @@ def import_photos(catalogue, selection, mode='import', dest=None, rename=None,
         leaves every file exactly where it is and catalogues it in place. The
         guide greys the transfer options out; here they are *refused*, because a
         destination silently ignored is worse than one rejected — it is how a
-        user comes to believe their photos were copied.
+        user comes to believe their photos were copied. Which options those are
+        is :data:`TRANSFER_OPTIONS`, and the dialog greys that same table, so the
+        greying and the refusal cannot drift apart.
 
     *rename* is a template over ``{n}`` (1-based, in grid order), ``{name}``
     (the stem) and ``{ext}`` (``.jpg``, with the dot) — ``'holiday-{n:03d}{ext}'``
@@ -2748,10 +2876,9 @@ def import_photos(catalogue, selection, mode='import', dest=None, rename=None,
         chosen = [os.path.abspath(p) for p in selection]
 
     if mode == 'include':
-        greyed = [name for name, value in (('a destination folder', dest),
-                                          ('rename', rename),
-                                          ('delete from the device', delete_from_device))
-                  if value]
+        given = {'dest': dest, 'rename': rename,
+                 'delete_from_device': delete_from_device}
+        greyed = [label for key, label in TRANSFER_OPTIONS if given[key]]
         if greyed:
             raise ValueError(
                 'Include leaves the files where they are, so the transfer '
@@ -6509,7 +6636,7 @@ def fit_bounds(bounds, size, padding=48):
 _WIDGETS = {}
 _WIDGET_NAMES = ('ThumbnailLoader', 'LibraryGrid', 'TileLoader', 'MapCanvas',
                  'MapView', 'MetadataPanel', 'Slideshow', 'ShareDialog',
-                 'OrganiserView')
+                 'ImportGrid', 'ImportDialog', 'OrganiserView')
 
 
 def __getattr__(name):                                      # PEP 562
@@ -6526,8 +6653,9 @@ def _build_widgets():
     from PySide6.QtGui import (QBrush, QColor, QDrag, QFont, QImage, QPainter,
                                QPalette, QPen, QPixmap, QPixmapCache,
                                QPolygonF)
-    from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox,
-                                   QDialog, QDialogButtonBox, QFormLayout,
+    from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox,
+                                   QComboBox, QDialog, QDialogButtonBox,
+                                   QFormLayout,
                                    QGroupBox, QHBoxLayout, QLabel, QLineEdit,
                                    QListWidget, QListWidgetItem, QMenu,
                                    QMessageBox, QPushButton, QRadioButton,
@@ -8683,6 +8811,480 @@ def _build_widgets():
                 self.accept()
             return result
 
+    class ImportGrid(QWidget):
+        """The import dialog's grid — a *view* of :class:`ImportSelection` (p. 13).
+
+        A thumbnail per candidate with its tick, and nothing else. No selection,
+        no rating, no badges and no flyout, because none of those exist yet for a
+        photo that is still on the card: the only question this grid asks is the
+        one the guide puts on it, which is whether a photo is coming in.
+
+        It borrows the Library's two halves rather than growing its own. The
+        geometry is :func:`library_layout`, so a cell lands where a Library cell
+        would, and the pictures come through the same :class:`ThumbnailLoader`
+        and therefore the same shared freedesktop cache — which is why importing
+        a card is not also rendering every thumbnail a second time, once for this
+        window and once for the Library it is about to join.
+        """
+
+        #: A tick went on or off, or the grid was pointed at another device.
+        ticks_changed = Signal()
+
+        def __init__(self, loader=None, parent=None):
+            super().__init__(parent)
+            self.selection = ImportSelection([])
+            self.cell = 128
+            self.loader = loader or ThumbnailLoader(self)
+            self.loader.decoded.connect(lambda *_: self.update())
+            self._cells = {}
+            self.scroll = None
+            self.setFocusPolicy(Qt.StrongFocus)
+            self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            self.relayout()
+
+        # -- what is on the device -------------------------------------------
+
+        def set_selection(self, selection):
+            self.selection = selection
+            self.relayout()
+            self.ticks_changed.emit()
+            return selection
+
+        def paths(self):
+            return self.selection.paths
+
+        def ticked(self):
+            return self.selection.ticked()
+
+        def path(self, index):
+            return self.selection.paths[index]
+
+        # -- the grid ----------------------------------------------------------
+
+        def columns(self):
+            width = (self.scroll.viewport().width() if self.scroll is not None
+                     else self.width() or 640)
+            return grid_columns(width, self.cell)
+
+        def relayout(self):
+            self._cells, _heads, height = library_layout(
+                [(None, list(range(len(self.selection))))],
+                self.columns(), self.cell)
+            self.setMinimumHeight(height)
+            self.update()
+
+        def resizeEvent(self, e):
+            super().resizeEvent(e)
+            self.relayout()
+
+        def cell_rects(self):
+            return dict(self._cells)
+
+        def tick_rect(self, index):
+            """The tick's own box, in the cell's top-left corner.
+
+            Where the Library draws the Quick album's star, for the same reason:
+            it is the corner a thumbnail has least in and the one a photograph
+            can afford to have a glyph over.
+            """
+            x, y, w, _h = self._cells[index]
+            step = max(12, min(20, self.cell // 7))
+            return (x + 2, y + 2, step, step)
+
+        def set_cell(self, px):
+            self.cell = clamp_zoom(px)
+            self.relayout()
+
+        # -- the tick, and the two buttons over it ------------------------------
+
+        def toggle(self, index):
+            path = self.path(index)
+            self.selection.set_ticked(path, not self.selection.is_ticked(path))
+            self.ticks_changed.emit()
+            self.update()
+            return self.selection.is_ticked(path)
+
+        def check_all(self):
+            self.selection.check_all()
+            self.ticks_changed.emit()
+            self.update()
+
+        def uncheck_all(self):
+            self.selection.uncheck_all()
+            self.ticks_changed.emit()
+            self.update()
+
+        def _at(self, pos):
+            return rect_at((pos.x(), pos.y()), self._cells)
+
+        def mousePressEvent(self, e):
+            """The whole cell is the tick.
+
+            Not the glyph alone: there is nothing else to do to a photo on a card,
+            so a click anywhere on it can only have meant the one thing, and a
+            12 px target for the only gesture in the window would be a window that
+            is hard to use for no reason.
+            """
+            index = self._at(e.position().toPoint())
+            if index is not None:
+                self.toggle(index)
+            else:
+                super().mousePressEvent(e)
+
+        def paintEvent(self, _e):
+            p = QPainter(self)
+            pal = self.palette()
+            p.fillRect(self.rect(), pal.color(QPalette.Base))
+            for index, (x, y, w, h) in self._cells.items():
+                on = self.selection.is_ticked(self.path(index))
+                # The *unticked* photo is the one drawn differently, not the
+                # ticked one. Every photo on a card arrives ticked, so marking
+                # the ticked ones would be a wall of highlight with the two that
+                # matter hiding in it; faded means "this one is staying behind"
+                # and the grid at rest is an ordinary grid.
+                p.setOpacity(1.0 if on else 0.35)
+                pm = self.loader.pixmap(self.path(index), self.cell)
+                if pm is not None and not pm.isNull():
+                    tw, th = fit_within(pm.width(), pm.height(), w)
+                    p.drawPixmap(QRect(x + (w - tw) // 2, y + (self.cell - th) // 2,
+                                       tw, th), pm)
+                else:
+                    # The frame the Library draws while a decode is in flight. A
+                    # card of a thousand photos is a thousand decodes the pool
+                    # hands over as they land, and a grid that drew nothing until
+                    # they all had would look broken for the whole of it.
+                    p.setPen(QPen(pal.color(QPalette.Mid)))
+                    p.drawRect(QRect(x, y, w - 1, self.cell - 1))
+                p.setOpacity(1.0)
+                tx, ty, tw, th = self.tick_rect(index)
+                p.fillRect(QRect(tx, ty, tw, th),
+                           pal.color(QPalette.Highlight) if on
+                           else QColor(0, 0, 0, 110))
+                p.setPen(QColor('#ffffff'))
+                p.drawText(QRect(tx, ty, tw, th), Qt.AlignCenter, '☑' if on else '☐')
+
+    class ImportDialog(QDialog):
+        """*Importing photos*, p. 13 — the window over a model that was finished first.
+
+        Four things, and the guide's own order: the device, the grid of what is
+        on it, Import-or-Include, and the transfer options that choice enables.
+        The dialog decides none of them. What is on a device is
+        :func:`photo_candidates`, which device there is to pick is
+        :func:`import_sources`, the ticks are :class:`ImportSelection` and the
+        copying is :func:`import_photos` — every one of them above, and under
+        test with no window at all.
+
+        **The greying and the refusal are one table.** :data:`TRANSFER_OPTIONS`
+        says which controls *Include* greys, and the same table is what
+        :func:`import_photos` refuses by. A dialog that greys a control the model
+        would also reject is one bug and not two, and the only way to keep that
+        true as either side changes is to have the two sides read from the same
+        list — which is what :attr:`option_widgets` is keyed by.
+        """
+
+        def __init__(self, view=None, parent=None, catalogue=None, loader=None,
+                     sources=None):
+            super().__init__(parent if parent is not None else view)
+            self.setWindowTitle('Import Photos')
+            self.view = view
+            self.catalogue = catalogue
+            #: The :class:`ImportResult` once *Import* has run, else ``None``.
+            self.result_import = None
+            #: Which device the grid is currently holding, so that refilling the
+            #: picker does not throw away ticks the user has already set.
+            self._device = None
+            root = QVBoxLayout(self)
+
+            # -- 1. the device picker (p. 13), read off the running desktop ----
+            devices = QHBoxLayout()
+            devices.addWidget(QLabel('Device:'))
+            self.device_box = QComboBox()
+            self.device_box.setToolTip(
+                'Which card, camera, USB drive or disc to bring photos in from')
+            self.device_box.currentIndexChanged.connect(self._device_changed)
+            devices.addWidget(self.device_box, 1)
+            browse = QPushButton('Browse…')
+            browse.setToolTip('Any other folder or local drive')
+            browse.clicked.connect(self.browse_for_device)
+            devices.addWidget(browse)
+            refresh = QPushButton('Refresh')
+            refresh.setToolTip('Look again — a card plugged in since this opened')
+            refresh.clicked.connect(lambda: self.look_again())
+            devices.addWidget(refresh)
+            root.addLayout(devices)
+
+            # -- 2. the grid, with Check All / Uncheck All over it --------------
+            over = QHBoxLayout()
+            self.count_lbl = QLabel('')
+            over.addWidget(self.count_lbl)
+            over.addStretch(1)
+            self.check_btn = QPushButton('Check All')
+            self.check_btn.clicked.connect(lambda: self.grid.check_all())
+            over.addWidget(self.check_btn)
+            self.uncheck_btn = QPushButton('Uncheck All')
+            self.uncheck_btn.clicked.connect(lambda: self.grid.uncheck_all())
+            over.addWidget(self.uncheck_btn)
+            root.addLayout(over)
+
+            self.grid = ImportGrid(loader if loader is not None else
+                                   (view.loader if view is not None else None), self)
+            self.area = QScrollArea()
+            self.area.setWidgetResizable(True)
+            self.area.setWidget(self.grid)
+            self.grid.scroll = self.area
+            self.grid.ticks_changed.connect(self._count)
+            root.addWidget(self.area, 1)
+
+            # -- 3. Import or Include, p. 16 ------------------------------------
+            modes = QHBoxLayout()
+            self.import_mode = QRadioButton('Import — copy them into a folder')
+            self.include_mode = QRadioButton('Include — leave them where they are')
+            self.import_mode.setChecked(True)
+            self.import_mode.toggled.connect(self._mode_changed)
+            modes.addWidget(self.import_mode)
+            modes.addWidget(self.include_mode)
+            modes.addStretch(1)
+            root.addLayout(modes)
+
+            # -- the transfer options the choice enables ------------------------
+            self.options = QGroupBox('Transfer options')
+            form = QFormLayout(self.options)
+            self.dest = QLineEdit(os.path.expanduser('~/Pictures'))
+            dest_browse = QPushButton('Browse…')
+            dest_browse.clicked.connect(self.browse_for_dest)
+            where = QHBoxLayout()
+            where.addWidget(self.dest, 1)
+            where.addWidget(dest_browse)
+            self.dest_row = QWidget()
+            self.dest_row.setLayout(where)
+            form.addRow('Copy to:', self.dest_row)
+            self.rename = QLineEdit()
+            self.rename.setPlaceholderText('holiday-{n:03d}{ext}')
+            self.rename.setToolTip(
+                'Rename as they come in — {n} is the number, {name} the old name '
+                'and {ext} the extension')
+            form.addRow('Rename:', self.rename)
+            self.delete_from_device = QCheckBox(
+                'Delete from the device once the copy is verified')
+            form.addRow('', self.delete_from_device)
+            #: Keyed by :data:`TRANSFER_OPTIONS`, which is the point — see the
+            #: class docstring. ``dest`` greys the row and not the field, so the
+            #: Browse… button beside it goes with it.
+            self.option_widgets = {'dest': self.dest_row,
+                                   'rename': self.rename,
+                                   'delete_from_device': self.delete_from_device}
+            root.addWidget(self.options)
+
+            # -- 4. tag-on-import, p. 13 ----------------------------------------
+            tags = QHBoxLayout()
+            tags.addWidget(QLabel('Tag them:'))
+            self.tags = QLineEdit()
+            self.tags.setPlaceholderText('Holiday, Harbour')
+            self.tags.setToolTip(
+                'Tags every photo coming in gets, on top of any the files '
+                'already carry')
+            tags.addWidget(self.tags, 1)
+            tags.addStretch(0)
+            root.addLayout(tags)
+
+            self.buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
+            self.go = self.buttons.addButton('Import', QDialogButtonBox.AcceptRole)
+            self.buttons.rejected.connect(self.reject)
+            self.go.clicked.connect(self.run_import)
+            root.addWidget(self.buttons)
+
+            self.refresh_devices(sources)
+            self._mode_changed()
+
+        # -- 1. the device picker ------------------------------------------------
+
+        def refresh_devices(self, sources=None):
+            """Fill the picker off the desktop, keeping the device already chosen.
+
+            *sources* is for the suite, which has no card to plug in: a list of
+            :class:`ImportSource` stands in for what the desktop reports, and
+            everything after this line is the running dialog.
+            """
+            if sources is None:
+                sources = import_sources()
+            was = self.device_box.currentData()
+            self.device_box.blockSignals(True)
+            self.device_box.clear()
+            for source in sources:
+                self.device_box.addItem(self._device_label(source), source.path)
+            self.device_box.blockSignals(False)
+            if was is not None and self.device_box.findData(was) >= 0:
+                self.device_box.setCurrentIndex(self.device_box.findData(was))
+            else:
+                # ``setCurrentIndex(0)`` after a ``clear()`` is not a change, so
+                # it would not reach ``_device_changed`` — the first device has
+                # to be read in explicitly or the grid opens empty beside a
+                # picker that is showing the card.
+                self._device_changed()
+            return self.device_box.count()
+
+        @staticmethod
+        def _device_label(source):
+            """What the picker calls a device: its name, then what it is.
+
+            The volume label on its own is what the file manager shows and is
+            what Jan recognises; the kind is appended because p. 13's list keeps
+            a disc apart from a card and so should the one control that stands
+            for both.
+            """
+            kind = {'disc': 'disc', 'device': 'card or drive'}.get(source.kind)
+            return '%s (%s)' % (source.label, kind) if kind else source.label
+
+        def device(self):
+            """The folder the grid is reading, or ``None`` if there is none."""
+            return self.device_box.currentData()
+
+        def set_device(self, path):
+            """Point the grid at *path*, adding it to the picker if it is new."""
+            path = os.path.abspath(path)
+            at = self.device_box.findData(path)
+            if at < 0:
+                self.device_box.blockSignals(True)
+                self.device_box.addItem(
+                    self._device_label(ImportSource(path, kind='folder')), path)
+                self.device_box.blockSignals(False)
+                at = self.device_box.count() - 1
+            if self.device_box.currentIndex() == at:
+                self._device_changed()
+            else:
+                self.device_box.setCurrentIndex(at)
+            return path
+
+        def look_again(self):
+            """The *Refresh* button: the device list, and this device's photos.
+
+            Both, because the two things it is pressed for are a card plugged in
+            since the window opened and a card written to since it was read.
+            """
+            count = self.refresh_devices()
+            self.reload()
+            return count
+
+        def browse_for_device(self):
+            """*Browse…* — p. 13's "another local drive", which is any folder."""
+            from PySide6.QtWidgets import QFileDialog
+            start = self.device() or os.path.expanduser('~')
+            path = QFileDialog.getExistingDirectory(
+                self, 'Which folder or drive to import from', start)
+            return self.set_device(path) if path else None
+
+        def _device_changed(self, *_a):
+            """Read a *different* device in. The same one again is left alone, so
+            that refilling the picker does not drop ticks the user has set."""
+            if self.device() == self._device:
+                return self.grid.paths()
+            return self.reload()
+
+        def reload(self):
+            """What is on the chosen device, read again, every photo ticked."""
+            self._device = path = self.device()
+            candidates = photo_candidates(path) if path else []
+            self.grid.set_selection(ImportSelection(candidates))
+            return candidates
+
+        # -- 2. the grid's count ---------------------------------------------------
+
+        def _count(self):
+            ticked, total = len(self.grid.ticked()), len(self.grid.paths())
+            if not total:
+                self.count_lbl.setText('No photos on this device'
+                                       if self.device() else 'No device')
+            else:
+                self.count_lbl.setText('%d of %d photo%s ticked'
+                                       % (ticked, total, '' if total == 1 else 's'))
+            for widget in (self.check_btn, self.uncheck_btn):
+                widget.setEnabled(bool(total))
+            self.go.setEnabled(bool(ticked))
+            return ticked
+
+        # -- 3. Import or Include, and the greying ----------------------------------
+
+        def mode(self):
+            return 'import' if self.import_mode.isChecked() else 'include'
+
+        def set_mode(self, mode):
+            if mode not in ('import', 'include'):
+                raise ValueError("mode is 'import' or 'include', not %r" % (mode,))
+            (self.import_mode if mode == 'import' else self.include_mode) \
+                .setChecked(True)
+            return self.mode()
+
+        def _mode_changed(self, *_a):
+            """Grey exactly what :func:`import_photos` would refuse, and no more."""
+            importing = self.mode() == 'import'
+            for key, _label in TRANSFER_OPTIONS:
+                self.option_widgets[key].setEnabled(importing)
+            self.options.setToolTip(
+                '' if importing else
+                'Include leaves the photos where they are, so there is nothing '
+                'to copy, rename or delete (guide p. 16)')
+            self.go.setText('Import' if importing else 'Include')
+            self._count()
+            return importing
+
+        def transfer_options(self):
+            """The keywords to hand :func:`import_photos`, as the controls stand.
+
+            Under *Include* this is empty — not "the fields, ignored". A greyed
+            field whose value is still passed is the bug the model's refusal
+            exists to catch, and a dialog that relied on being caught would be
+            relying on an exception the user would then see.
+            """
+            if self.mode() == 'include':
+                return {}
+            return {'dest': self.dest.text().strip() or None,
+                    'rename': self.rename.text().strip() or None,
+                    'delete_from_device': self.delete_from_device.isChecked()}
+
+        def browse_for_dest(self):
+            from PySide6.QtWidgets import QFileDialog
+            where = QFileDialog.getExistingDirectory(
+                self, 'Where the imported photos go', self.dest.text())
+            if where:
+                self.dest.setText(where)
+            return where
+
+        # -- 4. tag-on-import, and doing it -------------------------------------------
+
+        def chosen_tags(self):
+            """The tag field, split the way the Library's own tag paths are."""
+            return [t.strip() for t in self.tags.text().split(',') if t.strip()]
+
+        def _catalogue(self):
+            if self.catalogue is not None:
+                return self.catalogue
+            if self.view is not None:
+                return self.view.open_catalogue()
+            return None
+
+        def run_import(self):
+            """Bring the ticked photos in, then close — :func:`import_photos`.
+
+            A failed import leaves the dialog standing, as the Share dialog does
+            and for the same reason: a window that vanished having done nothing
+            is indistinguishable from one that worked.
+            """
+            cat = self._catalogue()
+            if cat is None or not self.grid.ticked():
+                return None
+            try:
+                result = import_photos(cat, self.grid.selection, mode=self.mode(),
+                                       tags=self.chosen_tags(),
+                                       **self.transfer_options())
+            except (ValueError, OSError) as exc:
+                QMessageBox.warning(self, 'Import', str(exc))
+                return None
+            self.result_import = result
+            if self.view is not None:
+                self.view.refresh()
+            self.accept()
+            return result
+
     class OrganiserView(QWidget):
         """The organiser mode's whole central widget — index 1 of ``Main``'s stack.
 
@@ -9630,6 +10232,10 @@ def _build_widgets():
         def menu(self, win):
             """The *Library* menu — the organiser's own, swapped in by the mode."""
             m = QMenu('&Library', win.menuBar())
+            # Chapter 2's own entry, above the folder one: p. 13 is how photos
+            # arrive off a device and p. 16 is how a folder already on the disk
+            # joins, and the guide teaches them in that order.
+            m.addAction(win.act('&Import Photos…', self.import_photos))
             m.addAction(win.act('&Include Folder…', self.include_folder))
             m.addAction(win.act('&Rescan Library', self.rescan))
             m.addSeparator()
@@ -9732,7 +10338,23 @@ def _build_widgets():
                 if a.isCheckable() and a.text() != 'All':
                     a.setChecked(on)
 
-        # -- the folder half, which the catalogue already has ------------------
+        # -- chapter 2: the device half (p. 13) and the folder half (p. 16) ----
+
+        def import_dialog(self, sources=None):
+            """The *Import Photos* window, over this view's catalogue and loader.
+
+            Built and handed back rather than built and shown, so that the one
+            case this box is ticked on can drive the real dialog without a modal
+            loop — :meth:`import_photos` is the menu's half.
+            """
+            return ImportDialog(self, None, catalogue=self.open_catalogue(),
+                                sources=sources)
+
+        def import_photos(self):
+            """*Library ▸ Import Photos…*, p. 13."""
+            dialog = self.import_dialog()
+            dialog.exec()
+            return dialog.result_import
 
         def include_folder(self):
             from PySide6.QtWidgets import QFileDialog
@@ -10532,6 +11154,11 @@ def _build_widgets():
             if self.catalogue is not None:
                 self.catalogue.close()
 
+    # Every name in ``_WIDGET_NAMES``, because a name in that tuple and not in
+    # this dict is an ``AttributeError`` turned into a ``KeyError`` — the three
+    # map widgets were in the tuple alone until this card noticed.
     return {'ThumbnailLoader': ThumbnailLoader, 'LibraryGrid': LibraryGrid,
+            'TileLoader': TileLoader, 'MapCanvas': MapCanvas, 'MapView': MapView,
             'MetadataPanel': MetadataPanel, 'Slideshow': Slideshow,
-            'ShareDialog': ShareDialog, 'OrganiserView': OrganiserView}
+            'ShareDialog': ShareDialog, 'ImportGrid': ImportGrid,
+            'ImportDialog': ImportDialog, 'OrganiserView': OrganiserView}
