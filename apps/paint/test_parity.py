@@ -28,6 +28,7 @@ skips when the reader or the sample is absent. Everything else runs on any
 machine that can run the app.
 """
 
+import atexit
 import contextlib
 import hashlib
 import io
@@ -10842,6 +10843,65 @@ class TestRegister(unittest.TestCase):
                          'the register cites cases that do not exist')
         self.assertEqual(sorted(defined - cited), [],
                          'these cases are cited by no box in the register')
+
+
+def release_qt_objects():
+    """Destroy what the suite built, while the QApplication is still standing.
+
+    Every window a case shows is a *top-level* widget, so Qt keeps it for the
+    application's lifetime however thoroughly the case cleans up after itself:
+    the run ends with some 4,500 live Qt objects, 211 of them top-level and
+    forty of them whole ``OrganiserView``s. PySide6 then sweeps whatever is
+    left from ``PySide::destroyQCoreApplication`` at interpreter exit, walking
+    its binding table in ``SbkObject`` *pointer* order, and about one run in
+    four that walk reaches a child whose parent it has already deleted and
+    dies in ``QObject::~QObject``. That is after ``OK`` has been printed, so
+    the suite's *result* was always right and only its exit status was wrong --
+    but ``exit 139`` is a red suite to the pre-push gate and to CI, which read
+    the status and not the word (JAN-903).
+
+    Tearing the tree down here instead does it in Qt's own order, parents
+    before children, and leaves that sweep nothing to trip over: 88 objects,
+    all of them singletons or pools Python itself owns.
+    """
+    windows = APP.topLevelWidgets()
+
+    # The pools first. A thumbnail or tile job still in flight calls back into
+    # its loader, and a loader whose C++ half has just been deleted under it is
+    # the very crash this exists to stop -- the same rule ``OrganiserView``
+    # itself is written to, and forum t269's, applied to the suite's own exit.
+    import organiser
+    for cls in (organiser.ThumbnailLoader, organiser.TileLoader):
+        for window in windows:
+            for loader in window.findChildren(cls):
+                loader.close()
+
+    # Then what is already queued, *before* anything is deleted. A window that
+    # is still waiting on a ``QTimer.singleShot(0, self._something)`` -- the
+    # window has one, for the autohide settings -- has a callback that is not
+    # parented to it and so is not withdrawn when it goes; running it here, on
+    # a live window, is the difference between a clean exit and a page of
+    # ``Internal C++ object already deleted``.
+    APP.processEvents()
+
+    # ``deleteLater`` and not ``close``: ``Main.closeEvent`` saves its layout,
+    # and the one ``Main`` the suite builds is wired to the real
+    # ``QSettings(ORG, 'PAINT')`` -- Jan's own, as ``scratch_settings`` says.
+    # Then ``DeferredDelete`` alone, which is what actually performs the
+    # deletions and, unlike ``processEvents``, dispatches nothing else into a
+    # tree that is halfway down.
+    for window in windows:
+        window.deleteLater()
+    APP.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
+# Registered at import and not called from ``__main__``, because
+# ``python3 -m unittest -v test_parity`` is the other way this suite is run --
+# ``tools/parity-counts.py`` calls it *"the thing that proves the cases"* -- and
+# that way never reaches ``__main__`` at all. ``atexit`` is LIFO, and PySide6
+# registers ``runCleanupFunctions`` when ``QtCore`` is imported, which is above
+# this line; so this runs first, which is the whole point of it.
+atexit.register(release_qt_objects)
 
 
 if __name__ == '__main__':
