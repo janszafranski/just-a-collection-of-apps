@@ -43,7 +43,9 @@
 # tools/install-source-guard.sh — sourced here, so all seven applications are
 # guarded and stamped without a line in any of their installers. The guard runs
 # from jaca_init; the stamp is written from an EXIT trap, for the reason set out
-# beside it.
+# beside it. What it asks "is the tree clean?" about is the application's own
+# apps/<id>/packaging/installed-paths and not the whole repository, which with
+# seven applications in it is a different question — jaca_install_source_scope.
 #
 # Nothing in here is specific to one app.
 
@@ -89,6 +91,35 @@ are on made to it, so installing from a tree that main has moved past takes
 other people's landed work off this machine. That is refused rather than
 warned about; tools/install-source-guard.sh is the guard and the reasoning.
 HELP
+}
+
+#: Tell the guard which paths THIS application copies, so that `state:` in its
+#: stamp is asked about those and not about all seven applications at once.
+#:
+#: Unscoped, the question is "is anything in this repository uncommitted", and
+#: with seven applications in it the answer is yes nearly always — measured on
+#: JAN-488: `draw`, `paint` and `pagecreator` were each installed from `main` at
+#: f4003c5, every installed file in all three was byte-identical to f4003c5, and
+#: all three stamps said `uncommitted changes`, because
+#: apps/collectionofapps/collectionofapps.py had live work in it and none of the
+#: three copies it. `--check` turns a dirty state into "the files are not
+#: necessarily that commit's", so that sentence was printed almost always and
+#: was almost always false. A guard that always reports a problem is one the eye
+#: learns to skip, and this one has real findings.
+#:
+#: The list is a file rather than logic here, because the question "what does
+#: this application install" is answered by the installer next door and has to
+#: be edited beside it — apps/<id>/packaging/installed-paths, which is also the
+#: name and format pagedesigner uses, one convention across the three repos.
+#:
+#: Absent from a stripped application directory copied out on its own, in which
+#: case this leaves the scope empty and the guard asks the whole tree, which is
+#: what it did before this was here. That is also the right answer for a
+#: single-application repository, and is why the guard's default is unset.
+jaca_install_source_scope() {
+    local list="$JACA_SELF/packaging/installed-paths"
+    [ -r "$list" ] || return 0
+    INSTALL_SOURCE_SCOPE="$(sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' "$list")"
 }
 
 # Parse the flags, resolve the destinations, and answer --where/--check/--help
@@ -140,6 +171,8 @@ jaca_init() { # jaca_init <installer dir> <id> <label> [args...]
     # install" rather than as the sentence the guard wrote. --check answers the
     # ancestry question itself, through jaca_check below.
     if [ -z "$JACA_REFERENCE" ]; then
+        jaca_install_source_scope
+
         # $APPDIR as well as the checkout. The guard's second question is
         # whether this tree carries the commit already installed there, and it
         # cannot ask that without being shown the payload — two sibling
