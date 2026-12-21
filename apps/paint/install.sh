@@ -102,10 +102,16 @@ if [[ -z "$JACA_REFERENCE" ]] && ! "$PYRUN" -c 'import rawpy' 2>/dev/null; then
 fi
 log "Installing the app"
 install -Dm755 "$SELF/paint.py" "$DATA/paint/paint.py"
-# The organiser mode's catalogue, scanner and watched folders. Beside paint.py and
-# not in it (docs/ORGANISER-DESIGN.md part 5), the same way pagecreator.py imports
-# page_templates.py — one app and one installer, which is AC 5 of JAN-829.
+# The organiser mode. Beside paint.py and not in it (docs/ORGANISER-DESIGN.md
+# part 5), the same way pagecreator.py imports page_templates.py — one app and
+# one installer, which is AC 5 of JAN-829. Three files since JAN-893, because
+# part 5's own threshold said so: organiser.py is the name paint.py imports and
+# re-exports the other two, organiser_store.py is the catalogue, the scanner and
+# the files, organiser_view.py is the Library and its widgets. All three, or the
+# app starts and the Browse your photos button raises ImportError.
 install -Dm644 "$SELF/organiser.py" "$DATA/paint/organiser.py"
+install -Dm644 "$SELF/organiser_store.py" "$DATA/paint/organiser_store.py"
+install -Dm644 "$SELF/organiser_view.py" "$DATA/paint/organiser_view.py"
 # Bundled fonts (shared across the just a... suite): a copy beside the app so it loads
 # them even where they aren't installed, plus desktop-wide registration via fontconfig.
 if compgen -G "$SELF/fonts/*.ttf" >/dev/null 2>&1; then
