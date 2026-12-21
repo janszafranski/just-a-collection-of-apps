@@ -1,0 +1,65 @@
+# installed-paths — the paths in this repository that reach an installed
+# just a... MOVIEeditor.
+#
+# Read by tools/install-common.sh and handed to tools/install-source-guard.sh
+# as INSTALL_SOURCE_SCOPE, which is what "was the tree this came from clean?"
+# is asked about; the answer goes into .installed-from as `state:`, and that is
+# what `install.sh --check` reports. The why lives beside the reader in
+# tools/install-common.sh. In short: asked of this whole repository the answer
+# is "uncommitted changes" almost always and says nothing, because seven
+# applications means work is in flight in one of them nearly always — and none
+# of the other six copies it (JAN-488). One manifest per application is what
+# makes the question per application.
+#
+# One path per line, read from the REPOSITORY ROOT, starting at column 1 —
+# `apps/movie/...`, not a bare file name. A line whose first non-blank character
+# is `#` is a comment; blank lines are ignored. Whole lines only: the reader is
+# a `sed`, and the cheap version of this format is the one it can get right.
+#
+# Listing a path that is not installed costs a false "uncommitted changes".
+# Omitting one that is costs a false "clean" — so when this application starts
+# copying something new, it is added here in the same commit.
+
+# The program, the file types it claims, and the window dressing it loads from
+# beside itself.
+apps/movie/movie.py
+apps/movie/movie-mime.xml
+apps/movie/banner.png
+apps/movie/movie.desktop
+
+# The manual and the quick start, copied beside the program.
+apps/movie/manual.html
+apps/movie/manual.pdf
+apps/movie/quickstart.html
+apps/movie/quickstart.pdf
+
+# The menu and taskbar icon, one file per size.
+apps/movie/icon-32.png
+apps/movie/icon-48.png
+apps/movie/icon-64.png
+apps/movie/icon-128.png
+apps/movie/icon-256.png
+# icon-256.png is installed twice: into the icon theme with the rest,
+# and again as icon.png beside the payload.
+
+# The Serif reader, copied into the payload directory as a tree.
+assets/serif-reader
+
+# Jan's licensed typefaces, installed into the session's font directory by
+# whichever application's installer runs first (jaca_install_licensed_fonts).
+assets/fonts
+
+# The recipe. A change here can change what an install contains without any
+# file above changing — the same reason pagedesigner's manifest lists its
+# CMakeLists.txt. install.ps1 is not here: it installs on Windows and cannot
+# change what a Linux install contains.
+apps/movie/install.sh
+tools/install-common.sh
+tools/install-source-guard.sh
+tools/xdg-session-paths.sh
+
+# Not here, deliberately: apps/movie/fonts, which this installer does NOT
+# copy — movie.py reaches for a fonts/ directory beside itself only where there
+# is no fontconfig, which is the Windows .exe and not a Linux install, where
+# fc-match answers first. It is a packaging/windows resource. Also
+# test_formats.py and test_movieplus_import.py, which are tests.
