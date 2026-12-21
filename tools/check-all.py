@@ -343,6 +343,7 @@ TOOLS = ROOT / "tools"
 SLOW = {
     "check-flat.py",
     "check-theme.py",
+    "check-checked-plate.py",
     "check-webmanual-fresh.py",
     "check-hints.py",
     "check-site-fresh.py",
@@ -429,6 +430,14 @@ NOT_PORTABLE = {
         "after the red runs check-canvas-desk.py cost: cause 2 above is known in "
         "advance, and this guard is squarely in it (JAN-750), measured at 37.7s "
         "here",
+    "check-checked-plate.py":
+        "builds six apps' real windows offscreen, MOVIEeditor's among them, and "
+        "wears four palettes on each -- so it holds the same live widget tree "
+        "check-hints.py does, QMediaPlayer and QVideoWidget included, and holds "
+        "it four times over. Written into this dict on the day the guard landed "
+        "rather than after the red runs check-canvas-desk.py cost: cause 2 above "
+        "is known in advance and this guard is squarely in it (JAN-889), "
+        "measured at 104s here",
 }
 
 #: A guard that has not finished in this many seconds has hung, and a hung
