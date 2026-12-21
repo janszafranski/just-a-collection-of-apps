@@ -13662,8 +13662,15 @@ class Canvas(QGraphicsView):
         self.pen = None
         self.nodes = None
         self._hover = None
+        # A just-opened document keeps its opening frame until the user moves the
+        # view (JAN-891). See fit_width_from_top() for what these three hold.
+        self._pin_top = False
+        self._pin_vp = None
+        self._pin_pending = False
         self.horizontalScrollBar().valueChanged.connect(lambda *_: win.update_rulers())
         self.verticalScrollBar().valueChanged.connect(lambda *_: win.update_rulers())
+        self.horizontalScrollBar().valueChanged.connect(self._unpin)
+        self.verticalScrollBar().valueChanged.connect(self._unpin)
         self.setAcceptDrops(True); self.viewport().setAcceptDrops(True)   # drop assets or picture files onto the page
 
     # -- drag & drop onto the page
@@ -13692,6 +13699,7 @@ class Canvas(QGraphicsView):
         return QRectF(0, 0, self.win.site['width'], self.win.page_h())
 
     def set_zoom(self, z, anchor=None):
+        self._unpin()                      # a zoom is the user framing it themselves
         z = max(.1, min(8.0, z))
         if anchor is None: anchor = self.viewport().rect().center()
         before = self.mapToScene(anchor)
@@ -13719,8 +13727,85 @@ class Canvas(QGraphicsView):
         # the PREVIOUS scene was left at and open a page scrolled past its headline
         # (JAN-579). The scroll has to come after the fit, so it lives here and not
         # in fit_width.
+        #
+        # And it PINS, which is the whole of JAN-891. Both halves of this -- the zoom
+        # and the scroll -- are read off `viewport()`, and on a tiling compositor the
+        # viewport this runs against is not the one the window ends up with. Measured
+        # on Jan's session, three runs, identical: the window maps at the size Qt asked
+        # for, this runs on a 743x719 viewport, and the compositor then tiles it out to
+        # 1243x915, 1243x923 and 1185x903 over the next 600ms. Nothing refits, so
+        #
+        #   * the ZOOM stays whatever that instant's width made it. With no document
+        #     the fit lands first every time and WEBcreator opens its page at 71%.
+        #   * the SCROLL walks off the page top, because `setResizeAnchor`
+        #     (AnchorViewCenter) answers each resize by re-centring on the scene point
+        #     that was last under the viewport centre. A viewport that GROWS clamps
+        #     back to the top; one that SHRINKS keeps half the shrink. Across those
+        #     three rungs that is 20px of shrink and the page opens 10px above its own
+        #     top -- `mapToScene(0,0).y()` = -190 against the scene's -200.
+        #
+        # Which rung the fit lands on is a race, and it is the residual 3.6% of
+        # `docs/assets/screenshot.png`: a run that fits at 923 and then shrinks to 903
+        # keeps 10px, one that fits at 915 keeps 6, and the two shots differ by 4px
+        # down the whole frame -- the vertical ruler, the page and the scroll thumb,
+        # and nothing above the canvas, because the canvas's own top edge never moved.
+        #
+        # So the opening frame is re-derived, from the document and the viewport that
+        # is actually there, every time the viewport changes -- until the user zooms or
+        # scrolls, at which point the view is theirs and `_unpin` lets go. The content
+        # offset is then a function of the document and nothing else.
         self.fit_width()
+        # A PURE scale, which fit_width() on its own does not leave. `set_zoom` keeps
+        # the scene point under its anchor by leaving a fractional TRANSLATION in the
+        # transform, and the scroll bars are integers -- so the page top lands at
+        # `qRound((-200 + dy) * z) / z - dy`, which is a function of `dy` and so of
+        # wherever the view was before the fit. Up to 0.7px at this app's zooms, and
+        # it moved with the resize history in exactly the way the 4px did: one
+        # document opened at six window sizes gave five different page tops, all
+        # within a pixel of each other and none of them equal. The opening frame has
+        # no anchor to keep -- it is the document's own top -- so it carries no
+        # translation either, and then the top is a function of the zoom alone.
+        self.setTransform(QTransform.fromScale(self.zoom, self.zoom))
+        self.centerOn(QPointF(self.win.site['width'] / 2, self.sceneRect().top()))
         self.verticalScrollBar().setValue(self.verticalScrollBar().minimum())
+        self._pin_top = True
+        self._pin_vp = self.viewport().size()
+
+    def _unpin(self, *_):
+        """Drop the pin: this view is the user's now, not the opening frame's.
+
+        Connected to both scroll bars and called from `set_zoom`, so every way the
+        view can move goes through it. `fit_width_from_top` moves the view itself and
+        so trips this on the way past -- it sets the pin at the END, after its own
+        scrolling has been and gone, which is why that works out rather than being a
+        thing to be careful about. `_pin_pending` is the one exception: between a
+        pinned resize being seen and the re-fit running, AnchorViewCenter's own
+        re-centring arrives, and that is the drift this exists to undo, not a user."""
+        if not self._pin_pending:
+            self._pin_top = False
+
+    def viewportEvent(self, e):
+        # The viewport, not resizeEvent(): the viewport also changes size on its own
+        # when a scroll bar appears, goes away, or is re-polished to another width,
+        # and the view widget gets no resize event for any of that. Every view-widget
+        # resize reaches here too, and it reaches here BEFORE QGraphicsView's own
+        # re-centring, which is what lets `_pin_pending` cover that re-centring.
+        #
+        # Guarded on the size actually differing from the one the pinned fit was
+        # computed against, so re-fitting cannot chase its own tail: the second pass
+        # over a settled viewport computes the same zoom and the same minimum, changes
+        # no scroll bar, and schedules nothing.
+        if (e.type() == QEvent.Resize and self._pin_top and not self._pin_pending
+                and self.viewport().size() != self._pin_vp):
+            self._pin_pending = True
+            # `self` as the timer's context, so a window closing with one of these in
+            # flight drops it rather than calling back into a deleted canvas.
+            QTimer.singleShot(0, self, self._refit_pinned)
+        return super().viewportEvent(e)
+
+    def _refit_pinned(self):
+        self._pin_pending = False
+        if self._pin_top: self.fit_width_from_top()
 
     # -- painting
     def drawBackground(self, p, rect):
