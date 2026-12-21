@@ -132,8 +132,24 @@
 # `flat_scroll()`'s sheet lands after show() so one bar could be re-polished and
 # the other not. Both states were stable, which is why no settle loop could ever
 # reach it. The helper now holds its own height; `tools/check-row-height.py` is
-# the guard, and 24 consecutive runs of this script came back to one md5. A
-# "STALE" here means stale.
+# the guard, and 24 consecutive runs of this script came back to one md5.
+#
+# It carried a THIRD until JAN-891, which is what those 24 runs left behind: the
+# canvas sat 4px lower in about one run in 26, moving 3.6% of the file -- the
+# vertical ruler, the whole page and the scroll thumb, and nothing at all above
+# the canvas. Also in the app, and the same shape one layer up. WEBcreator's
+# `fit_width_from_top()` reads BOTH halves of the opening frame off `viewport()`
+# -- the zoom from its width, the scroll from the range its height gives -- and
+# nothing recomputed either. On a tiling compositor that viewport is not the one
+# the window keeps: measured through `shoot-on-session.sh`, the fit runs on a
+# 743x719 viewport and Hyprland then tiles the window out to 1243x915, 1243x923
+# and 1185x903 over the next 600ms. `setResizeAnchor(AnchorViewCenter)` answers
+# each of those by re-centring, so a viewport that grows clamps back to the page
+# top and one that shrinks keeps half the shrink -- and which rung the fit landed
+# on was the 4px. The canvas now re-derives that frame from the document until the
+# user moves the view; `tools/check-canvas-top.py` is the guard.
+#
+# A "STALE" here means stale.
 #
 # The update badge, which is why JUSTAPPS_NO_UPDATE_CHECK is set below
 # ---------------------------------------------------------------------
