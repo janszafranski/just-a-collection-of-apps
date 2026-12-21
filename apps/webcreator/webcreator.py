@@ -1676,6 +1676,139 @@ def flat_desk_colour(w=None, paper=None):
     return flat_step(window, away, text)
 
 
+#: The WCAG 2.1 contrast floor a label or an icon has to clear against the fill
+#: it is drawn on. 4.5 is the AA figure for text, and an icon in these windows is
+#: held to it rather than to the 3.0 WCAG allows a graphical object: a tool rail
+#: carries no text at all, so the icon *is* the label.
+FLAT_INK_MIN_CONTRAST = 4.5
+
+
+def flat_contrast(a, b):
+    """WCAG 2.1 contrast ratio between two colours, 1.0 (same) to 21.0.
+
+    The kit's own copy, beside `flat_lstar` and for the same reason: a rule here
+    must not be measured with a ruler that lives in another block. `L*` answers
+    "how far apart", this answers "does it read" -- and the two disagree exactly
+    where it matters. On the mirrored dark fixture's accent #595992, L* puts
+    #000000 further away than #e5e1e7 while the ratios are 3.27 and 4.97, so the
+    lightness answer picks the unreadable ink.
+    """
+    def y(col):
+        c = _FQColor(col)
+        def lin(v):
+            v /= 255.0
+            return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+        return (0.2126 * lin(c.red()) + 0.7152 * lin(c.green())
+                + 0.0722 * lin(c.blue()))
+    lo, hi = sorted((y(a), y(b)))
+    return (hi + 0.05) / (lo + 0.05)
+
+
+#: How far *below* the bar it is cut into a checked plate may sit (JAN-889).
+#:
+#: A checked toggle used to be filled with the scheme's `Highlight` straight
+#: through. On a scheme whose highlight is far darker than its own chrome that
+#: paints a saturated plate *under* the bar with a pale glyph knocked out of it,
+#: and at a 16px glyph in a 28px button the plate is the mark a person sees: Jan,
+#: twice on 20 December, *"the black boxes in the white tabs is still a
+#: problem"*. PAGEdesigner's JAN-886 is the same fault in the Qt build and
+#: `Flat::PlateMaxDrop` is the same rule.
+#:
+#: Three times `FLAT_DESK_MIN_DL`, and measured in this suite rather than taken
+#: from the other build. The two arms that carry the fault measure the plate
+#: **49.6 and 50.8 L* below the bar** (the light fixture as published, and the
+#: dark fixture under the Light override -- which is what Jan's own light mode
+#: is); a plate tinted until it clears `FLAT_DESK_MIN_DL` off both the bar and
+#: the window lands 8 to 12 below it. So the ceiling has roughly a factor of two
+#: either side of it and is not fitted to the fix. That it comes out at the same
+#: 24.0 as PAGEdesigner's is not a copy: both are three times the same page-edge
+#: floor, which is the point -- the floor has to mean one thing in both builds.
+#:
+#: **One-sided, and that is the whole of it.** The same fixtures' other arms put
+#: the plate 62.8 and 64.9 L* *above* their bar and read correctly -- a pale chip
+#: carrying full-ink glyph is what dark mode has always done and what Jan
+#: accepted on JAN-883. A light chip in a dark field is lit; a dark block in a
+#: light field is a hole. There is no symmetric ceiling here because there is no
+#: symmetric fault, and inventing one would undo the half that works. Note too
+#: that this figure and `FLAT_DESK_MIN_DL` point the same way and must not be
+#: confused: a plate has to be **at least** `FLAT_DESK_MIN_DL` off the bar to
+#: read as checked at all, and **at most** this far off it to read as a lift of
+#: the bar rather than a hole through it. Between them is where it lives.
+FLAT_PLATE_MAX_DROP = 3 * FLAT_DESK_MIN_DL
+
+#: How many tone-steps a tinted plate may take out from the ladder's base toward
+#: the accent. Twice the ladder, which is as far as a *tint* can go and still be
+#: one: at 48% of the way to the accent what is on the control is the accent, and
+#: the plate is the block again. Both fixtures clear `FLAT_DESK_MIN_DL` off the
+#: two surfaces a checked tool actually sits on well inside it -- the light
+#: fixture at four steps, the mirrored dark fixture at four.
+FLAT_PLATE_MAX_STEPS = 8
+
+
+def flat_plate_colour(w=None):
+    """What a checked control is filled with, as a QColor.
+
+    The scheme's own `Highlight` wherever it can carry a plate, byte for byte --
+    which is every scheme whose highlight is at or above its chrome, so no dark
+    scheme moves at all. Where it cannot, a **tint** of that same highlight
+    instead: counted out from the ladder's base, the construction a selected row
+    already uses, until it clears `FLAT_DESK_MIN_DL` off both surfaces a checked
+    tool sits on -- the chrome bar it is cut into, and the window behind it --
+    and no further than leaves the window's own ink readable on it.
+
+    So the fill is either the accent or a rung toward the accent, never a colour
+    this function invents, and `FLAT_PLATE_MAX_DROP` carries the argument for
+    where the line between those two is.
+
+    `w` is the widget being painted, through `flat_source_palette` for the reason
+    `flat_desk_colour` reads it that way: a checked tool wearing this kit's sheet
+    has the sheet's own colours in its palette, so the next tone has to come off
+    the palette it is *sitting in*.
+    """
+    pal = flat_source_palette(w)
+    highlight = pal.color(_FQPalette.Highlight)
+    ink = pal.color(_FQPalette.WindowText)
+    base = flat_ladder_base(w)
+    # The chrome bar is the deepest surface a checked tool is cut into; the
+    # window is the shallowest. Clearing both clears every rung between them.
+    bar = flat_step(base, FLAT_BAR_LEVEL - 1, ink)
+    if flat_lstar(bar) - flat_lstar(highlight) <= FLAT_PLATE_MAX_DROP:
+        return highlight
+    # At least one rung, unconditionally: a checked control the exact colour of
+    # the bar it sits in is not checked. Beyond that, as far as it takes to read
+    # as a plate and no further than the ink can follow.
+    tint = flat_step(base, 1, highlight)
+    for n in range(2, FLAT_PLATE_MAX_STEPS + 1):
+        if (flat_dl(tint, base) >= FLAT_DESK_MIN_DL
+                and flat_dl(tint, bar) >= FLAT_DESK_MIN_DL):
+            break
+        rung = flat_step(base, n, highlight)
+        if flat_contrast(rung, ink) < FLAT_INK_MIN_CONTRAST:
+            break
+        tint = rung
+    return tint
+
+
+def flat_plate_ink(plate=None, w=None):
+    """The ink that reads on `plate`: the window's own, or the scheme's pair.
+
+    Offered both and the fill decides, by contrast ratio, so a scheme that gets
+    its own `Highlight`/`HighlightedText` pair wrong is still readable and a
+    scheme that gets it right keeps it. There is no polarity test here and no
+    second branch: once `flat_plate_colour` has kept the fill off the far side of
+    the bar, a tinted plate is near the window and the window's ink is simply
+    what wins -- the same answer "it is a light theme, so use dark ink" would
+    have given, reached by measuring, which is why it is still right on the dark
+    schemes where that guess is wrong.
+    """
+    pal = flat_source_palette(w)
+    fill = _FQColor(plate) if plate is not None else flat_plate_colour(w)
+    window_ink = pal.color(_FQPalette.WindowText)
+    scheme_ink = pal.color(_FQPalette.HighlightedText)
+    return (scheme_ink if flat_contrast(fill, scheme_ink)
+            > flat_contrast(fill, window_ink) else window_ink)
+
+
 class _FlatRestyler(_FQObject):
     """Re-runs a widget's recorded restyle when the desktop scheme changes.
 
@@ -1916,11 +2049,20 @@ def flat_toolbar(w, level=FLAT_BAR_LEVEL, labels=None, extra=''):
     Separators become space rather than a line, for the same reason rows in
     `flat_list` have none.
 
-    One deliberate difference from `flat_list`: a *checked* tool keeps the
-    scheme's highlight rather than taking a tone step. A selected row is which
-    row you are looking at and tone says that well; a checked tool is the mode
-    the whole app is in, and "which brush am I holding" has to survive being
-    glanced at. Both are palette roles, so both still follow the desktop.
+    One deliberate difference from `flat_list`: a *checked* tool is filled with
+    the scheme's highlight rather than taking a tone step. A selected row is
+    which row you are looking at and tone says that well; a checked tool is the
+    mode the whole app is in, and "which brush am I holding" has to survive being
+    glanced at.
+
+    **Through `flat_plate_colour` and not `palette(highlight)` (JAN-889).** The
+    role was going into the sheet straight, and on a scheme whose highlight is
+    far below its own chrome that paints a block under the bar rather than a chip
+    lifted out of it -- Jan's "black boxes in the white tabs". The function keeps
+    the highlight byte for byte wherever it can carry a plate, so nothing on a
+    dark scheme moves; `FLAT_PLATE_MAX_DROP` is where the line is and why. The
+    ink comes from `flat_plate_ink` for the same reason, which is the pair this
+    sheet used to name as `palette(highlighted-text)` and now measures.
 
     `labels` of True turns on icon-above-label, False forces icon-only, None
     leaves whatever the bar was built with -- a vertical tool rail of 20 glyphs
@@ -1933,6 +2075,8 @@ def flat_toolbar(w, level=FLAT_BAR_LEVEL, labels=None, extra=''):
     def sheet(bar):
         body = flat_tone(level - 1)
         hover = flat_tone(level)
+        plate = flat_plate_colour(bar)
+        plate_ink = flat_plate_ink(plate, bar)
         return (
             f'QToolBar{{background:{body};border:none;spacing:2px;padding:3px;}}'
             f'QToolBar::separator{{background:transparent;width:9px;height:9px;'
@@ -1942,7 +2086,7 @@ def flat_toolbar(w, level=FLAT_BAR_LEVEL, labels=None, extra=''):
             f'color:palette(window-text);}}'
             f'QToolBar QToolButton:hover{{background:{hover};}}'
             f'QToolBar QToolButton:checked,QToolBar QToolButton:pressed{{'
-            f'background:palette(highlight);color:palette(highlighted-text);}}'
+            f'background:{plate.name()};color:{plate_ink.name()};}}'
             f'QToolBar QToolButton::menu-indicator{{width:0;}}'
             + extra)
 
