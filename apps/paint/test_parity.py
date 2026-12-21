@@ -2755,6 +2755,44 @@ class TestColour(unittest.TestCase):
         """The guide's histogram, which every levels/curves page leans on."""
         self.assertIsNotNone(P.HistogramWidget())
 
+    @unittest.skipIf(np is None, 'needs NumPy')
+    def test_the_luminosity_histogram_is_legible_in_both_schemes(self):
+        """JAN-887. The default channel's fill was a fixed ``QColor(210, 210,
+        210)``, and 210 grey is what the light scheme's plate is: measured dL*
+        0.0 against it, so the graph was drawn and read as an empty box, in the
+        studio panel and in the Import Raw dialog alike.
+
+        A pixel scan and not a reading of the colour the code names, because
+        the colour the code named was never the fault -- the fault was the
+        distance between it and what it is drawn on, which only exists once a
+        scheme has resolved. Both schemes, because the old grey was legible on
+        one of them and a naive darkening would have traded the halves.
+        """
+        app = QApplication.instance()
+        keep = QPalette(app.palette())
+        rng = np.random.default_rng(7)
+        # A photograph-shaped spread: tall bars in the mids, short ones at both
+        # ends, so there is a curve to see rather than a block.
+        pic = np.clip(rng.normal(128, 45, (120, 200, 3)), 0, 255).astype(np.uint8)
+        try:
+            for mode in ('light', 'dark'):
+                app.setPalette(keep)                 # resolve each off the same start
+                pal, _, _ = P.theme_resolve(mode)
+                if pal is not None:
+                    app.setPalette(pal)
+                h = P.HistogramWidget()              # after the palette: its own plate
+                h.resize(320, 90)                    # the Import Raw dialog's size
+                h.set_data(pic, 'Luminosity')
+                img = h.grab().toImage().convertToFormat(QImage.Format_RGB32)
+                plate = QColor(img.pixel(1, 1))      # above the curve
+                ink = QColor(img.pixel(img.width() // 2, img.height() - 2))
+                gap = P.flat_dl(ink, plate)
+                self.assertGreater(gap, 25, f'{mode} scheme: the Luminosity curve is '
+                                            f'{ink.name()} on a {plate.name()} plate, '
+                                            f'dL* {gap:.1f}')
+        finally:
+            app.setPalette(keep)
+
     def test_greyscale_conversion_is_offered(self):
         self.assertTrue(has_action(window(), 'Greyscale', 'Adjust'))
 
