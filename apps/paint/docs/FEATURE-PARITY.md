@@ -860,8 +860,11 @@ the mistake the precedence rule at the top of this file exists to prevent
       `test_x8_colour_samplers_persist_and_read_out`
 - [x] `H-03` A second click takes a sampler off again, which is the only way to remove
       one — `test_a_second_click_removes_a_sampler`
-- [x] `H-04` A histogram, which every Levels and Curves page leans on —
-      `test_histogram_widget_constructs`
+- [x] `H-04` A histogram, which every Levels and Curves page leans on, and one that can be
+      seen: the Luminosity curve is read off the palette, so it is a graph and not an empty
+      plate in the light scheme as well as the dark (JAN-887) —
+      `test_histogram_widget_constructs`,
+      `test_the_luminosity_histogram_is_legible_in_both_schemes`
 - [x] `H-05` Greyscale conversion offered — `test_greyscale_conversion_is_offered`
 - [x] `H-06` **Colourising a black-and-white photograph** — wand-select a tone, mask a
       colour layer to the selection, blend it as Colour, and the photograph's
