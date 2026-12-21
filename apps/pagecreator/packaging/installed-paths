@@ -1,0 +1,68 @@
+# installed-paths — the paths in this repository that reach an installed
+# just a... PAGEdesigner.
+#
+# Read by tools/install-common.sh and handed to tools/install-source-guard.sh
+# as INSTALL_SOURCE_SCOPE, which is what "was the tree this came from clean?"
+# is asked about; the answer goes into .installed-from as `state:`, and that is
+# what `install.sh --check` reports. The why lives beside the reader in
+# tools/install-common.sh. In short: asked of this whole repository the answer
+# is "uncommitted changes" almost always and says nothing, because seven
+# applications means work is in flight in one of them nearly always — and none
+# of the other six copies it (JAN-488). One manifest per application is what
+# makes the question per application.
+#
+# One path per line, read from the REPOSITORY ROOT, starting at column 1 —
+# `apps/pagecreator/...`, not a bare file name. A line whose first non-blank character
+# is `#` is a comment; blank lines are ignored. Whole lines only: the reader is
+# a `sed`, and the cheap version of this format is the one it can get right.
+#
+# Listing a path that is not installed costs a false "uncommitted changes".
+# Omitting one that is costs a false "clean" — so when this application starts
+# copying something new, it is added here in the same commit.
+
+# The program, its modules, the templates it ships, the file types it claims,
+# and the window dressing it loads from beside itself.
+apps/pagecreator/pagecreator.py
+apps/pagecreator/page_templates.py
+apps/pagecreator/page_assets.py
+apps/pagecreator/pageplus-templates.json
+apps/pagecreator/pagecreator-mime.xml
+apps/pagecreator/banner.png
+apps/pagecreator/pagecreator.desktop
+
+# The manual and the quick start, copied beside the program.
+apps/pagecreator/manual.html
+apps/pagecreator/manual.pdf
+apps/pagecreator/quickstart.html
+apps/pagecreator/quickstart.pdf
+
+# The menu and taskbar icon, one file per size.
+apps/pagecreator/icon-32.png
+apps/pagecreator/icon-48.png
+apps/pagecreator/icon-64.png
+apps/pagecreator/icon-128.png
+apps/pagecreator/icon-256.png
+
+# Bundled display and script typefaces: a copy beside the app so it loads them
+# even where they are not installed, plus a session-wide registration.
+apps/pagecreator/fonts
+
+# The asset trees copied into the payload directory.
+assets/pageplus-templates
+assets/serif-reader
+assets/theme-assets
+
+# Jan's licensed typefaces, installed into the session's font directory by
+# whichever application's installer runs first (jaca_install_licensed_fonts).
+assets/fonts
+
+# The recipe. A change here can change what an install contains without any
+# file above changing — the same reason pagedesigner's manifest lists its
+# CMakeLists.txt. install.ps1 is not here: it installs on Windows and cannot
+# change what a Linux install contains.
+apps/pagecreator/install.sh
+tools/install-common.sh
+tools/install-source-guard.sh
+tools/xdg-session-paths.sh
+
+# Not here, deliberately: test_picture_fit.py, which is a test.
