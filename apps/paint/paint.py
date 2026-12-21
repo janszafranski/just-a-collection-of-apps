@@ -3595,6 +3595,9 @@ CONTROL_HINTS = {
     'browse your photos': 'Show the Library instead of the picture you are '
                           'editing — the same window, a grid of your photos',
     'back to the editor': 'Leave the Library and go back to the picture you had open',
+    'import photos': 'Bring photos into the Library off a card, a camera, a USB '
+                     'drive or a disc — pick which of them, and whether to copy '
+                     'them in or leave them where they are',
     'include folder': 'Add every photo in a folder to the Library and watch that '
                       'folder, so anything put there later appears too',
     'rescan library': 'Walk the watched folders again and bring the Library up to '

@@ -292,8 +292,12 @@ purpose and requires every break to be caught.
       chapter 3 lines from *Managing folders* through *Viewing and adding
       metadata*; chapter 4's three mapping lines; and chapter 5's five filters.
       Chapters 6 and 7 are mostly this app already and are ticked there.
-      **What is left of that list as of JAN-853**: `L-04`'s import *dialog*, and
-      chapter 4's `L-20` to `L-22`. Chapters 3 and 5 are closed.
+      **What is left of that list as of JAN-864**: nothing. `L-04`'s import
+      dialog was the last of it, so every chapter 2–5 line of section **L** is
+      ticked and the condition above is met. This box is still open because
+      nothing in this file holds *it* up — what closes it is forty boxes in
+      another section, and a tick here citing one case picked out of them would
+      be the kind of gesture this register exists to refuse. Read section **L**.
       Four videos are whole tours of the Organizer — `Rp5EKBxPhYo` and
       `7k7gtFFyXNI` are one script uploaded twice, `9e1OF3bZ0mE` and
       `Po8aoLaLEk8` are promos — and three more name it in passing
@@ -1321,26 +1325,33 @@ Ticks here follow the file's ordinary rule: every one names a case in
 
 ### Chapter 2 — Importing
 
-- [ ] `L-04` **Importing photos** (p. 13). Bring photos into the Library from a card,
+- [x] `L-04` **Importing photos** (p. 13). Bring photos into the Library from a card,
       a camera, a USB drive, a disc or another local drive: a device picker, a
       grid of what is on it with a per-photo include tick and Check All /
       Uncheck All, transfer options (copy to a chosen folder, rename, delete
       from the device afterwards) and tag-on-import. *Include* rather than
       *Import* leaves the files where they are and greys the transfer options,
       which is the distinction on p. 16 — `test_import_copies_and_include_leaves_in_place`,
-      `test_import_honours_the_per_photo_include_tick`.
-      **Half built** (JAN-848): all of the behaviour above is in
-      `organiser.py` and under those two cases — the grid is `ImportSelection`,
-      the tick and Check All / Uncheck All are its methods, the transfer options
-      are `import_photos`, and Include *refuses* them rather than greying them,
-      because a destination silently ignored is how a user comes to believe
-      their photos were copied. What is missing is the window over it: the
-      device picker and the grid as chrome. JAN-849 has since built the Library
-      view this hangs off — the thumbnail cache, the grid and its selection are
-      all there to borrow — so what is left is the dialog itself —
-      *test_the_import_dialog_picks_a_device_and_greys_the_transfer_options*.
-      The box stays open until that lands, because a ticked box whose dialog
-      does not exist is exactly what this file is written to make impossible.
+      `test_import_honours_the_per_photo_include_tick`,
+      `test_the_import_dialog_picks_a_device_and_greys_the_transfer_options`,
+      `test_the_library_menu_opens_the_import_dialog`.
+      **The model first** (JAN-848): all of the behaviour above is in
+      `organiser.py` and under the first two cases — the grid is
+      `ImportSelection`, the tick and Check All / Uncheck All are its methods,
+      the transfer options are `import_photos`, and Include *refuses* them
+      rather than greying them, because a destination silently ignored is how a
+      user comes to believe their photos were copied. **The window second**
+      (JAN-864): `ImportDialog` and `ImportGrid`, over that model and over
+      JAN-849's thumbnail cache rather than a second one — a card imported today
+      is a card the Library draws instantly tomorrow. The picker is
+      `import_sources`, read off the running desktop: the directories the
+      current user has mounted under `/run/media` and `/media`, any disc the
+      kernel reports as `iso9660` or `udf` (once, named as a disc, even though
+      udisks has it under `/run/media` as well), and a *Browse…* for p. 13's
+      "another local drive". The greying and the refusal are **one table**,
+      `TRANSFER_OPTIONS`, which the dialog greys by and the model refuses by —
+      the dialog case asserts both directions off it, so neither side can grow
+      an option the other has not heard of.
 - [x] `L-05` **Adding and watching folders** (p. 16). *Include folder* does two things:
       every photo in it joins the Library, and the folder is watched, so
       anything added later appears "as soon as they appear". How that is noticed
