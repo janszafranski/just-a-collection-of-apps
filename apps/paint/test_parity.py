@@ -4824,6 +4824,287 @@ class TestOrganiserCatalogue(unittest.TestCase):
                          'a walk that ran to the end did not remove the missing row')
 
 
+class TestImportDialog(unittest.TestCase):
+    """Chapter 2's one window -- the Import dialog (JAN-864).
+
+    Chapter 2's *behaviour* is held up by the class above with no window
+    anywhere near it, which is why ``ImportSelection`` and ``import_photos`` are
+    a model: the tick, the copy, the rename, the delete-from-device and the
+    refusal are all asserted there. What is left for a case down here is the
+    chrome, and the two things chrome can get wrong on its own.
+
+    The first is the picker: a window that lists the wrong devices, or lists a
+    disc twice because udisks mounted it under ``/run/media`` *and* the kernel
+    reports it as ``iso9660``, is wrong however right the model is. There is no
+    way to plug a card into the machine this suite runs on, so the mount table
+    and the media roots are handed in -- and everything after that line is the
+    running dialog, reading real directories off a real disk.
+
+    The second is the greying, and it is the one with something to lose. The
+    model *refuses* the transfer options under Include rather than ignoring
+    them, so a dialog that failed to grey one would put an exception in front of
+    Jan, and a dialog that greyed one the model accepts would take a control
+    away for no reason. Both halves are asserted here, from
+    :data:`organiser.TRANSFER_OPTIONS` -- the one table the window and the model
+    both read -- so neither side can grow an option the other has not heard of.
+    """
+
+    def setUp(self):
+        import organiser
+        self.O = organiser
+        self.tmp = tempfile.mkdtemp(prefix='paint-import-')
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        # The real thumbnail cache is shared with the whole desktop; a suite has
+        # no business writing into it.
+        patch = mock.patch.dict(
+            os.environ, {'XDG_CACHE_HOME': os.path.join(self.tmp, 'cache')})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def dir(self, *parts):
+        path = os.path.join(self.tmp, *parts)
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def catalogue(self):
+        cat = self.O.Catalogue(os.path.join(self.tmp, 'library.sqlite3'))
+        self.addCleanup(cat.close)
+        return cat
+
+    def dialog(self, catalogue, sources, size=(640, 520)):
+        """A real :class:`organiser.ImportDialog`, offscreen and laid out.
+
+        Shown, because the grid lays itself out against its scroll area's
+        viewport and an unshown widget has not got one. Offscreen that costs
+        nothing and the layout is the real one.
+        """
+        d = self.O.ImportDialog(None, None, catalogue=catalogue, sources=sources)
+        self.addCleanup(d.grid.loader.close)
+        self.addCleanup(d.close)
+        d.resize(*size)
+        d.show()
+        return d
+
+    def settle(self, dialog):
+        """Run the event loop until every candidate's thumbnail has decoded."""
+        paths, box = dialog.grid.paths(), dialog.grid.cell
+        for path in paths:
+            dialog.grid.loader.pixmap(path, box)
+        got = _spin(lambda: all(dialog.grid.loader.cached(p, box) is not None
+                                for p in paths))
+        self.assertTrue(got, 'the thumbnail pool never delivered')
+        return got
+
+    @staticmethod
+    def centre(rect):
+        return (rect[0] + rect[2] // 2, rect[1] + rect[3] // 2)
+
+    # -- Importing photos, p. 13 -------------------------------------------
+
+    def test_the_import_dialog_picks_a_device_and_greys_the_transfer_options(self):
+        """The window over chapter 2: the picker, the grid, and the greying.
+
+        A card and a disc are mounted the way this desktop mounts them -- two
+        directories under ``/run/media/<user>``, the second of them also in the
+        mount table as ``iso9660`` -- and the picker has to come back with two
+        entries and not three, the disc named as a disc.
+
+        Then the grid: one cell per photo on the chosen device, each holding
+        *that* photo's pixels, read back out of a render rather than asked of
+        the widget; Check All, Uncheck All and a click on a cell; and the
+        thumbnails drawn out of the shared freedesktop cache, so the photos the
+        Library is about to hold are not rendered a second time when it does.
+
+        Then the greying, both ways round, off the one table. And then the
+        import itself, through the real button: the ticked photos copied and
+        renamed into the chosen folder with the typed tags on them, and the
+        unticked one left on the card and out of the Library.
+        """
+        colours = [(200, 30, 40), (30, 170, 60), (40, 60, 210)]
+        card = self.dir('run', 'media', 'jan', 'CARD', 'DCIM')
+        on_card = [_colour_jpeg(os.path.join(card, 'DSC_000%d.jpg' % n), rgb)
+                   for n, rgb in enumerate(colours)]
+        disc = self.dir('run', 'media', 'jan', 'PHOTOS_2013')
+        on_disc = _colour_jpeg(os.path.join(disc, 'scan.jpg'), (220, 200, 40))
+        # Not ours: another account's mount, which must not be offered at all.
+        self.dir('run', 'media', 'someone-else', 'THEIR_CARD')
+
+        sources = self.O.import_sources(
+            user='jan',
+            roots=[os.path.join(self.tmp, 'run', 'media', '{user}'),
+                   os.path.join(self.tmp, 'media', '{user}')],
+            mounts=[('/dev/sda2', '/', 'ext4'), ('/dev/sr0', disc, 'iso9660')])
+        self.assertEqual([(s.label, s.kind) for s in sources],
+                         [('CARD', 'device'), ('PHOTOS_2013', 'disc')],
+                         'the picker did not read the two mounts off this desktop')
+        self.assertEqual(sorted(s.path for s in sources),
+                         sorted([os.path.join(self.tmp, 'run', 'media', 'jan', 'CARD'),
+                                 disc]),
+                         'the disc came back twice, or under the wrong path')
+
+        cat = self.catalogue()
+        d = self.dialog(cat, sources)
+        self.assertEqual(d.device_box.count(), 2)
+        self.assertEqual(d.device_box.itemText(1), 'PHOTOS_2013 (disc)',
+                         'the picker did not keep a disc apart from a card')
+
+        # -- the grid is what is on the chosen device, every photo ticked ----
+        self.assertEqual(d.device(), os.path.dirname(card),
+                         'the dialog opened on no device at all')
+        self.assertEqual(sorted(d.grid.paths()), sorted(on_card),
+                         'the grid is not what is on the card')
+        self.assertEqual(len(d.grid.cell_rects()), 3,
+                         'the grid did not lay out one cell per candidate')
+        self.assertEqual(d.count_lbl.text(), '3 of 3 photos ticked')
+
+        # ...and each cell holds its own photo, out of the shared cache
+        self.settle(d)
+        shot = _render(d.grid)
+        for index, path in enumerate(d.grid.paths()):
+            want = colours[on_card.index(path)]
+            cx, cy = self.centre(d.grid.cell_rects()[index])
+            got = QColor(shot.pixel(cx, cy)).getRgb()
+            self.assertTrue(_near(got, want),
+                            'cell %d drew %s, not the photo whose colour is %s'
+                            % (index, got[:3], want))
+            thumb = self.O.thumbnail_path(path, 'large')
+            self.assertTrue(os.path.isfile(thumb),
+                            'the grid rendered a thumbnail of its own rather than '
+                            'into the cache the Library shares')
+            self.assertFalse(self.O.thumbnail_is_stale(path, size='large'),
+                             'the cached thumbnail does not carry the file it is of')
+
+        # -- the picker actually picks: the disc is a different grid ----------
+        d.device_box.setCurrentIndex(1)
+        self.assertEqual(d.grid.paths(), [on_disc],
+                         'choosing the disc did not change what the grid shows')
+        self.assertEqual(d.count_lbl.text(), '1 of 1 photo ticked')
+        d.device_box.setCurrentIndex(0)
+
+        # -- Check All, Uncheck All, and the per-photo tick -------------------
+        d.grid.uncheck_all()
+        self.assertEqual(d.grid.ticked(), [], 'Uncheck All left photos ticked')
+        self.assertEqual(d.count_lbl.text(), '0 of 3 photos ticked')
+        self.assertFalse(d.go.isEnabled(),
+                         'Import is live with nothing ticked to import')
+        d.grid.check_all()
+        self.assertEqual(len(d.grid.ticked()), 3, 'Check All left photos unticked')
+        self.assertTrue(d.go.isEnabled())
+
+        skipped = d.grid.path(1)
+        click(d.grid, self.centre(d.grid.cell_rects()[1]))
+        self.assertFalse(d.grid.selection.is_ticked(skipped),
+                         'clicking a thumbnail did not take its tick off')
+        self.assertEqual(d.count_lbl.text(), '2 of 3 photos ticked')
+        # ...and it is visibly out. Read off a render, because "the model says
+        # it is unticked" is not evidence that Jan can see which photo he has
+        # just taken off the import.
+        faded = _render(d.grid)
+        for index, path in enumerate(d.grid.paths()):
+            at = self.centre(d.grid.cell_rects()[index])
+            drawn = QColor(faded.pixel(*at)).getRgb()
+            own = colours[on_card.index(path)]
+            self.assertEqual(_near(drawn, own), path != skipped,
+                             'cell %d is drawn as %s, which does not say whether '
+                             'it is ticked' % (index, drawn[:3]))
+
+        # -- the greying and the refusal, from the one table ------------------
+        # Include greys exactly what the model refuses. Asserted in both
+        # directions: a control greyed that the model accepts has been taken
+        # away for nothing, and a control left live that the model refuses puts
+        # a ValueError in front of Jan instead of a photo import.
+        d.set_mode('include')
+        self.assertEqual(d.go.text(), 'Include')
+        self.assertEqual(d.transfer_options(), {},
+                         'Include passed the transfer options through anyway')
+        here = self.dir('elsewhere')
+        in_place = _colour_jpeg(os.path.join(here, 'kept.jpg'), (90, 90, 90))
+        for key, _label in self.O.TRANSFER_OPTIONS:
+            self.assertFalse(d.option_widgets[key].isEnabled(),
+                             'Include left %r live, and the model refuses it' % key)
+            value = True if key == 'delete_from_device' else self.dir('anywhere')
+            with self.assertRaises(ValueError,
+                                   msg='the dialog greys %r but the model takes it'
+                                       % key):
+                self.O.import_photos(cat, [in_place], mode='include',
+                                     **{key: value})
+
+        d.set_mode('import')
+        self.assertEqual(d.go.text(), 'Import')
+        for key, _label in self.O.TRANSFER_OPTIONS:
+            self.assertTrue(d.option_widgets[key].isEnabled(),
+                            'Import greyed %r, which it is for' % key)
+
+        # -- and the import itself, through the real button -------------------
+        dest = os.path.join(self.tmp, 'Imported')           # not created yet
+        d.dest.setText(dest)
+        d.rename.setText('holiday-{n:03d}{ext}')
+        d.tags.setText('Holiday, Harbour')
+        self.assertEqual(d.chosen_tags(), ['Holiday', 'Harbour'])
+        d.go.click()
+
+        result = d.result_import
+        self.assertIsNotNone(result, 'the Import button imported nothing')
+        self.assertEqual([os.path.basename(p) for p in result.paths],
+                         ['holiday-001.jpg', 'holiday-002.jpg'],
+                         'the dialog did not rename into the chosen folder')
+        self.assertEqual(cat.photo_paths(), sorted(result.paths),
+                         'the catalogue rows do not point at the copies')
+        self.assertEqual(cat.tags_of(result.photo_ids[0]), ['Harbour', 'Holiday'],
+                         'the tag field did not reach the photos')
+        self.assertTrue(os.path.isfile(skipped),
+                        'the unticked photo was taken off the card')
+        self.assertIsNone(cat.photo(skipped),
+                          'the unticked photo was catalogued anyway')
+        self.assertFalse(d.isVisible(), 'the dialog stayed open after importing')
+
+        # -- Include, through the same window, leaves the file where it is -----
+        keep = self.dialog(cat, sources)
+        keep.set_device(here)
+        self.assertEqual(keep.grid.paths(), [in_place],
+                         'Browse… did not point the grid at the chosen folder')
+        keep.set_mode('include')
+        included = keep.run_import()
+        self.assertEqual(included.paths, [in_place],
+                         'Include moved the file instead of cataloguing it in place')
+        self.assertEqual(sorted(os.listdir(here)), ['kept.jpg'])
+        self.assertIsNotNone(cat.photo(in_place))
+
+    def test_the_library_menu_opens_the_import_dialog(self):
+        """*Library ▸ Import Photos…* is the gesture p. 13 describes.
+
+        The entry and the window it builds, because an Import dialog nothing
+        reaches is the same as no Import dialog. The action is not triggered --
+        that would be a modal ``exec()`` with no one to close it -- so the case
+        asks the view for the same dialog the entry asks it for.
+        """
+        cat = self.catalogue()
+        view = self.O.OrganiserView(None, cat)
+        self.addCleanup(view.loader.close)
+        self.addCleanup(view.close)
+        built_menu = view.menu(window())
+        # ``menu()`` parents the QMenu to the real menu bar, so it has to come
+        # off again: a second *Library* left under the bar is a menu the window
+        # never put there, and the mode-switch case counts them.
+        self.addCleanup(built_menu.setParent, None)
+        entries = [a.text().replace('&', '') for a in built_menu.actions()]
+        self.assertIn('Import Photos…', entries,
+                      'nothing on the Library menu opens the Import dialog')
+        self.assertLess(entries.index('Import Photos…'),
+                        entries.index('Include Folder…'),
+                        'the device half of chapter 2 is below the folder half')
+
+        card = self.dir('card')
+        _colour_jpeg(os.path.join(card, 'one.jpg'), (10, 120, 200))
+        built = view.import_dialog(sources=[self.O.ImportSource(card, 'CARD')])
+        self.addCleanup(built.close)
+        self.assertIs(built.grid.loader, view.loader,
+                      'the dialog built a thumbnail loader of its own')
+        self.assertIs(built._catalogue(), cat)
+        self.assertEqual(built.grid.paths(),
+                         [os.path.join(card, 'one.jpg')])
+
+
 # --------------------------------------------------------------------------
 # L. The Key Features bullets that are nobody's section -- archive, and a
 #    History that outlives the session (guide ch. 1, p. 6)
