@@ -92,6 +92,29 @@ for app in "${APPS[@]}"; do
 done
 echo
 
+# --- the bytecode the JAN-246 cases below need --------------------------------
+# Those cases need a .pyc inside a reference install, and a .pyc is generated
+# rather than committed: .gitignore calls __pycache__ generated, and the only
+# one an install ever carries is whatever the interpreter happened to leave in
+# assets/serif-reader after something imported the vendored reader. A fresh
+# clone has never imported it, so the guard found nothing, and the PYC_SEEN
+# backstop at the bottom turned "the cases did not run" into a FAIL on every
+# new worktree while passing in a checkout somebody had run an app from
+# (JAN-901). Compile them here instead of hoping the tree already has some.
+#
+# It has to be the repository's copy and not the installed one: jaca_check
+# walks the REFERENCE tree and compares each file it finds to the live one, so
+# bytecode that exists only in the live install is never visited at all and the
+# rewrite case below could not bite. Compiling here puts the same bytes on both
+# sides, so this adds nothing to the problem count — which the first case then
+# asserts. The output is gitignored and is byte-for-byte what running any of
+# these apps writes, so it is left where it lands rather than cleaned up.
+if ! python3 -m compileall -q "$REPO/assets/serif-reader/serif" \
+        >"$WORK/compileall.log" 2>&1; then
+    bad "the vendored serif reader compiles to bytecode" \
+        "$(tail -3 "$WORK/compileall.log")"
+fi
+
 # --- --check bites ------------------------------------------------------------
 # A --check that cannot fail is decoration. Build a reference install into a
 # throwaway tree, point --check at it, then damage it and require --check to
@@ -200,9 +223,9 @@ done
 
 # The bytecode cases above are inside an "if the app bundles one" guard, so a
 # suite where no app did would report them as nothing at all rather than as a
-# gap. MOVIEeditor, PAGEdesigner and WEBcreator all bundle the `serif` reader,
-# which is where the .pyc files come from; if that stops being true, the
-# JAN-246 regression has stopped being tested and this says so.
+# gap. MOVIEeditor, PAGEdesigner, PAINT and WEBcreator all bundle the `serif`
+# reader, which is what the compileall above compiles; if that stops being
+# true, the JAN-246 regression has stopped being tested and this says so.
 if [ "$PYC_SEEN" -eq 0 ]; then
     bad "some app bundles compiled bytecode to exercise (JAN-246)" \
         "no .pyc in any reference install, so the bytecode cases ran against nothing"
