@@ -833,6 +833,168 @@ case "$out" in
 esac
 echo
 
+# --- the scope: what "is the tree clean?" is asked about ---------------------
+# The guard asks `git status` about INSTALL_SOURCE_SCOPE when it is set and
+# about the whole repository when it is not, and the answer becomes `state:` in
+# the stamp, which `--check` reports. With seven applications in one repository
+# the unscoped question is the wrong one: measured on JAN-488, `draw`, `paint`
+# and `pagecreator` were installed from `main` at f4003c5 with every installed
+# file byte-identical to f4003c5, and all three stamps said `uncommitted
+# changes` because apps/collectionofapps/collectionofapps.py had live work in
+# it — which none of the three copies.
+#
+# The mechanism landed in this repository with JAN-502 and was wired to nothing
+# for nine days (JAN-913), because this suite had no case that asked. So these
+# assert the three things that can rot independently: that the scope narrows
+# which paths are looked at, that it does not narrow which KINDS of change
+# count, and that install-common.sh still sets it from the manifest.
+echo "INSTALL_SOURCE_SCOPE:"
+
+# A fixture shaped like this repository rather than like a single application:
+# two applications, a manifest for one of them, and a file belonging to neither.
+SCOPEFIX="$WORK/scope"
+mkdir -p "$SCOPEFIX/apps/one/packaging" "$SCOPEFIX/apps/two"
+g init -q -b main "$SCOPEFIX"
+printf 'one\n'  > "$SCOPEFIX/apps/one/one.py"
+printf 'two\n'  > "$SCOPEFIX/apps/two/two.py"
+printf 'read\n' > "$SCOPEFIX/README.md"
+cat > "$SCOPEFIX/apps/one/packaging/installed-paths" <<'LIST'
+# A comment, and a blank line, both of which the reader drops.
+
+apps/one/one.py
+LIST
+g -C "$SCOPEFIX" add -A
+g -C "$SCOPEFIX" commit -qm 'two applications, one of them with a manifest'
+
+# The scope is handed over as an environment variable, so a prefix assignment
+# on `run` is how a case sets it — and it carries the embedded newlines of a
+# multi-path scope, which an `eval`-ed assignment inside the string would not.
+scope_state() { # scope_state <scope> -> clean | 1
+    INSTALL_SOURCE_SCOPE="$1" \
+        run 'install_source_describe "'"$SCOPEFIX"'" && printf "%s" "${ISG_DIRTY:-clean}"'
+}
+ONE="apps/one/one.py"
+
+[ "$(scope_state "$ONE")" = clean ] \
+    && ok "a clean tree is clean inside the scope" \
+    || bad "a clean tree is clean inside the scope" "got '$(scope_state "$ONE")'"
+
+# Outside the scope: the whole point, and the acceptance criterion on JAN-913.
+printf 'edited\n' > "$SCOPEFIX/apps/two/two.py"
+[ "$(scope_state "$ONE")" = clean ] \
+    && ok "another application's tracked file edited is not this one's dirt" \
+    || bad "another application's tracked file edited is not this one's dirt" \
+           "got '$(scope_state "$ONE")'"
+# And unscoped it is dirt — so the case above is the scope working, not the
+# fixture failing to notice an edit at all.
+[ "$(scope_state "")" = 1 ] \
+    && ok "the same edit unscoped does make the tree dirty" \
+    || bad "the same edit unscoped does make the tree dirty" "got '$(scope_state "")'"
+g -C "$SCOPEFIX" checkout -q apps/two/two.py
+
+printf 'stray\n' > "$SCOPEFIX/apps/two/untracked"
+[ "$(scope_state "$ONE")" = clean ] \
+    && ok "an untracked file under another application is not this one's dirt" \
+    || bad "an untracked file under another application is not this one's dirt" \
+           "got '$(scope_state "$ONE")'"
+rm -f "$SCOPEFIX/apps/two/untracked"
+
+printf 'stray\n' > "$SCOPEFIX/README.md.orig"
+[ "$(scope_state "$ONE")" = clean ] \
+    && ok "an untracked file at the repository root is not this one's dirt" \
+    || bad "an untracked file at the repository root is not this one's dirt" \
+           "got '$(scope_state "$ONE")'"
+rm -f "$SCOPEFIX/README.md.orig"
+
+# Inside the scope the scope must change nothing: a narrower question, not a
+# weaker one. Both kinds of change, because `--porcelain=v2` reports them
+# through different records and a pathspec could plausibly reach one and not
+# the other.
+printf 'edited\n' > "$SCOPEFIX/apps/one/one.py"
+[ "$(scope_state "$ONE")" = 1 ] \
+    && ok "a tracked file edited inside the scope still counts" \
+    || bad "a tracked file edited inside the scope still counts" "got '$(scope_state "$ONE")'"
+g -C "$SCOPEFIX" checkout -q apps/one/one.py
+
+printf 'stray\n' > "$SCOPEFIX/apps/one/untracked"
+[ "$(scope_state "apps/one")" = 1 ] \
+    && ok "an untracked file inside the scope still counts" \
+    || bad "an untracked file inside the scope still counts" "got '$(scope_state "apps/one")'"
+rm -f "$SCOPEFIX/apps/one/untracked"
+
+# --- the wiring --------------------------------------------------------------
+# The mechanism being present and nothing setting it is the state JAN-913 found,
+# and it is invisible from the cases above: they set the variable themselves.
+scope_wiring() { # scope_wiring <installer dir> <shell to evaluate>
+    local self="$1"; shift
+    ( set +e
+      # shellcheck disable=SC1090
+      . "$REPO/tools/install-common.sh"
+      JACA_SELF="$self"
+      JACA_ID=one
+      JACA_LABEL="a test app"
+      eval "$*"
+    ) 2>&1
+}
+
+out="$(scope_wiring "$SCOPEFIX/apps/one" 'jaca_install_source_scope; printf "%s" "$INSTALL_SOURCE_SCOPE"')"
+[ "$out" = "apps/one/one.py" ] \
+    && ok "install-common.sh sets the scope from the application's manifest" \
+    || bad "install-common.sh sets the scope from the application's manifest" \
+           "got '$out', wanted 'apps/one/one.py'"
+
+# A stripped application directory copied out on its own carries no manifest,
+# and must fall back to the behaviour this file shipped with rather than to a
+# scope of one empty line — which git reads as "the whole tree" anyway, but by
+# accident rather than on purpose.
+out="$(scope_wiring "$SCOPEFIX/apps/two" 'jaca_install_source_scope; printf "[%s]" "$INSTALL_SOURCE_SCOPE"')"
+[ "$out" = "[]" ] \
+    && ok "an application with no manifest leaves the scope empty" \
+    || bad "an application with no manifest leaves the scope empty" "got '$out', wanted '[]'"
+
+# The call site, which is the line an edit would drop. Textual because the
+# alternative is running a whole install, and what rots here is the call going
+# missing rather than the function being wrong.
+if sed -n '/^jaca_init()/,/^}/p' "$REPO/tools/install-common.sh" \
+     | grep -q 'jaca_install_source_scope'; then
+    ok "jaca_init still calls jaca_install_source_scope"
+else
+    bad "jaca_init still calls jaca_install_source_scope" \
+        "the guard would be back to asking about all seven applications"
+fi
+
+# --- the seven real manifests -------------------------------------------------
+# Omitting a path that IS installed costs a false `clean`, which is the
+# direction that lies, and a rename is how it happens. Every line is checked to
+# still name something, and no manifest may name another application.
+scope_apps=0
+for d in "$REPO"/apps/*/; do
+    app="$(basename -- "$d")"
+    list="$d/packaging/installed-paths"
+    [ -r "$list" ] || { bad "apps/$app has an installed-paths manifest" "no $list"; continue; }
+    scope_apps=$((scope_apps + 1))
+    missing=""
+    foreign=""
+    while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        [ -e "$REPO/$p" ] || missing="$missing $p"
+        case "$p" in
+            apps/"$app"/*|apps/"$app") ;;
+            apps/*) foreign="$foreign $p" ;;
+        esac
+    done < <(sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' "$list")
+    [ -z "$missing" ] \
+        && ok "apps/$app: every path in the manifest exists" \
+        || bad "apps/$app: every path in the manifest exists" "missing:$missing"
+    [ -z "$foreign" ] \
+        && ok "apps/$app: the manifest names no other application" \
+        || bad "apps/$app: the manifest names no other application" "foreign:$foreign"
+done
+[ "$scope_apps" = 7 ] \
+    && ok "all seven applications carry a manifest" \
+    || bad "all seven applications carry a manifest" "found $scope_apps"
+echo
+
 # --- the three copies --------------------------------------------------------
 # One file, three repositories, because all three install into the same two
 # directories. Byte for byte, or the next person to fix a case in one of them
@@ -885,8 +1047,27 @@ esac
 # the seven Python applications share one.
 entry_points=(install.sh app/CMakeLists.txt tools/install-common.sh)
 
+# Label a sibling by the repository it IS, not by the directory it happens to
+# sit in. Managed Paperclip checkouts are all directories called `_default`, so
+# pointing ISG_SIBLINGS at real managed checkouts produced lines that every one
+# of them read `_default <ref> ...`, and which repository a failure belonged to
+# had to be re-derived by hand. The remote URL is the name on the other side of
+# that; the directory name is the fallback for a checkout that has no remote,
+# which is every fixture in this file and Jan's own three siblings are not.
+isg_sibling_name() { # isg_sibling_name <dir>
+    local url base
+    url="$(git -C "$1" remote get-url origin 2>/dev/null)" || url=""
+    if [ -n "$url" ]; then
+        base="${url%/}"          # a trailing slash on the URL
+        base="${base%.git}"      # the suffix both URL forms may carry
+        base="${base##*[:/]}"    # path or scp-style host separator, whichever is last
+        [ -n "$base" ] && { printf '%s' "$base"; return 0; }
+    fi
+    basename -- "$1"
+}
+
 for sib in "${siblings[@]}"; do
-    name="$(basename -- "$sib")"
+    name="$(isg_sibling_name "$sib")"
     if ! git -C "$sib" rev-parse --git-dir >/dev/null 2>&1; then
         bad "$name is a checkout this suite can read" \
             "no git repository at $sib — point ISG_SIBLINGS at it, or set ISG_SIBLINGS=none"

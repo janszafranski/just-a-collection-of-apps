@@ -1,0 +1,60 @@
+# installed-paths — the paths in this repository that reach an installed
+# just a... CREATORsuite.
+#
+# Read by tools/install-common.sh and handed to tools/install-source-guard.sh
+# as INSTALL_SOURCE_SCOPE, which is what "was the tree this came from clean?"
+# is asked about; the answer goes into .installed-from as `state:`, and that is
+# what `install.sh --check` reports. The why lives beside the reader in
+# tools/install-common.sh. In short: asked of this whole repository the answer
+# is "uncommitted changes" almost always and says nothing, because seven
+# applications means work is in flight in one of them nearly always — and none
+# of the other six copies it (JAN-488). One manifest per application is what
+# makes the question per application.
+#
+# One path per line, read from the REPOSITORY ROOT, starting at column 1 —
+# `apps/collectionofapps/...`, not a bare file name. A line whose first non-blank character
+# is `#` is a comment; blank lines are ignored. Whole lines only: the reader is
+# a `sed`, and the cheap version of this format is the one it can get right.
+#
+# Listing a path that is not installed costs a false "uncommitted changes".
+# Omitting one that is costs a false "clean" — so when this application starts
+# copying something new, it is added here in the same commit.
+
+# The launcher itself and the window dressing it loads from beside itself.
+apps/collectionofapps/collectionofapps.py
+apps/collectionofapps/banner.png
+apps/collectionofapps/collectionofapps.desktop
+
+# The manual and the quick start. There is no manual.pdf for this one — the
+# installer copies these three and only these three.
+apps/collectionofapps/manual.html
+apps/collectionofapps/quickstart.html
+apps/collectionofapps/quickstart.pdf
+
+# The menu and taskbar icon, one file per size.
+apps/collectionofapps/icon-32.png
+apps/collectionofapps/icon-48.png
+apps/collectionofapps/icon-64.png
+apps/collectionofapps/icon-128.png
+apps/collectionofapps/icon-256.png
+# icon-256.png is installed twice: into the icon theme with the rest,
+# and again as the suite's own icon.png beside the payload.
+
+# Jan's licensed typefaces, installed into the session's font directory by
+# whichever application's installer runs first (jaca_install_licensed_fonts).
+assets/fonts
+
+# The recipe. A change here can change what an install contains without any
+# file above changing — the same reason pagedesigner's manifest lists its
+# CMakeLists.txt. install.ps1 is not here: it installs on Windows and cannot
+# change what a Linux install contains.
+apps/collectionofapps/install.sh
+tools/install-common.sh
+tools/install-source-guard.sh
+tools/xdg-session-paths.sh
+
+# Not here, deliberately: bmc-qr.png, which collectionofapps.py reads from
+# beside itself at run time (BMC_QR, guarded by os.path.isfile) but which the
+# installer never copies, so an installed suite silently shows no QR. That is a
+# bug about the installer rather than about this list, so the path stays out
+# until the installer copies it.
