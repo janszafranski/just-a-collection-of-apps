@@ -5817,6 +5817,10 @@ def _box_blur(a, r):
         a = (hi - lo) / k
     return a
 
+#: The red Cutout Studio marks the discard side with — both the cut outline and the
+#: "show tinted" wash, so the two read as one annotation when they are on together.
+CUT_RED = (255, 40, 40)
+
 class _CutoutView(QWidget):
     """The zoomable canvas inside Cutout Studio; forwards events to the dialog."""
     def __init__(self, dlg):
@@ -5856,6 +5860,7 @@ class CutoutStudio(QDialog):
         self.tol = 18
         self.feather = 1
         self.show_outline = True
+        self.show_tinted = False
         self.zoom = 1.0
         self._last = None
 
@@ -5879,7 +5884,11 @@ class CutoutStudio(QDialog):
         self.tol_sp.valueChanged.connect(lambda v: setattr(self, 'tol', v))
         bar.addWidget(self.tol_sp)
         self.outline_cb = QCheckBox('Show outline'); self.outline_cb.setChecked(True)
+        self.outline_cb.setToolTip('Draw the cut edge in red')
         self.outline_cb.toggled.connect(self._toggle_outline); bar.addWidget(self.outline_cb)
+        self.tint_cb = QCheckBox('Show tinted'); self.tint_cb.setChecked(self.show_tinted)
+        self.tint_cb.setToolTip('Keep the picture visible under a red tint where it will be discarded')
+        self.tint_cb.toggled.connect(self._toggle_tint); bar.addWidget(self.tint_cb)
         bar.addStretch(1)
         undo_b = QPushButton('Undo'); undo_b.clicked.connect(self._undo_mask); bar.addWidget(undo_b)
         reset_b = QPushButton('Reset'); reset_b.clicked.connect(self._reset); bar.addWidget(reset_b)
@@ -5931,6 +5940,9 @@ class CutoutStudio(QDialog):
     def _toggle_outline(self, on):
         self.show_outline = on; self.view.update()
 
+    def _toggle_tint(self, on):
+        self.show_tinted = on; self.view.update()
+
     def _set_zoom_pct(self, pct):
         self.zoom = pct / 100.0
         H, W = self.orig.shape[:2]
@@ -5939,22 +5951,29 @@ class CutoutStudio(QDialog):
 
     # ---- painting
     def _composite(self):
-        """Build the display RGBA: original pixels, dimmed+checker where discarded."""
+        """Build the display RGBA: original pixels, dimmed+checker where discarded —
+        or, tinted, the picture still showing under a red wash where it will go."""
         import numpy as np
         H, W = self.orig.shape[:2]
         keep = self.mask > 0
         out = self.orig.copy()
-        yy, xx = np.mgrid[0:H, 0:W]                          # checkerboard behind discarded pixels
-        chk = (((xx // 8) + (yy // 8)) & 1).astype(np.uint8)
-        board = np.where(chk[..., None] == 1, np.uint8(200), np.uint8(235))
-        board = np.repeat(board, 3, axis=2)
         disc = ~keep
-        out[disc, :3] = board[disc]
+        if self.show_tinted:
+            # Serif's "show tinted": the checkerboard says *that* a pixel goes, the
+            # tint leaves the picture showing so you can see *what* goes with it.
+            out[disc, :3] = ((self.rgb[disc] * 45
+                              + np.array(CUT_RED, np.int32) * 55) // 100).astype(np.uint8)
+        else:
+            yy, xx = np.mgrid[0:H, 0:W]                      # checkerboard behind discarded pixels
+            chk = (((xx // 8) + (yy // 8)) & 1).astype(np.uint8)
+            board = np.where(chk[..., None] == 1, np.uint8(200), np.uint8(235))
+            board = np.repeat(board, 3, axis=2)
+            out[disc, :3] = board[disc]
         out[:, :, 3] = 255
         if self.show_outline:
             edge = keep & ~(np.roll(keep, 1, 0) & np.roll(keep, -1, 0)
                             & np.roll(keep, 1, 1) & np.roll(keep, -1, 1))
-            out[edge] = (255, 40, 40, 255)
+            out[edge] = CUT_RED + (255,)
         return out
 
     def _paint_view(self, view):
