@@ -78,27 +78,109 @@ distro and re-run:  apt install python3-pyside6.qtwidgets  /  dnf install python
   PYRUN="$VENV/bin/python"
   log "Private environment ready."
 fi
-# OpenCV gives the Smart Mask tool its sharpest (grabCut) cut-out edges. It's OPTIONAL:
-# the tool still works via a NumPy fallback, so a failed/offline install never aborts.
-# A --check reference build downloads nothing at all, so it skips this too.
-if [[ -z "$JACA_REFERENCE" ]] && ! "$PYRUN" -c 'import cv2' 2>/dev/null; then
-  log "Adding OpenCV for the sharpest Smart Mask edges (optional — safe to skip)…"
-  "$PYRUN" -m pip install opencv-python-headless >/dev/null 2>&1 \
-    && log "OpenCV ready." \
-    || log "OpenCV not installed (offline?) — Smart Mask will use its built-in NumPy fallback."
-fi
-# rawpy is LibRaw, and it is what Import Raw develops a camera raw file with
-# (File > Import Raw…, guide ch. 4 p. 38). OPTIONAL on the same terms as OpenCV
-# above: without it a .dng/.cr2/.nef still opens wherever Qt's own raw plugin is
-# present, just at the decoder's defaults with none of the dialog's white
-# balance, exposure, highlight recovery, noise reduction or output format — and
-# the app says so in the status bar. Which decoder and why is in
-# docs/RAW-DECODER.md. The wheel is ~3 MB and needs no compiler.
-if [[ -z "$JACA_REFERENCE" ]] && ! "$PYRUN" -c 'import rawpy' 2>/dev/null; then
-  log "Adding rawpy for camera raw (Import Raw) (optional — safe to skip)…"
-  "$PYRUN" -m pip install rawpy >/dev/null 2>&1 \
-    && log "Raw decoder ready." \
-    || log "rawpy not installed (offline?) — Import Raw will ask for it when you use it."
+# --- the two optional wheels ------------------------------------------------
+# OpenCV gives the Smart Mask tool its sharpest (grabCut) cut-out edges, and
+# rawpy is LibRaw, which is what Import Raw develops a camera raw file with
+# (File > Import Raw…, guide ch. 4 p. 38). Both are OPTIONAL and neither ever
+# aborts the install: Smart Mask falls back to NumPy, and without rawpy a
+# .dng/.cr2/.nef still opens wherever Qt's own raw plugin is present, just at
+# the decoder's defaults with none of the dialog's white balance, exposure,
+# highlight recovery, noise reduction or output format — and the app says so in
+# the status bar. Which decoder and why is in docs/RAW-DECODER.md. Each wheel
+# needs no compiler. A --check reference build downloads nothing, so it skips
+# all of this.
+#
+# WHERE THEY GO IS NOT A FREE CHOICE (JAN-926). Every current Arch, Fedora and
+# Debian-13 marks the system Python "externally managed", so a
+# `python3 -m pip install` against it refuses with PEP 668 —
+# `error: externally-managed-environment` — before it ever reaches the network.
+# That is how Jan's own install came to have neither decoder while this script
+# said "(offline?)" on a machine that was online: the failure was swallowed and
+# then described as the one thing it was not. So: try the interpreter the app
+# will run, and if pip refuses to write to it, put the optional wheels in a
+# private environment built with --system-site-packages instead — the system
+# PySide6, Pillow and NumPy still import from there, and only these wheels are
+# added on top. The launcher written below runs $PYRUN, so moving it is what
+# makes `import rawpy` true for the INSTALLED app and not merely for this
+# script. Anything else that goes wrong is reported in pip's own words.
+if [[ -z "$JACA_REFERENCE" ]]; then
+  # Removed at the end of this block and NOT from an EXIT trap: jaca_init
+  # already holds the one EXIT trap in this script, the one that stamps
+  # .installed-from beside the payload, and a second `trap ... EXIT` here
+  # replaces it rather than adding to it — measured, as a sandbox install that
+  # came out with no stamp and a --check that then said the install predated
+  # stamping. tools/install-common.sh says so where it sets it.
+  PIP_LOG="$(mktemp "${TMPDIR:-/tmp}/jaca-paint-pip.XXXXXX")"
+
+  # Point PYRUN at a private environment that pip will write to, keeping the
+  # system packages visible. Non-zero, having said why, when there isn't one.
+  optional_venv() {
+    if [[ "$PYRUN" == "$VENV/bin/python" ]]; then return 0; fi
+    # The launcher is about to run whatever this leaves in PYRUN, so that
+    # interpreter has to be able to start the app. --system-site-packages is
+    # what makes the system PySide6 visible from inside the environment, and
+    # importing it is the check that it really is.
+    if [[ -x "$VENV/bin/python" ]] && "$VENV/bin/python" -c 'import PySide6' >/dev/null 2>&1; then
+      PYRUN="$VENV/bin/python"
+      log "Using the private environment already set up for the optional pieces."
+      return 0
+    fi
+    # Only ever reached with PYRUN as the system python, i.e. the app is NOT
+    # running out of this directory, so a leftover that cannot import PySide6
+    # is a broken one and replacing it costs nothing.
+    rm -rf "$VENV"
+    if ! python3 -m venv --system-site-packages "$VENV" >>"$PIP_LOG" 2>&1; then
+      warn "Could not create a Python environment at $VENV."
+      return 1
+    fi
+    if ! "$VENV/bin/python" -c 'import PySide6' >/dev/null 2>&1; then
+      warn "$VENV cannot see your system PySide6, so the app would not start from it."
+      return 1
+    fi
+    PYRUN="$VENV/bin/python"
+    log "Private environment ready (your system PySide6, Pillow and NumPy are still the ones in use)."
+    return 0
+  }
+
+  # add_optional <import name> <wheel> <starting> <done> <what is lost without it>
+  add_optional() {
+    local probe="$1" wheel="$2" starting="$3" done_msg="$4" without="$5"
+    if "$PYRUN" -c "import $probe" >/dev/null 2>&1; then return 0; fi
+    # An earlier run may already have put it in the private environment. Moving
+    # to that is the whole job; asking pip about it again would fail on a
+    # re-run with no network and print a page of nothing-is-wrong.
+    if [[ -x "$VENV/bin/python" ]] && "$VENV/bin/python" -c "import $probe" >/dev/null 2>&1 \
+       && optional_venv && "$PYRUN" -c "import $probe" >/dev/null 2>&1; then
+      return 0
+    fi
+    log "$starting"
+    if "$PYRUN" -m pip install "$wheel" >"$PIP_LOG" 2>&1; then
+      log "$done_msg"
+      return 0
+    fi
+    if grep -q 'externally-managed-environment' "$PIP_LOG"; then
+      log "pip will not install into your system Python (PEP 668: externally-managed-environment) — putting it in a private environment instead."
+      if optional_venv && "$PYRUN" -m pip install "$wheel" >"$PIP_LOG" 2>&1; then
+        log "$done_msg"
+        return 0
+      fi
+    fi
+    warn "$wheel did not install — $without"
+    warn "pip said:"
+    grep -v '^[[:space:]]*$' "$PIP_LOG" | tail -n 6 | sed 's/^/     /' >&2
+    warn "Re-run this installer once that is sorted:  bash $SELF/install.sh"
+    return 0
+  }
+
+  add_optional cv2 opencv-python-headless \
+    "Adding OpenCV for the sharpest Smart Mask edges (optional — safe to skip)…" \
+    "OpenCV ready." \
+    "Smart Mask will use its built-in NumPy fallback."
+  add_optional rawpy rawpy \
+    "Adding rawpy for camera raw (Import Raw) (optional — safe to skip)…" \
+    "Raw decoder ready." \
+    "Import Raw will ask for it when you use it."
+  rm -f "$PIP_LOG"
 fi
 log "Installing the app"
 install -Dm755 "$SELF/paint.py" "$DATA/paint/paint.py"
