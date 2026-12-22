@@ -2291,7 +2291,9 @@ came across from the print side.</p>
 outer glow. All publish as real CSS, so they stay crisp at any zoom.</p>
 <p><b>Cutout Studio.</b> Select a picture and open the in-app <b>Cutout Studio</b> to knock out a background
 without leaving WEBcreator &mdash; brush to keep or remove, and the result drops straight back onto the page with a
-clean transparent edge.</p>
+clean transparent edge. Tick <b>Show tinted</b> to lay red over the areas that are to be discarded while the picture
+still shows through them, which is how you spot a strand of hair the wand has taken by mistake; <b>Show outline</b>
+draws the cut edge, and the two can be on together.</p>
 <p><b>Export as Picture.</b> <b>Export As Picture</b> renders the current selection (or the whole page) to a PNG or
 JPEG file at a size you choose &mdash; handy for a social-media image, an email header or a thumbnail built from
 objects you have already laid out.</p>"""),
