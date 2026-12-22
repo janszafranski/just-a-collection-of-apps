@@ -4805,6 +4805,19 @@ except Exception:
     _rawpy = None
     HAS_RAWPY = False
 
+# The one sentence, in one place, because the raw path says it from three. It
+# names the INSTALLER and not a bare `pip install rawpy`: on Arch, Fedora and
+# Debian 13 pip refuses to add anything to the system Python at all (PEP 668),
+# so the bare pip line was advice that could not be followed on the machine
+# this app was written on — JAN-926, where install.sh learned to put the
+# decoder in a private environment and point the launcher at it. The by-hand
+# line names this interpreter, which is the one that has to end up with it.
+RAWPY_ADVICE = ("Install it and reopen PAINTcanvas: re-run the PAINTcanvas installer\n"
+                "(install.sh), which puts the decoder where this copy of the app\n"
+                "looks for it.\n\n"
+                "By hand, into the interpreter this app is running:\n"
+                f"    {sys.executable} -m pip install rawpy")
+
 
 def q2pil(img):
     im = img.convertToFormat(QImage.Format_RGBA8888)
@@ -9185,9 +9198,7 @@ def raw_develop(path, settings=None, half_size=False):
     if not HAS_RAWPY:
         raise RawError(
             f"PAINTcanvas can't develop {os.path.basename(path)} — a camera raw "
-            "file needs a raw decoder, which isn't installed.\n\n"
-            "Install it and reopen PAINTcanvas:\n"
-            "    pip install rawpy")
+            f"file needs a raw decoder, which isn't installed.\n\n{RAWPY_ADVICE}")
     if not HAS_PIL:
         raise RawError('Developing a raw image needs the Pillow and NumPy libraries.')
     kw = _raw_params(settings)
@@ -21402,9 +21413,7 @@ class Main(QMainWindow):
         if img.isNull():
             self.open_error = (
                 f"PAINTcanvas can't open {os.path.basename(path)} — a camera raw "
-                "file needs a raw decoder, which isn't installed.\n\n"
-                "Install it and reopen PAINTcanvas:\n"
-                "    pip install rawpy")
+                f"file needs a raw decoder, which isn't installed.\n\n{RAWPY_ADVICE}")
             if not quiet:
                 QMessageBox.warning(self, APP, self.open_error)
             return False
@@ -21461,8 +21470,7 @@ class Main(QMainWindow):
         if not HAS_RAWPY:
             QMessageBox.warning(self, APP,
                                 "Import Raw needs a raw decoder, which isn't installed.\n\n"
-                                "Install it and reopen PAINTcanvas:\n"
-                                "    pip install rawpy")
+                                f"{RAWPY_ADVICE}")
             return
         raw_glob = ' '.join('*' + s for s in RAW_SUFFIXES)
         path, _ = QFileDialog.getOpenFileName(
