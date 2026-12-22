@@ -21,12 +21,28 @@ anything fail, and a menu item that silently does nothing is the one fault a
 reader cannot tell from "I must have misunderstood what it does". So the two
 halves are checked together: the panel is present, and the menu item reaches it.
 
+Two shapes, one guard (JAN-928)
+------------------------------
+WEBcreator's How to was rebuilt to PAGEdesigner's shape: a table of recipes
+(`HOWTO_RECIPES`, each `{id, group, title, action, keywords, steps}`) behind a
+searchable, grouped tree, where the panel can run the command a recipe
+describes. DRAWartist still carries the original `HOWTO_TOPICS` list of
+`(job, [steps])`. Both are read here and normalised to the same dicts, because
+what this guard is for -- *is it still there, and does the menu still reach it*
+-- is the same question of either shape, and a guard that only understood the
+newer one would have gone quiet on the app that has not been ported yet.
+
 What is checked, per app, on the live widget tree
 -------------------------------------------------
-  * `HOWTO_TOPICS` exists, has at least six jobs, and every job has at least two
+  * The table exists, has at least six jobs, and every job has at least two
     steps. The count is a floor and not a fixture: content gets added, and a
     guard that pins it to a number is a guard somebody edits past. Six is "more
     than the handful you would write to pass this".
+  * Where there is an `action`, it names a command the window really has. A
+    recipe is worth more than a page of the manual only because it can be run,
+    and a Do it button wired to an id nobody registered is the dead-menu-item
+    fault one level in. (`test_parity.HowTo` asserts the same thing from
+    inside the app; this is the sweep's copy.)
   * A job is phrased as a job. The entry titled 'Publishing' is the one this
     panel is for avoiding, so a title that is a bare gerund fails -- the house
     rule here is the same one tools/check-hints.py enforces on hover text, said
@@ -116,7 +132,29 @@ w.show()
 for _ in range(40):
     APP.processEvents()
 
-out = {"topics": list(getattr(M, "HOWTO_TOPICS", []) or [])}
+#: Both table shapes, normalised to one. `HOWTO_RECIPES` is the richer one
+#: (JAN-928) and wins where an app has both; `HOWTO_TOPICS` is the original
+#: `(job, [steps])` list. `action` is carried through so the fault that a
+#: recipe names a command nobody wired can be reported from here too, and it is
+#: resolved against the live window rather than against a list of ids.
+topics = []
+for entry in (getattr(M, "HOWTO_RECIPES", None) or []):
+    topics.append({"id": entry.get("id", ""), "group": entry.get("group", ""),
+                   "title": entry.get("title", ""), "action": entry.get("action", ""),
+                   "steps": list(entry.get("steps") or [])})
+if not topics:
+    for entry in (getattr(M, "HOWTO_TOPICS", None) or []):
+        topics.append({"id": "", "group": "", "title": entry[0], "action": "",
+                       "steps": list(entry[1])})
+out = {"topics": topics}
+
+#: Every action id the table names that this window cannot run. `howto_command`
+#: is the app's own lookup -- the one the Do it button uses -- so this asks the
+#: button's question and not a reimplementation of it.
+look = getattr(w, "howto_command", None)
+out["dead_actions"] = sorted({t["action"] for t in topics if t["action"]
+                              and (look is None or look(t["action"]) is None)}) \
+    if any(t["action"] for t in topics) else []
 
 #: The Help action, found by walking the HELP MENU's own actions -- by label,
 #: because the two apps keep their actions in different places (`self.a` in one,
@@ -159,7 +197,11 @@ if mod_name == "draw":
     out["opens"] = out["open_after"] == "How to"
 else:
     hdr = getattr(w, "howto_hdr", None)
-    pick = getattr(w, "howto_pick", None)
+    # The recipe tree, since JAN-928 rebuilt the drop-down into one. Either is
+    # accepted as "the body", so this reads an app mid-port as well as a ported
+    # one -- it is the heading plus a body that is the panel, not the class of
+    # the body.
+    pick = getattr(w, "howto_tree", None) or getattr(w, "howto_pick", None)
     out["panel"] = bool(hdr is not None and pick is not None)
     # Inside the Assets panel, not merely somewhere in the window: Jan's note put
     # it in Assets, and a section parented anywhere else would pass a findChildren.
@@ -208,15 +250,11 @@ def faults(app, where, d):
 
     topics = d.get("topics") or []
     if len(topics) < MIN_JOBS:
-        bad.append(f"{app}: {len(topics)} job(s) in HOWTO_TOPICS, which is under the "
+        bad.append(f"{app}: {len(topics)} job(s) in the How to table, which is under the "
                    f"floor of {MIN_JOBS} -- a How to panel that answers five questions "
                    f"is a list of links")
     for entry in topics:
-        try:
-            title, steps = entry[0], list(entry[1])
-        except Exception:
-            bad.append(f"{app}: a HOWTO_TOPICS entry is not (job, [steps]): {entry!r}")
-            continue
+        title, steps = entry["title"], entry["steps"]
         if len(steps) < MIN_STEPS:
             bad.append(f"{app}: the job '{title}' has {len(steps)} step(s); "
                        f"{MIN_STEPS} is the floor")
@@ -229,6 +267,11 @@ def faults(app, where, d):
             bad.append(f"{app}: no step under '{title}' names a control the reader can "
                        f"go and find (no '<b>' round a menu path or a button label), "
                        f"so a reader who follows it still has to go looking")
+
+    for action in d.get("dead_actions") or []:
+        bad.append(f"{app}: a recipe's Do it names '{action}', which is not a command "
+                   f"this window has -- a button that cannot do what the steps say is "
+                   f"the dead menu item again, one level in")
 
     if not d.get("panel"):
         bad.append(f"{app}: there is no How to {where} in the window at all -- this is "
@@ -273,8 +316,13 @@ def main():
             print(f"{app}: {len(d['topics'])} job(s), panel={d['panel']} "
                   f"placed={d['left']} tabbed={d['tabbed']} "
                   f"menu={d['menu_item'] or '(none)'} opens={d['opens']}")
-            for title, steps in d["topics"]:
-                print(f"    {title}  ({len(steps)} steps)")
+            group = None
+            for t in d["topics"]:
+                if t["group"] and t["group"] != group:
+                    group = t["group"]
+                    print(f"  -- {group}")
+                runs = f"  -> {t['action']}" if t["action"] else ""
+                print(f"    {t['title']}  ({len(t['steps'])} steps){runs}")
 
     if bad:
         print(f"\n{len(bad)} fault(s):")
