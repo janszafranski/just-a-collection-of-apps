@@ -60,6 +60,17 @@ assets/fonts
 # file above changing — the same reason pagedesigner's manifest lists its
 # CMakeLists.txt. install.ps1 is not here: it installs on Windows and cannot
 # change what a Linux install contains.
+#
+# Listing these is the TRIGGER and not the verdict (JAN-938). Most edits to an
+# installer change nothing it installs, and on 22 December 2026 one of them
+# — which moved what the install guard asks about — read as thirteen commits
+# behind on six applications whose payloads were identical to what landed, on
+# the same screen as a real gap. So a match here means the sweep has to go and
+# look, and what decides is whether the payload re-emitted at both commits
+# differs: tools/installed-vs-landed.sh, and installed_payload_emit_diff beside
+# it. Keep the conservative listing. Do not try to guess here which installer
+# edits reach a file — that list would be wrong silently, which is the one
+# failure this whole arrangement is built to avoid.
 apps/pagecreator/install.sh
 tools/install-common.sh
 tools/install-source-guard.sh
