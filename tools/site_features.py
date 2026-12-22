@@ -367,7 +367,7 @@ FEATURES = {
         ],
         "Pictures": [
             "Insert / replace pictures (PNG, JPEG, GIF, BMP, WebP, TIFF)",
-            "Cutout Studio (keep/discard/erase brushes, tolerance, outline, zoom, undo)",
+            "Cutout Studio (keep/discard/erase brushes, tolerance, Show outline, Show tinted, zoom, undo)",
             "PhotoLab adjustments; AutoTrace / Vectorise a bitmap to vector paths",
             "Send a drawing to just a… PAINTcanvas for raster touch-ups",
         ],
