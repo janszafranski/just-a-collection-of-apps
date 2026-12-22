@@ -70,6 +70,32 @@ jobs:
         shell: pwsh
         run: Get-ChildItem dist
 
+      # A build that produces an .exe is not a build that produces a working
+      # one (JAN-976: "Each exe must start"). Start every .exe on this runner,
+      # offscreen, and fail if any of them has exited 45 seconds later — a
+      # --onefile exe unpacks itself first, and a missing module or resource
+      # ends the process inside that window.
+      - name: Smoke-start every executable
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $failed = @()
+          foreach ($exe in Get-ChildItem dist\*.exe) {
+            $p = Start-Process -FilePath $exe.FullName -PassThru
+            Start-Sleep -Seconds 45
+            if ($p.HasExited) {
+              Write-Host "::error::$($exe.Name) exited with code $($p.ExitCode) within 45s"
+              $failed += $exe.Name
+            } else {
+              Write-Host "OK  $($exe.Name) still running after 45s (pid $($p.Id))"
+              # --onefile runs as two processes of the same .exe (the unpacker
+              # and the app), so stop every process with this path.
+              Get-Process | Where-Object { $_.Path -eq $exe.FullName } |
+                Stop-Process -Force -ErrorAction SilentlyContinue
+            }
+          }
+          if ($failed.Count -gt 0) { exit 1 }
+
       - name: Upload the .exe files as workflow artifacts
         uses: actions/upload-artifact@v4
         with:
