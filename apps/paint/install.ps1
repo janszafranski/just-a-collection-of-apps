@@ -6,8 +6,9 @@
 #     %LOCALAPPDATA%\paint\venv (a one-off ~150 MB download);
 #   * install the SAME dependencies install.sh uses — PySide6, Pillow, numpy —
 #     plus the same two strictly OPTIONAL extras: OpenCV for the Smart Mask tool
-#     and rawpy (LibRaw) for Import Raw. Exactly like install.sh, a failed or
-#     offline install of either never aborts the setup;
+#     and rawpy (LibRaw) for Import Raw. Exactly like install.sh, a failed
+#     install of either never aborts the setup — and, since JAN-926, says what
+#     pip actually said rather than guessing at "(offline?)";
 #   * copy the app + its data beside it, register the bundled fonts for your
 #     user, and make a launcher and a Start-Menu shortcut.
 #
@@ -31,7 +32,7 @@ $OptionalExtras = @(
   @{ Package = 'opencv-python-headless'; Probe = 'cv2';
      Adding  = 'Adding OpenCV for the sharpest Smart Mask edges (optional — safe to skip)...';
      Ready   = 'OpenCV ready.';
-     Missing = 'OpenCV not installed (offline?) — Smart Mask will use its built-in NumPy fallback.' },
+     Missing = 'OpenCV did not install — Smart Mask will use its built-in NumPy fallback.' },
   # rawpy is LibRaw, and it is what Import Raw develops a camera raw file with
   # (File > Import Raw…, guide ch. 4 p. 38). It matters more on Windows than on
   # Linux: there is no kimageformats raw plugin here, so without rawpy a .dng
@@ -39,7 +40,7 @@ $OptionalExtras = @(
   @{ Package = 'rawpy'; Probe = 'rawpy';
      Adding  = 'Adding rawpy for camera raw (Import Raw) (optional — safe to skip)...';
      Ready   = 'Raw decoder ready.';
-     Missing = 'rawpy not installed (offline?) — Import Raw will ask for it when you use it.' }
+     Missing = 'rawpy did not install — Import Raw will ask for it when you use it.' }
 )
 
 # -----------------------------------------------------------------------------
@@ -118,12 +119,24 @@ else {
 }
 
 # ----- optional extras — NEVER abort on failure, like install.sh -------------
+# pip's output is KEPT rather than sent to $null (JAN-926): a swallowed failure
+# leaves nothing to say but a guess, and on Linux the guess — "(offline?)" —
+# was wrong about every Arch/Fedora/Debian-13 install, where pip had refused to
+# write to the system Python before reaching the network at all. There is no
+# PEP 668 marker on a python.org Windows install, so there is no private
+# environment to fall back to here; what this needs is to say what happened.
 foreach ($extra in $OptionalExtras) {
   & $Run.Exe @($Run.Args + @('-c', "import $($extra.Probe)")) 2>$null
   if ($LASTEXITCODE -ne 0) {
     Log $extra.Adding
-    & $Run.Exe @($Run.Args + @('-m', 'pip', 'install', $extra.Package)) *> $null
-    if ($LASTEXITCODE -eq 0) { Log $extra.Ready } else { Log $extra.Missing }
+    $pipOut = & $Run.Exe @($Run.Args + @('-m', 'pip', 'install', $extra.Package)) 2>&1
+    if ($LASTEXITCODE -eq 0) {
+      Log $extra.Ready
+    } else {
+      Warn $extra.Missing
+      Warn 'pip said:'
+      $pipOut | Select-Object -Last 6 | ForEach-Object { Write-Host "     $_" }
+    }
   }
 }
 
