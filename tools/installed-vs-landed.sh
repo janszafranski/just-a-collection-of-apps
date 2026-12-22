@@ -428,7 +428,7 @@ for stamp in "$XDGS_DATA_HOME"/*/"$ISG_STAMP_NAME"; do
                 gap="$emitted"
                 installs="nothing different"
                 [ -n "$gap" ] || note_once \
-                    "$app: the $behind commit(s) touch $(printf '%s' "$touched" | tr '\n' ' ')— re-emitted at both commits the payload is identical, so nothing on the machine differs"
+                    "$app: the $behind commit(s) touch $(printf '%s' "$touched" | tr '\n' ' ') — re-emitted at both commits the payload is identical, so nothing on the machine differs"
             fi
         fi
 
