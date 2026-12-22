@@ -32,16 +32,32 @@ installed_payload_manifest() { # installed_payload_manifest <repo> <commit> [app
 }
 
 #: Echo the paths changed between two commits that reach <app>'s installed
-#: build, or nothing. Empty output means the commits in between changed nothing
-#: that is installed.
+#: build, or nothing. Empty output AND a zero return mean the commits in
+#: between changed nothing that is installed.
+#:
+#: Returns 2 when one of the two commits is not in <repo>, which the caller
+#: must treat as "no answer" and not as "nothing changed" — see below.
 #:
 #: The manifest is read out of the LATER commit with `git show`, never off
 #: disk: the repository asked is routinely a shared clone with another run's
 #: edits in it, and a verdict that moved with somebody else's uncommitted work
 #: would be the worst kind of wrong here.
 installed_payload_changes() { # installed_payload_changes <repo> <from> <to> [app]
-    local repo="$1" from="$2" to="$3" app="${4-}" manifest entry changed
-    changed="$(git -C "$repo" diff --name-only "$from" "$to" 2>/dev/null)"
+    local repo="$1" from="$2" to="$3" app="${4-}" manifest entry changed rev
+
+    # A commit this clone does not have is not a measurement. `git diff` fails
+    # on a missing object, the `2>/dev/null` this line used to carry swallowed
+    # the message, and the empty output then read as "nothing installed
+    # changed" — the reassuring answer, in the same direction as the eleven
+    # cards this suite exists for. JAN-944 is that, measured: `land.sh
+    # --dry-run 75` in graphicartist said "nothing it changes reaches an
+    # installed build" about two files under `app/src`, because the PR's branch
+    # had not been fetched and `headRefOid` was a sha the clone had no object
+    # for. The guard must not be able to answer a question it could not ask.
+    for rev in "$from" "$to"; do
+        git -C "$repo" rev-parse --verify --quiet "$rev^{commit}" >/dev/null 2>&1 || return 2
+    done
+    changed="$(git -C "$repo" diff --name-only "$from" "$to")" || return 2
     [ -n "$changed" ] || return 0
 
     # No manifest in this repository or at this commit: the honest answer is
