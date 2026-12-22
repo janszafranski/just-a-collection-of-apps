@@ -47,10 +47,10 @@ DESC = {
     "webcreator.html": "Design a website by laying pages out and publish plain HTML, on Linux — a "
         "ground-up recreation in the spirit of WebPlus, starting from 92 templates. Saves .webc.",
     "pagedesigner.html": "Lay out print documents and newsletters page by page and export a vector "
-        "PDF, on Linux — text that flows between columns, master pages and guides. Saves .pagc.",
+        "PDF, on Linux and Windows — text that flows between columns, master pages and guides. Saves .pagc.",
     "paintcanvas.html": "A layer-based photo and image editor for Linux — paint, retouch, "
         "adjustments and filters, in the spirit of PhotoPlus. Saves PNG and JPEG.",
-    "graphicartist.html": "A vector drawing editor for Linux — shapes, freehand, a QuickShapes gallery "
+    "graphicartist.html": "A vector drawing editor for Linux and Windows — shapes, freehand, a QuickShapes gallery "
         "and effects — saved as editable, scalable SVG.",
     "movieeditor.html": "A home-video editor for Linux — a multi-track timeline with trimming, "
         "transitions, titles, slow-motion, picture-in-picture and chroma key, in the spirit of "
@@ -207,12 +207,12 @@ def _head(title, desc, slug, og_image, jsonld=""):
     return "\n".join(tags)
 
 
-def jsonld_app(name, slug, desc, og_image):
+def jsonld_app(name, slug, desc, og_image, os_name="Linux"):
     data = {
         "@context": "https://schema.org", "@type": "SoftwareApplication",
         "name": name, "description": desc,
         "applicationCategory": CATEGORY.get(slug, "DesignApplication"),
-        "operatingSystem": "Linux", "url": BASE + slug,
+        "operatingSystem": os_name, "url": BASE + slug,
         "screenshot": BASE + (og_image or OG_DEFAULT),
         "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
         "author": {"@type": "Person", "name": AUTHOR},
@@ -368,7 +368,19 @@ APPS_META = [
                      install="./install.sh --replace",
                      restore="./install.sh --restore",
                      replaces=True,
-                     linux_only=True,
+                     # JAN-977: built on windows-latest by the repository's own
+                     # .github/workflows/windows.yml and smoke-started there.
+                     # Pinned to the tag, not releases/latest: the asset name
+                     # carries the version, so a /latest/ link to this name
+                     # 404s the day the next release goes up, and the size and
+                     # version printed beside it are this tag's.
+                     linux_only=False,
+                     windows=dict(
+                         url="https://github.com/janszafranski/pagedesigner/releases/download/"
+                             "v2.612-03/PAGEdesigner-2.612-03-windows-x64-setup.exe",
+                         version="2.612-03", date="22 Dec 2026", size="46.7 MB",
+                         missing="spell check, colour profiles and opening PagePlus "
+                                 "(<code>.ppp</code>) files and asset packs"),
                      deps="sudo pacman -S --needed cmake ninja qt6-base qt6-svg "
                           "qt6-webengine jxrlib"),
          deps="sudo pacman -S --needed pyside6 python-beautifulsoup4"),
@@ -453,7 +465,13 @@ APPS_META = [
                      install="./install.sh --replace-draw",
                      restore="./install.sh --restore-draw",
                      replaces=True,
-                     linux_only=True,
+                     # JAN-976 step 9: the repository's Release v2.612-01. Pinned
+                     # to the tag so the size and version printed stay true.
+                     linux_only=False,
+                     windows=dict(
+                         url="https://github.com/janszafranski/graphicartist/releases/download/"
+                             "v2.612-01/graphicartist-windows-x64-setup.exe",
+                         version="2.612-01", date="22 Dec 2026", size="21.9 MB"),
                      deps="sudo pacman -S --needed cmake ninja nodejs qt6-base qt6-svg"),
          deps="sudo pacman -S --needed pyside6"),
     dict(key="movie", slug="movieeditor.html", title="MOVIEeditor",
@@ -558,6 +576,11 @@ def _native_block(meta):
                     the day there is a Windows build; the check in
                     tools/check-native-blocks.py requires the key either way,
                     because omitting it is the direction that lies.
+      ``windows``   required when ``linux_only`` is False: the rebuild's
+                    unsigned Windows installer -- ``url``, ``version``,
+                    ``date``, ``size``, and optionally ``missing`` (HTML, what
+                    the Windows build does not do yet). Emits the Windows
+                    download paragraph with the SmartScreen warning.
 
     The ``replaces=False`` branch was written to reproduce the page this
     function used to emit character for character, so that adding the second
@@ -661,6 +684,16 @@ no Windows build of it. On Windows the <a href="welcome.html">Install button on 
 all-the-apps page</a> downloads the Python build described above, and that is the one to
 use there &mdash; nothing on this page changes what Windows gets.</p>""").rstrip("\n") \
         if n.get("linux_only") else ""
+    w = n.get("windows")
+    if w:
+        missing = (f" Not in the Windows build yet: {w['missing']}." if w.get("missing") else "")
+        platform += f"""
+<p class="small mute"><b>On Windows:</b> <a href="{e(w['url'])}">download the installer</a>
+(version {e(w['version'])}, {e(w['date'])}, {e(w['size'])}) and run it. It installs for
+your user only and needs no administrator rights.{missing}</p>
+<p class="small mute"><b>Windows will warn you first.</b> The installer is not code-signed,
+so SmartScreen says it does not recognise the app: choose <b>More info</b>, then
+<b>Run anyway</b>. The Linux instructions below are not needed on Windows.</p>"""
     return f"""
 <h2>The native rebuild <span class="mute small" style="font-weight:400">{status}</span></h2>
 <p class="small mute">{e(meta['title'])} {tense} from scratch as a native
@@ -972,7 +1005,9 @@ def build_app_pages(counts):
         desc = DESC.get(m["slug"], m["blurb"])
         (DOCS / m["slug"]).write_text(
             page(name, _app_body(m), slug=m["slug"], og_image=og, desc=desc,
-                 jsonld=jsonld_app(name, m["slug"], desc, og)),
+                 jsonld=jsonld_app(name, m["slug"], desc, og,
+                                   "Linux, Windows" if (m.get("native") or {}).get("windows")
+                                   else "Linux")),
             encoding="utf-8")
 
 
