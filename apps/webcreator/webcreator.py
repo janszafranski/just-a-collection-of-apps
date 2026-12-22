@@ -10925,11 +10925,21 @@ def page_html(site, page, img):
                 return f'aspect-ratio:{o["w"]:g}/{o["h"]:g};'          # keep a box for the absolute-positioned slides
             if t == 'youtube':
                 return 'aspect-ratio:16/9;'
-            if t == 'map' and not o.get('street') and len(map_pins(o)) > 1:
-                # Same reason as the gallery: the multi-pin map's tiles, pins and credit
-                # are all absolutely positioned, so with height:auto the box measures 0
-                # and the map vanishes from a reflowed page. (Measured on a published
-                # page, JAN-930 -- it is not visible in the editor, which never reflows.)
+            if t == 'map':
+                # Every map, whichever of the two ways it publishes, needs a box held
+                # open — and neither way has one once height has gone to `auto`:
+                #
+                #   our own tiles  — tiles, pins and credit are all absolutely
+                #     positioned, so the box measures 0 and the map vanishes (JAN-930);
+                #   the Google embed — `.obj-map iframe{height:100%}` resolves against
+                #     `auto`, so the box falls back to the iframe's own default
+                #     intrinsic 150px. A map drawn 640x420 published 600x150 at a 900px
+                #     window: a 4:1 letterbox a third of its drawn height, which is the
+                #     HTML default and not a height anybody chose (JAN-945).
+                #
+                # Street view is the same embed and measured the same 150px, so it takes
+                # the override too. (Both measured on a published page; neither is
+                # visible in the editor, which never reflows.)
                 return f'aspect-ratio:{o["w"]:g}/{o["h"]:g};'
             r = ''
             if t in ('button', 'nav'):
