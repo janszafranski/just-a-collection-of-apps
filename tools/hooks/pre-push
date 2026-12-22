@@ -21,6 +21,15 @@
 # The mode depends on where the push is going; see MODE below. JAN-840.
 set -uo pipefail
 
+# No bytecode cache from anything this push runs. tools/check-all.py sets this
+# for each guard itself and sweeps the checkout before the first one, so this
+# line is for the hook's own process tree rather than for the guards: a `.pyc`
+# written here would be read by the *next* thing to import that source, and the
+# cache CPython writes by default is keyed on (mtime, size) alone, so a
+# size-neutral edit reverted inside one second survives it. JAN-966, and
+# tools/check-all.py's "A stale bytecode cache can make every one of them lie".
+export PYTHONDONTWRITEBYTECODE=1
+
 ROOT="$(git rev-parse --show-toplevel)" || exit 1
 RUNNER="$ROOT/tools/check-all.py"
 
