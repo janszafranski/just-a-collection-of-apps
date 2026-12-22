@@ -120,6 +120,61 @@ else
         bad "the output reports an installer comment as emitting an identical payload" \
             "installed_payload_emit_diff could not answer"
     fi
+
+    # --- a commit the repository being asked does not have -------------------
+    # JAN-944. `land.sh --dry-run` measures against `gh pr view --json
+    # headRefOid`, which is a commit the canonical clone has no object for until
+    # somebody fetches the branch. `git diff` fails on a missing object, and
+    # with the failure swallowed the empty output read as "nothing installed
+    # changed" — so a PR of two files under `app/src` was reported as needing no
+    # reinstall. The wrong answer and the right one are the same empty string,
+    # which is why this has to be a RETURN CODE and not a smaller diff.
+    #
+    # The fixture is the real shape of the fault rather than a made-up sha:
+    # $COMMENT_ONLY is a genuine commit, built above in $CLONE, and $CLONE is a
+    # `--shared` clone, so its new objects live in $CLONE and $REPO cannot see
+    # them. One commit, present in one repository and absent from the other,
+    # exactly as a PR head is. $REPO is only ever read here — two `rev-parse`s
+    # that fail — so this still touches nobody's working tree.
+    if installed_payload_changes "$REPO" "$BASE" "$COMMENT_ONLY" movie >/dev/null 2>&1; then
+        bad "a 'to' commit the repository does not have declines to answer" \
+            "it returned success, which the caller reads as 'nothing installed changed'"
+    else
+        ok "a 'to' commit the repository does not have declines to answer"
+    fi
+
+    # The other way round too: `land.sh` passes the INSTALLED commit as `from`,
+    # and a machine installed from a branch that has since been deleted is a
+    # commit this repository may equally not have.
+    if installed_payload_changes "$REPO" "$COMMENT_ONLY" "$BASE" movie >/dev/null 2>&1; then
+        bad "a 'from' commit the repository does not have declines to answer" \
+            "it returned success, which the caller reads as 'nothing installed changed'"
+    else
+        ok "a 'from' commit the repository does not have declines to answer"
+    fi
+fi
+
+# --- and a real pair that really changes nothing installed -------------------
+# The control for the two above. A guard that declined to answer everything
+# would pass them and would then make `land.sh` build on every doc-only merge,
+# which is the four minutes of build lock the manifest exists to avoid. So:
+# tools/land.sh is in no manifest, and a commit that touches only it must come
+# back EMPTY and ZERO — the one combination that means "nothing installed
+# changed".
+NOT_INSTALLED="$( { git -C "$CLONE" show "$BASE:tools/land.sh"; \
+                    printf '\n# a comment in a file nothing installs\n'; } \
+                  | commit_with tools/land.sh )"
+
+if out="$(installed_payload_changes "$CLONE" "$BASE" "$NOT_INSTALLED" movie)"; then
+    if [ -z "$out" ]; then
+        ok "a commit touching no installed path answers 'nothing', and answers"
+    else
+        bad "a commit touching no installed path answers 'nothing', and answers" \
+            "it named: $(printf '%s' "$out" | tr '\n' ' ')"
+    fi
+else
+    bad "a commit touching no installed path answers 'nothing', and answers" \
+        "it declined to answer about two commits it has both of"
 fi
 
 # --- a change that really does alter a payload file -------------------------
