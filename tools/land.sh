@@ -181,7 +181,38 @@ payload_changes() { installed_payload_changes "$REPO" "$1" "$2"; }
 if [ "$DRY" = 1 ]; then
     say "would merge PR #$PR, fast-forward main, then:"
     HEAD_SHA="$(gh pr view "$PR" --repo "janszafranski/$NAME" --json headRefOid --jq .headRefOid 2>/dev/null)"
-    CHANGES="$(payload_changes "$BEFORE" "${HEAD_SHA:-origin/main}" | sort -u)"
+
+    # Fetch the head before measuring it. `headRefOid` comes from GitHub and is
+    # a commit this clone has no object for until somebody fetches the branch —
+    # which the canonical clone, where landing is done, routinely has not.
+    # JAN-944 is what that cost: `--dry-run 75` on a graphicartist PR of two
+    # files under `app/src` said "nothing it changes reaches an installed
+    # build", and one `git fetch` later the same command on the same tree named
+    # both files. `--dry-run` is exactly what gets run before deciding whether a
+    # merge needs the build lock, so a reassuring wrong answer here is the
+    # expensive one.
+    #
+    # `pull/$PR/head` first: GitHub always serves that ref for an open PR,
+    # whereas fetching a bare sha needs `uploadpack.allowReachableSHA1InWant`.
+    # Neither updates a local ref — the objects arrive, FETCH_HEAD moves, and
+    # nothing this script installs from is touched.
+    if [ -n "$HEAD_SHA" ] &&
+       ! git rev-parse --verify --quiet "$HEAD_SHA^{commit}" >/dev/null 2>&1; then
+        say "fetching the head of #$PR (${HEAD_SHA:0:7}) — this clone does not have it yet"
+        git fetch --quiet origin "pull/$PR/head" 2>/dev/null ||
+            git fetch --quiet origin "$HEAD_SHA" 2>/dev/null || true
+    fi
+
+    # And if it still cannot be measured, say so rather than print a verdict.
+    # "No installed path changed" and "I could not read one of these commits"
+    # are the same empty output, and only one of them is safe to act on.
+    TARGET="${HEAD_SHA:-origin/main}"
+    if ! CHANGES="$(payload_changes "$BEFORE" "$TARGET")"; then
+        warn "cannot answer that: $REPO has no object for $TARGET, so nothing has been compared against the installed ${BEFORE:0:7}."
+        warn "fetch it (git fetch origin pull/${PR:-N}/head) and ask again. This is not 'no reinstall needed'."
+        exit 1
+    fi
+    CHANGES="$(printf '%s\n' "$CHANGES" | sort -u)"
     if [ -n "$CHANGES" ]; then
         printf '   install, because these reach an installed build:\n'
         printf '%s\n' "$CHANGES" | sed 's/^/     /'
@@ -209,7 +240,14 @@ if [ "$BEFORE" = "$AFTER" ]; then
 fi
 say "installed ${BEFORE:0:7} -> landed ${AFTER:0:7}"
 
-CHANGES="$(payload_changes "$BEFORE" "$AFTER" | sort -u)"
+# Both commits are readable here — `installed_commit_for` verified $BEFORE and
+# $AFTER is origin/main after a fetch — so this decline should never fire. It is
+# checked anyway because the cost of it firing silently is the install being
+# skipped, which is the fault this script was written to end.
+if ! CHANGES="$(payload_changes "$BEFORE" "$AFTER")"; then
+    die "could not compare the installed ${BEFORE:0:7} against the landed ${AFTER:0:7} in $REPO. main has moved and nothing has been installed; do not close the card."
+fi
+CHANGES="$(printf '%s\n' "$CHANGES" | sort -u)"
 if [ -z "$CHANGES" ]; then
     say "nothing that reaches an installed build changed (per $(installed_payload_manifest "$REPO" "$AFTER" || echo 'no manifest in this repository')). No reinstall needed."
     say "landed: $(git log --oneline "$BEFORE..$AFTER" | head -1)"
