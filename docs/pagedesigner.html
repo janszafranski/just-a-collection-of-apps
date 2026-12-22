@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>just a... PAGEdesigner</title>
-<meta name="description" content="Lay out print documents and newsletters page by page and export a vector PDF, on Linux — text that flows between columns, master pages and guides. Saves .pagc.">
+<meta name="description" content="Lay out print documents and newsletters page by page and export a vector PDF, on Linux and Windows — text that flows between columns, master pages and guides. Saves .pagc.">
 <meta name="robots" content="index, follow">
 <meta name="author" content="Jan Szafranski">
 <link rel="canonical" href="https://janszafranski.github.io/just-a-collection-of-apps/pagedesigner.html">
@@ -14,15 +14,15 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="just a... CREATORsuite">
 <meta property="og:title" content="just a... PAGEdesigner">
-<meta property="og:description" content="Lay out print documents and newsletters page by page and export a vector PDF, on Linux — text that flows between columns, master pages and guides. Saves .pagc.">
+<meta property="og:description" content="Lay out print documents and newsletters page by page and export a vector PDF, on Linux and Windows — text that flows between columns, master pages and guides. Saves .pagc.">
 <meta property="og:url" content="https://janszafranski.github.io/just-a-collection-of-apps/pagedesigner.html">
 <meta property="og:image" content="https://janszafranski.github.io/just-a-collection-of-apps/assets/shot-page.png">
 <meta property="og:locale" content="en_GB">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="just a... PAGEdesigner">
-<meta name="twitter:description" content="Lay out print documents and newsletters page by page and export a vector PDF, on Linux — text that flows between columns, master pages and guides. Saves .pagc.">
+<meta name="twitter:description" content="Lay out print documents and newsletters page by page and export a vector PDF, on Linux and Windows — text that flows between columns, master pages and guides. Saves .pagc.">
 <meta name="twitter:image" content="https://janszafranski.github.io/just-a-collection-of-apps/assets/shot-page.png">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "just a... PAGEdesigner", "description": "Lay out print documents and newsletters page by page and export a vector PDF, on Linux — text that flows between columns, master pages and guides. Saves .pagc.", "applicationCategory": "DesignApplication", "operatingSystem": "Linux", "url": "https://janszafranski.github.io/just-a-collection-of-apps/pagedesigner.html", "screenshot": "https://janszafranski.github.io/just-a-collection-of-apps/assets/shot-page.png", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "author": {"@type": "Person", "name": "Jan Szafranski"}, "isAccessibleForFree": true}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "just a... PAGEdesigner", "description": "Lay out print documents and newsletters page by page and export a vector PDF, on Linux and Windows — text that flows between columns, master pages and guides. Saves .pagc.", "applicationCategory": "DesignApplication", "operatingSystem": "Linux, Windows", "url": "https://janszafranski.github.io/just-a-collection-of-apps/pagedesigner.html", "screenshot": "https://janszafranski.github.io/just-a-collection-of-apps/assets/shot-page.png", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "author": {"@type": "Person", "name": "Jan Szafranski"}, "isAccessibleForFree": true}</script>
 <header class="top"><div class="wrap">
 <h1><a href="index.html" style="color:inherit;text-decoration:none">just a... CREATORsuite</a></h1>
 <p class="mute" style="margin:0">Simple applications for Linux, each one a ground-up recreation.</p>
@@ -82,10 +82,12 @@ The rebuild&rsquo;s own
 <a href="https://github.com/janszafranski/pagedesigner/blob/main/docs/FEATURE-PARITY.md">feature-parity checklist</a> is the
 honest, current answer on what it does and does not do yet &mdash; it is kept there, beside
 the code, rather than copied here where it would quietly go out of date.</p>
-<p class="small mute"><b>Linux only.</b> The rebuild is a compiled Linux program; there is
-no Windows build of it. On Windows the <a href="welcome.html">Install button on the
-all-the-apps page</a> downloads the Python build described above, and that is the one to
-use there &mdash; nothing on this page changes what Windows gets.</p>
+<p class="small mute"><b>On Windows:</b> <a href="https://github.com/janszafranski/pagedesigner/releases/download/v2.612-03/PAGEdesigner-2.612-03-windows-x64-setup.exe">download the installer</a>
+(version 2.612-03, 22 Dec 2026, 46.7 MB) and run it. It installs for
+your user only and needs no administrator rights. Not in the Windows build yet: spell check, colour profiles and opening PagePlus (<code>.ppp</code>) files and asset packs.</p>
+<p class="small mute"><b>Windows will warn you first.</b> The installer is not code-signed,
+so SmartScreen says it does not recognise the app: choose <b>More info</b>, then
+<b>Run anyway</b>. The Linux instructions below are not needed on Windows.</p>
 <pre><code>sudo pacman -S --needed cmake ninja qt6-base qt6-svg qt6-webengine jxrlib
 git clone https://github.com/janszafranski/pagedesigner.git
 cd pagedesigner
