@@ -425,13 +425,23 @@ it asks the one question the ids cannot answer, which is whether two boxes with
       <br>**Watched against ours, control for control.** Serif's studio has a
       discard brush, a keep brush, erase, a grow-tolerance toggle with a value
       and a zoom slider — **and so does this one**, which is the answer the
-      caption pass was for: the tick was taken on a title and it holds up. What
-      Serif has and this does not is *show tinted* and a preview mode whose
-      background colour you can change to check your edges (*"you can see the
-      area around the cat's ear hasn't been removed"*). Ours shows the discarded
-      region live, dimmed over a checkerboard, which answers the same question
-      without a mode to enter — so this is a difference on purpose and not an
-      open box.
+      caption pass was for: the tick was taken on a title and it holds up.
+      <br>***Show tinted*, closed by JAN-929.** This entry used to argue that the
+      checkerboard answered the same question as Serif's tinted view and so the
+      tint was a difference on purpose. The transcript grain on JAN-622 took that
+      apart: three videos, across PagePlus, DrawPlus and WebPlus, teach the studio
+      with the same sentence — *"to get a better idea of the areas that are to be
+      kept and those that are to be discarded I can click the **show tinted**
+      button — areas marked in red will be discarded"*. The checkerboard says
+      *that* a pixel goes; it paints out *what* goes with it, which is exactly
+      what you are looking for on a fiddly edge (*"you can see the area around the
+      cat's ear hasn't been removed"*). **Show tinted** is now a checkbox beside
+      **Show outline**, default off, and the two are independent rather than a
+      radio pair, as they are in the videos. Evidence:
+      `LayoutItems.test_show_tinted_reddens_what_is_to_be_discarded_without_hiding_it`.
+      <br>What Serif has and this still does not is a preview mode whose
+      background colour you can change; the tinted view and the checkerboard
+      between them answer the edge question, so that one stays out on purpose.
 - [x] `C-07` Panels (p. 42), and a new panel goes behind what is already on the page
       <br>A panel is the X8 layout primitive the other two apps have no
       equivalent of: a styled box that groups what is dropped on it. The
@@ -1595,7 +1605,7 @@ transcripts are at `~/.local/share/paperclip-tools/serif-transcripts/raw/`
 | `xW3Kro_gUqE` | X8 Tutorial — Quick Start | **widened** from *"Startup Assistant + templates"*: also template page selection, add/delete/rename page, the navbar **overflow warning**, *Edit on master page* (**B**), the asset browser's **search box** (**K**), Slider Studio's autoplay/dwell/transition (**E**), and **map markers** (**E**) |
 | `QYcBElNSjqc` | X7/X8 — Pictures 1: The Basics | **confirmed → C**, and the **C** fit line now cites this instead. Also shows picture-from-remote-link, TWAIN scanner acquire, **empty placeholder frames**, ctrl-drag duplicate, **dynamic guides**, and a picture outline set from the Line tab. (Read from `en-orig`; see the de-dup note above) |
 | `2CG_d6bOx30` | X7/X8 — Pictures 2: Positioning | **moved, and it is the finding that mattered.** Cited by **C** for *the three fits*; watched, it is almost entirely **Position Image** and **Edit Properties ▸ Picture Frame** — which were then section **M**'s two inert controls — with **four** scaling modes and vertical/horizontal alignment. It became **C**'s own box and **JAN-689 built it**, which is how a mis-cited video ended up closing two census lines |
-| `_Fjpc1A7SCQ` | X7/X8 — Pictures 3: Cutout Studio | **confirmed → C**, control for control: discard brush, keep brush, erase, grow tolerance, zoom slider — all present here. Serif additionally has *show tinted* and a preview whose background colour changes; the **C** line says why ours does not need them |
+| `_Fjpc1A7SCQ` | X7/X8 — Pictures 3: Cutout Studio | **confirmed → C**, control for control: discard brush, keep brush, erase, grow tolerance, zoom slider — all present here, and *show tinted* with them since JAN-929. Serif additionally has a preview whose background colour changes; the **C** line says why ours does not need that one |
 | `9x4WTj519Mc` | X7/X8 — Cookie Control Scripts | **confirmed → L**, exactly: a Civic UK script pasted into *View ▸ Page HTML Source* with a second file added through *Site Manager ▸ File Manager*. Ours is emitted, which is the **L** line. Also shows that every X8 template ships a privacy-policy page |
 | `hhrhh9802Tk` | X7/X8 — Setting up third party hosting | **confirmed → L**. It was the source of two small gaps on that line — a *list* of named FTP accounts, and a **Test** button that checks the login before publishing — and **both were built on JAN-694**. Still outstanding from it: publish selected pages vs all pages |
 | `EQadNJNWNr8` | X7 — Design Your Own Website with Drag and Drop Simplicity | **moved.** Not the Assets panel: 153 words of advert for X7 generally — custom layouts, *"even add your own code"*, ready-made graphics, nav bars, social gadgets, forms, the site manager for SEO, **a dedicated video player** (**H**, and the reason `videoplayer` is parity and not an extra), HTML5, 64-bit. **K**'s assets line now cites `xW3Kro_gUqE`'s asset-browser search instead |
