@@ -4401,7 +4401,9 @@ DEF = {
     # Audio player — single track via src/url/title (old docs), OR a PLAYLIST via tracks=[{src,title}].
     # When tracks is present it publishes as a playlist (clickable list, auto-advance on ended).
     'audio':    dict(w=320, h=54, font='Noto Sans', size=13, src='', url='', title='', tracks=[], fill='#eef1f4', color='#2b2b2b', accent='#2a7d6b', radius=8),
-    'map':      dict(w=480, h=320, font='Noto Sans', size=13, place='', zoom=14, marker='', radius=0, street=False),
+    # Google Map — a centre (place/zoom), OR a list of named PINS via markers=[{lat,lng,name,caption,place}].
+    # `marker` is the pre-JAN-930 single pin label and still reads: see map_markers().
+    'map':      dict(w=480, h=320, font='Noto Sans', size=13, place='', zoom=14, marker='', markers=[], radius=0, street=False),
     'vimeo':    dict(w=560, h=315, font='Noto Sans', size=13, video='', title='', radius=0),
     'newsfeed': dict(w=480, h=560, source=None, accent='#2a7d6b', cardbg='#ffffff', ink='#1f2a30',
                      font='Noto Sans', size=15, max=0, showdate=True, showimg=True, hidepast=False,
@@ -4662,6 +4664,66 @@ def mk(t, x, y, w=None, h=None, **p):
     if h is not None: o['h'] = h
     o.update(p)
     return o
+
+def map_markers(o):
+    """A map object's pins, as a list of dicts with lat, lng, name, caption and place.
+
+    One reader for every caller -- the canvas placeholder, the publisher, the dialog
+    and set_site -- because a site saved before JAN-930 stores one optional `marker`
+    string instead of a list, and a site saved before that stores neither. The old
+    string is a pin *label or address* with no coordinates, so it reads as a one-entry
+    list with lat/lng of None: exactly what the keyless single-pin embed has always
+    published from it. Nothing here mutates `o`.
+    """
+    out = []
+    for m in (o.get('markers') or []):
+        if not isinstance(m, dict): continue
+        lat, lng = m.get('lat'), m.get('lng')
+        out.append(dict(lat=lat if isinstance(lat, (int, float)) and not isinstance(lat, bool) else None,
+                        lng=lng if isinstance(lng, (int, float)) and not isinstance(lng, bool) else None,
+                        name=str(m.get('name') or ''), caption=str(m.get('caption') or ''),
+                        place=str(m.get('place') or '')))
+    if out: return out
+    label = (o.get('marker') or '').strip()
+    if label: return [dict(lat=None, lng=None, name=label, caption='', place=label)]
+    return []
+
+def parse_latlng(text):
+    """`51.5234, -0.1582` -> (51.5234, -0.1582). Anything else -> None, so the same
+    one box in the dialog takes either coordinates or an address to look up."""
+    m = re.fullmatch(r'\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*', text or '')
+    if not m: return None
+    lat, lng = float(m.group(1)), float(m.group(2))
+    return (lat, lng) if -90 <= lat <= 90 and -180 <= lng <= 180 else None
+
+def geocode_place(q, timeout=8):
+    """An address -> (lat, lng, what it matched), or None. OpenStreetMap's Nominatim:
+    keyless, like everything else this map does. Their usage policy wants an identifying
+    User-Agent and no hammering, which is why the dialog looks a pin up once, on demand,
+    and caches the answer in the document rather than geocoding on every publish."""
+    import urllib.request, urllib.parse
+    q = (q or '').strip()
+    if not q: return None
+    url = 'https://nominatim.openstreetmap.org/search?' + urllib.parse.urlencode(
+        dict(q=q, format='json', limit=1))
+    req = urllib.request.Request(url, headers={
+        'User-Agent': f'{APP}/{VERSION} (WEBcreator map object)', 'Accept': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            hits = json.loads(r.read().decode('utf-8', 'replace'))
+    except Exception:
+        return None
+    if not hits: return None
+    try:
+        return float(hits[0]['lat']), float(hits[0]['lon']), str(hits[0].get('display_name') or q)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+def map_pins(o):
+    """Only the markers that can actually be drawn on a map -- the ones with
+    coordinates. A pin with an address but no coordinates is not a pin yet; the
+    dialog's Find button, or OK, is what turns one into the other."""
+    return [m for m in map_markers(o) if m['lat'] is not None and m['lng'] is not None]
 
 def slug(title, existing):
     base = re.sub(r'[^a-z0-9]+', '-', title.lower()).strip('-') or 'page'
@@ -7628,14 +7690,31 @@ def _paint_obj_body(p, o, site, page, hide_text=False, edit=True):
             p.drawLine(QPointF(0, gy * 48 + 24), QPointF(w, gy * 48 + 24))
         for gx in range(int(w / 48) + 1):
             p.drawLine(QPointF(gx * 48 + 24, 0), QPointF(gx * 48 + 24, h))
-        # a map pin in the centre
-        cx, cy = w / 2, h / 2 - 6; pin = max(14, min(w, h) * 0.12)
-        p.setPen(Qt.NoPen); p.setBrush(QColor('#d93025'))
-        p.drawEllipse(QPointF(cx, cy), pin, pin)
-        p.drawPolygon(QPolygonF([QPointF(cx - pin * 0.7, cy + pin * 0.4), QPointF(cx + pin * 0.7, cy + pin * 0.4), QPointF(cx, cy + pin * 1.8)]))
-        p.setBrush(QColor('#ffffff')); p.drawEllipse(QPointF(cx, cy), pin * 0.42, pin * 0.42)
+        # The pins. One, or none, draws in the centre as it always has. Several draw at
+        # their real relative positions inside the frame (JAN-930) -- the placeholder has
+        # to show two shops as two shops, or the author cannot see they placed them.
+        mpins = map_pins(o) if not o.get('street') else []
+        spots, pin = [(w / 2, h / 2 - 6)], max(14, min(w, h) * 0.12)
+        if len(mpins) > 1:
+            pin = max(7, min(w, h) * 0.07)
+            lats = [m['lat'] for m in mpins]; lngs = [m['lng'] for m in mpins]
+            spanx = max(lngs) - min(lngs) or 1e-9; spany = max(lats) - min(lats) or 1e-9
+            inset = pin * 2 + 6
+            bw, bh = max(1.0, w - inset * 2), max(1.0, h - inset * 2 - 14)
+            spots = [(inset + (m['lng'] - min(lngs)) / spanx * bw,
+                      inset + (max(lats) - m['lat']) / spany * bh) for m in mpins]
+        for cx, cy in spots:
+            p.setPen(Qt.NoPen); p.setBrush(QColor('#d93025'))
+            p.drawEllipse(QPointF(cx, cy), pin, pin)
+            p.drawPolygon(QPolygonF([QPointF(cx - pin * 0.7, cy + pin * 0.4), QPointF(cx + pin * 0.7, cy + pin * 0.4), QPointF(cx, cy + pin * 1.8)]))
+            p.setBrush(QColor('#ffffff')); p.drawEllipse(QPointF(cx, cy), pin * 0.42, pin * 0.42)
         p.setFont(qfont(o)); p.setPen(QColor('#5f6368'))
-        cap = (('Street view · ' if o.get('street') else 'Map · ') + o['place']) if o.get('place') else 'Google Map — double-click to set a location'
+        if len(mpins) > 1:
+            cap = f'Map · {len(mpins)} pins' + (f' · {o["place"]}' if o.get('place') else '')
+        elif o.get('place'):
+            cap = ('Street view · ' if o.get('street') else 'Map · ') + o['place']
+        else:
+            cap = 'Google Map — double-click to set a location'
         p.drawText(QRectF(6, h - 26, w - 12, 20), Qt.AlignHCenter | Qt.AlignVCenter, cap)
     elif t == 'share':
         f = qfont(dict(o, bold=True)); p.setFont(f); fm = QFontMetrics(f)
@@ -8511,6 +8590,33 @@ justify-content:center;text-decoration:none}
 .obj-vimeo iframe{display:block;width:100%;height:100%;border:0}
 .obj-map{overflow:hidden;background:#e8eaed}
 .obj-map iframe{display:block;width:100%;height:100%;border:0}
+.obj-map .wc-map-pins{margin:0;padding:12px 16px;list-style:none;font:13px/1.5 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#2b2b2b}
+.obj-map .wc-map-pins li{margin:0 0 7px}
+.obj-map .wc-map-pins b{display:block}
+.obj-map .wc-map-pins .wc-cap{opacity:.8}
+.obj-map.wc-live{cursor:grab;touch-action:none;background:#e8eaed}
+.obj-map.wc-live:active{cursor:grabbing}
+/* Off-screen, not display:none, so the pin names and captions stay readable to a
+   screen reader once the script has replaced the list with the drawn map. */
+.obj-map.wc-live .wc-map-pins{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;padding:0;margin:-1px}
+.obj-map .wc-tiles{position:absolute;inset:0;overflow:hidden}
+.obj-map .wc-tiles img{position:absolute;width:256px;height:256px;max-width:none;display:block;user-select:none;-webkit-user-drag:none}
+.obj-map .wc-pin{position:absolute;width:0;height:0;z-index:2}
+.obj-map .wc-pin i{position:absolute;left:-9px;top:-25px;width:18px;height:18px;border:2px solid #fff;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#d93025;box-shadow:0 1px 3px rgba(0,0,0,.45)}
+/* Always visible, not hover-only: naming the places is the point, and hover is a thing
+   a phone does not have. pointer-events:none so a label never eats a drag. */
+.obj-map .wc-bub{position:absolute;left:11px;bottom:4px;width:max-content;max-width:210px;padding:6px 9px;border-radius:5px;background:#fff;color:#2b2b2b;font:13px/1.35 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;box-shadow:0 2px 9px rgba(0,0,0,.35);pointer-events:none;z-index:3}
+/* A pin near an edge would have its label clipped off by the frame, so the label swaps
+   to the inward side. The script sets these, because only it knows where a pin landed. */
+.obj-map .wc-bub.wc-l{left:auto;right:11px}
+.obj-map .wc-bub.wc-d{bottom:auto;top:6px}
+.obj-map .wc-bub b{display:block}
+.obj-map .wc-bub span{display:block;opacity:.8;font-size:.9em}
+.obj-map .wc-zoom{position:absolute;right:8px;top:8px;z-index:4;display:flex;flex-direction:column;gap:3px}
+.obj-map .wc-zoom button{width:28px;height:28px;padding:0;border:0;border-radius:3px;background:#fff;color:#2b2b2b;font:700 17px/1 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;box-shadow:0 1px 3px rgba(0,0,0,.35);cursor:pointer}
+.obj-map .wc-map-credit{position:absolute;right:0;bottom:0;z-index:4;padding:1px 5px;background:rgba(255,255,255,.78);font:11px/1.45 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+.obj-map .wc-map-credit a{color:#2b2b2b;text-decoration:none}
+.obj-map .wc-map-credit a:hover{text-decoration:underline}
 .obj-lightbox{overflow:hidden;cursor:zoom-in}
 .obj-lightbox img{width:100%;height:100%;display:block}
 #lb-overlay{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.88);cursor:zoom-out}
@@ -9124,6 +9230,95 @@ def image_map_html(o, site, page, img):
         areas += f'<area shape="default" href="{esc(href)}" alt=""{extra}>'
     return f'<map name="{name}">{areas}</map>{_IMAGEMAP_JS}', name
 
+# A map carrying two or more named pins. Google's free keyless embed cannot: it takes
+# one `q=` and that is the whole of it (JAN-930 measured the alternatives -- see the
+# 'map' branch below). So this draws its own slippy map over OpenStreetMap's raster
+# tiles: no API key, no account to hold, no CDN and no library -- this publisher has
+# never emitted an external <script src=> and this is not the place to start.
+#
+# Progressive enhancement, deliberately: the markup IS the pin list, as a real <ol> of
+# names and captions that reads without JavaScript and is in the page for a search
+# engine. The script moves that list off-screen (not display:none, so a screen reader
+# keeps it) and builds tiles and pins from it.
+#
+# No wheel zoom on purpose -- hijacking the page's scroll to zoom a map is the thing
+# everybody turns off. Drag to pan, and the two buttons to zoom.
+_MAP_JS = """(function(){var R=document.currentScript.parentNode;if(!R)return;
+var P=%(data)s,TILE=256,MAXZ=19,z=%(zoom)d,drag=null,cache={},W=0,H=0;
+if(!P.length)return;
+function wx(g,k){return (g+180)/360*TILE*Math.pow(2,k)}
+function wy(a,k){var s=Math.sin(a*Math.PI/180);s=Math.max(-0.9999,Math.min(0.9999,s));
+return (0.5-Math.log((1+s)/(1-s))/(4*Math.PI))*TILE*Math.pow(2,k)}
+function size(){W=R.clientWidth||%(w)d;H=R.clientHeight||%(h)d}
+function box(k){var xs=[],ys=[],i;for(i=0;i<P.length;i++){xs.push(wx(P[i].lng,k));ys.push(wy(P[i].lat,k))}
+return [Math.min.apply(null,xs),Math.max.apply(null,xs),Math.min.apply(null,ys),Math.max.apply(null,ys)]}
+size();
+/* the largest zoom, no deeper than the author's, at which every pin is still in frame */
+while(z>1){var b=box(z);if(b[1]-b[0]<=Math.max(32,W-56)&&b[3]-b[2]<=Math.max(32,H-56))break;z--}
+var b0=box(z),cx=(b0[0]+b0[1])/2,cy=(b0[2]+b0[3])/2;
+var tiles=document.createElement('div');tiles.className='wc-tiles';R.insertBefore(tiles,R.firstChild);
+var bubs=[];
+var pins=P.map(function(p){var el=document.createElement('div');el.className='wc-pin';
+el.appendChild(document.createElement('i'));var bu=null;
+if(p.name||p.cap){bu=document.createElement('div');bu.className='wc-bub';
+if(p.name){var n=document.createElement('b');n.textContent=p.name;bu.appendChild(n)}
+if(p.cap){var c=document.createElement('span');c.textContent=p.cap;bu.appendChild(c)}
+el.appendChild(bu)}
+bubs.push(bu);R.appendChild(el);return el});
+var zc=document.createElement('div');zc.className='wc-zoom';
+[['+',1,'Zoom in'],['\\u2212',-1,'Zoom out']].forEach(function(a){var t=document.createElement('button');
+t.type='button';t.textContent=a[0];t.setAttribute('aria-label',a[2]);
+t.addEventListener('click',function(e){e.preventDefault();var nz=Math.max(1,Math.min(MAXZ,z+a[1]));
+if(nz===z)return;var f=Math.pow(2,nz-z);cx*=f;cy*=f;z=nz;cache={};tiles.textContent='';draw()});
+zc.appendChild(t)});R.appendChild(zc);
+R.classList.add('wc-live');
+function draw(){size();var n=Math.pow(2,z),ox=cx-W/2,oy=cy-H/2,want={},tx,ty,k,im;
+for(ty=Math.floor(oy/TILE);ty<=Math.floor((oy+H-1)/TILE);ty++){if(ty<0||ty>=n)continue;
+for(tx=Math.floor(ox/TILE);tx<=Math.floor((ox+W-1)/TILE);tx++){k=z+'/'+tx+'/'+ty;want[k]=1;im=cache[k];
+if(!im){im=new Image();im.alt='';im.decoding='async';
+im.src='https://tile.openstreetmap.org/'+z+'/'+(((tx%%n)+n)%%n)+'/'+ty+'.png';
+cache[k]=im;tiles.appendChild(im)}
+im.style.left=(tx*TILE-ox)+'px';im.style.top=(ty*TILE-oy)+'px'}}
+for(k in cache){if(!want[k]){if(cache[k].parentNode)cache[k].parentNode.removeChild(cache[k]);delete cache[k]}}
+pins.forEach(function(el,i){var px=wx(P[i].lng,z)-ox,py=wy(P[i].lat,z)-oy;
+el.style.left=px+'px';el.style.top=py+'px';
+if(bubs[i]){var bw=bubs[i].offsetWidth||120,bh=bubs[i].offsetHeight||40;
+bubs[i].classList.toggle('wc-l',px+12+bw>W);bubs[i].classList.toggle('wc-d',py-4-bh<0)}})}
+R.addEventListener('pointerdown',function(e){if(e.target.closest('.wc-zoom')||e.target.closest('a'))return;
+drag={x:e.clientX,y:e.clientY};try{R.setPointerCapture(e.pointerId)}catch(_){}e.preventDefault()});
+R.addEventListener('pointermove',function(e){if(!drag)return;
+cx-=e.clientX-drag.x;cy-=e.clientY-drag.y;drag={x:e.clientX,y:e.clientY};draw()});
+['pointerup','pointercancel','pointerleave'].forEach(function(k){R.addEventListener(k,function(){drag=null})});
+window.addEventListener('resize',draw);draw()})()"""
+
+
+def map_html(o, pins, st, place):
+    """The two-or-more-pin map: an <ol> of the pins plus the script that turns it into
+    a draggable OpenStreetMap. `pins` is already filtered to markers with coordinates."""
+    items = ''
+    for m in pins:
+        # The caption's span is classed, not bare: publish_site strips bare <span> tags
+        # (`<span>(.*?)</span>` -> the text) on its way out, which ate the caption's own
+        # styling when this shipped with a plain one.
+        body = ((f'<b>{esc(m["name"])}</b>' if m['name'] else '')
+                + (f'<span class="wc-cap">{esc(m["caption"])}</span>' if m['caption'] else ''))
+        items += (f'<li data-lat="{m["lat"]:.6f}" data-lng="{m["lng"]:.6f}">'
+                  f'{body or esc(m["place"]) or "Map pin"}</li>')
+    data = json.dumps([dict(lat=round(m['lat'], 6), lng=round(m['lng'], 6),
+                            name=m['name'], cap=m['caption']) for m in pins], ensure_ascii=False)
+    # A caption containing "</script" would otherwise end the element early.
+    data = data.replace('</', '<\\/')
+    script = _MAP_JS % dict(data=data, zoom=int(o.get('zoom', 14) or 14),
+                            w=int(o['w']), h=int(o['h']))
+    # OpenStreetMap's tiles are free, not public domain: the attribution is a licence
+    # condition and not decoration, so it is in the markup and not left to the script.
+    credit = ('<div class="wc-map-credit"><a href="https://www.openstreetmap.org/copyright" '
+              'target="_blank" rel="noopener">&copy; OpenStreetMap contributors</a></div>')
+    return (f'<div class="obj obj-map" style="{st}"' + (f' title="{esc(place)}"' if place else '') + '>'
+            f'<ol class="wc-map-pins">{items}</ol>{credit}'
+            f'<script>{script}</script></div>')
+
+
 def obj_html(o, site, page, img):
     t = o['type']
     st = f"left:{o['x']:g}px;top:{o['y']:g}px;width:{o['w']:g}px;height:{o['h']:g}px;"
@@ -9368,12 +9563,35 @@ def obj_html(o, site, page, img):
                     f'allowfullscreen loading="lazy"></iframe></div>')
         return f'<div class="obj obj-vimeo" style="{st}"></div>'
     elif t == 'map':
-        # Embedded Google Map via the keyless maps "q=" embed (no API key needed).
+        # A map, published one of two ways, because Google's free embed can carry exactly
+        # ONE query and there is no second parameter that adds a pin (JAN-930):
+        #
+        #   nought or one pin, or street view -> the keyless Google "q=" embed, as ever
+        #   two or more pins                  -> map_html(), our own tiles + every pin
+        #
+        # Why not Google for the multi-pin case: measured 2026-12-22, the Static Maps API
+        # answers `markers=A&markers=B` with 403 "You must use an API key", and /maps/d/embed
+        # needs a `mid` that only exists for a map hand-built inside somebody's My Maps --
+        # a Google *account* plus a pin list maintained outside WEBcreator, which is worse
+        # than the key the ":no API key needed" promise exists to avoid.
         place = (o.get('place') or '').strip()
         st += f"border-radius:{o.get('radius', 0):g}px;overflow:hidden;"
-        if place:
+        pins = map_pins(o)
+        if len(pins) > 1 and not o.get('street'):
+            return map_html(o, pins, st, place)
+        ms = map_markers(o)
+        # What to point the one embed at, most specific first. `marker` was always "the
+        # exact pin label / address if different", so it still wins; a pin's `place` is
+        # the same thing under the new name. A pin's `name` is deliberately NOT a
+        # candidate -- it is a label like "Woldingham shop", and feeding a label to a
+        # geographic search finds the wrong town. Coordinates are last because they place
+        # a pin exactly but name nothing.
+        label = (o.get('marker') or '').strip() or (ms[0]['place'] if ms else '')
+        if not label and pins:
+            label = f"{pins[0]['lat']:g},{pins[0]['lng']:g}"
+        if place or label:
             import urllib.parse as _up
-            q = _up.quote_plus(o.get('marker') or place)
+            q = _up.quote_plus(label or place)
             z = int(o.get('zoom', 14) or 14)
             src = f'https://www.google.com/maps?q={q}&z={z}&output=embed'
             # Street view: `layer=c` is the keyless embed's own panorama mode, so the
@@ -9382,7 +9600,7 @@ def obj_html(o, site, page, img):
             if o.get('street'):
                 src += '&layer=c'
             return (f'<div class="obj obj-map" style="{st}">'
-                    f'<iframe src="{esc(src)}" title="{esc(place)}" loading="lazy" '
+                    f'<iframe src="{esc(src)}" title="{esc(place or label)}" loading="lazy" '
                     f'referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe></div>')
         return f'<div class="obj obj-map" style="{st}"></div>'
     elif t == 'html':
@@ -10707,6 +10925,12 @@ def page_html(site, page, img):
                 return f'aspect-ratio:{o["w"]:g}/{o["h"]:g};'          # keep a box for the absolute-positioned slides
             if t == 'youtube':
                 return 'aspect-ratio:16/9;'
+            if t == 'map' and not o.get('street') and len(map_pins(o)) > 1:
+                # Same reason as the gallery: the multi-pin map's tiles, pins and credit
+                # are all absolutely positioned, so with height:auto the box measures 0
+                # and the map vanishes from a reflowed page. (Measured on a published
+                # page, JAN-930 -- it is not visible in the editor, which never reflows.)
+                return f'aspect-ratio:{o["w"]:g}/{o["h"]:g};'
             r = ''
             if t in ('button', 'nav'):
                 # Chrome, not text flow: height:auto collapses a 44px button onto its own
@@ -13543,7 +13767,7 @@ TOOLS = [
     ('youtube', 'YouTube Video', ['youtube', 'applications-multimedia', 'media-playback-start'], '▶', 'Drag to place a YouTube video that plays embedded in the page. Paste its link.'),
     ('vimeo', 'Vimeo Video', ['vimeo', 'applications-multimedia', 'media-playback-start'], '▶', 'Drag to place a Vimeo video that plays embedded in the page. Paste its link.'),
     ('audio', 'Audio', ['audio-x-generic', 'media-playback-start', 'audio-volume-high'], '♪', 'Drag to place an audio player. Choose a sound file or paste a link; it plays with the browser audio controls.'),
-    ('map', 'Google Map', ['map', 'applications-geography', 'mark-location', 'find-location'], '📍', 'Drag to place an interactive Google Map, then type an address — no API key needed. Shows a pin where you are based.'),
+    ('map', 'Google Map', ['map', 'applications-geography', 'mark-location', 'find-location'], '📍', 'Drag to place an interactive Google Map, then type an address — no API key needed. One pin where you are based, or a list of named pins for several places.'),
     ('newsfeed', 'News Feed', ['application-rss+xml', 'view-list-details', 'rss'], '📰', 'Drag to place a scrolling News feed. It lists the sub-pages of the page it sits on automatically — every news story, newest first, each a card linking to its page.'),
     ('slider', 'Slider / Carousel', ['view-presentation', 'slideshow', 'view-preview'], '▦', 'Drag to place a slider, then add slides — each with a heading, caption, picture and an optional button. It publishes as a prev/next carousel with dots and auto-advance.'),
     ('paypal', 'Product / Payment Button', ['emblem-money', 'wallet-open', 'bookmark-new'], '💳', 'Drag to place a product: a name, price and currency, up to two option dropdowns (size, colour), postage, a handling charge and a quantity. It publishes as PayPal’s own Buy Now, Add to Cart or Donate form, or as a Stripe Payment Link or Square checkout link — no server needed either way.'),
@@ -18480,7 +18704,7 @@ class MainWindow(QMainWindow):
             if t == 'vimeo':
                 btn(['document-edit'], 'Edit Video…', lambda: self.edit_object(o))
             if t == 'map':
-                btn(['mark-location', 'document-edit'], 'Edit Location…', lambda: self.edit_object(o))
+                btn(['mark-location', 'document-edit'], 'Edit Location and Pins…', lambda: self.edit_object(o))
             if t == 'html':
                 btn(['document-edit'], 'Edit HTML…', lambda: self.edit_object(o))
             if t == 'share':
@@ -22196,28 +22420,156 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def map_dialog(self, o):
-        from PySide6.QtWidgets import QSpinBox
+        """Edit the map. One location as ever, plus a list of named PINS with add / edit /
+        delete and a caption each (JAN-930) — Serif's map object has a repeatable markers
+        section and a business with two shops cannot be drawn with one pin.
+
+        A pin needs coordinates to be drawn on the multi-pin map, so its location box
+        takes either an address — looked up through OpenStreetMap, keylessly, by Find or
+        on OK — or `lat, lng` typed straight in. A pin whose address never resolved is
+        kept, not thrown away; the map just falls back to the single-pin embed, and the
+        dialog says so rather than quietly publishing one pin."""
+        from PySide6.QtWidgets import QSpinBox, QWidget
+        marks = [dict(m) for m in map_markers(o)]
         place = QLineEdit(o.get('place', ''))
         place.setPlaceholderText('e.g.  221B Baker Street, London NW1 6XE   or   Paris')
-        marker = QLineEdit(o.get('marker', ''))
-        marker.setPlaceholderText('(optional) exact pin label / address if different')
         zoom = QSpinBox(); zoom.setRange(1, 21); zoom.setValue(int(o.get('zoom', 14) or 14))
-        zoom.setToolTip('1 = whole world, 14 = town, 18+ = street level')
+        zoom.setToolTip('1 = whole world, 14 = town, 18+ = street level.\n'
+                        'With several pins this is the closest the map will go — it opens '
+                        'zoomed out far enough to show them all.')
         street = QCheckBox('Street view — open at street level, so visitors can look around')
         street.setChecked(bool(o.get('street')))
         street.setToolTip('Shows Google’s street-level photography of the address instead of the map '
-                          'from above. Still needs no API key. Not every address has it.')
-        dlg = form_dialog(self, 'Google Map',
-                          [('Location / address:', place), ('Pin label (optional):', marker),
-                           ('Zoom level:', zoom), ('', street)],
-                          QLabel('Type an address or place name and it appears as an interactive Google Map '
-                                 'when you preview or publish — no API key or account needed.'))
+                          'from above. Still needs no API key. A panorama stands in one spot, so it '
+                          'shows the location above and not the pin list.')
+
+        dlg = QDialog(self); dlg.setWindowTitle('Google Map'); dlg.resize(680, 540)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel('Type an address or place name and it appears as an interactive map when '
+                             'you preview or publish — no API key or account needed. Add two or more '
+                             'pins below to mark several places, such as a second shop.'))
+        top = QFormLayout(); lay.addLayout(top)
+        top.addRow('Location / address:', place)
+        top.addRow('Zoom level:', zoom)
+        top.addRow('', street)
+
+        lay.addWidget(QLabel('<b>Map pins</b>'))
+        bodyl = QHBoxLayout(); lay.addLayout(bodyl, 1)
+        lst = QListWidget(); lst.setMaximumWidth(240); bodyl.addWidget(lst)
+        panel = QWidget(); pform = QFormLayout(panel); bodyl.addWidget(panel, 1)
+        name = QLineEdit(); name.setPlaceholderText('e.g.  Woldingham shop')
+        caption = QLineEdit(); caption.setPlaceholderText('(optional) shown under the name, e.g. opening hours')
+        loc = QLineEdit(); loc.setPlaceholderText('address, or  51.5234, -0.1582')
+        findbtn = QPushButton(ticon(['system-search', 'edit-find'], ''), 'Find')
+        findbtn.setToolTip('Look this address up on OpenStreetMap and remember where it is')
+        coords = QLabel('—'); coords.setStyleSheet('color:palette(placeholder-text)')
+        lrow = QHBoxLayout(); lrow.setContentsMargins(0, 0, 0, 0)
+        lrow.addWidget(loc, 1); lrow.addWidget(findbtn); lw = QWidget(); lw.setLayout(lrow)
+        pform.addRow('Name:', name); pform.addRow('Caption:', caption)
+        pform.addRow('Place:', lw); pform.addRow('Found at:', coords)
+        panel.setEnabled(False)
+
+        cur = {'lat': None, 'lng': None}
+        active = {'i': -1}
+        def show_coords():
+            coords.setText('—' if cur['lat'] is None else f"{cur['lat']:.5f}, {cur['lng']:.5f}")
+        def resolve(m, quiet=False):
+            """Fill a pin's coordinates from its place box. True if it has them afterwards."""
+            hit = parse_latlng(m.get('place', ''))
+            if hit:
+                m['lat'], m['lng'] = hit; return True
+            if m.get('lat') is not None: return True
+            if not (m.get('place') or '').strip(): return False
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try: got = geocode_place(m['place'])
+            finally: QApplication.restoreOverrideCursor()
+            if got:
+                m['lat'], m['lng'] = got[0], got[1]
+                if not quiet: self.hint(f'Found: {got[2]}')
+                return True
+            if not quiet:
+                QMessageBox.information(dlg, 'Google Map',
+                    f'Could not find “{m["place"]}”.\n\nTry a fuller address, or type the '
+                    'coordinates as  51.5234, -0.1582  if you have them.')
+            return False
+        def label_for(m):
+            return m.get('name') or m.get('place') or 'Pin'
+        def save_active():
+            i = active['i']
+            if 0 <= i < len(marks):
+                marks[i].update(name=name.text().strip(), caption=caption.text().strip(),
+                                place=loc.text().strip(), lat=cur['lat'], lng=cur['lng'])
+                lst.item(i).setText(f'{i + 1}. ' + label_for(marks[i]))
+        def load(i):
+            active['i'] = i
+            if not (0 <= i < len(marks)): panel.setEnabled(False); return
+            panel.setEnabled(True); m = marks[i]
+            name.setText(m.get('name', '')); caption.setText(m.get('caption', ''))
+            loc.setText(m.get('place', '')); cur['lat'], cur['lng'] = m.get('lat'), m.get('lng')
+            show_coords()
+        def on_row(nr):
+            if active['i'] != nr: save_active()
+            load(nr)
+        def loc_edited():
+            # Typed coordinates land immediately; a changed address drops the stale ones.
+            hit = parse_latlng(loc.text())
+            cur['lat'], cur['lng'] = hit if hit else (None, None)
+            show_coords()
+        def find_it():
+            m = dict(place=loc.text().strip(), lat=None, lng=None)
+            if resolve(m): cur['lat'], cur['lng'] = m['lat'], m['lng']
+            show_coords()
+        loc.textEdited.connect(lambda *_: loc_edited())
+        findbtn.clicked.connect(find_it)
+        lst.currentRowChanged.connect(on_row)
+        for i, m in enumerate(marks): lst.addItem(f'{i + 1}. ' + label_for(m))
+
+        row = QHBoxLayout(); lay.addLayout(row)
+        def renumber():
+            for i in range(lst.count()): lst.item(i).setText(f'{i + 1}. ' + label_for(marks[i]))
+        def add_it():
+            save_active(); marks.append(dict(lat=None, lng=None, name='New pin', caption='', place=''))
+            lst.addItem(f'{lst.count() + 1}. New pin'); lst.setCurrentRow(lst.count() - 1)
+        def del_it():
+            save_active(); i = lst.currentRow()
+            if 0 <= i < len(marks):
+                marks.pop(i); lst.takeItem(i); renumber(); active['i'] = -1; load(lst.currentRow())
+        def mv(d):
+            save_active(); i = lst.currentRow(); j = i + d
+            if 0 <= i < len(marks) and 0 <= j < len(marks):
+                marks[i], marks[j] = marks[j], marks[i]
+                lst.insertItem(j, lst.takeItem(i)); lst.setCurrentRow(j); renumber()
+        for text_, ic, fn in (('Add', 'list-add', add_it), ('Remove', 'list-remove', del_it),
+                              ('Up', 'go-up', lambda: mv(-1)), ('Down', 'go-down', lambda: mv(1))):
+            b = QPushButton(ticon([ic], ''), text_); b.clicked.connect(fn); row.addWidget(b)
+        row.addStretch()
+        bbx = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bbx.accepted.connect(dlg.accept); bbx.rejected.connect(dlg.reject); lay.addWidget(bbx)
+        if marks: lst.setCurrentRow(0)
+
         if dlg.exec():
+            save_active()
+            keep = [m for m in marks if (m.get('name') or m.get('place') or m.get('lat') is not None)]
+            # Resolve on OK as well as on Find: an author who typed two addresses and never
+            # pressed Find would otherwise get one pin with no idea why.
+            unresolved = [m for m in keep if m.get('lat') is None and (m.get('place') or '').strip()]
+            if len(keep) > 1:
+                for m in unresolved: resolve(m, quiet=True)
+            stuck = [m for m in keep if m.get('lat') is None]
+            if len(keep) > 1 and stuck:
+                QMessageBox.information(dlg, 'Google Map',
+                    f'{len(stuck)} of {len(keep)} pins have no position yet, so the map will show '
+                    'a single pin for the location above instead of all of them.\n\n'
+                    'Open this dialog again and press Find on each pin, or type its coordinates '
+                    'as  51.5234, -0.1582 .')
             self.commit()
             o['place'] = place.text().strip()
-            o['marker'] = marker.text().strip()
             o['zoom'] = zoom.value()
             o['street'] = street.isChecked()
+            o['markers'] = keep
+            # The pre-JAN-930 single `marker` string stays in sync for a one-pin map, so a
+            # site saved now and opened by an older build still shows its pin.
+            o['marker'] = (keep[0].get('place') or keep[0].get('name') or '') if len(keep) == 1 else ''
             self.refresh()
 
     def newsfeed_dialog(self, o):
@@ -23433,6 +23785,10 @@ class MainWindow(QMainWindow):
         for layer in [p['objects'] for p in site['pages']] + [m['objects'] for m in site['masters']]:
             for o in layer:
                 if o['type'] in ('text', 'artistic', 'button') and 'style=' in o.get('html', ''): lift_text_format(o)
+                # A map saved before JAN-930 has one `marker` string and no list. Read it as
+                # the one-entry list the dialog now edits, and leave `marker` alone so the
+                # file still opens in an older build.
+                if o['type'] == 'map' and not o.get('markers'): o['markers'] = map_markers(o)
         self.site = site; self.site.setdefault('assets', {}); self.path = path; self.dirty = False
         self.undo, self.redo = [], []; self.cur_page = site['pages'][0]['id']; self.edit_master = None; self.sel = []
         _PIX.clear(); self.refresh(); QTimer.singleShot(0, self.view.fit_width_from_top)
