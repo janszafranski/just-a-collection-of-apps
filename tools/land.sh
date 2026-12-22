@@ -74,11 +74,41 @@ for arg in "$@"; do
 done
 [ "$MERGE" = 0 ] || [ -n "$PR" ] || die "which pull request? (or --no-merge, if it is already merged)"
 
+# Where this user's SESSION keeps its data, never where this shell says — see
+# installed-vs-landed.sh's note and JAN-78. Needed here to read back what is
+# currently installed.
+# shellcheck source=xdg-session-paths.sh
+. "$SELF/xdg-session-paths.sh"
+# shellcheck source=install-source-guard.sh
+. "$SELF/install-source-guard.sh"
+xdg_session_paths_resolve
+
 # --- where are we ------------------------------------------------------------
 REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || die "not in a git repository."
 cd -- "$REPO"
 NAME="$(basename "$(git remote get-url origin 2>/dev/null | sed 's/\.git$//')")"
 [ -n "$NAME" ] || die "$REPO has no origin remote."
+
+#: Echo the commit of this repository's installed payload — the OLDEST of them
+#: when the repository ships several applications, so that in the collection,
+#: where seven payloads are stamped independently and `paint` is routinely
+#: newer than its six siblings, the comparison is made against the one that is
+#: furthest behind and nothing is missed.
+installed_commit_for() { # installed_commit_for <repo>
+    local repo="$1" stamp payload commit oldest="" stamp_name="$ISG_STAMP_NAME"
+    for stamp in "$XDGS_DATA_HOME"/*/"$stamp_name"; do
+        [ -f "$stamp" ] || continue
+        payload="$(dirname -- "$stamp")"
+        commit="$(install_source_stamp_field "$payload" commit)"
+        [ -n "$commit" ] || continue
+        git -C "$repo" rev-parse --verify --quiet "$commit^{commit}" >/dev/null 2>&1 || continue
+        if [ -z "$oldest" ] ||
+           git -C "$repo" merge-base --is-ancestor "$commit" "$oldest" 2>/dev/null; then
+            oldest="$commit"
+        fi
+    done
+    [ -n "$oldest" ] && printf '%s\n' "$oldest"
+}
 
 # Preconditions, stated rather than worked around. Everything below installs
 # FROM this tree, and `install.sh` replaces the whole application rather than
@@ -94,8 +124,25 @@ DIRT="$(git status --porcelain)"
 $(printf '%s\n' "$DIRT" | head -5 | sed 's/^/    /')
 Land from a clean tree — an install from this one would stamp a commit onto bytes that are not that commit's."
 
-# --- is the PR actually ready -------------------------------------------------
-BEFORE="$(git rev-parse origin/main)"
+# --- what are we comparing against -------------------------------------------
+# The commit that is INSTALLED, not `origin/main` as it stood a moment ago.
+#
+# The difference is the whole of the `--no-merge` path. With `--merge` the two
+# are usually the same and either works; with `--no-merge` the PR is already
+# merged and `origin/main` may already be fetched, so `BEFORE=origin/main`
+# makes `BEFORE == AFTER` and this exits "origin/main did not move. Nothing to
+# install." about a machine that is thirteen commits behind. Measured on
+# JAN-932, on PAGEdesigner, which was exactly that.
+#
+# It is also the better question in the `--merge` case. "Did this merge touch
+# the payload" skips the install when a doc-only PR lands on a `main` that
+# already carries uninstalled payload changes; "is the machine missing
+# anything installed" does not, and that is the sentence eleven cards have been
+# lost in the gap of.
+BEFORE="$(installed_commit_for "$REPO")"
+[ -n "$BEFORE" ] || die "nothing from $NAME is installed on this machine with an $ISG_STAMP_NAME stamp, so there is no 'before' to compare against. Run ./install.sh once by hand first."
+say "installed now: ${BEFORE:0:7}"
+
 if [ "$MERGE" = 1 ]; then
     command -v gh >/dev/null || die "gh is not on PATH."
     read -r STATE MERGEABLE MERGESTATE BASE <<EOF
@@ -120,34 +167,16 @@ fi
 # Asked BEFORE the merge when possible, so --dry-run can answer it, and
 # re-asked after: the merge commit is what actually landed and a PR can be
 # merged by somebody else between these two lines.
-PAYLOAD_LIST=""
-for candidate in app/packaging/installed-paths packaging/installed-paths; do
-    [ -r "$candidate" ] && { PAYLOAD_LIST="$candidate"; break; }
-done
+#
+# The reading of the manifest is in `installed-payload.sh` beside this script,
+# shared with `installed-vs-landed.sh`, which asks the same question about a
+# different pair of commits. One reader and not two: two readers of one list
+# are the same hazard as two lists, and the first time they disagreed here it
+# would be a build that was skipped and a card that was closed.
+# shellcheck source=installed-payload.sh
+. "$SELF/installed-payload.sh"
 
-#: Echo the changed paths that reach an installed build, or nothing.
-#:
-#: Whole path components only — `app/src` must match `app/src/Dock.cpp` and
-#: must NOT match `app/srcgen/x`. A substring test does the second one and a
-#: `==` test does neither, and both failures are silent in the direction that
-#: skips an install.
-payload_changes() { # payload_changes <from> <to>
-    local from="$1" to="$2" changed entry
-    changed="$(git diff --name-only "$from" "$to" 2>/dev/null)"
-    [ -n "$changed" ] || return 0
-    if [ -z "$PAYLOAD_LIST" ]; then
-        # No manifest in this repository, so the honest answer is "everything
-        # might be installed" rather than "nothing is". Erring towards an
-        # unnecessary install, which costs four minutes; the other way costs
-        # another of these eleven cards.
-        printf '%s\n' "$changed"
-        return 0
-    fi
-    while IFS= read -r entry; do
-        case "$entry" in ''|'#'*) continue ;; esac
-        printf '%s\n' "$changed" | grep -E "^${entry}(/|$)" || true
-    done < <(sed -e 's/[[:space:]]*$//' "$PAYLOAD_LIST")
-}
+payload_changes() { installed_payload_changes "$REPO" "$1" "$2"; }
 
 if [ "$DRY" = 1 ]; then
     say "would merge PR #$PR, fast-forward main, then:"
@@ -175,14 +204,14 @@ git merge --ff-only origin/main >/dev/null \
 AFTER="$(git rev-parse origin/main)"
 
 if [ "$BEFORE" = "$AFTER" ]; then
-    warn "origin/main did not move. Nothing to install."
+    say "what is installed is already origin/main (${AFTER:0:7}). Nothing to do."
     exit 0
 fi
-say "main: ${BEFORE:0:7} -> ${AFTER:0:7}"
+say "installed ${BEFORE:0:7} -> landed ${AFTER:0:7}"
 
 CHANGES="$(payload_changes "$BEFORE" "$AFTER" | sort -u)"
 if [ -z "$CHANGES" ]; then
-    say "nothing that reaches an installed build changed (per $PAYLOAD_LIST). No reinstall needed."
+    say "nothing that reaches an installed build changed (per $(installed_payload_manifest "$REPO" "$AFTER" || echo 'no manifest in this repository')). No reinstall needed."
     say "landed: $(git log --oneline "$BEFORE..$AFTER" | head -1)"
     exit 0
 fi
@@ -212,9 +241,38 @@ else
 fi
 
 # --- install ----------------------------------------------------------------------
+# With the flags this repository says its installs need, if it says so.
+#
+# Measured on JAN-932, the hard way, on Jan's live menu. GRAPHICartist's plain
+# `./install.sh` installs under the label "just a... GRAPHICartist (Qt
+# preview)"; `--replace-draw` installs under the plain name and hides the
+# Python build's entry, and that is what has been in force since JAN-164. So a
+# bare `./install.sh` is a complete, successful, correct install that silently
+# renames the entry in Jan's menu. `install.sh --check` reads the existing
+# label back before comparing, precisely so it does not cry wolf about this —
+# but the install path does not, because the header's documented way *back*
+# from `--replace-draw` is the plain command.
+#
+# A landing step must not change the label as a side effect of installing. The
+# repository is the only thing that knows which flags its installs carry, so it
+# says so in `packaging/install-flags`, one per line, beside `installed-paths`
+# and read the same way. Absent means none, which is right for pagedesigner and
+# for the collection.
+INSTALL_FLAGS=()
+for candidate in app/packaging/install-flags packaging/install-flags; do
+    [ -r "$candidate" ] || continue
+    while IFS= read -r flag; do
+        case "$flag" in ''|'#'*) continue ;; esac
+        INSTALL_FLAGS+=("$flag")
+    done < <(sed -e 's/[[:space:]]*$//' "$candidate")
+    say "install flags, from $candidate: ${INSTALL_FLAGS[*]-(none)}"
+    break
+done
+
 [ -x ./install.sh ] || die "no ./install.sh in $REPO, so this cannot finish the landing. Install by hand and say so on the card."
 say "installing"
-./install.sh || die "install.sh failed. main has moved and Jan's machine has not."
+./install.sh ${INSTALL_FLAGS[@]+"${INSTALL_FLAGS[@]}"} \
+    || die "install.sh failed. main has moved and Jan's machine has not."
 
 # --- prove it ------------------------------------------------------------------
 # The whole point. `install.sh` returning 0 is not the claim being made here —
