@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # shoot-site.sh — re-take every screenshot docs/ actually serves, in one run.
 #
-#   tools/shoot-site.sh                 # shoot the lot into docs/assets/
-#   tools/shoot-site.sh --out DIR       # somewhere else, to look before committing
+#   tools/shoot-site.sh                 # shoot the lot to where each one belongs
+#   tools/shoot-site.sh --out DIR       # all four into one directory, to diff
 #   tools/shoot-site.sh --only shot-movie.png [--only ...]
-#   tools/shoot-site.sh --list          # what it would shoot, and in what state
+#   tools/shoot-site.sh --list          # what it would shoot, and where it lands
+#
+# Three of the four land in docs/assets/ and `screenshot.png` lands in
+# apps/webcreator/assets/, because build-site.py copies that one over docs/ on
+# every run and a shot written there does not survive it. Run build-site.py
+# after this to publish it. "Where each shot lands" below is the long version.
 #
 # Why this exists, and why it is a script rather than a procedure
 # ---------------------------------------------------------------
@@ -99,6 +104,40 @@
 # pre-restyle pictures of these apps still being served under the project's own
 # URLs after every shot that a page does reference had been retaken.
 #
+# Where each shot lands, and why one of them is not in docs/
+# -----------------------------------------------------------
+# Three of these four go straight into `docs/assets/`, which is the directory
+# the site serves and the end of the line for them: nothing copies over them,
+# so what this script writes is what GitHub Pages publishes.
+#
+# `screenshot.png` is the exception and it has to be. `build-site.py`'s `main()`
+# copies `apps/webcreator/assets/screenshot.png` over `docs/assets/screenshot.png`
+# on EVERY run, so a shot written into docs/ survived exactly until the next
+# build and then went back to the app's copy -- with no error and nothing red,
+# which is the whole of JAN-967. It had never bitten, because the two copies were
+# identical to the byte (`f796c17c...`) when the card was raised; it was waiting
+# for the next person to re-shoot.
+#
+# Of the two ways round that, the app's copy is canonical and this script writes
+# THERE. Not because docs/ matters less, but because `apps/webcreator/assets/
+# screenshot.png` is the picture the project's own README puts at the top of the
+# page (`README.md:5`) and the app's README repeats (`apps/webcreator/README.md:8`),
+# and those two read the file from the repository, not from the site. Make docs/
+# canonical instead and a re-shoot freshens the published page while leaving both
+# READMEs showing last month's window. One source, one copy, one direction.
+#
+# So the order is: shoot, then `tools/build-site.py` to propagate. Forget the
+# second step and `tools/check-site-fresh.py` says so -- it re-runs the generator
+# over a copy of docs/ and compares, and that copy comes from the real
+# `apps/webcreator/assets/`, so a freshened app asset and a stale docs/ one is a
+# failure with a filename on it. The silent direction is the one that was
+# removed. `tools/check-shot-coverage.py` holds the rule itself: every cap a
+# shooter writes must be the HEAD of build-site.py's copy chain, never a
+# destination in it.
+#
+# `dir:` in the table below is how a row says this. No `dir:` means
+# `docs/assets/`.
+#
 # Is a committed shot stale? Diff it
 # ----------------------------------
 # These four files are REPRODUCIBLE: shoot into a scratch directory and compare
@@ -106,9 +145,16 @@
 # changed and the file needs replacing. That is the whole test --
 #
 #     tools/shoot-site.sh --out /tmp/fresh
-#     for f in shot-hub.png shot-paint.png shot-movie.png screenshot.png; do
+#     for f in shot-hub.png shot-paint.png shot-movie.png; do
 #         cmp -s "docs/assets/$f" "/tmp/fresh/$f" && echo "$f current" || echo "$f STALE"
 #     done
+#     cmp -s apps/webcreator/assets/screenshot.png /tmp/fresh/screenshot.png \
+#         && echo "screenshot.png current" || echo "screenshot.png STALE"
+#
+# -- `screenshot.png` compared against the app's copy and not docs/, for the
+# reason in the section above. `--out` deliberately overrides `dir:` and puts
+# the whole set in one directory, because a diff wants them in one place; it is
+# the committed side of the comparison that moves, not the fresh side.
 #
 # -- and it was worth nothing until JAN-837, because every file differed on
 # every run forever. Three causes, all in `shoot-on-session.sh`'s header now:
@@ -179,9 +225,14 @@ xdg_session_paths_resolve
 
 SHOOTER="$here/tools/shoot-on-session.sh"
 
-# app | output file | the app's own argument for the document, or "-" | extra
+# output file | app | the app's own argument for the document, or "-" | extra
 # shoot-on-session.sh options. `doc` names a key built by make-shot-docs.py;
 # "-" means the app opens with nothing.
+#
+# One option is this script's own rather than the shooter's: `dir:<path>`, the
+# directory the file is written into, relative to the repository root. A row
+# without one goes to `docs/assets/`. `--out` overrides every row. See "Where
+# each shot lands" above for why exactly one row needs it.
 #
 # The state column of each row is the site's own alt/figcaption text, which the
 # replacement has to keep true -- see build-site.py's `gallery=` entries.
@@ -189,15 +240,16 @@ SHOTS="
 shot-hub.png          collectionofapps  -            -
 shot-paint.png        paint             paint        --no-startup
 shot-movie.png        movie             movie        --no-startup
-screenshot.png        webcreator        webcreator   --no-startup
+screenshot.png        webcreator        webcreator   --no-startup dir:apps/webcreator/assets
 "
 
 OUT_DIR="$here/docs/assets"
+OUT_GIVEN=""
 ONLY=()
 LIST=""
 while [ $# -gt 0 ]; do
     case "$1" in
-        --out)  OUT_DIR="$2"; shift 2 ;;
+        --out)  OUT_DIR="$2"; OUT_GIVEN=1; shift 2 ;;
         --only) ONLY+=("$2"); shift 2 ;;
         --list) LIST=1; shift ;;
         -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]}"; exit 0 ;;
@@ -205,11 +257,50 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-if [ -n "$LIST" ]; then
-    printf '%-22s %-18s %-12s %s\n' FILE APP DOCUMENT OPTIONS
-    awk 'NF' <<<"$SHOTS" | while read -r f a d o; do
-        printf '%-22s %-18s %-12s %s\n' "$f" "$a" "$d" "$o"
+# Split a row's option column into the shooter's options and this script's
+# `dir:`. Sets ROW_OPTS and ROW_DIR; ROW_DIR is empty when the row has no
+# `dir:`, which means docs/assets/.
+split_opts() {  # split_opts <option column>
+    ROW_OPTS=""
+    ROW_DIR=""
+    local word
+    for word in $1; do
+        case "$word" in
+            dir:*) ROW_DIR="${word#dir:}" ;;
+            *)     ROW_OPTS="${ROW_OPTS:+$ROW_OPTS }$word" ;;
+        esac
     done
+}
+
+# Where a row's file is written. `--out` wins over `dir:` on purpose: it is for
+# shooting a set somewhere to look at it, and a set spread over two directories
+# is a worse answer to that than a flat one.
+row_dest() {  # row_dest <dir: value, or empty>
+    if [ -z "$OUT_GIVEN" ] && [ -n "$1" ]; then
+        echo "$here/$1"
+    else
+        echo "$OUT_DIR"
+    fi
+}
+
+# A path to show a reader: repository-relative when it is in the repository,
+# and left absolute when it is not. `realpath --relative-to` on a --out
+# somewhere else climbs out with a column of `../`, which is noise.
+show_path() {  # show_path <absolute path>
+    case "$1" in
+        "$here"/*) echo "${1#"$here"/}" ;;
+        *)         echo "$1" ;;
+    esac
+}
+
+if [ -n "$LIST" ]; then
+    printf '%-22s %-18s %-12s %-26s %s\n' FILE APP DOCUMENT 'WRITTEN TO' OPTIONS
+    while read -r f a d o; do
+        [ -n "$f" ] || continue
+        split_opts "$o"
+        printf '%-22s %-18s %-12s %-26s %s\n' \
+            "$f" "$a" "$d" "$(show_path "$(row_dest "$ROW_DIR")")" "${ROW_OPTS:--}"
+    done <<<"$(awk 'NF' <<<"$SHOTS")"
     exit 0
 fi
 
@@ -252,8 +343,8 @@ farm_level "$XDGS_HOME/Pictures"             "$FARM/Pictures"            'just a
 
 python3 "$here/tools/make-shot-docs.py" --into "$FARM"
 
-shoot() {  # shoot <app> <out.png> <doc key or -> <extra shoot-on-session options...>
-    local app="$1" out="$2" doc="$3"; shift 3
+shoot() {  # shoot <app> <dest dir> <out.png> <doc key or -> <extra shoot-on-session options...>
+    local app="$1" dest="$2" out="$3" doc="$4"; shift 4
     local wrapper="$WORK/run-$app"
     local docpath=""
     if [ "$doc" != "-" ]; then
@@ -276,15 +367,16 @@ shoot() {  # shoot <app> <out.png> <doc key or -> <extra shoot-on-session option
     } > "$wrapper"
     chmod +x "$wrapper"
     echo
-    echo "=============== $out  ($app${docpath:+, ${docpath##*/}})"
+    echo "=============== $(show_path "$dest/$out")  ($app${docpath:+, ${docpath##*/}})"
+    mkdir -p "$dest"
     # --settle 8, not the shooter's default 4. Two of these apps put a path in
     # the status bar when they open a document -- movie.py's `Opened <path>`
     # holds for 4000 ms -- and the path is this run's temporary farm. A shot
     # taken at 4 s catches it and publishes a /tmp directory on the site. The
     # messages time out; waiting is the whole fix.
-    "$SHOOTER" "$app" "$OUT_DIR/$out" --bin "$wrapper" --settle 8 "$@"
-    rm -f "$OUT_DIR/$out.log"
-    trim_offscreen "$OUT_DIR/$out"
+    "$SHOOTER" "$app" "$dest/$out" --bin "$wrapper" --settle 8 "$@"
+    rm -f "$dest/$out.log"
+    trim_offscreen "$dest/$out"
 }
 
 # A window can be a pixel or two taller than the output it is on -- the
@@ -335,8 +427,9 @@ while read -r file app doc opts; do
         [ -n "$want" ] || continue
     fi
     [ "$opts" = "-" ] && opts=""
-    # shellcheck disable=SC2086 -- $opts is a deliberate word split of the table
-    shoot "$app" "$file" "$doc" $opts || rc=1
+    split_opts "$opts"
+    # shellcheck disable=SC2086 -- $ROW_OPTS is a deliberate word split of the table
+    shoot "$app" "$(row_dest "$ROW_DIR")" "$file" "$doc" $ROW_OPTS || rc=1
 done <<<"$(awk 'NF' <<<"$SHOTS")"
 
 if [ "$rc" -ne 0 ]; then
