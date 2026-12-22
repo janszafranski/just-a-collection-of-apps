@@ -14,8 +14,10 @@
 #
 #   ISG_SIBLINGS=/path/to/graphicartist:/path/to/pagedesigner
 #
-# if they are not beside the main checkout of this one (which is where they are
-# looked for, so that running this from a worktree works), or
+# if they are somewhere other than the roots searched by default — beside the
+# main checkout of this one, and `src/` beside it, which is where this machine
+# keeps them (`/home/jan/just-a-collection-of-apps` next to
+# `/home/jan/src/pagedesigner`) — or
 #
 #   ISG_SIBLINGS=none
 #
@@ -1032,12 +1034,62 @@ isg_fleet_dir() {
     dirname -- "$REPO"
 }
 
+# Beside the fleet directory, and under `src/` beside it. Two roots and not one,
+# because on this machine the three code bases are NOT siblings: the collection
+# is `/home/jan/just-a-collection-of-apps` and the other two are
+# `/home/jan/src/graphicartist` and `/home/jan/src/pagedesigner`. With only the
+# first root the default resolved to `/home/jan/pagedesigner`, which is nothing,
+# so every default run of this suite reported both siblings unreadable — two
+# failures with no drift behind them, on the one check that keeps the three
+# copies equal. That is the "cries wolf" failure the comment above warns about,
+# arriving by the route it did not expect, and it is why `ISG_SIBLINGS` had to
+# be set by hand to get a verdict at all — which nothing in either repository
+# does (measured 2026-12-22, JAN-407).
+#
+# First root that is a git repository wins, and a name found in none of them is
+# still reported against the first — the unreadable-sibling failure is the point
+# of this section and must not become a skip just because there are two places
+# to look now.
+isg_sibling_path() { # isg_sibling_path <fleet dir> <repository name>
+    local fleet="$1" name="$2" root
+    for root in "$fleet" "$fleet/src"; do
+        if git -C "$root/$name" rev-parse --git-dir >/dev/null 2>&1; then
+            printf '%s\n' "$root/$name"
+            return 0
+        fi
+    done
+    printf '%s\n' "$fleet/$name"
+}
+
+# The resolver's own cases, against two directories made here rather than
+# against this machine's layout — which is the thing most likely to change
+# underneath them.
+FLEET="$WORK/fleet"
+mkdir -p "$FLEET/src/pagedesigner" "$FLEET/graphicartist"
+git -C "$FLEET/src/pagedesigner" init -q 2>/dev/null
+git -C "$FLEET/graphicartist" init -q 2>/dev/null
+
+out="$(isg_sibling_path "$FLEET" pagedesigner)"
+[ "$out" = "$FLEET/src/pagedesigner" ] \
+    && ok "a sibling under src/ is found there" \
+    || bad "a sibling under src/ is found there" "got '$out'"
+
+out="$(isg_sibling_path "$FLEET" graphicartist)"
+[ "$out" = "$FLEET/graphicartist" ] \
+    && ok "a sibling beside the fleet directory is still found there first" \
+    || bad "a sibling beside the fleet directory is still found there first" "got '$out'"
+
+out="$(isg_sibling_path "$FLEET" movieeditor)"
+[ "$out" = "$FLEET/movieeditor" ] \
+    && ok "a sibling in neither root is reported against the fleet directory, not skipped" \
+    || bad "a sibling in neither root is reported against the fleet directory, not skipped" "got '$out'"
+
 siblings=()
 case "${ISG_SIBLINGS:-}" in
     none) ;;
     "")   fleet="$(isg_fleet_dir)"
           for name in graphicartist pagedesigner; do
-              siblings+=("$fleet/$name")
+              siblings+=("$(isg_sibling_path "$fleet" "$name")")
           done ;;
     *)    IFS=: read -r -a siblings <<<"$ISG_SIBLINGS" ;;
 esac
