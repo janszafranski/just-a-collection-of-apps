@@ -1225,7 +1225,10 @@ nib-like thick-and-thin of hand lettering.</p>
 <p>Bringing a photo in is now a first-class action. <b>Insert Picture</b> places a bitmap by a single click
 (dropped at a default size) or by <b>dragging</b> out the box it should fill. Once it is on the canvas, the
 new <b>Cutout Studio</b> removes a picture's background in place — keep the subject, wash away the rest —
-so a photo cut-out drops cleanly onto your artwork without a round-trip to PAINTcanvas.</p>
+so a photo cut-out drops cleanly onto your artwork without a round-trip to PAINTcanvas. Tick
+<b>Show tinted</b> to lay red over the areas that are to be discarded while the picture still shows through
+them, which is how you spot a strand of hair the wand has taken by mistake; <b>Show outline</b> draws the
+cut edge, and the two can be on together.</p>
 <p>And a placed picture gets the full <b>PhotoLab</b> adjustment panel — brightness, contrast, saturation
 and the rest — applied live and non-destructively, right inside the drawing.</p>"""),
       ("Effects and fills", f"""
