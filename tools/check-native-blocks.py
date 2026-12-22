@@ -130,6 +130,17 @@ def main() -> int:
         def present_as_command(value: str) -> bool:
             return re.search(re.escape(html.escape(value)) + r"(?![\w-])", block) is not None
 
+        # `linux_only=False` is a claim that a Windows build exists, so the
+        # block must link it and carry the SmartScreen warning (JAN-977).
+        if not n["linux_only"]:
+            w = n.get("windows") or {}
+            if not w.get("url") or not present(w["url"]):
+                faults.append(f"{key}: linux_only is False but the block links no Windows installer")
+            if "Run anyway" not in block:
+                faults.append(f"{key}: Windows download without the SmartScreen warning")
+            if n["repo"] + "/releases/" not in w.get("url", ""):
+                faults.append(f"{key}: Windows installer is not from {n['repo']}'s own Releases")
+
         # Its own facts must be in it.
         for label, value in (("dir", n["dir"]), ("binary", n["binary"]),
                              ("ancestor", n["ancestor"])):
