@@ -1823,15 +1823,43 @@ class InteractiveObjects(unittest.TestCase):
         o = W.mk('map', 10, 10, 640, 420, place='Surrey and Kent',
                  markers=[dict(lat=51.2795, lng=-0.0286, name='A', caption=''),
                           dict(lat=51.1279, lng=1.3134, name='B', caption='')])
-        html, _ = published([o], site_kw=dict(responsive=True))
+        gal = W.mk('gallery', 10, 500, 600, 400)
+        html, _ = published([o, gal], site_kw=dict(responsive=True))
         oid = re.search(r'<div id="(o\d+)" class="obj obj-map', html).group(1)
         rules = ''.join(re.findall(r'#' + oid + r'\{[^}]*\}', html))
         self.assertIn('aspect-ratio:640/420', rules,
                       'the reflowed multi-pin map has nothing holding its height open')
-        # One pin keeps the Google iframe, which brings its own box, so it takes no override.
-        one, _ = published([W.mk('map', 10, 10, 640, 420, place='Dover')], site_kw=dict(responsive=True))
-        oid1 = re.search(r'<div id="(o\d+)" class="obj obj-map', one).group(1)
-        self.assertNotIn('aspect-ratio', ''.join(re.findall(r'#' + oid1 + r'\{[^}]*\}', one)))
+        gid = re.search(r'<div id="(o\d+)" class="obj obj-gallery', html).group(1)
+        self.assertIn('aspect-ratio:600/400', ''.join(re.findall(r'#' + gid + r'\{[^}]*\}', html)),
+                      'the whole reflow block has gone, not just the map arm of it')
+
+    def test_every_map_keeps_its_drawn_proportions_when_the_page_reflows(self):
+        """The one-pin half of the same defect, and the reason it is JAN-945 and not
+        JAN-930: the Google embed does NOT bring its own box. ``.obj-map
+        iframe{height:100%}`` resolves against the reflowed ``height:auto`` and falls
+        back to the iframe's default intrinsic **150px**, so a map drawn 640x420
+        published as 600x150 -- a 4:1 letterbox at a third of its height, on every
+        responsive site carrying a map. Measured in QtWebEngine at a 900px window
+        (``rect [17, 40, 600, 150]``), which is the only way to see it; the CSS reads
+        fine and the editor never reflows.
+
+        150px is the HTML default, not a height anybody chose, so every map takes the
+        override now -- street view included, which is the same embed and measured the
+        same 150px. The earlier version of this suite asserted the opposite for one pin;
+        that assertion was pinning the defect."""
+        for name, kw in (('no pin', dict(place='Dover')),
+                         ('one pin', dict(place='Dover',
+                                          markers=[dict(lat=51.1279, lng=1.3134,
+                                                        name='Shop', caption='')])),
+                         ('street view', dict(place='Dover', street=True))):
+            with self.subTest(name):
+                html, _ = published([W.mk('map', 10, 10, 640, 420, **kw)],
+                                    site_kw=dict(responsive=True))
+                oid = re.search(r'<div id="(o\d+)" class="obj obj-map', html).group(1)
+                rules = ''.join(re.findall(r'#' + oid + r'\{[^}]*\}', html))
+                self.assertEqual(2, rules.count('aspect-ratio:640/420'),
+                                 f'the reflowed {name} map falls back to the iframe\'s '
+                                 f'own 150px in one of the two bands: {rules}')
 
     def test_a_pins_caption_survives_the_publishers_span_stripping(self):
         """``publish_site`` rewrites a bare ``<span>x</span>`` to ``x`` on its way out, so
