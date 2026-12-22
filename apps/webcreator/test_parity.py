@@ -1670,6 +1670,193 @@ class InteractiveObjects(unittest.TestCase):
         self.assertNotIn('key=', street)
         self.assertIsNotNone(element(street, 'map'))
 
+    def test_a_map_with_two_shops_publishes_both_pins_and_survives_a_save(self):
+        """JAN-930. Serif's map object has a repeatable markers section -- add, move,
+        name, caption -- and ours took one pin, so a business with two locations could
+        not be drawn at all.
+
+        Google's free keyless embed carries exactly one ``q=`` and nothing adds a second
+        pin to it: measured 2026-12-22, ``staticmap`` with two ``markers=`` answers 403
+        *"You must use an API key"*, and ``/maps/d/embed`` needs a ``mid`` that only
+        exists for a map hand-built inside a Google account. So two or more pins publish
+        as our own map over OpenStreetMap's tiles, which is keyless in the way the
+        no-API-key promise means. Both halves of that are asserted here, because a build
+        that drew two pins and reintroduced a key would have missed the point.
+
+        The save half is not decoration either. ``markers`` is a list of dicts inside the
+        document, so it goes through the real ``write``/``load_path`` and is published a
+        second time -- a shape that round-trips in memory and loses its captions through
+        JSON would pass on the first publish alone."""
+        pins = [dict(lat=51.2795, lng=-0.0286, name='Woldingham shop', caption='Open 9–5, Mon to Sat'),
+                dict(lat=51.1279, lng=1.3134, name='Dover shop', caption='Open 10–4')]
+        o = W.mk('map', 10, 10, place='Surrey and Kent', markers=pins)
+        html, _ = published([o])
+        self.assertIsNotNone(element(html, 'map'))
+        self.assertNotIn('key=', html)
+        for want in ('Woldingham shop', 'Open 9–5, Mon to Sat', 'Dover shop', 'Open 10–4'):
+            self.assertIn(want, html, f'{want!r} never reached the page')
+        self.assertIn('51.279500', html, 'the first pin has no position in the markup')
+        self.assertIn('1.313400', html, 'the second pin has no position in the markup')
+        self.assertIn('tile.openstreetmap.org', html, 'nothing draws the map the pins sit on')
+        self.assertIn('openstreetmap.org/copyright', html, 'the tiles are used without their attribution')
+        # One pin per marker and not one for the whole object.
+        self.assertEqual(len(re.findall(r'<li data-lat=', html)), 2)
+
+        win = window()
+        site = W.tpl_blank('Two shops')
+        site['pages'][0]['objects'] = [o]
+        win.set_site(site)
+        path = os.path.join(tempfile.mkdtemp(prefix='wc-parity-'), 'two-shops' + W.EXT)
+        self.assertTrue(win.write(path))
+        self.assertTrue(win.load_path(path))
+        back = win.page()['objects'][0]
+        self.assertEqual([m['name'] for m in W.map_markers(back)], ['Woldingham shop', 'Dover shop'])
+        self.assertEqual([m['caption'] for m in W.map_markers(back)], ['Open 9–5, Mon to Sat', 'Open 10–4'])
+        self.assertEqual(len(W.map_pins(back)), 2, 'a pin lost its position in the file')
+        again, _ = published([back])
+        self.assertEqual(len(re.findall(r'<li data-lat=', again)), 2, 'the reopened map drew fewer pins')
+        self.assertIn('Dover shop', again)
+
+    def test_a_map_saved_before_the_pin_list_still_publishes_its_one_pin(self):
+        """The other half of JAN-930: ``marker`` was a single optional string and sites
+        already saved carry one. It reads as a one-entry list on load, and -- because a
+        label both finds a place and names it, which bare coordinates do not -- a map
+        with one pin still publishes the keyless Google embed it always did. Asserted on
+        the published bytes and not on the migration alone, or a build that moved the
+        field and changed what came out would pass."""
+        old = W.mk('map', 10, 10, place='Woldingham, Surrey', marker='The Old Bakery, Woldingham')
+        old.pop('markers')                      # exactly as a pre-JAN-930 file deserialises
+        self.assertEqual([m['name'] for m in W.map_markers(old)], ['The Old Bakery, Woldingham'])
+        html, _ = published([old])
+        self.assertIn('<iframe', html)
+        self.assertIn('output=embed', html)
+        self.assertIn('The+Old+Bakery', html)
+        self.assertNotIn('tile.openstreetmap.org', html, 'a one-pin map stopped using the Google embed')
+        self.assertNotIn('key=', html)
+        # And the list the dialog edits appears on load, without losing the old string.
+        win = window()
+        site = W.tpl_blank('Old site'); site['pages'][0]['objects'] = [dict(old)]
+        win.set_site(site)
+        got = win.page()['objects'][0]
+        self.assertEqual(len(got['markers']), 1)
+        self.assertEqual(got['marker'], 'The Old Bakery, Woldingham', 'the old field was thrown away')
+
+    def test_a_pins_location_box_takes_coordinates_as_well_as_an_address(self):
+        """One box in the dialog, two kinds of answer: an address to look up, or the
+        coordinates typed straight in for somebody who already has them. Only the second
+        is testable without the network, which is the half this asserts -- including that
+        an address is *not* mistaken for a pair of numbers."""
+        self.assertEqual(W.parse_latlng('51.5234, -0.1582'), (51.5234, -0.1582))
+        self.assertEqual(W.parse_latlng('  51.5234 -0.1582  '), (51.5234, -0.1582))
+        for bad in ('221B Baker Street', '', 'Paris', '51.5234', '91.0, 0.0', '0.0, 181.0'):
+            self.assertIsNone(W.parse_latlng(bad), bad)
+
+    def test_the_map_dialog_adds_a_second_pin_and_publishes_what_was_typed(self):
+        """JAN-930's own t473: the register is about what the *dialog* can express, and
+        a ``markers`` list the publisher understands but no dialog can fill is still a
+        map that takes one pin. So this types into the real dialog -- seeds it from a
+        pre-JAN-930 ``marker`` string, presses Add, fills the second pin -- accepts it,
+        and reads both pins back out of the published page.
+
+        ``textEdited`` and not ``setText`` for the location box, because that is the
+        signal a person typing emits and the one the coordinate parsing hangs off;
+        driving it with ``setText`` would test a path no user takes."""
+        from PySide6.QtWidgets import QDialog, QLineEdit, QListWidget, QPushButton
+
+        win = window()
+        win.set_site(W.tpl_blank('Two shops'))
+        o = W.mk('map', 10, 10, place='Surrey and Kent', marker='The Old Bakery, Woldingham')
+        o.pop('markers')                                   # a doc saved before the pin list
+        seen = {}
+        real_exec, real_commit, real_refresh = QDialog.exec, win.commit, win.refresh
+
+        def fake_exec(dlg):
+            lst = dlg.findChildren(QListWidget)[0]
+            seen['seeded'] = [lst.item(i).text() for i in range(lst.count())]
+            edits = dlg.findChildren(QLineEdit)
+            def box(frag):
+                return next(w for w in edits if frag in w.placeholderText())
+            name, cap = box('Woldingham shop'), box('opening hours')
+            loc = box('51.5234, -0.1582')
+            def fill(n, c, latlng):
+                name.setText(n); cap.setText(c)
+                loc.setText(latlng); loc.textEdited.emit(latlng)
+            fill('Woldingham shop', 'Open 9–5, Mon to Sat', '51.2795, -0.0286')
+            next(b for b in dlg.findChildren(QPushButton) if b.text() == 'Add').click()
+            seen['after add'] = lst.count()
+            fill('Dover shop', 'Open 10–4', '51.1279, 1.3134')
+            return QDialog.Accepted
+
+        QDialog.exec = fake_exec
+        win.commit = lambda *a, **k: None
+        win.refresh = lambda *a, **k: None
+        try:
+            win.map_dialog(o)
+        finally:
+            QDialog.exec = real_exec
+            win.commit = real_commit
+            win.refresh = real_refresh
+
+        self.assertEqual(seen['seeded'], ['1. The Old Bakery, Woldingham'],
+                         'the old single marker did not open as a pin in the list')
+        self.assertEqual(seen['after add'], 2)
+        self.assertEqual([m['name'] for m in o['markers']], ['Woldingham shop', 'Dover shop'])
+        self.assertEqual([m['caption'] for m in o['markers']], ['Open 9–5, Mon to Sat', 'Open 10–4'])
+        self.assertEqual(o['markers'][1]['lat'], 51.1279)
+        self.assertEqual(o['markers'][1]['lng'], 1.3134)
+        self.assertEqual(o['marker'], '', 'the one-pin compatibility string outlived its one pin')
+        html, _ = published([o])
+        self.assertIn('Dover shop', html)
+        self.assertEqual(len(re.findall(r'<li data-lat=', html)), 2)
+        self.assertNotIn('key=', html)
+
+    def test_a_multi_pin_map_keeps_a_box_when_the_page_reflows(self):
+        """Found by rendering the published page rather than by reading it (JAN-930).
+        A reflowed object's drawn height goes to ``auto`` and its height comes from its
+        content -- and every part of the multi-pin map (tiles, pins, credit) is
+        absolutely positioned, so the box measured **0px** and the map was invisible on
+        every responsive site, which is all of them since JAN-684. The same override the
+        gallery and the slider already take, for the same reason, fixes it.
+
+        Asserted through ``_shape_of``'s output in the published CSS, and paired with
+        the gallery so a change that dropped the whole reflow block would not pass."""
+        o = W.mk('map', 10, 10, 640, 420, place='Surrey and Kent',
+                 markers=[dict(lat=51.2795, lng=-0.0286, name='A', caption=''),
+                          dict(lat=51.1279, lng=1.3134, name='B', caption='')])
+        html, _ = published([o], site_kw=dict(responsive=True))
+        oid = re.search(r'<div id="(o\d+)" class="obj obj-map', html).group(1)
+        rules = ''.join(re.findall(r'#' + oid + r'\{[^}]*\}', html))
+        self.assertIn('aspect-ratio:640/420', rules,
+                      'the reflowed multi-pin map has nothing holding its height open')
+        # One pin keeps the Google iframe, which brings its own box, so it takes no override.
+        one, _ = published([W.mk('map', 10, 10, 640, 420, place='Dover')], site_kw=dict(responsive=True))
+        oid1 = re.search(r'<div id="(o\d+)" class="obj obj-map', one).group(1)
+        self.assertNotIn('aspect-ratio', ''.join(re.findall(r'#' + oid1 + r'\{[^}]*\}', one)))
+
+    def test_a_pins_caption_survives_the_publishers_span_stripping(self):
+        """``publish_site`` rewrites a bare ``<span>x</span>`` to ``x`` on its way out, so
+        the first cut of the pin list lost every caption's own element and with it the
+        styling hung on it. The caption's span is classed now. Worth a case because the
+        stripping is invisible from the object renderer, which emits the span perfectly."""
+        o = W.mk('map', 10, 10, markers=[dict(lat=51.2795, lng=-0.0286, name='Shop', caption='Open 9–5'),
+                                         dict(lat=51.1279, lng=1.3134, name='Other', caption='Open 10–4')])
+        html, _ = published([o])
+        self.assertIn('<span class="wc-cap">Open 9–5</span>', html)
+
+    def test_street_view_stays_a_google_panorama_even_with_several_pins(self):
+        """A panorama stands in one spot, so there is no such thing as a street view of
+        a list. Street view therefore keeps the Google embed whatever the pin list says,
+        and must not silently become a flat map with pins on it."""
+        o = W.mk('map', 10, 10, place='Dover', street=True,
+                 markers=[dict(lat=51.1279, lng=1.3134, name='A', caption=''),
+                          dict(lat=51.2795, lng=-0.0286, name='B', caption='')])
+        html, _ = published([o])
+        self.assertIn('layer=c', html)
+        self.assertIn('<iframe', html)
+        self.assertIn('Dover', html, 'the panorama lost the location it should stand at')
+        self.assertNotIn('tile.openstreetmap.org', html)
+        self.assertNotIn('key=', html)
+
     def test_a_rollover_picture_publishes_both_images_and_the_swap(self):
         """p. 75. The hover image has to be published as a file of its own, or
         the swap points at nothing."""
