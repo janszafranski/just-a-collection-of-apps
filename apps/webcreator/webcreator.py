@@ -13586,92 +13586,394 @@ INSERT_GROUPS = (
 )
 
 
-#: The Assets panel's 'How to' section (JAN-753). Jan, 18 December 2026, on WEBcreator:
-#: *"In Assets there is no 'how to section'."* — written on the same review page as the
-#: note about GRAPHICartist's missing left-tab How to panel, so it is the same content
-#: in the same shape: each entry is (job, [steps]).
+#: The Assets panel's 'How to' recipes (JAN-753, rebuilt to PAGEdesigner's shape by
+#: JAN-928). Jan, 18 December 2026, on WEBcreator: *"In Assets there is no 'how to
+#: section'."* — written on the same review page as the note about GRAPHICartist's
+#: missing left-tab How to panel.
 #:
-#: A **job** is phrased the way somebody stuck would ask for it — "Put the site online",
-#: not "Publishing" — and the steps name the real menu path, because a step that says
-#: "use the publish command" is a step that still has to be looked up. Short on purpose:
-#: the 85-page User Guide is Help ▸ User Guide, and this is the thing beside the page.
-HOWTO_TOPICS = [
-    ('Start a site', [
-        '<b>File ▸ New Site</b> and pick one of the ready-made templates — it arrives '
-        'with pages, a navigation bar and a colour scheme already set.',
-        'Save it straight away with <b>File ▸ Save</b>; everything after that is '
-        'editing a real site rather than a blank page.',
-        'To take over a site built in Serif WebPlus, use <b>File ▸ Open WebPlus '
-        'Site</b> instead.',
-    ]),
-    ('Add a page', [
-        '<b>Insert ▸ Page</b> (Ctrl+Shift+N) adds one and puts it in the navigation '
-        'bar for you.',
-        'The <b>Site</b> panel on the right lists every page — drag a row to change '
-        'the order the navigation shows them in.',
-        'Double-click a row in that list to go to the page; <b>Format ▸ Page '
-        'Properties</b> sets its name and its title.',
-    ]),
-    ('Put a picture on the page', [
-        'In this panel, click <b>Browse…</b> for a whole folder or <b>Open…</b> for '
-        'one file — or drop pictures straight onto the thumbnails.',
-        'Double-click a thumbnail to place it, or drag it onto the page where you '
-        'want it.',
-        'The <b>Clip Art</b> and <b>Library</b> buttons above hold pictures that come '
-        'with the app, so you need none of your own to start.',
-        '<b>Edit in PAINTcanvas</b> hands the chosen picture to the paint app and '
-        'brings the result back.',
-    ]),
-    ('Change the words', [
-        'Double-click a block of text on the page and type — it is a text frame, not '
-        'a picture of words.',
-        '<b>Format ▸ Heading</b> makes the selected line a heading; search engines and '
-        'screen readers both go by those.',
-        '<b>Format ▸ Check Spelling</b> (F7) reads the whole site, not only this page.',
-    ]),
-    ('Make something a link', [
-        'Select the words, the button or the picture that should be clickable.',
-        '<b>Insert ▸ Navigation &amp; Buttons ▸ Hyperlink</b> (Ctrl+K) asks where it '
-        'goes — another page in this site, a web address, or an email.',
-        'A new button starts with no link at all: type its label first, then Ctrl+K.',
-    ]),
-    ('See it as a phone', [
-        '<b>Preview ▸ Preview as Website / Phone / Tablet</b> opens it in a window '
-        'here and switches widths without leaving the app.',
-        '<b>Preview ▸ Preview Site in Browser</b> (Shift+F12) opens the whole thing in '
-        'your real browser, which is the last check before publishing.',
-    ]),
-    ('Put the site online', [
-        'Click <b>Publish</b> on the menu bar. Nothing is uploaded until you choose '
-        'one of the panels it offers.',
-        '<b>Publish to Netlify</b>, at the top, is the one to use if you have '
-        'published this site before — it updates the live copy.',
-        'If this is the first time, <b>Netlify Drop</b> writes a folder and says where '
-        'to drop it; GitHub Pages, Cloudflare Pages and plain FTP are below that.',
-    ]),
-    ('Be found on Google', [
-        '<b>SEO ▸ Auto-generate SEO for all pages</b> fills in a title, a description '
-        'and a focus keyword for every page from what is on it.',
-        'Then go through <b>SEO ▸ This Page’s SEO</b> for the pages that matter and '
-        'write those by hand — an automatic description is a starting point.',
-        '<b>SEO ▸ Site-wide SEO</b> is where the web address, the sharing picture and '
-        'the organisation details go.',
-    ]),
-    ('Line things up', [
-        'Turn on <b>View ▸ Snap to Grid</b> so edges jump together as you drag, and '
-        '<b>View ▸ Grid</b> to see what they are snapping to.',
-        'Select two or more objects, then pick one of <b>Arrange ▸ Align</b>.',
-        '<b>Space Evenly Across</b> and <b>Space Evenly Down</b> in that same submenu '
-        'even out the gaps between three or more.',
-    ]),
-    ('Get a panel back', [
-        'Every studio panel is listed under <b>View ▸ Studio</b> — tick one to bring '
-        'it back.',
-        'The <b>Assets</b> button on the Standard toolbar shows and hides this panel.',
-        'If a whole side has collapsed to the window edge, tick <b>View ▸ Pin left '
-        'panel open</b> or <b>Pin right panels open</b>.',
-    ]),
+#: What JAN-928 changed, and why. The first answer to that note was a drop-down of ten
+#: jobs. The transcript audit on JAN-622 then found four of the 70 captioned WebPlus
+#: videos sending the viewer to a how-to tab, and the shape PAGEdesigner had already
+#: proved (`app/src/asset/HowTo.cpp`) answers those four better than a drop-down does:
+#: a **recipe** is a thing you can read *and* a thing you can run, which is the whole
+#: argument for having it instead of a page of the manual.
+#:
+#: Each recipe is `{id, group, title, action, keywords, steps}`:
+#:   * `id`      — stable, so the panel can remember which one you were reading.
+#:   * `group`   — the heading it sits under in the tree.
+#:   * `title`   — phrased the way somebody stuck would ask for it: "Put the site
+#:                 online over FTP", not "Publishing". ``tools/check-howto.py`` fails a
+#:                 title that is a bare subject.
+#:   * `action`  — a key of ``MainWindow.a``, so the **Do it** button runs the very
+#:                 command the steps describe. ``insert:<tool>`` keys are the Insert
+#:                 menu's own object actions, registered there under the same ids.
+#:                 Empty only where the job genuinely has no single command behind it.
+#:   * `keywords`— the words somebody types who does not know ours ("shop", "popup",
+#:                 "mobile"). Searched alongside the title, group and steps.
+#:   * `steps`   — two to four, in order, naming the real menu path in `<b>`, because a
+#:                 step that says "use the publish command" is a step that still has to
+#:                 be looked up.
+#:
+#: Short on purpose: the 85-page User Guide is Help ▸ User Guide, and this is the thing
+#: beside the page. Our own wording throughout (`docs/CLEAN-ROOM.md`) — these describe
+#: our menus, which are not Serif's.
+HOWTO_RECIPES = [
+    # --- Starting out ---
+    {'id': 'start-site', 'group': 'Starting out',
+     'title': 'Start a site from a template', 'action': 'new',
+     'keywords': 'new site template start first blank chooser scheme',
+     'steps': [
+         '<b>File ▸ New Site</b> and pick one of the ready-made templates — it arrives '
+         'with pages, a navigation bar and a colour scheme already set.',
+         'Pick the colour scheme in the same chooser; every page follows it, and it '
+         'can be changed afterwards from <b>File ▸ Settings</b>.',
+         'Save it straight away with <b>File ▸ Save</b>; everything after that is '
+         'editing a real site rather than a blank page.',
+     ]},
+    {'id': 'open-webplus', 'group': 'Starting out',
+     'title': 'Open a site you built in WebPlus', 'action': 'openwpp',
+     'keywords': 'wpp webplus serif old import open convert',
+     'steps': [
+         '<b>File ▸ Open WebPlus Site</b> (Ctrl+Shift+O) reads a <b>.wpp</b> '
+         'publication and hands back an editable site.',
+         'The .wpp itself is never written to — what opens is a new, unsaved site of '
+         'ours, so save it under its own name.',
+         'Anything WebPlus had that this app has no model for is listed when the read '
+         'finishes, rather than dropped silently.',
+     ]},
+    {'id': 'import-folder', 'group': 'Starting out',
+     'title': 'Take over a website you already have', 'action': 'import',
+     'keywords': 'import html folder existing website pages adopt',
+     'steps': [
+         '<b>File ▸ Import Website Folder</b> (Ctrl+Shift+I) reads a folder of HTML '
+         'and makes a page out of each file in it.',
+         'The pictures and stylesheets it finds come with it, into the site’s own '
+         'assets, so the result stands on its own.',
+     ]},
+
+    # --- Pages and master pages ---
+    {'id': 'add-page', 'group': 'Pages and master pages',
+     'title': 'Add a page', 'action': 'newpage',
+     'keywords': 'page new add order navigation site panel rename',
+     'steps': [
+         '<b>Insert ▸ Page</b> (Ctrl+Shift+N) adds one and puts it in the navigation '
+         'bar for you.',
+         'The <b>Site</b> panel on the right lists every page — drag a row to change '
+         'the order the navigation shows them in.',
+         'Double-click a row in that list to go to the page.',
+     ]},
+    {'id': 'page-properties', 'group': 'Pages and master pages',
+     'title': 'Name a page and set its browser title', 'action': 'pageprops',
+     'keywords': 'page properties name title filename file master browser tab',
+     'steps': [
+         '<b>Format ▸ Page Properties</b> sets the page’s name, the file name it '
+         'publishes as, and which master page it uses.',
+         'The name is what the navigation bar shows; the title is what the browser tab '
+         'and the search results show, and they need not match.',
+     ]},
+    {'id': 'master-page', 'group': 'Pages and master pages',
+     'title': 'Put a logo on every page at once', 'action': 'tomaster',
+     'keywords': 'master page logo footer background repeat every shared',
+     'steps': [
+         'Anything on a <b>master page</b> appears on every page that uses it — a '
+         'logo, a footer, a background band.',
+         'The lower list in the <b>Site</b> panel holds the master pages; '
+         '<b>Edit master page</b> on its toolbar opens one to work on.',
+         'If you have already repeated an object by hand, <b>Arrange ▸ Move Repeated '
+         'Objects to Master Page</b> finds it and moves it once for all of them.',
+     ]},
+    {'id': 'index-page', 'group': 'Pages and master pages',
+     'title': 'Add a page that lists the whole site', 'action': 'index_page',
+     'keywords': 'index sitemap site map contents list every page',
+     'steps': [
+         '<b>Insert ▸ Index Page</b> adds a page holding a link to every other page.',
+         'It is rebuilt when you publish, so it never goes out of date — point a '
+         '“Site map” link at it and leave it alone.',
+     ]},
+
+    # --- Words and pictures ---
+    {'id': 'edit-words', 'group': 'Words and pictures',
+     'title': 'Change the words on the page', 'action': 'insert:text',
+     'keywords': 'text words type edit frame write writing window story',
+     'steps': [
+         'Double-click a block of text on the page and type — it is a text frame, not '
+         'a picture of words.',
+         '<b>Creative Frame Text</b> on the tool rail draws a new frame: drag it out '
+         'and start typing. Text wraps inside the frame.',
+         '<b>Format ▸ Writing Window</b> (Ctrl+Shift+E) gives that frame’s text a '
+         'full-size window to write in instead of the canvas.',
+     ]},
+    {'id': 'headings', 'group': 'Words and pictures',
+     'title': 'Make a line a heading', 'action': 'head1',
+     'keywords': 'heading h1 h2 title subtitle structure accessible google',
+     'steps': [
+         'Click into the paragraph, then <b>Format ▸ Heading ▸ Heading 1</b> '
+         '(Ctrl+Alt+1) — through to Heading 6.',
+         '<b>Format ▸ Heading ▸ Normal Paragraph</b> (Ctrl+Alt+0) takes the level off '
+         'again.',
+         'Search engines and screen readers both navigate by these, so a page with '
+         'real headings is worth more than one with big bold text.',
+     ]},
+    {'id': 'spelling', 'group': 'Words and pictures',
+     'title': 'Check the spelling', 'action': 'spell',
+     'keywords': 'spell spelling check dictionary f7 typo language',
+     'steps': [
+         '<b>Format ▸ Check Spelling</b> (F7) reads the whole site, not only the page '
+         'you are looking at.',
+         'The dictionaries are the ones your system has installed; when none is found '
+         'the dialog says so and names where it looked.',
+     ]},
+    {'id': 'place-picture', 'group': 'Words and pictures',
+     'title': 'Put a picture on the page', 'action': 'insert:picture',
+     'keywords': 'picture photo image place insert assets library clip art drag',
+     'steps': [
+         'In this panel, click <b>Browse…</b> for a whole folder or <b>Open…</b> for '
+         'one file — or drop pictures straight onto the thumbnails.',
+         'Double-click a thumbnail to place it, or drag it onto the page where you '
+         'want it.',
+         'The <b>Clip Art</b> and <b>Library</b> buttons above hold pictures that come '
+         'with the app, so you need none of your own to start.',
+         '<b>Edit in PAINTcanvas</b> hands the chosen picture to the paint app and '
+         'brings the result back.',
+     ]},
+    {'id': 'gallery', 'group': 'Words and pictures',
+     'title': 'Show a set of photographs together', 'action': 'insert:gallery',
+     'keywords': 'gallery photos album slideshow thumbnails grid portfolio',
+     'steps': [
+         '<b>Insert ▸ Pictures ▸ Photo Gallery</b>, then drag out the area it is to '
+         'fill.',
+         'Double-click the gallery to choose the photographs and the order they run '
+         'in.',
+         '<b>Lightbox Gallery</b> in the same group is the one whose thumbnails open '
+         'full-screen with prev/next arrows.',
+     ]},
+    {'id': 'lightbox', 'group': 'Words and pictures',
+     'title': 'Let a visitor click a picture to see it full size',
+     'action': 'insert:lightbox',
+     'keywords': 'lightbox overlay enlarge full size popup zoom click thumbnail',
+     'steps': [
+         '<b>Insert ▸ Pictures ▸ Lightbox Image</b> places a thumbnail; the full '
+         'picture opens in an overlay when a visitor clicks it.',
+         'Double-click it to set the large picture and, if you want one, a caption '
+         'under it.',
+         'No plug-in and no account: the overlay is published as part of the page.',
+     ]},
+    {'id': 'slider', 'group': 'Words and pictures',
+     'title': 'Run a band of slides across a page', 'action': 'insert:slider',
+     'keywords': 'slider carousel slideshow banner hero rotate slides auto',
+     'steps': [
+         '<b>Insert ▸ Panels &amp; Lists ▸ Slider / Carousel</b>, then drag out the '
+         'band it is to fill.',
+         'Double-click it to add slides — each one a heading, a caption, a picture and '
+         'an optional button.',
+         'It publishes with prev/next arrows, dots and auto-advance; the speed is in '
+         'the same dialog.',
+     ]},
+
+    # --- Navigation and links ---
+    {'id': 'nav-bar', 'group': 'Navigation and links',
+     'title': 'Put a navigation bar on the page', 'action': 'insert:nav',
+     'keywords': 'navigation bar menu nav pages links dropdown vertical',
+     'steps': [
+         '<b>Insert ▸ Navigation &amp; Buttons ▸ Navigation Bar</b> — it lists the '
+         'pages in the site itself, so it is never out of date.',
+         'Its properties choose horizontal or vertical, which level of pages it shows, '
+         'and whether sub-pages drop down.',
+         'Put it on a <b>master page</b> and every page has it without you placing one '
+         'twice.',
+     ]},
+    {'id': 'hyperlink', 'group': 'Navigation and links',
+     'title': 'Make something a link', 'action': 'link',
+     'keywords': 'link hyperlink url email button clickable ctrl+k',
+     'steps': [
+         'Select the words, the button or the picture that should be clickable.',
+         '<b>Insert ▸ Navigation &amp; Buttons ▸ Hyperlink</b> (Ctrl+K) asks where it '
+         'goes — another page in this site, a web address, an email, or a file.',
+         'A new button starts with no link at all: type its label first, then Ctrl+K.',
+     ]},
+    {'id': 'anchor', 'group': 'Navigation and links',
+     'title': 'Link to a place part-way down a page', 'action': 'link',
+     'keywords': 'anchor bookmark jump same page scroll section fragment',
+     'steps': [
+         'Select the object you want to land on and give it an <b>Anchor name</b> in '
+         'the properties panel.',
+         'Then select the link, press <b>Ctrl+K</b>, and choose that anchor from the '
+         '<b>Anchor</b> list instead of a page.',
+         'A link to an anchor on the page it is already on scrolls to it rather than '
+         'reloading.',
+     ]},
+    {'id': 'check-links', 'group': 'Navigation and links',
+     'title': 'Find the links that go nowhere', 'action': 'checklinks',
+     'keywords': 'check links broken dead missing resources relink audit',
+     'steps': [
+         '<b>File ▸ Check Links</b> walks every hyperlink in the site and lists the '
+         'ones with nothing at the other end.',
+         '<b>File ▸ Resource Manager</b> asks the same question of the pictures and '
+         'files, and will relink or embed the ones it cannot find.',
+     ]},
+
+    # --- Forms, news and payments ---
+    {'id': 'form', 'group': 'Forms, news and payments',
+     'title': 'Collect messages from visitors', 'action': 'insert:form',
+     'keywords': 'form contact email enquiry netlify formspree fields message',
+     'steps': [
+         '<b>Insert ▸ Forms &amp; Payments ▸ Form</b>, then drag out the area it is to '
+         'fill.',
+         'Double-click it to choose the fields and where the message goes — Netlify, '
+         'Formspree, or a plain email address.',
+         'There is no server to set up: the published page posts straight to whichever '
+         'of those you chose.',
+     ]},
+    {'id': 'popup-form', 'group': 'Forms, news and payments',
+     'title': 'Open a contact form in a pop-up', 'action': 'insert:popupform',
+     'keywords': 'popup modal dialog form button overlay contact',
+     'steps': [
+         '<b>Insert ▸ Forms &amp; Payments ▸ Popup Form</b> places a button; the form '
+         'opens over the page when it is clicked.',
+         'The fields and the submission options are the Form object’s, so anything '
+         'that works there works here.',
+     ]},
+    {'id': 'blog', 'group': 'Forms, news and payments',
+     'title': 'Start a blog or a news page', 'action': 'insert:newsfeed',
+     'keywords': 'blog news posts articles feed sub-pages updates journal',
+     'steps': [
+         'Make a page for the blog, then add each post as a <b>sub-page</b> of it — '
+         'drag the row under it in the <b>Site</b> panel.',
+         'On the blog page itself, <b>Insert ▸ Panels &amp; Lists ▸ News Feed</b> '
+         'lists those sub-pages automatically, newest first, each a card linking to '
+         'its post.',
+         '<b>Insert ▸ News from a Link</b> builds a post out of a web address — '
+         'heading, text and picture — so a story you want to point at is two clicks.',
+     ]},
+    {'id': 'payment', 'group': 'Forms, news and payments',
+     'title': 'Sell something from a page', 'action': 'insert:paypal',
+     'keywords': 'shop sell product price paypal stripe square buy cart donate',
+     'steps': [
+         '<b>Insert ▸ Forms &amp; Payments ▸ Product / Payment Button</b>, then drag '
+         'it out.',
+         'Give it a name, a price and a currency, up to two option lists (size, '
+         'colour), and postage and handling if they apply.',
+         'It publishes as PayPal’s own Buy Now or Add to Cart form, or as a Stripe or '
+         'Square checkout link — no server of your own either way.',
+     ]},
+
+    # --- Being found, and publishing ---
+    {'id': 'seo-all', 'group': 'Being found, and publishing',
+     'title': 'Fill in the search-engine details for every page', 'action': 'seo_auto',
+     'keywords': 'seo google search description keyword title automatic all pages',
+     'steps': [
+         '<b>SEO ▸ Auto-generate SEO for all pages</b> writes a title, a description '
+         'and a focus keyword for every page out of what is on it.',
+         'Then go through <b>SEO ▸ This Page’s SEO</b> for the handful of pages that '
+         'matter and write those by hand — an automatic description is a start, not an '
+         'answer.',
+     ]},
+    {'id': 'seo-site', 'group': 'Being found, and publishing',
+     'title': 'Set the site’s web address and sharing picture', 'action': 'seo_site',
+     'keywords': 'seo site wide address domain social sharing image twitter sitemap',
+     'steps': [
+         '<b>SEO ▸ Site-wide SEO</b> holds the base web address, the default sharing '
+         'picture, the social handle and the organisation details.',
+         'The base address is what the sitemap and the social tags are built from, so '
+         'it is worth filling in before the first publish rather than after it.',
+     ]},
+    {'id': 'preview-phone', 'group': 'Being found, and publishing',
+     'title': 'See the site as a phone sees it', 'action': 'prevwin',
+     'keywords': 'preview phone tablet mobile responsive width browser test',
+     'steps': [
+         '<b>Preview ▸ Preview as Website / Phone / Tablet</b> (F11) opens it in a '
+         'window here and switches widths without leaving the app.',
+         '<b>Preview ▸ Preview Site in Browser</b> (Shift+F12) opens the whole thing '
+         'in your real browser, which is the last check before publishing.',
+     ]},
+    {'id': 'publish-ftp', 'group': 'Being found, and publishing',
+     'title': 'Put the site online over FTP', 'action': 'publish',
+     'keywords': 'publish ftp ftps sftp upload host cpanel server live online',
+     'steps': [
+         'Click <b>Publish</b> on the menu bar. The files are written first; nothing '
+         'is uploaded until you choose one of the panels it then offers.',
+         'In <b>FTP / FTPS / SFTP — upload to your own web host</b>, click '
+         '<b>Upload via FTP / SFTP…</b> and give it the host, user name and folder '
+         'your host sent you.',
+         'The password is kept in your system keyring, not in the site file, and the '
+         'login can be tested before anything is sent.',
+         'Netlify, GitHub Pages and Cloudflare Pages are in the same dialog if you '
+         'would rather not run a host at all.',
+     ]},
+    {'id': 'publish-again', 'group': 'Being found, and publishing',
+     'title': 'Update a site that is already live', 'action': 'publish',
+     'keywords': 'republish update changes only netlify live again deploy stale',
+     'steps': [
+         '<b>Publish</b> again. A site already linked to Netlify is updated in place, '
+         'and only the changed files are sent.',
+         'Files the site no longer has are listed before anything is removed — the '
+         'published folder and the web host are offered separately, because they go '
+         'stale separately.',
+     ]},
+
+    # --- The window itself ---
+    {'id': 'align-things', 'group': 'The window itself',
+     'title': 'Line things up', 'action': 'snap',
+     'keywords': 'align distribute snap grid guides space evenly tidy straight',
+     'steps': [
+         'Turn on <b>View ▸ Snap to Grid</b> so edges jump together as you drag, and '
+         '<b>View ▸ Grid</b> to see what they are snapping to.',
+         'Select two or more objects, then pick one of <b>Arrange ▸ Align</b>.',
+         '<b>Space Evenly Across</b> and <b>Space Evenly Down</b> in that same submenu '
+         'even out the gaps between three or more.',
+     ]},
+    # The one recipe with no command behind it, and honestly so: "get a panel back"
+    # is a different tick under View for every panel, so a Do it button would have to
+    # guess which. It says that rather than offering a button that does nothing.
+    {'id': 'panel-back', 'group': 'The window itself',
+     'title': 'Get a panel back', 'action': '',
+     'keywords': 'panel studio missing gone hidden dock restore pin assets',
+     'steps': [
+         'Every studio panel is listed under <b>View ▸ Studio</b> — tick one to bring '
+         'it back.',
+         'The <b>Assets</b> button on the Standard toolbar shows and hides this panel.',
+         'If a whole side has collapsed to the window edge, tick <b>View ▸ Pin left '
+         'panel open</b> or <b>Pin right panels open</b>.',
+     ]},
 ]
+
+
+def howto_groups():
+    """The recipe groups, in the order the table gives them."""
+    out = []
+    for r in HOWTO_RECIPES:
+        if r['group'] not in out:
+            out.append(r['group'])
+    return out
+
+
+def howto_in(group):
+    """The recipes under `group`, in order."""
+    return [r for r in HOWTO_RECIPES if r['group'] == group]
+
+
+def howto_recipe(rid):
+    """The recipe with id `rid`, or None."""
+    return next((r for r in HOWTO_RECIPES if r['id'] == rid), None)
+
+
+def howto_search(query):
+    """Every recipe matching all of `query`'s words, across its title, group,
+    keywords and steps.
+
+    All the words and not any of them: "photo gallery" should land on the
+    gallery, and a two-word query that returned everything matching either word
+    would bury it under every recipe with a picture in it.
+    """
+    terms = (query or '').lower().split()
+    if not terms:
+        return []
+    out = []
+    for r in HOWTO_RECIPES:
+        hay = ' '.join([r['title'], r['group'], r['keywords']] + r['steps']).lower()
+        if all(t in hay for t in terms):
+            out.append(r)
+    return out
 
 
 class LinelessTree(QTreeWidget):
@@ -16323,6 +16625,11 @@ class MainWindow(QMainWindow):
         ins_act = {}
         for tid, label, *_ in [t for t in TOOLS if t[0] and t[0] not in ('pointer', 'hand', 'zoom')]:
             ins_act[tid] = self.act(label, lambda _=False, t=tid: self.insert_default(t), None, None)
+        # ...and into `self.a` under `insert:<tool>`, so there is ONE registry of
+        # commands in this window rather than one the menus can reach and one they
+        # cannot. The How to panel's recipes name these ids (JAN-928); nothing else
+        # about the menu changes, and the actions are the same objects it holds.
+        self.a.update({f'insert:{tid}': act for tid, act in ins_act.items()})
         qs_acts = [self.act(lbl, lambda _=False, k=k: self.insert_quickshape(k), None, None) for k, lbl in QUICKSHAPES[2:]]
         # Contact-details submenu: drops a text frame showing a field from Site Properties
         contact_acts = [self.act(lbl, lambda _=False, fk=fld: self.insert_contact(fk), None, None)
@@ -16347,10 +16654,11 @@ class MainWindow(QMainWindow):
                     a['list_decimal'], a['list_loweralpha'], a['list_upperalpha'],
                     a['list_lowerroman'], a['list_upperroman'], None, a['list_none']]
         head_sub = [a['head_none'], None] + [a[f'head{n}'] for n in range(1, 7)]
+        a['spell'] = self.act('Chec&k Spelling…', lambda: self.spell_dialog(), 'F7',
+                              ['tools-check-spelling', 'gtk-spell-check'])
         menu('F&ormat', [a['bold'], a['italic'], a['underline'], None, a['aleft'], a['acenter'], a['aright'], a['ajust'],
                          None, ('Heading', head_sub), ('Lists / Bullets', list_sub), None,
-                         a['story'],
-                         self.act('Chec&k Spelling…', lambda: self.spell_dialog(), 'F7', ['tools-check-spelling', 'gtk-spell-check']),
+                         a['story'], a['spell'],
                          a['pageprops']])
         al = [self.act(n, lambda _=False, k=k: self.align(k), None, ic) for k, n, ic in (
             ('left', 'Align Left Edges', 'align-horizontal-left'), ('hcenter', 'Align Centres Horizontally', 'align-horizontal-center'),
@@ -19589,12 +19897,14 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ Assets ▸ How to
     def _howto_section(self):
-        """The Assets panel's 'How to' block: a collapsible heading, a job picker and
-        the steps for the job picked (JAN-753).
+        """The Assets panel's 'How to' block: a collapsible heading, a search box, the
+        recipes grouped in a tree, their steps, and a button that runs the command the
+        chosen recipe is about (JAN-753, rebuilt by JAN-928).
 
-        Collapsed on open. A section that claimed 160px of a 196px-wide panel the first
-        time the app started would have answered Jan's note by taking the thumbnail grid
-        he uses every day, so the heading is always there and the body is one click.
+        Collapsed on first run. A section that claimed 240px of a 196px-wide panel the
+        first time the app started would have answered Jan's note by taking the thumbnail
+        grid he uses every day, so the heading is always there and the body is one click
+        — and after that it is whichever way he last left it (`howtoOpen`).
 
         The ▸/▾ checkable-QToolButton heading is the same idiom as the Fonts panel's
         groups, so the two read as the same control.
@@ -19615,17 +19925,45 @@ class MainWindow(QMainWindow):
         # measured at 188px and centred, against the Fonts headers' 150px and left.
         body = QWidget(); bl = QVBoxLayout(body)
         bl.setContentsMargins(0, 4, 0, 0); bl.setSpacing(4)
-        self.howto_pick = QComboBox()
-        self.howto_pick.setToolTip('Which job to show the steps for')
-        for title, _steps in HOWTO_TOPICS:
-            self.howto_pick.addItem(title)
-        self.howto_pick.currentIndexChanged.connect(self._howto_show)
-        bl.addWidget(self.howto_pick)
+        self.howto_search = QLineEdit()
+        self.howto_search.setPlaceholderText('What are you trying to do?')
+        self.howto_search.setClearButtonEnabled(True)
+        self.howto_search.setToolTip('Search the jobs by what you want to do — “shop”, '
+                                     '“phone”, “logo on every page”')
+        # Re-filled around whatever you were reading, not from the top: clearing the
+        # box after a search should put you back where you were, and a search that
+        # still contains the open recipe should leave it open.
+        self.howto_search.textChanged.connect(
+            lambda _='': self._howto_fill((self.howto_current() or {}).get('id', '')))
+        bl.addWidget(self.howto_search)
+        self.howto_tree = LinelessTree()
+        self.howto_tree.setHeaderHidden(True); self.howto_tree.setIndentation(16)
+        self.howto_tree.setToolTip('The jobs, grouped — pick one for its steps')
+        self.howto_tree.setMinimumHeight(96)
+        self._plainify(self.howto_tree)   # the Site panel's tree look, for the same reason
+        # ...and then one thing back off it. `flat_list` turns eliding OFF, because a
+        # page name or a style name cut to 'Abo...' is worse than a scroll bar. A recipe
+        # title is a sentence ("Let a visitor click a picture to see it full size") and
+        # this panel is 196px wide by default, so with no eliding every long row is
+        # simply cut mid-word with nothing to say so -- measured, at 196px, before this
+        # line went in. An ellipsis at least admits there is more, the whole title is
+        # the row's tooltip, and widening the dock gives it back in full. (Word wrap was
+        # tried first and does not help: the rows keep one line's height and elide
+        # anyway.)
+        self.howto_tree.setTextElideMode(Qt.ElideRight)
+        self.howto_tree.currentItemChanged.connect(lambda *_: self._howto_show())
+        bl.addWidget(self.howto_tree, 1)
         self.howto_steps = QTextBrowser()
         self.howto_steps.setOpenExternalLinks(True)
         self.howto_steps.setToolTip('The steps for the job chosen above, in the order to do them')
         self.howto_steps.setMinimumHeight(120)
-        bl.addWidget(self.howto_steps)
+        bl.addWidget(self.howto_steps, 1)
+        # What makes this worth having over a page of the manual: the recipe is a thing
+        # you can read AND a thing you can run. The button fires the very action the
+        # steps name, off `self.a`, so there is no second copy of the command here.
+        self.howto_do = QPushButton(ticon(['system-run', 'media-playback-start'], ''), 'Do it')
+        self.howto_do.clicked.connect(self._howto_run)
+        bl.addWidget(self.howto_do)
         guide = QPushButton(ticon(['help-contents', 'help-browser'], ''), 'The full guide')
         guide.setToolTip('Open the complete illustrated manual in a window you can print and enlarge')
         guide.clicked.connect(self.open_manual)
@@ -19634,21 +19972,83 @@ class MainWindow(QMainWindow):
         def toggle(open_):
             self.howto_hdr.setText(('▾ ' if open_ else '▸ ') + 'How to')
             body.setVisible(open_)
+            self.settings.setValue('howtoOpen', bool(open_))
         self.howto_hdr.toggled.connect(toggle)
         v.addWidget(self.howto_hdr); v.addWidget(body)
-        self._howto_show(0)
-        toggle(False)
+        self._howto_fill(self.settings.value('howtoTopic', '') or '')
+        was_open = self.settings.value('howtoOpen', False, type=bool)
+        self.howto_hdr.setChecked(was_open)
+        toggle(was_open)
         return box
 
-    def _howto_show(self, row):
-        """Put the steps for job `row` in the box under the picker."""
-        if not 0 <= row < len(HOWTO_TOPICS):
+    def howto_command(self, action):
+        """The QAction a recipe's `action` id names, or None when this build has no
+        such command (and None for the recipes that are something to read rather than
+        something to run, whose `action` is empty).
+
+        One lookup, used by both the Do it button and ``test_parity``'s census, so the
+        test is asking the same question the button asks."""
+        return (self.a or {}).get(action) if action else None
+
+    def _howto_fill(self, select=''):
+        """Rebuild the recipe tree for whatever is in the search box, and choose
+        `select` (a recipe id) if it is in there, else the first recipe.
+
+        Searching flattens the tree under one 'Matches' heading: somebody who typed
+        'paypal' wants the one recipe, not the group it happens to live in."""
+        query = self.howto_search.text().strip()
+        self.howto_tree.blockSignals(True)
+        self.howto_tree.clear()
+        if query:
+            node = QTreeWidgetItem(self.howto_tree, ['Matches'])
+            groups = [(node, howto_search(query))]
+        else:
+            groups = [(QTreeWidgetItem(self.howto_tree, [g]), howto_in(g))
+                      for g in howto_groups()]
+        chosen = None
+        for node, recipes in groups:
+            for r in recipes:
+                leaf = QTreeWidgetItem(node, [r['title']])
+                leaf.setData(0, Qt.UserRole, r['id'])
+                leaf.setToolTip(0, r['title'])
+                if chosen is None or r['id'] == select:
+                    chosen = leaf
+            node.setExpanded(True)
+        self.howto_tree.blockSignals(False)
+        if chosen is not None:
+            self.howto_tree.setCurrentItem(chosen)   # fires _howto_show
+        else:
+            self.howto_steps.setHtml(f'<p><i>Nothing matches “{esc(query)}”.</i></p>')
+            self.howto_do.setEnabled(False)
+            self.howto_do.setToolTip('Pick a job above first')
+
+    def howto_current(self):
+        """The recipe the tree is on, or None."""
+        it = self.howto_tree.currentItem()
+        return howto_recipe(it.data(0, Qt.UserRole)) if it is not None else None
+
+    def _howto_show(self):
+        """Put the chosen recipe's steps in the box, and arm (or explain) Do it."""
+        r = self.howto_current()
+        if r is None:
             return
-        title, steps = HOWTO_TOPICS[row]
-        items = ''.join(f'<li style="margin-bottom:5px">{s}</li>' for s in steps)
+        self.settings.setValue('howtoTopic', r['id'])
+        items = ''.join(f'<li style="margin-bottom:5px">{s}</li>' for s in r['steps'])
         self.howto_steps.setHtml(
-            f'<p style="margin:0 0 6px 0"><b>{title}</b></p>'
+            f'<p style="margin:0 0 6px 0"><b>{esc(r["title"])}</b></p>'
             f'<ol style="margin:0; -qt-list-indent:1">{items}</ol>')
+        act = self.howto_command(r['action'])
+        self.howto_do.setEnabled(act is not None)
+        self.howto_do.setToolTip(
+            f'Do it: {act.text().replace("&", "")}' if act is not None else
+            'This one is something to read rather than a single command')
+
+    def _howto_run(self):
+        """Do it: trigger the chosen recipe's command."""
+        r = self.howto_current()
+        act = self.howto_command(r['action']) if r else None
+        if act is not None:
+            act.trigger()
 
     def show_howto(self):
         """Help ▸ Tutorials: bring the Assets panel forward and open its How to section.
@@ -19662,8 +20062,8 @@ class MainWindow(QMainWindow):
         self.d_assets.setVisible(True)
         self.d_assets.raise_()
         self.howto_hdr.setChecked(True)
-        self.howto_pick.setFocus(Qt.OtherFocusReason)
-        self.hint('How to — pick a job in the Assets panel for the steps.')
+        self.howto_search.setFocus(Qt.OtherFocusReason)
+        self.hint('How to — search or pick a job in the Assets panel, then Do it.')
 
     # ------------------------------------------------------------ Assets panel
     def _set_asset_filter(self, fk):
