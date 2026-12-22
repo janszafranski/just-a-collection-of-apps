@@ -899,6 +899,47 @@ class LayoutItems(unittest.TestCase):
         self.assertEqual(int(out[20, 20, 3]), 255, 'the subject went with it')
         dlg.deleteLater()
 
+    def test_show_tinted_reddens_what_is_to_be_discarded_without_hiding_it(self):
+        """Three Serif tutorials (PagePlus, DrawPlus, WebPlus) teach the studio with
+        the same sentence: *"to get a better idea of the areas that are to be kept and
+        those that are to be discarded I can click the show tinted button -- areas
+        marked in red will be discarded"*. The checkerboard already said *that* a
+        pixel goes; the tint has to still show *what* goes, or it is a second way of
+        saying the same thing. So this reads the composite back and rejects both the
+        checkerboard grey and a flat red wash. The two views are checkboxes and not a
+        radio pair, which the last block holds."""
+        img = QImage(40, 40, QImage.Format_ARGB32)
+        img.fill(QColor('#ffffff'))
+        for y in range(12, 28):
+            for x in range(12, 28):
+                img.setPixelColor(x, y, QColor('#d02020'))
+        win = window()
+        dlg = W.CutoutStudio(win, img)
+        self.assertFalse(dlg.tint_cb.isChecked(), 'the first sight of the dialog is the picture')
+        self.assertEqual(dlg.tint_cb.text(), 'Show tinted', 'Serif names the control')
+        dlg._flood_discard(1, 1)
+
+        dlg.outline_cb.setChecked(False)
+        grey = [int(v) for v in dlg._composite()[1, 1, :3]]
+        self.assertEqual(grey[0], grey[1], 'untinted, the discarded corner is the checkerboard')
+
+        dlg.tint_cb.setChecked(True)
+        self.assertTrue(dlg.show_tinted, 'the checkbox did not reach the dialog')
+        corner = [int(v) for v in dlg._composite()[1, 1, :3]]
+        self.assertGreater(corner[0], corner[1], 'the discarded corner is not red at all')
+        self.assertNotEqual(corner, grey, 'the tint left the checkerboard showing')
+        self.assertNotEqual(corner, list(W.CUT_RED), 'the tint painted the picture out')
+        self.assertEqual([int(v) for v in dlg._composite()[20, 20, :3]], [208, 32, 32],
+                         'the tint spread onto the subject that is being kept')
+
+        dlg.outline_cb.setChecked(True)      # independent, not a radio pair
+        both = dlg._composite()
+        self.assertEqual([int(v) for v in both[12, 12, :3]], list(W.CUT_RED),
+                         'the outline went out when the tint came on')
+        self.assertEqual([int(v) for v in both[1, 1, :3]], corner,
+                         'the outline took the tint with it')
+        dlg.deleteLater()
+
     def test_a_panel_publishes_as_a_box_and_sits_behind_what_is_on_it(self):
         """p. 42. A panel is the X8 layout primitive the other two apps have no
         equivalent of: a styled div that groups the objects dropped on it."""
