@@ -1515,10 +1515,19 @@ that opens, so nobody chooses a file and watches it vanish.</li>
 <p>A <b>Google Map</b> shows an interactive map with a pin on your location &mdash; and it needs no API key.</p>
 {proc('add a map',
   'Choose the <b>Google Map</b> tool and drag out its size.',
-  'In the <b>Google Map</b> editor, type an address or place name and a label for the pin.',
+  'In the <b>Google Map</b> editor, type an address or place name.',
   'Set the zoom level, then click <b>OK</b>.')}
-{fig(dlg('Google Map'), 'The map editor: type an address, label the pin and choose a zoom level.')}
-{tip('Tick <b>Street view</b> to open the map at street level instead, so visitors can look around the address. It still needs no API key.')}"""),
+{fig(dlg('Google Map'), 'The map editor: type an address, add your pins and choose a zoom level.')}
+<p>If you have more than one place to show &mdash; a second shop, a venue and its car park, the stops on a
+walk &mdash; add them under <b>Map pins</b>. <b>Add</b> makes a new pin; give it a <b>name</b> and, if you
+like, a <b>caption</b> such as its opening hours, and type its address under <b>Place</b>. Press
+<b>Find</b> and WEBcreator looks the address up and remembers where it is. <b>Remove</b> deletes the
+selected pin, and <b>Up</b> and <b>Down</b> reorder them.</p>
+{note('With two or more pins the map shows all of them at once, each with its name and caption, and opens '
+      'zoomed out far enough that none is off the edge. It is drawn from OpenStreetMap rather than Google, '
+      'because Google will not show more than one pin without an API key &mdash; and an API key is exactly '
+      'what this object exists to do without. One pin is the Google map it has always been.')}
+{tip('Tick <b>Street view</b> to open the map at street level instead, so visitors can look around the address. It still needs no API key. Street view stands in one spot, so it shows the location at the top of the editor rather than the pin list.')}"""),
       ("The News Feed", f"""
 <p>A <b>News Feed</b> builds itself: it lists the sub-pages of the page it sits on, newest first, each as a
 card that links to the full story. Add a news story simply by adding a page under the News page &mdash; the

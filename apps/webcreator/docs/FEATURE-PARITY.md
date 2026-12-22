@@ -683,6 +683,9 @@ it asks the one question the ids cannot answer, which is whether two boxes with
       a name"*, which is the part of the map object people actually use.
       Evidence:
       `InteractiveObjects.test_a_google_map_publishes_an_embed_for_the_place_and_no_api_key`.
+      <br>**This box was half-ticked until JAN-930** — see `E-09`. The label was
+      one string and the videos describe a *section* of markers, so a site with
+      two shops could not be drawn at all.
 - [x] `E-04` **Street view on the map object** — videos `CdhBO4vrkAc`, `VNk5KHv1ziI` and `7IDqx3ra9VQ`, all three of which advertise *"an interactive Google map with street view if you want it"*, and `7IDqx3ra9VQ` shows the setting. A tick in the map's own dialog; `layer=c` is the keyless embed's own panorama mode, so **the one thing that made X8's map need an API key is still not needed here**. That pairing is the case, and it is asserted both ways round — off emits no `layer=c`, on emits it and still emits no `key=` — because a build that turned street view on unconditionally would pass either assertion alone. The editor placeholder says *"Street view · …"* instead of *"Map · …"* so the canvas does not claim to be showing the thing it is not. Evidence: `InteractiveObjects.test_the_map_can_open_in_street_view_and_still_needs_no_api_key`.
 - [x] `E-05` Rollover graphics (p. 75): both images published, and the swap
       <br>The hover image has to be published as a file of its own or the swap
@@ -710,6 +713,44 @@ it asks the one question the ids cannot answer, which is whether two boxes with
       not a flourish — so the case asserts `prefers-reduced-motion` on every
       effect, and asserts an unanimated page carries no hook at all. Evidence:
       `InteractiveObjects.test_a_scroll_animation_publishes_its_hook_and_honours_reduced_motion`.
+- [x] `E-09` **Several named map pins, each with a caption** — and still no API key
+      <br>Three videos narrate the same sequence: *"use the map controls to add a
+      marker — click in the **map markers** section, click on the map where you
+      would like to add your marker… give your marker a name and caption"*. A
+      repeatable section, not a field. `E-03` had one optional string, so a
+      business with two locations, a walking route, or a venue plus its car park
+      had nothing to put them in.
+      <br>**The keyless promise and several pins are in genuine tension, and the
+      measurement is the reason this is not a Google map.** Measured 2026-12-22:
+      the Static Maps API answers two `markers=` with `403 You must use an API
+      key`, and `/maps/d/embed` needs a `mid` that only exists for a map
+      hand-built inside somebody's **My Maps** — a Google account plus a pin list
+      maintained outside WEBcreator, which is worse than the key `E-03` exists to
+      avoid. Google's free `q=` embed carries exactly one query and nothing adds a
+      second pin to it. So two or more pins publish as a small slippy map over
+      OpenStreetMap's raster tiles: no key, no account, no CDN and no library —
+      this publisher has never emitted an external `<script src=>`. The markup is
+      the pin list as a real `<ol>`, so the names and captions read without
+      JavaScript and are in the page for a search engine; the script moves it
+      off-screen (not `display:none`, so a screen reader keeps it) and draws the
+      map from it. OpenStreetMap's attribution is in the markup and not left to
+      the script, because it is a licence condition.
+      <br>**Nought or one pin, and street view, are byte-for-byte unchanged** — a
+      panorama stands in one spot, and a label both finds a place and names it
+      where bare coordinates do not. A site saved before this still carries one
+      `marker` string, which reads as a one-entry list and republishes identically.
+      <br>Four cases, because four different things could each silently reduce this
+      to one pin: the publisher
+      (`test_a_map_with_two_shops_publishes_both_pins_and_survives_a_save`, which
+      also round-trips the list through the real `write`/`load_path`), the dialog
+      (`test_the_map_dialog_adds_a_second_pin_and_publishes_what_was_typed` — a
+      `markers` list no dialog can fill is still a map that takes one pin),
+      street view (`test_street_view_stays_a_google_panorama_even_with_several_pins`)
+      and the reflow (`test_a_multi_pin_map_keeps_a_box_when_the_page_reflows` —
+      every part of the drawn map is absolutely positioned, so with the `height:auto`
+      a responsive publish gives it the box measured **0px** and the map was
+      invisible on every site; found by rendering the published page, not by
+      reading it).
 
 ## F. Smart objects  (guide ch. 6, p. 79)
 
