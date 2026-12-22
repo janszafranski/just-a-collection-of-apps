@@ -9085,6 +9085,8 @@ def page_html(site, page, img):
                 r += 'display:none;'                                   # decorative framing — drop on mobile
             elif t == 'gallery':
                 r += f'aspect-ratio:{o["w"]:g}/{o["h"]:g};'            # keep a box for the absolute-positioned slides
+            elif t == 'map':
+                r += f'aspect-ratio:{o["w"]:g}/{o["h"]:g};'            # the Google embed brings no box of its own
             elif t == 'youtube':
                 r += 'aspect-ratio:16/9;'
             elif t in ('text', 'artistic', 'button') and not o.get('fill') and _lum(o.get('color', '#222')) > 0.62:
