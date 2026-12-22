@@ -120,34 +120,16 @@ fi
 # Asked BEFORE the merge when possible, so --dry-run can answer it, and
 # re-asked after: the merge commit is what actually landed and a PR can be
 # merged by somebody else between these two lines.
-PAYLOAD_LIST=""
-for candidate in app/packaging/installed-paths packaging/installed-paths; do
-    [ -r "$candidate" ] && { PAYLOAD_LIST="$candidate"; break; }
-done
+#
+# The reading of the manifest is in `installed-payload.sh` beside this script,
+# shared with `installed-vs-landed.sh`, which asks the same question about a
+# different pair of commits. One reader and not two: two readers of one list
+# are the same hazard as two lists, and the first time they disagreed here it
+# would be a build that was skipped and a card that was closed.
+# shellcheck source=installed-payload.sh
+. "$SELF/installed-payload.sh"
 
-#: Echo the changed paths that reach an installed build, or nothing.
-#:
-#: Whole path components only — `app/src` must match `app/src/Dock.cpp` and
-#: must NOT match `app/srcgen/x`. A substring test does the second one and a
-#: `==` test does neither, and both failures are silent in the direction that
-#: skips an install.
-payload_changes() { # payload_changes <from> <to>
-    local from="$1" to="$2" changed entry
-    changed="$(git diff --name-only "$from" "$to" 2>/dev/null)"
-    [ -n "$changed" ] || return 0
-    if [ -z "$PAYLOAD_LIST" ]; then
-        # No manifest in this repository, so the honest answer is "everything
-        # might be installed" rather than "nothing is". Erring towards an
-        # unnecessary install, which costs four minutes; the other way costs
-        # another of these eleven cards.
-        printf '%s\n' "$changed"
-        return 0
-    fi
-    while IFS= read -r entry; do
-        case "$entry" in ''|'#'*) continue ;; esac
-        printf '%s\n' "$changed" | grep -E "^${entry}(/|$)" || true
-    done < <(sed -e 's/[[:space:]]*$//' "$PAYLOAD_LIST")
-}
+payload_changes() { installed_payload_changes "$REPO" "$1" "$2"; }
 
 if [ "$DRY" = 1 ]; then
     say "would merge PR #$PR, fast-forward main, then:"
@@ -182,7 +164,7 @@ say "main: ${BEFORE:0:7} -> ${AFTER:0:7}"
 
 CHANGES="$(payload_changes "$BEFORE" "$AFTER" | sort -u)"
 if [ -z "$CHANGES" ]; then
-    say "nothing that reaches an installed build changed (per $PAYLOAD_LIST). No reinstall needed."
+    say "nothing that reaches an installed build changed (per $(installed_payload_manifest "$REPO" "$AFTER" || echo 'no manifest in this repository')). No reinstall needed."
     say "landed: $(git log --oneline "$BEFORE..$AFTER" | head -1)"
     exit 0
 fi
