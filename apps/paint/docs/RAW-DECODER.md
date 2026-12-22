@@ -67,7 +67,9 @@ Successfully installed rawpy-0.28.0        # 3.0 MB, one wheel, no build
   array's description and the as-shot white balance — which a subprocess would
   only expose as text to be parsed.
 * Wheels for manylinux, Windows and macOS with LibRaw bundled, so `install.ps1`
-  gets it from the same one-line `pip install` that `install.sh` does.
+  and `install.sh` both get it from `pip install rawpy` — though *which
+  interpreter* pip is asked about turned out not to be a free choice. See
+  "Where the wheel goes" below.
 
 ### 2. Shelling out to `dcraw`
 
@@ -141,6 +143,45 @@ not. A sweep of the whole of `/home/jan`, one filesystem, for 26 of the 27
 extensions in `RAW_SUFFIXES` (all but the generic `.raw`, which would have hit
 things that are not photographs) returns **nothing at all**, and `~/psp-archive`
 is 184 `.psp` and 45 `.pspimage`, which is PaintShop Pro.
+
+## Where the wheel goes
+
+Added 22 December 2026 (JAN-926), because the paragraph above was written as if
+`pip install rawpy` were a thing that works, and on this machine it is not:
+
+```
+$ python3 -m pip install rawpy
+error: externally-managed-environment
+```
+
+CachyOS marks the system Python externally managed, which every current Arch,
+Fedora and Debian-13-era distro does, and PEP 668 makes pip refuse **before it
+opens a socket**. `install.sh` was sending both optional installs to
+`/dev/null` and reporting the failure as *"not installed (offline?)"* — so the
+measured state of Jan's own install was `HAS_RAWPY is False`, `HAS_CV2 is
+False`, Import Raw unable to open a raw file, and a message blaming a network
+that was working.
+
+So the decoder does not go into the system Python at all. When pip refuses,
+`install.sh` builds `$APPDIR/venv` with `--system-site-packages` — the system
+PySide6, Pillow and NumPy still import from inside it, and only
+`opencv-python-headless` and `rawpy` are added on top — and then points the
+installed launcher at that interpreter, because an `import rawpy` that works
+for the installer and not for the app is worth nothing. Measured here after the
+change: `rawpy 0.28.0 / LibRaw 0.22.2` importable from `~/.local/bin/paint`'s
+own interpreter.
+
+Two things follow for anyone reading a failure message:
+
+* **"(offline?)" is gone.** A failed optional install now prints pip's own last
+  lines. PEP 668 is handled rather than reported; anything else is quoted.
+* **The app's advice names the installer**, not `pip install rawpy`
+  (`RAWPY_ADVICE` in `paint.py`). The bare pip line could not be followed on
+  the distro this app is developed on.
+
+There is no PEP 668 marker on a python.org Windows install, so `install.ps1`
+needs no private environment for this — it only stopped discarding pip's output
+and guessing.
 
 ## No raw file on this machine, and what the suite does about it
 
