@@ -121,6 +121,19 @@
 # conservative answer it replaces. This does not reason; it runs the installer
 # twice and hashes the result.
 #
+# A conservative verdict has to be reported in conservative words (JAN-939).
+# Splitting the verdict left both branches printing their path list under one
+# sentence, `missing from the machine:` — true of the emitted files the output
+# stage compared byte for byte, and false of the source paths the input stage
+# matched, because the path those findings led with is `tools/install-common.sh`,
+# which every manifest lists as a TRIGGER and which no installer copies or ever
+# should. A card was opened and carried across two agents on the reading that a
+# shared installer had failed to reach Jan's machine. Nothing had. So the two
+# lists are labelled by which question answered them; see GAP_LABEL below. The
+# lesson is the one this file keeps relearning one level further on each time:
+# the care that goes into not being red on the ordinary case is wasted if the
+# sentence beside the verdict still claims more than the verdict knows.
+#
 # What it costs, measured 22 December 2026: twelve emissions covering all six
 # behind applications, 8.9 s, no compiler and no build lock. Only the collection
 # can answer it — `tools/emit-payload.sh` exists here and not in graphicartist or
@@ -413,6 +426,11 @@ for stamp in "$XDGS_DATA_HOME"/*/"$ISG_STAMP_NAME"; do
         gap="$(installed_payload_changes "$repo" "$commit" "$landed" "$app" | sort -u)"
         touched="$gap"
         installs="nothing"
+        # What the list printed with the finding actually IS. The two branches
+        # below answer two different questions and for three weeks both were
+        # printed under the same sentence, "missing from the machine" — see
+        # GAP_LABEL at the printing site for what that cost.
+        gap_label="installed paths the gap changes"
 
         # The input says something installed changed. Before that becomes a
         # verdict, ask the output: re-emit this application's payload at both
@@ -427,14 +445,38 @@ for stamp in "$XDGS_DATA_HOME"/*/"$ISG_STAMP_NAME"; do
             if emitted="$(installed_payload_emit_diff "$repo" "$commit" "$landed" "$app")"; then
                 gap="$emitted"
                 installs="nothing different"
+                gap_label="missing from the machine"
                 [ -n "$gap" ] || note_once \
                     "$app: the $behind commit(s) touch $(printf '%s' "$touched" | tr '\n' ' ') — re-emitted at both commits the payload is identical, so nothing on the machine differs"
             fi
         fi
 
         if [ -n "$gap" ] || [ "$STRICT" = 1 ]; then
-            FINDINGS+=("$app: installed ${commit:0:7}, $behind commit(s) behind origin/main (${landed:0:7}) — reinstall from $repo
-       missing from the machine: $(printf '%s' "$gap" | tr '\n' ' ')")
+            # GAP_LABEL. Say which question this list answers, because the two
+            # are not the same claim and the stronger one is only earned in one
+            # branch.
+            #
+            # `installed_payload_emit_diff` names FILES IT EMITTED and compared
+            # byte for byte, so "missing from the machine" is a measurement.
+            # `installed_payload_changes` names REPOSITORY SOURCE PATHS that the
+            # manifest matched — a trigger, deliberately conservative, and for a
+            # path that is sourced rather than copied it is not a statement about
+            # the machine at all. Every manifest here lists
+            # `tools/install-common.sh` because the installer reads it; nothing
+            # installs it and nothing ever should.
+            #
+            # Printing that path under "missing from the machine" is what JAN-939
+            # is: a card opened, triaged and carried across two agents on the
+            # reading that a shared installer had failed to reach Jan's machine.
+            # It had not. The sweep had said something it could not know, and
+            # JAN-938's emit stage — which fixed the VERDICT — left the sentence
+            # beside it untouched. A conservative verdict reported in absolute
+            # words is a false red one level further on, which is the fault this
+            # whole file keeps relearning.
+            detail=""
+            [ -n "$gap" ] && detail="
+       $gap_label: $(printf '%s' "$gap" | tr '\n' ' ')"
+            FINDINGS+=("$app: installed ${commit:0:7}, $behind commit(s) behind origin/main (${landed:0:7}) — reinstall from $repo$detail")
             LINES+=("$(printf '%-16s %-9s %s' "$app" "BEHIND $behind" "${commit:0:7} -> ${landed:0:7}")")
         else
             # The gap is real and is said out loud; it is not a finding. See
