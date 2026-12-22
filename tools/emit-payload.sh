@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 # emit-payload.sh — build one application's payload into a throwaway tree, and
 # say what it consists of.
 #
@@ -104,8 +104,12 @@ emit_payload_manifest() { # emit_payload_manifest <tree>
 
 if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
     set -uo pipefail
+    # From line 2 to the first line that is not a comment. `installed-vs-landed.sh`
+    # stops its own copy of this at `set -uo pipefail`, which this file no longer
+    # has at the top — see above — so it stops at the end of the comment block
+    # instead, which is the thing it actually means.
     [ "$#" -eq 2 ] || {
-        sed -n '/^set -uo pipefail/q; 2,$p' "${BASH_SOURCE[0]}" >&2
+        sed -n '2,${/^#:/q;/^[^#]/q;p;}' "${BASH_SOURCE[0]}" >&2
         exit 2
     }
     emit_payload "$1" "$2" || exit $?
