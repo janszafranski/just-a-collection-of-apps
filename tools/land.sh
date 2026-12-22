@@ -10,6 +10,11 @@
 # changed something that actually reaches an installed build — builds and
 # installs it, then proves the install is what landed.
 #
+# In a repository that ships several applications it asks and answers that
+# question per application, against that application's own manifest, its own
+# stamp and its own installer, and installs only the ones whose payload the gap
+# changed. See "one application or seven" below; that is JAN-951.
+#
 # Why this exists
 # ---------------
 # Eleven cards, JAN-186 through JAN-932, all of them "the installed build is N
@@ -94,6 +99,10 @@ NAME="$(basename "$(git remote get-url origin 2>/dev/null | sed 's/\.git$//')")"
 #: where seven payloads are stamped independently and `paint` is routinely
 #: newer than its six siblings, the comparison is made against the one that is
 #: furthest behind and nothing is missed.
+#:
+#: In a multi-application repository every DECISION below is now made per
+#: application against that application's own stamp, so this is the headline
+#: and the "is anything of this installed at all" test, not the comparison.
 installed_commit_for() { # installed_commit_for <repo>
     local repo="$1" stamp payload commit oldest="" stamp_name="$ISG_STAMP_NAME"
     for stamp in "$XDGS_DATA_HOME"/*/"$stamp_name"; do
@@ -108,6 +117,102 @@ installed_commit_for() { # installed_commit_for <repo>
         fi
     done
     [ -n "$oldest" ] && printf '%s\n' "$oldest"
+}
+
+# --- one application or seven -------------------------------------------------
+# Everything below works on UNITS: the things in this repository that have a
+# manifest, an installer and an installed commit of their own.
+#
+#   a single-application repository   one unit with no name. The manifest at
+#                                     `app/packaging/installed-paths` or
+#                                     `packaging/installed-paths`, the
+#                                     installer at `./install.sh`. graphicartist
+#                                     and pagedesigner, which this script was
+#                                     written against and is correct for.
+#   the collection                    one unit per `apps/<id>`, each with its
+#                                     own `packaging/installed-paths` (JAN-913),
+#                                     its own `install.sh` and its own stamp.
+#
+# This is JAN-951. `land.sh` asked `installed_payload_changes` with no `<app>`,
+# so in the one repository that holds seven manifests it found none of them, and
+# the documented conservative fallback echoed the whole diff — `docs/sitemap.xml`
+# and `tools/test-install-guard.sh` among 52 paths on `--dry-run 167`. It then
+# died on `[ -x ./install.sh ]`, which has never existed here: installing in the
+# collection is `apps/<id>/install.sh`, seven of them. So every collection merge
+# that touched a payload stopped at that line, and on 22 December 2026 `draw`,
+# `pagecreator` and `webcreator` were on Jan's machine without `draw.py`,
+# `pagecreator.py` and four WEBcreator files that had landed.
+
+#: Echo the applications this repository ships at <commit> — the directories
+#: under `apps/` that carry their own manifest. Nothing at all for a repository
+#: that keeps one manifest at the top.
+#:
+#: Read out of the commit and not off disk, for the reason
+#: `installed_payload_changes` reads the manifest out of the commit: this clone
+#: is routinely shared with another run's worktree, and a landing that installed
+#: an application because somebody else had left a directory for it lying around
+#: would be the worst kind of wrong here.
+payload_apps() { # payload_apps <commit>
+    git -C "$REPO" ls-tree -r --name-only "$1" -- apps 2>/dev/null |
+        sed -n 's|^apps/\([^/]*\)/packaging/installed-paths$|\1|p' |
+        LC_ALL=C sort -u
+}
+
+#: Fill UNITS from <commit>: one entry per application, or a single empty entry
+#: meaning "this repository, as a whole".
+resolve_units() { # resolve_units <commit>
+    local unit
+    UNITS=()
+    while IFS= read -r unit; do
+        [ -n "$unit" ] && UNITS+=("$unit")
+    done < <(payload_apps "$1")
+    [ "${#UNITS[@]}" -gt 0 ] || UNITS=("")
+}
+
+#: Set FROM to the commit <unit>'s payload is installed from and return 0; or
+#: set FROM_NOTE to why there is no answer, and return 1.
+#:
+#: Per application the stamp is `$XDGS_DATA_HOME/<app>/$ISG_STAMP_NAME`.
+#: `installed-vs-landed.sh` reads the same file and takes the application's id
+#: from that directory's name, which is what makes `<app>` here, `apps/<app>` in
+#: the repository and the payload directory on the machine one name.
+#:
+#: Two ways to have no answer and they are not the same sentence: an application
+#: nobody has installed, and one installed from a commit this clone does not
+#: have — `paint` was exactly the second on the run that produced the sweep. Both
+#: mean this landing leaves it alone; only one of them means it is not there.
+unit_before() { # unit_before <unit>
+    FROM=""
+    FROM_NOTE=""
+    [ -n "$1" ] || { FROM="$BEFORE"; return 0; }
+    FROM="$(install_source_stamp_field "$XDGS_DATA_HOME/$1" commit)"
+    if [ -z "$FROM" ]; then
+        FROM_NOTE="nothing of it is installed with an $ISG_STAMP_NAME stamp, so there is no 'before' to compare against"
+        return 1
+    fi
+    if ! git -C "$REPO" rev-parse --verify --quiet "$FROM^{commit}" >/dev/null 2>&1; then
+        FROM_NOTE="it is installed from ${FROM:0:7}, which is not a commit in $REPO — never pushed, or the clone it came from is gone — so there is nothing to compare it against"
+        FROM=""
+        return 1
+    fi
+    return 0
+}
+
+#: Echo <unit>'s installer, as a path to run from $REPO.
+unit_installer() { # unit_installer <unit>
+    if [ -n "$1" ]; then printf './apps/%s/install.sh\n' "$1"; else printf './install.sh\n'; fi
+}
+
+#: Echo where <unit> would say which flags its installs carry, best first.
+unit_flag_files() { # unit_flag_files <unit>
+    if [ -n "$1" ]; then printf 'apps/%s/packaging/install-flags\n' "$1"
+    else printf 'app/packaging/install-flags\npackaging/install-flags\n'; fi
+}
+
+#: Echo "<unit>: " for an application, nothing for a whole repository, so that
+#: every line below reads as one sentence in both shapes.
+unit_prefix() { # unit_prefix <unit>
+    [ -n "$1" ] && printf '%s: ' "$1"
 }
 
 # Preconditions, stated rather than worked around. Everything below installs
@@ -176,7 +281,7 @@ fi
 # shellcheck source=installed-payload.sh
 . "$SELF/installed-payload.sh"
 
-payload_changes() { installed_payload_changes "$REPO" "$1" "$2"; }
+payload_changes() { installed_payload_changes "$REPO" "$1" "$2" "${3-}"; }
 
 if [ "$DRY" = 1 ]; then
     say "would merge PR #$PR, fast-forward main, then:"
@@ -207,18 +312,25 @@ if [ "$DRY" = 1 ]; then
     # "No installed path changed" and "I could not read one of these commits"
     # are the same empty output, and only one of them is safe to act on.
     TARGET="${HEAD_SHA:-origin/main}"
-    if ! CHANGES="$(payload_changes "$BEFORE" "$TARGET")"; then
-        warn "cannot answer that: $REPO has no object for $TARGET, so nothing has been compared against the installed ${BEFORE:0:7}."
-        warn "fetch it (git fetch origin pull/${PR:-N}/head) and ask again. This is not 'no reinstall needed'."
-        exit 1
-    fi
-    CHANGES="$(printf '%s\n' "$CHANGES" | sort -u)"
-    if [ -n "$CHANGES" ]; then
-        printf '   install, because these reach an installed build:\n'
-        printf '%s\n' "$CHANGES" | sed 's/^/     /'
-    else
-        printf '   not install — nothing it changes reaches an installed build.\n'
-    fi
+    resolve_units "$TARGET"
+    for unit in "${UNITS[@]}"; do
+        if ! unit_before "$unit"; then
+            printf '   not install%s — %s.\n' "${unit:+ $unit}" "$FROM_NOTE"
+            continue
+        fi
+        if ! CHANGES="$(payload_changes "$FROM" "$TARGET" "$unit")"; then
+            warn "cannot answer that: $REPO has no object for $TARGET, so nothing has been compared against the installed ${FROM:0:7}."
+            warn "fetch it (git fetch origin pull/${PR:-N}/head) and ask again. This is not 'no reinstall needed'."
+            exit 1
+        fi
+        CHANGES="$(printf '%s\n' "$CHANGES" | sort -u)"
+        if [ -n "$CHANGES" ]; then
+            printf '   install%s, because these reach an installed build:\n' "${unit:+ $unit}"
+            printf '%s\n' "$CHANGES" | sed 's/^/     /'
+        else
+            printf '   not install%s — nothing it changes reaches an installed build.\n' "${unit:+ $unit}"
+        fi
+    done
     exit 0
 fi
 
@@ -240,22 +352,60 @@ if [ "$BEFORE" = "$AFTER" ]; then
 fi
 say "installed ${BEFORE:0:7} -> landed ${AFTER:0:7}"
 
-# Both commits are readable here — `installed_commit_for` verified $BEFORE and
-# $AFTER is origin/main after a fetch — so this decline should never fire. It is
-# checked anyway because the cost of it firing silently is the install being
-# skipped, which is the fault this script was written to end.
-if ! CHANGES="$(payload_changes "$BEFORE" "$AFTER")"; then
-    die "could not compare the installed ${BEFORE:0:7} against the landed ${AFTER:0:7} in $REPO. main has moved and nothing has been installed; do not close the card."
-fi
-CHANGES="$(printf '%s\n' "$CHANGES" | sort -u)"
-if [ -z "$CHANGES" ]; then
-    say "nothing that reaches an installed build changed (per $(installed_payload_manifest "$REPO" "$AFTER" || echo 'no manifest in this repository')). No reinstall needed."
+# --- what has to be installed, and of what ------------------------------------
+# One pass over the units, asked and answered before anything is installed, so
+# that a repository which cannot finish the landing says so while the machine is
+# still untouched rather than half way through its seven applications.
+resolve_units "$AFTER"
+INSTALL_UNITS=()
+for unit in "${UNITS[@]}"; do
+    # No usable 'before', so there is no gap for this landing to close. Not
+    # fatal, and not something to install either: the sweep at the end reads
+    # stamps and would not mention it, and a landing that decided on its own to
+    # put a never-installed application into Jan's menu would be making a
+    # different decision from the one it was asked for.
+    if ! unit_before "$unit"; then
+        warn "$(unit_prefix "$unit")$FROM_NOTE. This landing is leaving it alone."
+        continue
+    fi
+
+    # Both commits are readable here — `unit_before` verified $FROM and $AFTER
+    # is origin/main after a fetch — so this decline should never fire. It is
+    # checked anyway because the cost of it firing silently is the install being
+    # skipped, which is the fault this script was written to end.
+    if ! CHANGES="$(payload_changes "$FROM" "$AFTER" "$unit")"; then
+        die "could not compare the installed ${FROM:0:7} against the landed ${AFTER:0:7} in $REPO. main has moved and nothing has been installed; do not close the card."
+    fi
+    CHANGES="$(printf '%s\n' "$CHANGES" | sort -u)"
+    if [ -z "$CHANGES" ]; then
+        say "$(unit_prefix "$unit")nothing that reaches an installed build changed (per $(installed_payload_manifest "$REPO" "$AFTER" "$unit" || echo 'no manifest in this repository')). No reinstall needed."
+        continue
+    fi
+
+    # Installed from something `main` does not carry. Installing `main` over it
+    # takes that work off the machine, which is JAN-407's shape and has happened
+    # to Jan twice, so it is said out loud and left alone — the sweep at the end
+    # reports it as AHEAD or DIVERGED, which is the right card and not this one.
+    if ! git merge-base --is-ancestor "$FROM" "$AFTER" 2>/dev/null; then
+        warn "$(unit_prefix "$unit")installed ${FROM:0:7}, which is not an ancestor of the landed ${AFTER:0:7} — that work is on Jan's machine and not on main. Land it; this will NOT install main over it."
+        continue
+    fi
+
+    say "$(unit_prefix "$unit")this touches the installed payload:"
+    printf '%s\n' "$CHANGES" | sed 's/^/     /'
+
+    # Checked here and not at the install itself, so that a missing installer
+    # stops the landing with nothing installed instead of with three of seven
+    # applications done.
+    INSTALLER="$(unit_installer "$unit")"
+    [ -x "$INSTALLER" ] || die "no $INSTALLER in $REPO, so this cannot finish the landing. Install by hand and say so on the card."
+    INSTALL_UNITS+=("$unit")
+done
+
+if [ "${#INSTALL_UNITS[@]}" -eq 0 ]; then
     say "landed: $(git log --oneline "$BEFORE..$AFTER" | head -1)"
     exit 0
 fi
-
-say "this touches the installed payload:"
-printf '%s\n' "$CHANGES" | sed 's/^/     /'
 
 # --- build ----------------------------------------------------------------------
 # Each project's own entry point, because each one knows its own targets and
@@ -294,23 +444,27 @@ fi
 # A landing step must not change the label as a side effect of installing. The
 # repository is the only thing that knows which flags its installs carry, so it
 # says so in `packaging/install-flags`, one per line, beside `installed-paths`
-# and read the same way. Absent means none, which is right for pagedesigner and
-# for the collection.
-INSTALL_FLAGS=()
-for candidate in app/packaging/install-flags packaging/install-flags; do
-    [ -r "$candidate" ] || continue
-    while IFS= read -r flag; do
-        case "$flag" in ''|'#'*) continue ;; esac
-        INSTALL_FLAGS+=("$flag")
-    done < <(sed -e 's/[[:space:]]*$//' "$candidate")
-    say "install flags, from $candidate: ${INSTALL_FLAGS[*]-(none)}"
-    break
-done
+# and read the same way — and so, per application, in
+# `apps/<id>/packaging/install-flags`, beside that application's own manifest.
+# Absent means none, which is right for pagedesigner and for all seven of the
+# collection's applications today.
+for unit in "${INSTALL_UNITS[@]}"; do
+    INSTALL_FLAGS=()
+    while IFS= read -r candidate; do
+        [ -r "$candidate" ] || continue
+        while IFS= read -r flag; do
+            case "$flag" in ''|'#'*) continue ;; esac
+            INSTALL_FLAGS+=("$flag")
+        done < <(sed -e 's/[[:space:]]*$//' "$candidate")
+        say "install flags, from $candidate: ${INSTALL_FLAGS[*]-(none)}"
+        break
+    done < <(unit_flag_files "$unit")
 
-[ -x ./install.sh ] || die "no ./install.sh in $REPO, so this cannot finish the landing. Install by hand and say so on the card."
-say "installing"
-./install.sh ${INSTALL_FLAGS[@]+"${INSTALL_FLAGS[@]}"} \
-    || die "install.sh failed. main has moved and Jan's machine has not."
+    INSTALLER="$(unit_installer "$unit")"
+    say "installing${unit:+ $unit}"
+    "$INSTALLER" ${INSTALL_FLAGS[@]+"${INSTALL_FLAGS[@]}"} \
+        || die "$INSTALLER failed. main has moved and Jan's machine has not."
+done
 
 # --- prove it ------------------------------------------------------------------
 # The whole point. `install.sh` returning 0 is not the claim being made here —
