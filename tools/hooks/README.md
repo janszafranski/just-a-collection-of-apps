@@ -393,6 +393,37 @@ one line with the measurement beside it. That is the direction to fail in: the
 failure this is all built against is a guard nobody runs. `check-hints.py` is
 not a hypothetical here — that is exactly how it got its line.
 
+## The guards run with no bytecode cache, and that is not housekeeping
+
+`tools/hooks/pre-push` exports `PYTHONDONTWRITEBYTECODE=1` before it runs
+anything, and `tools/check-all.py` sets the same variable for every guard and
+deletes every `__pycache__` in the checkout before the first one starts.
+
+That is a correctness measure and not a tidy-up. Most guards do not read an
+app's source, they `exec_module` it, and CPython's default bytecode cache is
+keyed on `(mtime, size)` alone — so a source file edited and put back inside one
+second, with the edit happening to be size-neutral, keeps the cache from before
+the edit and the guard then runs code that is in no commit and in no working
+file. Mutate-and-revert is exactly how a guard is driven red, which is the right
+way to test one, so this is not a corner case in this fleet: it is the normal
+technique meeting an unsound cache.
+
+On JAN-959 it cost four runs before anyone read the `.pyc`, and it went wrong
+in both directions — `check-site-fresh.py` red against a tree that was provably
+correct, and `check-shot-coverage.py` green while running a generator with a cap
+removed. Nothing a person would look at shows it: `git status` is clean,
+`git diff` is empty, `git grep` finds nothing, and the only artefact is inside
+`tools/__pycache__`. A false red teaches people `--no-verify`; a false green
+teaches nobody anything, which is worse.
+
+The reasoning in full, with the measurement, is in `tools/check-all.py`'s "A
+stale bytecode cache can make every one of them lie", and
+`tools/test-bytecode-cache.py` breaks both halves on purpose (JAN-966). What
+neither reaches is a guard run by hand — `python3 tools/check-site-fresh.py`
+still writes a cache. Drive one in a loop with
+`tools/check-all.py --only <part-of-its-name> --verbose`, which is what the hook
+prints when a guard goes red and which comes through the sweep.
+
 ## Deleting a branch does not wait for the guards
 
 `git push origin :topic` pushes no commits, so there is no tree to check. The
