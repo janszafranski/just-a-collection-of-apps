@@ -10918,7 +10918,17 @@ def page_html(site, page, img):
 
         def _shape_of(o, t):
             """The overrides a reflowed object needs whichever band it is in, now that
-            its drawn height has gone to `auto`."""
+            its drawn height has gone to `auto`.
+
+            PAGEcreator publishes the same pass over the same object types from its own
+            `_shape_of`, and the two are kept arm for arm in step by
+            `tools/check-reflow-parity.py`, which fails when they disagree about a type
+            both applications have. Where they differ on purpose, PAGEcreator's copy
+            carries the `reflow-parity:` annotations saying why — read those before
+            changing an arm here, because an arm added here without one there is a
+            red guard, by design: the two copies drifted far enough by JAN-947 that one
+            defect had to be found twice, three days apart (JAN-945, then JAN-946).
+            """
             if t == 'shape':
                 return 'display:none;'                                 # decorative framing — drop on reflow
             if t in ('gallery', 'slider'):
