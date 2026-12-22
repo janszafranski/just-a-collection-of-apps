@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+# land.sh — merge a pull request and put what it changed on Jan's machine.
+#
+#   cd ~/src/graphicartist && tools/land.sh 68
+#   tools/land.sh --no-merge           the PR is already merged; do the rest
+#   tools/land.sh --dry-run 68         say what it would do and stop
+#
+# Run from the canonical clone of the repository the PR is against, on `main`,
+# with a clean tree. It merges, fast-forwards `main`, and — only when the merge
+# changed something that actually reaches an installed build — builds and
+# installs it, then proves the install is what landed.
+#
+# Why this exists
+# ---------------
+# Eleven cards, JAN-186 through JAN-932, all of them "the installed build is N
+# commits behind `main`", all of them closed by somebody reinstalling by hand,
+# and none of them leaving behind anything that would do it again. The reason
+# the fault keeps coming back is that **merging and installing are two
+# decisions**, and the second one is made by whoever happens to look at Jan's
+# screen next. On 22 December 2026 that gap was 11 commits wide and two of them
+# were dock fixes Jan had reported himself (JAN-908, JAN-910), so from where he
+# sits those cards were closed and nothing changed.
+#
+# This makes it one decision. Landing a payload change either installs it or
+# fails saying it did not.
+#
+# What it deliberately does NOT do
+# --------------------------------
+# **It does not install on every merge.** Most merges here are tests, CI,
+# documentation or tooling, and a 150 MB Qt link on this box takes the
+# machine-wide build lock and queues every other build behind it (JAN-376). A
+# landing step that cost four minutes of everybody else's time on a README
+# change is one that gets bypassed the first week. So the trigger is
+# `installed-paths` — the checked-in, commented list in each repository of
+# exactly which paths reach an installed build, already read by `install.sh`
+# and by `app/CMakeLists.txt`.
+#
+# `installed-paths` and not a glob of `app/src/**`, `app/resources/**` and
+# `install.sh`: that glob misses `assets/`, `data/`, `spec/`, `VERSION` and
+# `app/CMakeLists.txt`, every one of which is compiled into the binary, and it
+# would be a fourth list that has to agree with three others and is edited
+# separately from all of them.
+#
+# **It does not decide whether to merge.** `gh pr merge` is what the board's
+# own rules already say to do with a green PR of your own; this does not add
+# any authority, it only refuses to merge one that is not actually ready, so a
+# red or conflicted PR is not turned into a half-landed one.
+#
+# Here, in the collection, and not copied into each repository: the collection
+# is where this suite's shared machine-level tooling lives and the Qt projects
+# already reach into it for `xdg-session-paths.sh`. The reasoning is written
+# out at the top of `pagedesigner/tools/session-paths.sh` — a second copy is a
+# second thing to be right, and the first time the two disagree the
+# disagreement is silent. Each repository carries a three-line finder instead.
+set -uo pipefail
+
+SELF="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+say()  { printf '\033[1;36m::\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m!!\033[0m %s\n' "$*" >&2; }
+die()  { printf '\033[1;31mxx\033[0m %s\n' "$*" >&2; exit 1; }
+
+MERGE=1
+DRY=0
+PR=""
+for arg in "$@"; do
+    case "$arg" in
+        --no-merge) MERGE=0 ;;
+        --dry-run) DRY=1 ;;
+        -h|--help) sed -n '/^set -uo pipefail/q; 2,$p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -*) die "unknown option: $arg" ;;
+        *) PR="$arg" ;;
+    esac
+done
+[ "$MERGE" = 0 ] || [ -n "$PR" ] || die "which pull request? (or --no-merge, if it is already merged)"
+
+# --- where are we ------------------------------------------------------------
+REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || die "not in a git repository."
+cd -- "$REPO"
+NAME="$(basename "$(git remote get-url origin 2>/dev/null | sed 's/\.git$//')")"
+[ -n "$NAME" ] || die "$REPO has no origin remote."
+
+# Preconditions, stated rather than worked around. Everything below installs
+# FROM this tree, and `install.sh` replaces the whole application rather than
+# just the change this branch made to it — so installing from a tree that is
+# not `main`, or that has edits in it, puts something other than what landed on
+# the machine. That is JAN-368 and it has taken four applications off this
+# machine once already. install.sh's own guard would refuse most of it; this
+# refuses earlier, where the message can still be useful.
+BRANCH="$(git rev-parse --abbrev-ref HEAD)"
+[ "$BRANCH" = main ] || die "this checkout is on '$BRANCH', not main. Land from the canonical clone on main — everything below installs from this tree."
+DIRT="$(git status --porcelain)"
+[ -z "$DIRT" ] || die "this checkout has uncommitted changes:
+$(printf '%s\n' "$DIRT" | head -5 | sed 's/^/    /')
+Land from a clean tree — an install from this one would stamp a commit onto bytes that are not that commit's."
+
+# --- is the PR actually ready -------------------------------------------------
+BEFORE="$(git rev-parse origin/main)"
+if [ "$MERGE" = 1 ]; then
+    command -v gh >/dev/null || die "gh is not on PATH."
+    read -r STATE MERGEABLE MERGESTATE BASE <<EOF
+$(gh pr view "$PR" --repo "janszafranski/$NAME" \
+    --json state,mergeable,mergeStateStatus,baseRefName \
+    --jq '[.state,.mergeable,.mergeStateStatus,.baseRefName] | @tsv' 2>/dev/null)
+EOF
+    [ -n "${STATE:-}" ] || die "could not read PR #$PR of janszafranski/$NAME."
+    [ "$STATE" = OPEN ] || die "PR #$PR is $STATE, not OPEN."
+    [ "$BASE" = main ] || die "PR #$PR is against '$BASE', not main."
+    case "$MERGEABLE/$MERGESTATE" in
+        MERGEABLE/CLEAN) ;;
+        */DIRTY)   die "PR #$PR has conflicts. Rebase it onto main, then land it. Not a question for anyone else." ;;
+        */BEHIND)  die "PR #$PR is behind main. Update the branch, then land it." ;;
+        */BLOCKED) die "PR #$PR is blocked — a required check is red or still running. Fix the check, then land it." ;;
+        *) die "PR #$PR is $MERGEABLE/$MERGESTATE, which is not something to merge." ;;
+    esac
+    say "PR #$PR of $NAME is MERGEABLE/CLEAN against main."
+fi
+
+# --- what would a merge change ------------------------------------------------
+# Asked BEFORE the merge when possible, so --dry-run can answer it, and
+# re-asked after: the merge commit is what actually landed and a PR can be
+# merged by somebody else between these two lines.
+PAYLOAD_LIST=""
+for candidate in app/packaging/installed-paths packaging/installed-paths; do
+    [ -r "$candidate" ] && { PAYLOAD_LIST="$candidate"; break; }
+done
+
+#: Echo the changed paths that reach an installed build, or nothing.
+#:
+#: Whole path components only — `app/src` must match `app/src/Dock.cpp` and
+#: must NOT match `app/srcgen/x`. A substring test does the second one and a
+#: `==` test does neither, and both failures are silent in the direction that
+#: skips an install.
+payload_changes() { # payload_changes <from> <to>
+    local from="$1" to="$2" changed entry
+    changed="$(git diff --name-only "$from" "$to" 2>/dev/null)"
+    [ -n "$changed" ] || return 0
+    if [ -z "$PAYLOAD_LIST" ]; then
+        # No manifest in this repository, so the honest answer is "everything
+        # might be installed" rather than "nothing is". Erring towards an
+        # unnecessary install, which costs four minutes; the other way costs
+        # another of these eleven cards.
+        printf '%s\n' "$changed"
+        return 0
+    fi
+    while IFS= read -r entry; do
+        case "$entry" in ''|'#'*) continue ;; esac
+        printf '%s\n' "$changed" | grep -E "^${entry}(/|$)" || true
+    done < <(sed -e 's/[[:space:]]*$//' "$PAYLOAD_LIST")
+}
+
+if [ "$DRY" = 1 ]; then
+    say "would merge PR #$PR, fast-forward main, then:"
+    HEAD_SHA="$(gh pr view "$PR" --repo "janszafranski/$NAME" --json headRefOid --jq .headRefOid 2>/dev/null)"
+    CHANGES="$(payload_changes "$BEFORE" "${HEAD_SHA:-origin/main}" | sort -u)"
+    if [ -n "$CHANGES" ]; then
+        printf '   install, because these reach an installed build:\n'
+        printf '%s\n' "$CHANGES" | sed 's/^/     /'
+    else
+        printf '   not install — nothing it changes reaches an installed build.\n'
+    fi
+    exit 0
+fi
+
+# --- merge --------------------------------------------------------------------
+if [ "$MERGE" = 1 ]; then
+    gh pr merge "$PR" --repo "janszafranski/$NAME" --merge \
+        || die "gh pr merge failed for #$PR. Nothing has been installed."
+    say "merged #$PR."
+fi
+
+git fetch --quiet origin main || die "could not fetch origin/main."
+git merge --ff-only origin/main >/dev/null \
+    || die "local main would not fast-forward to origin/main. Sort that out first — an install from here would not be what landed."
+AFTER="$(git rev-parse origin/main)"
+
+if [ "$BEFORE" = "$AFTER" ]; then
+    warn "origin/main did not move. Nothing to install."
+    exit 0
+fi
+say "main: ${BEFORE:0:7} -> ${AFTER:0:7}"
+
+CHANGES="$(payload_changes "$BEFORE" "$AFTER" | sort -u)"
+if [ -z "$CHANGES" ]; then
+    say "nothing that reaches an installed build changed (per $PAYLOAD_LIST). No reinstall needed."
+    say "landed: $(git log --oneline "$BEFORE..$AFTER" | head -1)"
+    exit 0
+fi
+
+say "this touches the installed payload:"
+printf '%s\n' "$CHANGES" | sed 's/^/     /'
+
+# --- build ----------------------------------------------------------------------
+# Each project's own entry point, because each one knows its own targets and
+# its own generated files. Never a bare `cmake --build`: on this box that is
+# one compiler per core, one `cc1plus` translation unit here was measured at
+# 998 MB, and the whole machine has ~7.4 GB to share between every agent run,
+# the server and Postgres. Both routes below are capped at 2 and take the same
+# machine-wide lock at /var/tmp/paperclip-build.lock (JAN-376, JAN-529).
+LOCK="${PAPERCLIP_BUILD_LOCK:-/var/tmp/paperclip-build.lock}"
+if [ -x tools/run-app.sh ]; then
+    say "building (tools/run-app.sh --check — takes the machine-wide build lock itself)"
+    CMAKE_BUILD_PARALLEL_LEVEL=2 PAPERCLIP_BUILD_TMPDIR="${PAPERCLIP_BUILD_TMPDIR:-/var/tmp/paperclip-build-tmp}" \
+        tools/run-app.sh --check || die "the build failed. Nothing has been installed; main has moved."
+elif [ -f CMakeLists.txt ]; then
+    say "building (cmake --build build -j2 under $LOCK)"
+    [ -d build ] || cmake -S . -B build || die "cmake configure failed."
+    flock "$LOCK" cmake --build build -j2 \
+        || die "the build failed. Nothing has been installed; main has moved."
+else
+    say "no compiled target in this repository; going straight to install."
+fi
+
+# --- install ----------------------------------------------------------------------
+[ -x ./install.sh ] || die "no ./install.sh in $REPO, so this cannot finish the landing. Install by hand and say so on the card."
+say "installing"
+./install.sh || die "install.sh failed. main has moved and Jan's machine has not."
+
+# --- prove it ------------------------------------------------------------------
+# The whole point. `install.sh` returning 0 is not the claim being made here —
+# the claim is that what Jan runs is now what landed, and that is a different
+# sentence, which is what nine of these eleven cards got wrong.
+say "checking"
+[ -x "$SELF/installed-vs-landed.sh" ] || \
+    die "installed-vs-landed.sh is not beside this script, so nothing has checked the result."
+
+# This project only. A neighbouring project nobody has installed for a
+# fortnight is a real finding and its own card; it is not a reason to call this
+# landing incomplete, and a landing step that fails on somebody else's drift is
+# one people stop running.
+"$SELF/installed-vs-landed.sh" --repo "$REPO" --no-fetch \
+    || die "landed, built and installed, and what is installed is still not what landed. Do not close the card."
+say "landed and installed: ${AFTER:0:7} is what Jan runs."
+
+# And the rest of the machine, as a note. Free, now that we are here, and it is
+# the only moment in the day when somebody is definitely reading.
+if ! REST="$("$SELF/installed-vs-landed.sh" --no-fetch 2>&1)"; then
+    printf '\n'
+    warn "while you are here — other applications on this machine are not what landed:"
+    printf '%s\n' "$REST" | sed -n 's/^  - /     - /p' >&2
+fi
