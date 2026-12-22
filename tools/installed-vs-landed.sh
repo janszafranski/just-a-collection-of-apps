@@ -192,7 +192,16 @@ repo_from_stamp_source() { # repo_from_stamp_source <payload dir>
     git -C "$source" rev-parse --show-toplevel 2>/dev/null
 }
 
-#: Echo the repository to ask about an installed payload: `<repo>\t<note>`.
+#: Set REPO_RESOLVED and REPO_RESOLVED_NOTE for an installed payload; return
+#: non-zero when no repository can be named.
+#:
+#: Through globals and not through stdout, which was the first version and cost
+#: seven network round-trips a run: the caller read it with `read … < <(…)`,
+#: which is a subshell, so `refresh()`'s "once per repository" bookkeeping was
+#: discarded every iteration. Nine applications, seven of them from one
+#: repository, meant seven redundant fetches of the same remote — and the
+#: parent then saw an empty REFRESHED and reported every one of them as "not
+#: refreshed" about a ref it had just refreshed.
 #:
 #: By PROJECT NAME and not by which clone happens to hold the object, which was
 #: this script's first and wrong answer. `paint` is installed from a commit
@@ -203,6 +212,8 @@ repo_from_stamp_source() { # repo_from_stamp_source <payload dir>
 #: needed.
 resolve_repo() { # resolve_repo <commit> <payload dir>
     local commit="$1" payload="$2" source found name canonical=""
+    REPO_RESOLVED=""
+    REPO_RESOLVED_NOTE=""
     source="$(repo_from_stamp_source "$payload")"
     found="$(clone_with_commit "$commit")"
 
@@ -218,7 +229,7 @@ resolve_repo() { # resolve_repo <commit> <payload dir>
     if [ -n "$canonical" ]; then
         refresh "$canonical" || true
         if git -C "$canonical" rev-parse --verify --quiet "$commit^{commit}" >/dev/null 2>&1; then
-            printf '%s\t\n' "$canonical"
+            REPO_RESOLVED="$canonical"
             return 0
         fi
         # The canonical clone does not have the commit even after a fetch, so
@@ -231,16 +242,16 @@ resolve_repo() { # resolve_repo <commit> <payload dir>
         for tree in "$found" "$source"; do
             [ -n "$tree" ] && [ "$tree" != "$canonical" ] || continue
             git -C "$tree" rev-parse --verify --quiet "$commit^{commit}" >/dev/null 2>&1 || continue
-            printf '%s\t%s\n' "$tree" \
-                "answered out of $tree, not $canonical, which does not have ${commit:0:7}"
+            REPO_RESOLVED="$tree"
+            REPO_RESOLVED_NOTE="answered out of $tree, not $canonical, which does not have ${commit:0:7}"
             return 0
         done
-        printf '%s\t\n' "$canonical"
+        REPO_RESOLVED="$canonical"
         return 0
     fi
 
-    [ -n "$found" ] && { printf '%s\t\n' "$found"; return 0; }
-    [ -n "$source" ] && { printf '%s\t\n' "$source"; return 0; }
+    [ -n "$found" ] && { REPO_RESOLVED="$found"; return 0; }
+    [ -n "$source" ] && { REPO_RESOLVED="$source"; return 0; }
     return 1
 }
 
@@ -294,11 +305,13 @@ for stamp in "$XDGS_DATA_HOME"/*/"$ISG_STAMP_NAME"; do
         continue
     fi
 
-    if ! IFS=$'\t' read -r repo repo_note < <(resolve_repo "$commit" "$payload"); then
+    if ! resolve_repo "$commit" "$payload"; then
         FINDINGS+=("$app: installed from ${commit:0:7} ($branch), which is not a commit in any repository under $SRCROOT — it was never pushed, or the clone it came from is gone, so there is nothing to compare it against")
         LINES+=("$(printf '%-16s %-9s %s' "$app" "UNKNOWN" "${commit:0:7} ($branch) is in no clone here")")
         continue
     fi
+    repo="$REPO_RESOLVED"
+    repo_note="$REPO_RESOLVED_NOTE"
     if [ -n "$ONLY" ] && [ "$(repo_name "$repo")" != "$(repo_name "$ONLY")" ]; then
         continue
     fi
@@ -311,7 +324,7 @@ for stamp in "$XDGS_DATA_HOME"/*/"$ISG_STAMP_NAME"; do
     # silently.
     case "$REFRESHED" in
         *"[$repo]"*) ;;
-        *) note_once "origin/main in $(basename "$repo") was not refreshed; its tip is from $(git -C "$repo" log -1 --format=%cr origin/main 2>/dev/null)" ;;
+        *) note_once "origin/main in $(basename "$repo") was not refreshed; its tip is $(git -C "$repo" log -1 --format=%ci origin/main 2>/dev/null)" ;;
     esac
 
     landed="$(git -C "$repo" rev-parse --verify --quiet origin/main 2>/dev/null)"
