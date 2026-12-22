@@ -9092,6 +9092,87 @@ def page_html(site, page, img):
             r, g, b = (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
             return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
+        def _shape_of(o, t):
+            """The overrides a reflowed object needs now that its drawn height has gone
+            to `auto`.
+
+            Kept arm for arm in step with WEBcreator's `_shape_of`, which is the same
+            pass over the same object types published by the sibling application:
+            `tools/check-reflow-parity.py` fails when the two disagree about a type
+            both applications have, unless a `reflow-parity:` annotation below says
+            why. The two copies had drifted far enough by JAN-947 that one defect had
+            to be found twice, three days apart (JAN-945, then JAN-946).
+
+            Additive and not the if/elif chain this was until JAN-947. With no `button`
+            or `artistic` arm the chain was equivalent; the moment one was added, an
+            arm above the contrast chip would have taken a light headline's chip away
+            with it.
+            """
+            if t == 'shape':
+                return 'display:none;'                                 # decorative framing — drop on reflow
+            if t == 'gallery':
+                return f'aspect-ratio:{o["w"]:g}/{o["h"]:g};'          # keep a box for the absolute-positioned slides
+            if t == 'youtube':
+                return 'aspect-ratio:16/9;'
+            if t == 'map':
+                # Either way a map publishes it brings no box of its own: the Google
+                # embed falls back to an iframe's default intrinsic 150px, and with
+                # `place` still empty the bare div measures 0 and the map is gone
+                # outright. A map drawn 640x420 published 600x150 at a 600px window
+                # (JAN-946, measured — the editor never reflows, so this is only ever
+                # visible on a published page).
+                return f'aspect-ratio:{o["w"]:g}/{o["h"]:g};'
+            r = ''
+            if t in ('button', 'nav'):
+                # Chrome, not text flow: height:auto collapses a button onto its own
+                # line box. A button drawn 180x46 published 180x18 at a 375px window,
+                # and a nav drawn 420x72 published 375x44 — the burger's own content
+                # height, so the floor is inert at the 40px a nav is drawn at by
+                # default and bites on any nav taller than that (JAN-947, measured).
+                # Keep the drawn height as a floor; it still grows if the label wraps.
+                r += f'min-height:{o["h"]:g}px;'
+            if t == 'artistic':
+                # `.obj-artistic{white-space:nowrap}` with `overflow:hidden` over it, so
+                # a headline drawn wider than the viewport is one unwrappable line cut
+                # off at the frame edge — Jan's §4a complaint, in our own output. An
+                # artistic drawn 720x74 reading "Joinery made to last" published 375px
+                # wide against 400px of text at a 375px window: the tail thrown away,
+                # silently. In a reflow it wraps and the frame grows to hold it. A
+                # headline drawn narrower than the viewport is untouched, because
+                # `max-width` pins the frame at its drawn width and nothing narrows
+                # (both measured, JAN-947).
+                r += 'white-space:normal;overflow:visible;'
+            if t in ('text', 'artistic', 'button') and not o.get('fill') and _lum(o.get('color', '#222')) > 0.62:
+                # Light text that relied on a now-hidden backing shape for contrast —
+                # give it its own dark chip so it stays legible.
+                r += 'background:rgba(0,0,0,.55);padding:12px;border-radius:6px;'
+            return r
+
+        # Where this copy of the pass legitimately differs from WEBcreator's, and why.
+        # `tools/check-reflow-parity.py` reads these: an annotation whose divergence has
+        # gone is as much a fault there as a divergence with no annotation, so a line
+        # here cannot outlive its reason.
+        #
+        # reflow-parity: slider -- PAGEcreator has no slider object type. There is no
+        #   'slider' in DEF, nothing emits obj-slider, and every `slider` in this file
+        #   is a QSlider in the editor's own chrome. WEBcreator's `gallery, slider` arm
+        #   has nothing here to keep in step with, and a dead arm would say otherwise.
+        # reflow-parity: tablet-band -- WEBcreator reflows in two bands, this reflows in
+        #   one, and for a print document that is the answer rather than a gap. Above
+        #   BRK the scale JS fits the whole fixed canvas to the window and loses
+        #   nothing: an A4 Landscape page (1123px) at a 900px window measures every
+        #   object at 0.80 of its drawn size, document scrollWidth == innerWidth,
+        #   nothing clipped (JAN-947, measured). WEBcreator's band instead goes fluid
+        #   and holds text at its authored size, which deliberately breaks the design's
+        #   vertical rhythm — a trade a website wants and a page proof does not. The
+        #   band is also only 33px wide (761..793) on the A4 portrait page tpl_blank
+        #   makes, though 362px on A4 Landscape and wider still on a poster, so its
+        #   narrowness is not on its own the argument.
+        # reflow-parity: breakpoint -- BRK is 760 here and settable 320..1600 from
+        #   WEBcreator's Publish ▸ Responsive. A dialog a print application's publish
+        #   path does not have, not a divergence in this pass: both copies read one BRK
+        #   and emit one band boundary from it.
+
         # #oN maps 1:1 to objs in order (lift() numbers them in emission order), so we can
         # emit per-object mobile overrides keyed by the same ids.
         mob = []
@@ -9099,20 +9180,7 @@ def page_html(site, page, img):
             o = objs[idx]; N = idx + 1; t = o['type']
             # Cap each object at its design width so narrow text and small icons don't
             # balloon to full screen; wide objects still fill the viewport.
-            r = f'order:{rank};max-width:{o["w"]:g}px;'
-            if t == 'shape':
-                r += 'display:none;'                                   # decorative framing — drop on mobile
-            elif t == 'gallery':
-                r += f'aspect-ratio:{o["w"]:g}/{o["h"]:g};'            # keep a box for the absolute-positioned slides
-            elif t == 'map':
-                r += f'aspect-ratio:{o["w"]:g}/{o["h"]:g};'            # the Google embed brings no box of its own
-            elif t == 'youtube':
-                r += 'aspect-ratio:16/9;'
-            elif t in ('text', 'artistic', 'button') and not o.get('fill') and _lum(o.get('color', '#222')) > 0.62:
-                # Light text that relied on a now-hidden backing shape for contrast —
-                # give it its own dark chip so it stays legible.
-                r += 'background:rgba(0,0,0,.55);padding:12px;border-radius:6px;'
-            mob.append(f'#o{N}{{{r}}}')
+            mob.append(f'#o{N}{{order:{rank};max-width:{o["w"]:g}px;{_shape_of(o, t)}}}')
         # The slide-in sidebar is tinted with the site's own background colour (so it reads
         # as part of the site, not a white slab); text/divider colours flip with its luminance.
         side_bg = site.get('bg') or bg or '#ffffff'
