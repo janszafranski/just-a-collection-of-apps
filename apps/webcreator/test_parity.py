@@ -2649,6 +2649,196 @@ class Assets(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------
+# K2. The How to panel  (JAN-928)
+# --------------------------------------------------------------------------
+
+class HowTo(unittest.TestCase):
+    """The Assets panel's How to recipes.
+
+    The point of the rebuild is that a recipe is a thing you can read *and* a
+    thing you can run, so the case that matters is the action census: every
+    ``action`` id in the table names a command this window really has. A table
+    of steps that quietly point at commands nobody wired is exactly the fault
+    ``tools/check-howto.py`` was written for, one level further in.
+    """
+
+    def test_every_recipe_action_names_a_command_this_window_really_has(self):
+        """The one assertion the card asks for: the table is not empty, and
+        every action id resolves. ``howto_command`` is the lookup the Do it
+        button itself uses, so this asks the question the button asks."""
+        win = window()
+        self.assertTrue(W.HOWTO_RECIPES, 'the How to table is empty')
+        missing = [r['id'] for r in W.HOWTO_RECIPES
+                   if r['action'] and win.howto_command(r['action']) is None]
+        self.assertEqual(missing, [], f'recipes naming a command that does not exist: {missing}')
+        # And the empty-action escape hatch is not being used to dodge the
+        # census: a recipe with no command at all is allowed (it is something
+        # to read), but they are the exception and not the table.
+        runnable = [r for r in W.HOWTO_RECIPES if r['action']]
+        self.assertGreater(len(runnable), len(W.HOWTO_RECIPES) * 2 // 3,
+                           'most recipes should be runnable, not just readable')
+
+    def test_every_recipe_is_whole_and_sits_in_a_group(self):
+        """ids unique, groups ordered, two steps minimum, and at least one
+        ``<b>`` naming a control the reader can go and find -- the same floor
+        ``tools/check-howto.py`` holds the content to, asserted here as well so
+        a broken table fails the suite and not only the sweep."""
+        ids = [r['id'] for r in W.HOWTO_RECIPES]
+        self.assertEqual(len(ids), len(set(ids)), 'two recipes share an id')
+        for r in W.HOWTO_RECIPES:
+            self.assertIn(r['group'], W.howto_groups(), r['id'])
+            self.assertGreaterEqual(len(r['steps']), 2, r['id'])
+            self.assertTrue(any('<b>' in s for s in r['steps']),
+                            f"{r['id']} names no control the reader can find")
+            self.assertTrue(r['keywords'].strip(), r['id'])
+            self.assertIs(W.howto_recipe(r['id']), r)
+        # The groups partition the table: every recipe is in exactly one.
+        self.assertEqual(sum(len(W.howto_in(g)) for g in W.howto_groups()),
+                         len(W.HOWTO_RECIPES))
+
+    def test_searching_wants_all_the_words_and_not_any_of_them(self):
+        """'photo gallery' should land on the gallery. An any-word search would
+        bury it under every recipe with a picture in it, which is the failure
+        mode that makes a search box worse than the drop-down it replaced."""
+        hits = [r['id'] for r in W.howto_search('photo gallery')]
+        self.assertIn('gallery', hits)
+        self.assertLess(len(hits), 5, hits)
+        self.assertEqual(W.howto_search('ftp')[0]['id'], 'publish-ftp')
+        self.assertEqual(W.howto_search(''), [])
+        self.assertEqual(W.howto_search('no such thing here'), [])
+        # Searched across the keywords too, not only the words we happened to
+        # write in the steps: 'shop' and 'mobile' are what somebody types.
+        self.assertIn('payment', [r['id'] for r in W.howto_search('shop')])
+        self.assertIn('preview-phone', [r['id'] for r in W.howto_search('mobile')])
+
+    def test_the_tree_groups_the_recipes_and_the_search_box_narrows_it(self):
+        win = window()
+        win.howto_search.setText('')
+        tree = win.howto_tree
+        self.assertEqual([tree.topLevelItem(i).text(0) for i in range(tree.topLevelItemCount())],
+                         W.howto_groups())
+        self.assertEqual(sum(tree.topLevelItem(i).childCount()
+                             for i in range(tree.topLevelItemCount())),
+                         len(W.HOWTO_RECIPES))
+        win.howto_search.setText('ftp')
+        self.assertEqual(tree.topLevelItemCount(), 1)
+        self.assertEqual(tree.topLevelItem(0).text(0), 'Matches')
+        self.assertEqual(win.howto_current()['id'], 'publish-ftp')
+        # Nothing matching says so rather than showing an empty box, and Do it
+        # goes dead because there is nothing chosen to do.
+        win.howto_search.setText('zzzz')
+        self.assertEqual(tree.topLevelItem(0).childCount(), 0)
+        self.assertIn('Nothing matches', win.howto_steps.toPlainText())
+        self.assertFalse(win.howto_do.isEnabled())
+        win.howto_search.setText('')
+
+    def test_clearing_the_search_puts_you_back_on_what_you_were_reading(self):
+        """The tree is rebuilt around the open recipe, not from the top. Typing
+        and then clearing is the commonest thing anybody does to a search box,
+        and losing your place each time is what makes one worse than the
+        drop-down it replaced."""
+        win = window()
+        win.howto_search.setText('')
+        win._howto_fill('blog')
+        win.howto_search.setText('blog')          # still a match: stays put
+        self.assertEqual(win.howto_current()['id'], 'blog')
+        win.howto_search.setText('')
+        self.assertEqual(win.howto_current()['id'], 'blog')
+        win.howto_search.setText('ftp')           # not a match: falls to the first
+        self.assertEqual(win.howto_current()['id'], 'publish-ftp')
+        win.howto_search.setText('')
+        self.assertEqual(win.howto_current()['id'], 'publish-ftp')
+
+    def test_do_it_runs_the_command_the_chosen_recipe_describes(self):
+        """Driven, not asserted about: the button is clicked and the object the
+        command inserts is read off the page. 'Change the words on the page'
+        runs ``insert:text``, which is the one recipe command that finishes
+        without a dialog, so it is the one a headless case can follow through."""
+        win = window()
+        win.set_site(W.tpl_blank('HowTo'))
+        win.goto_page(win.site['pages'][0]['id'])
+        win.howto_search.setText('')
+        win._howto_fill('edit-words')
+        self.assertEqual(win.howto_current()['id'], 'edit-words')
+        self.assertTrue(win.howto_do.isEnabled())
+        self.assertIn('Do it', win.howto_do.toolTip())
+        before = len(win.page()['objects'])
+        win.howto_do.click()
+        objs = win.page()['objects']
+        self.assertEqual(len(objs), before + 1)
+        self.assertEqual(objs[-1]['type'], 'text')
+
+    def test_an_action_this_build_has_not_got_resolves_to_nothing(self):
+        """What arms and disarms Do it. The negative is driven, because an id
+        that silently resolved to *something* would make the census above
+        vacuous."""
+        win = window()
+        self.assertIsNone(win.howto_command(''))
+        self.assertIsNone(win.howto_command('no-such-command'))
+        self.assertIsNone(win.howto_command('insert:no-such-tool'))
+        self.assertIsNotNone(win.howto_command('publish'))
+
+    def test_a_recipe_with_no_single_command_says_so_instead_of_doing_nothing(self):
+        """The dead-button fault in miniature. 'Get a panel back' is a different
+        tick under View for every panel, so it has no action -- and Do it has to
+        go dead *and say why*. A button that is enabled and does nothing is
+        exactly what Jan reported about Help ▸ Tutorials."""
+        win = window()
+        readable = [r for r in W.HOWTO_RECIPES if not r['action']]
+        self.assertTrue(readable, 'the read-only branch has nothing to drive it')
+        win.howto_search.setText('')
+        win._howto_fill(readable[0]['id'])
+        self.assertEqual(win.howto_current()['id'], readable[0]['id'])
+        self.assertFalse(win.howto_do.isEnabled())
+        self.assertIn('read', win.howto_do.toolTip())
+
+    def test_a_new_session_opens_on_the_recipe_the_last_one_was_reading(self):
+        """Persisted across sessions, measured by building a second window --
+        the only honest reading of 'across sessions' in one process. The two
+        keys are written by the panel itself (choosing a recipe writes
+        ``howtoTopic``; the heading writes ``howtoOpen``), so this sets them
+        the way a previous session would have left them and then asks a fresh
+        window what it opens on."""
+        win = window()
+        keep = (win.settings.value('howtoTopic', ''), win.settings.value('howtoOpen'))
+        try:
+            win.howto_search.setText('')
+            win._howto_fill('publish-ftp')
+            self.assertEqual(win.settings.value('howtoTopic'), 'publish-ftp',
+                             'choosing a recipe did not record which one')
+            win.howto_hdr.setChecked(True)
+            self.assertIs(win.settings.value('howtoOpen', False, type=bool), True)
+            win.settings.sync()
+            fresh = W.MainWindow()
+            try:
+                self.assertEqual(fresh.howto_current()['id'], 'publish-ftp')
+                self.assertTrue(fresh.howto_hdr.isChecked(),
+                                'a session that left the section open came back shut')
+            finally:
+                fresh.close(); fresh.deleteLater()
+        finally:
+            win.settings.setValue('howtoTopic', keep[0])
+            if keep[1] is None:
+                win.settings.remove('howtoOpen')
+            else:
+                win.settings.setValue('howtoOpen', keep[1])
+            win.settings.sync()
+
+    def test_help_tutorials_opens_the_section(self):
+        """The other half of JAN-753's fault: the menu item has to reach it.
+        (``isVisible`` says nothing here -- nothing in this file shows the
+        window -- so the dock is read as not-hidden and the heading as open,
+        which is what ``show_howto`` actually sets. ``tools/check-howto.py``
+        answers the same question on a shown window.)"""
+        win = window()
+        win.howto_hdr.setChecked(False)
+        act = next(a for a in win.a.values() if 'Tutorials' in a.text())
+        act.trigger()
+        self.assertTrue(win.howto_hdr.isChecked())
+        self.assertFalse(win.d_assets.isHidden())
+
+
+# --------------------------------------------------------------------------
 # L. Previewing and publishing  (guide ch. 12, p. 153)
 # --------------------------------------------------------------------------
 
