@@ -1320,7 +1320,9 @@ seconds — or click a single role swatch to tune just that one colour across th
       ("Pictures: Cutout Studio, pan/zoom and PhotoLab", f"""
 <p>Photographs gain a studio of their own. <b>Cutout Studio</b> removes a picture's background right
 inside PAGEdesigner — paint over what to keep and what to drop — so a subject can sit cleanly over a
-coloured panel without a trip to another app.</p>
+coloured panel without a trip to another app. Tick <b>Show tinted</b> to lay red over the areas that are to
+be discarded while the picture still shows through them, which is how you spot a strand of hair the wand has
+taken by mistake; <b>Show outline</b> draws the cut edge, and the two can be on together.</p>
 <p>Once a photo is in its frame you can <b>pan and zoom</b> it <i>within</i> the frame, choosing exactly
 which part shows without resizing the frame itself. And <b>PhotoLab</b> adds a panel of live
 <b>adjustment sliders</b> — brightness, contrast, saturation and more — applied non-destructively, plus a
