@@ -60,11 +60,49 @@ would be the scripts' own answer, but two of the three resolve a session HOME
 and a foreign repository checkout before they parse an argument, and this guard
 has to answer on CI where neither exists.
 
+And does the shot SURVIVE the next build?
+-----------------------------------------
+Having a shooter is not the same as that shooter's output reaching the page,
+and JAN-967 is the case where it did not. `build-site.py`'s `main()` copies
+`apps/webcreator/assets/screenshot.png` over `docs/assets/screenshot.png` on
+every run, unconditionally; `shoot-site.sh` wrote its `screenshot.png` into
+`docs/assets/`. So a re-shoot lasted until the next build of the site for any
+unrelated reason and was then silently replaced by the app's copy. Nothing
+errored and nothing went red -- the two files were identical to the byte
+(`f796c17c...`) when the card was raised, so it had never once bitten, and the
+first person it bit would have had no way to tell what had eaten their work.
+
+This guard did not catch that, and the card said so in as many words: it checked
+that a cap had *a* shooter, not that the shooter's output survived. It does now,
+as two rules about build-site.py's `shutil.copy2` calls, which are the only
+thing in this repository that writes one cap over another:
+
+  * **not clobbered** -- the path a shooter writes is never the DESTINATION of a
+    copy. Be the head of the chain or be overwritten; there is no third state.
+  * **reaches the page** -- a shooter writing somewhere other than `docs/assets/`
+    is only useful if build-site.py then copies it there, so that copy must
+    exist. This is the mirror fault and exactly as quiet: delete the propagating
+    copy and a re-shoot updates the app's README and never the site.
+
+Together they say the shooter writes the head of the copy chain and the chain
+reaches the page. That is a statement about paths, so it is answered by reading
+build-site.py's AST -- no shooting, no Qt, and true on a machine with no
+compositor. A shoot-then-build-then-compare would be the literal reading of
+"does it survive", and it cannot run here: three of the four shots need a live
+Hyprland session, an installed build and Jan's own scheme (see
+`shoot-site.sh`'s header), so it would be a guard that only ever ran on one
+desk. The rule is what regresses; the bytes are downstream of it.
+
+Where a shooter writes is read from the shooter, not kept here -- `OUT_DIR="`
+for its default and a row's own `dir:<path>` where it has one, which is the
+same discipline as the cap list: a second copy of the fact is the fault being
+guarded against.
+
     python3 tools/check-shot-coverage.py
     python3 tools/check-shot-coverage.py --list   # the mapping, and say nothing else
 
 No network, no Qt, no repository but this one, and nothing is shot: it imports
-build-site.py for its tables and reads four files as text (JAN-959).
+build-site.py for its tables and reads four files as text (JAN-959, JAN-967).
 """
 
 from __future__ import annotations
@@ -99,6 +137,19 @@ HAND_BUILT_CAP = re.compile(r'<img class="shot"[^>]*src="assets/([^"{}]+)"')
 #: Deliberately narrower than any write under `DOCS / "assets"`: main() also
 #: copies `screenshot.png` and the favicon there, and a copy is not a shooter.
 SELF_SHOT_CAP = re.compile(r'\.save\(str\(DOCS\s*/\s*"assets"\s*/\s*"([^"]+)"\)\)')
+
+#: Where the site serves its caps from, relative to the repository root. Both
+#: rules below are stated against this one directory.
+PUBLISHED_DIR = "docs/assets"
+
+#: A shooter's default output directory, as the script's own `OUT_DIR="` line.
+#: All three write `"$here/<path>"`, `$here` being the repository root.
+OUT_DIR_DEFAULT = re.compile(r'^OUT_DIR="\$here/([^"]+)"', re.M)
+
+#: A row naming its own destination instead of taking `OUT_DIR`. Only
+#: `shoot-site.sh`'s `screenshot.png` has one today; the token is read for every
+#: row of every shooter so the next one costs no change here (JAN-967).
+ROW_DIR = re.compile(r'(?:^|\s)dir:(\S+)')
 
 
 def build_site_source() -> str:
@@ -161,28 +212,113 @@ def site_caps() -> dict[str, list[str]]:
     return caps
 
 
-def shooter_caps() -> tuple[dict[str, list[str]], list[str]]:
-    """Every cap something here can retake, cap -> the shooters that take it.
+def shooter_caps() -> tuple[dict[str, list[tuple[str, str]]], list[str]]:
+    """Every cap something here can retake, cap -> [(shooter, path it writes)].
 
-    Second return is the shooters that parsed to nothing, which is this guard
-    breaking rather than the site being wrong and is worth saying so.
+    The path is repository-relative and names the file rather than its
+    directory, so it can be compared straight against a copy destination.
+
+    Second return is the shooters this guard could not read, as finished
+    sentences. That is this guard breaking rather than the site being wrong,
+    and the distinction is the whole reason they are reported separately: an
+    emptied table would otherwise read as "nothing to check".
     """
-    caps: dict[str, list[str]] = {}
-    empty: list[str] = []
+    caps: dict[str, list[tuple[str, str]]] = {}
+    unreadable: list[str] = []
 
     for name in SHELL_SHOOTERS:
-        block = SHOTS_BLOCK.search((TOOLS / name).read_text(encoding="utf-8"))
+        text = (TOOLS / name).read_text(encoding="utf-8")
+
+        block = SHOTS_BLOCK.search(text)
         rows = [] if block is None else [
-            line.split()[0] for line in block.group(1).splitlines() if line.split()]
+            line for line in block.group(1).splitlines() if line.split()]
         if not rows:
-            empty.append(name)
-        for cap in rows:
-            caps.setdefault(cap, []).append(name)
+            unreadable.append(f"{name}: no SHOTS rows parsed -- the table moved, "
+                              f"and this guard cannot see what it shoots")
+            continue
 
+        # Where the rows without a `dir:` of their own land. A shooter with no
+        # `OUT_DIR="$here/..."` is one this guard does not understand, which is
+        # worth saying: assuming docs/assets/ here would check the wrong path
+        # and pass.
+        out_dir = OUT_DIR_DEFAULT.search(text)
+        if out_dir is None:
+            unreadable.append(f"{name}: no OUT_DIR default parsed -- this guard "
+                              f"cannot tell where its shots are written")
+            continue
+        default_dir = out_dir.group(1).rstrip("/")
+
+        for line in rows:
+            cap = line.split()[0]
+            own = ROW_DIR.search(line)
+            where = own.group(1).rstrip("/") if own else default_dir
+            caps.setdefault(cap, []).append((name, f"{where}/{cap}"))
+
+    # build-site.py's own `grab_chooser()`, which saves under DOCS / "assets".
     for cap in SELF_SHOT_CAP.findall(build_site_source()):
-        caps.setdefault(cap, []).append("build-site.py")
+        caps.setdefault(cap, []).append(("build-site.py", f"{PUBLISHED_DIR}/{cap}"))
 
-    return caps, empty
+    return caps, unreadable
+
+
+def _literal_path(node: ast.AST) -> str | None:
+    """`ROOT / "apps" / "x" / "y.png"` as "apps/x/y.png", or None.
+
+    None for anything whose spelling this cannot settle statically -- a bare
+    name like `favicon_src`, or an f-string hole like `f"banner-{key}.png"`.
+    Those are reported by `--list` rather than guessed at: a hole cannot
+    collide with a cap's literal filename, so skipping one is safe, and saying
+    so is how the day it stops being safe gets noticed.
+    """
+    parts: list[str] = []
+    while isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        if not isinstance(node.right, ast.Constant) or not isinstance(node.right.value, str):
+            return None
+        parts.append(node.right.value)
+        node = node.left
+    if not isinstance(node, ast.Name):
+        return None
+    base = {"ROOT": "", "DOCS": "docs"}.get(node.id)
+    if base is None:
+        return None
+    parts.reverse()
+    return "/".join(([base] if base else []) + parts)
+
+
+def build_site_copies() -> tuple[list[tuple[str, str]], list[str]]:
+    """Every `shutil.copy2(src, dst)` build-site.py makes, repo-relative.
+
+    Second return is the calls whose DESTINATION would not resolve, for
+    `--list`. These are the only writes in this repository that can put one
+    file's bytes over another's, which is what makes them the whole of the
+    survival rule.
+
+    It is the destination that has to resolve and not the source, because a
+    copy with an unreadable source still lands on a readable path: `copy2(
+    favicon_src, DOCS / "assets" / "icon.png")` would clobber a cap shot to
+    `icon.png` just as thoroughly for the source being a bare name. Such a
+    source is carried through as its own source text, which matches no
+    repository path, so a cap depending on that copy to reach the page reads
+    as a fault rather than as a pass -- the safe way round for a guard that
+    cannot see.
+    """
+    tree = ast.parse(build_site_source())
+    pairs: list[tuple[str, str]] = []
+    unresolved: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or len(node.args) < 2:
+            continue
+        func = node.func
+        if not (isinstance(func, ast.Attribute) and func.attr == "copy2"):
+            continue
+        dst = _literal_path(node.args[1])
+        if dst is None:
+            unresolved.append(f"build-site.py:{node.lineno}: copy2 "
+                              f"{ast.unparse(node.args[0])} -> "
+                              f"{ast.unparse(node.args[1])}")
+            continue
+        pairs.append((_literal_path(node.args[0]) or ast.unparse(node.args[0]), dst))
+    return pairs, unresolved
 
 
 def main(argv=None) -> int:
@@ -192,26 +328,41 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     caps = site_caps()
-    shooters, empty = shooter_caps()
+    shooters, unreadable = shooter_caps()
+    copies, unresolved = build_site_copies()
+    copied_over = {dst: src for src, dst in copies}
+
+    def shooter_names(cap: str) -> list[str]:
+        return [name for name, _path in shooters.get(cap, [])]
 
     if args.list:
-        print(f"{'CAP':<28} {'SHOOTER':<24} USED BY")
+        print(f"{'CAP':<28} {'SHOOTER':<24} {'WRITTEN TO':<32} USED BY")
         for cap in sorted(set(caps) | set(shooters)):
-            who = ", ".join(shooters.get(cap, [])) or "-- none --"
+            who = ", ".join(shooter_names(cap)) or "-- none --"
+            written = ", ".join(sorted({p for _n, p in shooters.get(cap, [])})) \
+                or "-- nowhere --"
             where = ", ".join(caps.get(cap, [])) or "-- no page --"
-            print(f"{cap:<28} {who:<24} {where}")
+            print(f"{cap:<28} {who:<24} {written:<32} {where}")
+        print()
+        print("build-site.py copies:")
+        for src, dst in copies:
+            print(f"  {src} -> {dst}")
+        for line in unresolved:
+            print(f"  {line}  (paths not statically resolvable, not checked)")
         return 0
 
     faults: list[str] = []
 
-    # The two guards against this file silently passing because what it reads
+    # The guards against this file silently passing because what it reads
     # moved. Without them an emptied table reads as "nothing to check".
-    for name in empty:
-        faults.append(f"{name}: no SHOTS rows parsed -- the table moved, and this "
-                      f"guard cannot see what it shoots")
+    faults.extend(unreadable)
     if not caps:
         faults.append("build-site.py: no caps found in APPS_META/HUB_META -- the "
                       "tables moved, and this guard is reading nothing")
+    if not copies:
+        faults.append("build-site.py: no resolvable shutil.copy2 calls -- it copies "
+                      "the WEBcreator cap and the favicon, so this guard is reading "
+                      "nothing and the survival rules below check against an empty set")
 
     for cap, where in sorted(caps.items()):
         if cap not in shooters:
@@ -220,8 +371,30 @@ def main(argv=None) -> int:
 
     for cap, who in sorted(shooters.items()):
         if cap not in caps:
-            faults.append(f"{cap}: {', '.join(who)} shoots it and no page uses it -- "
-                          f"either the row is stale or a page lost its <img>")
+            faults.append(f"{cap}: {', '.join(shooter_names(cap))} shoots it and no "
+                          f"page uses it -- either the row is stale or a page lost "
+                          f"its <img>")
+
+    # Does the shot survive the next build? (JAN-967, and see the header.)
+    for cap, written in sorted(shooters.items()):
+        if cap not in caps:
+            continue  # already faulted above; its destination means nothing
+        for name, path in written:
+            # Not clobbered: be the head of the copy chain, or be overwritten.
+            if path in copied_over:
+                faults.append(
+                    f"{cap}: {name} writes {path} and build-site.py copies "
+                    f"{copied_over[path]} over it -- a re-shoot is reverted by the "
+                    f"next build of the site, with no error and nothing red. Shoot "
+                    f"the source of that copy instead, or stop making it")
+            # Reaches the page: a shot outside docs/assets/ is only published if
+            # build-site.py carries it there.
+            published = f"{PUBLISHED_DIR}/{cap}"
+            if path != published and copied_over.get(published) != path:
+                faults.append(
+                    f"{cap}: {name} writes {path}, the site serves {published}, and "
+                    f"build-site.py does not copy the one to the other -- a re-shoot "
+                    f"never reaches the page")
 
     if faults:
         print(f"{len(faults)} fault(s) in site shot coverage:", file=sys.stderr)
@@ -232,8 +405,9 @@ def main(argv=None) -> int:
     pages = len({w for where in caps.values() for w in where})
     print(f"shot-coverage: OK -- {len(caps)} published cap(s) across {pages} page(s), "
           f"every one re-shootable by "
-          f"{len({s for who in shooters.values() for s in who})} shooter(s), "
-          f"and no shooter row naming a cap the site has dropped")
+          f"{len({n for written in shooters.values() for n, _p in written})} shooter(s), "
+          f"no shooter row naming a cap the site has dropped, and every shot the head "
+          f"of build-site.py's copy chain rather than a destination in it")
     return 0
 
 
