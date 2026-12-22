@@ -4,10 +4,13 @@
 #   tools/installed-vs-landed.sh              ask about every installed app
 #   tools/installed-vs-landed.sh --repo DIR   only the apps that come from DIR
 #   tools/installed-vs-landed.sh --no-fetch   ask against the refs already here
+#   tools/installed-vs-landed.sh --strict     any gap at all is a failure
 #   tools/installed-vs-landed.sh --quiet      findings only, nothing on a pass
 #
-# Exits 0 when every application installed on this machine was built from its
-# repository's `origin/main`, and non-zero the moment one of them was not.
+# Exits non-zero when an application installed on this machine is missing
+# something that landed. Every gap is printed either way; what decides the exit
+# status is whether the commits in the gap touch that application's installed
+# payload — see "Behind by what, not just behind" below.
 #
 # Why this file exists
 # --------------------
@@ -54,6 +57,37 @@
 # commit that is **not in the repository at all** — four different answers that
 # no per-repository check would have put on one screen.
 #
+# Behind by what, not just behind
+# -------------------------------
+# The card this was written for asked for literal equality: the stamp's commit
+# equals `git rev-parse origin/main`. That is the right *question* and the
+# wrong *gate*, and the difference showed up within the hour — the two
+# documentation-only commits that put this file on `main` moved `origin/main`
+# and would have turned the sweep red about an install that was missing
+# nothing. Every merge of a README, a test or a workflow would do the same.
+#
+# A check that is red on the ordinary case is one people stop reading, along
+# with the real findings beside it. That sentence is written three times
+# already in this code base — in `install.sh --check` about its behind-main
+# note, in `install-source-guard.sh` about unstamped payloads, and in
+# `report-install-drift.sh` about the stamp being the only difference — and
+# every one of those three is the same lesson learnt the same way.
+#
+# So the gap is classified rather than counted. The commits between what is
+# installed and what landed are diffed against that application's
+# `installed-paths` manifest — the same checked-in list `install.sh` and
+# `land.sh` use, read out of the LANDED commit so a dirty worktree cannot
+# change the verdict:
+#
+#   * touches the payload   -> a finding, and a non-zero exit. Something that
+#                              landed is not on the machine.
+#   * touches nothing installed -> a note. The gap is real and is printed with
+#                              its commit count; it is not a reason to rebuild
+#                              a 150 MB binary or to hold a card open.
+#
+# `--strict` is the literal-equality reading for anyone who wants it. It is not
+# the default, and the reason is above.
+#
 # Here and not copied into each repository, for the reason written at the top
 # of `pagedesigner/tools/session-paths.sh`: a second copy of this reasoning
 # would be a second thing to be right, and the first time the two disagreed the
@@ -71,9 +105,11 @@ QUIET=0
 # project nobody has installed for a fortnight — that is a real finding and its
 # own card, not a reason to call this landing incomplete.
 ONLY=""
+STRICT=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --no-fetch) FETCH=0 ;;
+        --strict) STRICT=1 ;;
         --quiet) QUIET=1 ;;
         --repo) ONLY="$(cd -- "${2:?--repo needs a directory}" && pwd)"; shift ;;
         -h|--help) sed -n '/^set -uo pipefail/q; 2,$p' "${BASH_SOURCE[0]}"; exit 0 ;;
@@ -94,6 +130,8 @@ done
 . "$SELF/xdg-session-paths.sh"
 # shellcheck source=install-source-guard.sh
 . "$SELF/install-source-guard.sh"
+# shellcheck source=installed-payload.sh
+. "$SELF/installed-payload.sh"
 xdg_session_paths_resolve
 
 # The canonical clones. `.git` as a DIRECTORY and not as a file: a worktree
@@ -310,8 +348,18 @@ for stamp in "$XDGS_DATA_HOME"/*/"$ISG_STAMP_NAME"; do
 
     if git -C "$repo" merge-base --is-ancestor "$commit" "$landed" 2>/dev/null; then
         behind="$(git -C "$repo" rev-list --count "$commit..$landed" 2>/dev/null || echo '?')"
-        FINDINGS+=("$app: installed ${commit:0:7}, $behind commit(s) behind origin/main (${landed:0:7}) — reinstall from $repo")
-        LINES+=("$(printf '%-16s %-9s %s' "$app" "BEHIND $behind" "${commit:0:7} -> ${landed:0:7}")")
+        gap="$(installed_payload_changes "$repo" "$commit" "$landed" "$app" | sort -u)"
+        if [ -n "$gap" ] || [ "$STRICT" = 1 ]; then
+            FINDINGS+=("$app: installed ${commit:0:7}, $behind commit(s) behind origin/main (${landed:0:7}) — reinstall from $repo
+       missing from the machine: $(printf '%s' "$gap" | tr '\n' ' ')")
+            LINES+=("$(printf '%-16s %-9s %s' "$app" "BEHIND $behind" "${commit:0:7} -> ${landed:0:7}")")
+        else
+            # The gap is real and is said out loud; it is not a finding. See
+            # "Behind by what" in the header — every documentation, test and
+            # workflow merge lands here, and counting them would make this red
+            # on the ordinary case.
+            LINES+=("$(printf '%-16s %-9s %s' "$app" "current" "${commit:0:7}, +$behind commit(s) that install nothing")")
+        fi
     elif git -C "$repo" merge-base --is-ancestor "$landed" "$commit" 2>/dev/null; then
         # Ahead of what landed. Not a drift to close by installing — installing
         # `main` over this takes that work off the machine, which is JAN-407's
