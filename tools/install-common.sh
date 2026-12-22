@@ -49,13 +49,15 @@
 #
 # Nothing in here is specific to one app.
 
-# Both of these live beside this file, in a repository checkout and in an app
+# All three live beside this file, in a repository checkout and in an app
 # directory copied out on its own alike.
 _JACA_TOOLS="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=xdg-session-paths.sh
 . "$_JACA_TOOLS/xdg-session-paths.sh"
 # shellcheck source=install-source-guard.sh
 . "$_JACA_TOOLS/install-source-guard.sh"
+# shellcheck source=emit-payload.sh
+. "$_JACA_TOOLS/emit-payload.sh"
 
 # Set by --check in the reference build it starts, and by nothing else. A
 # reference build writes into a throwaway tree, so it must not download a
@@ -616,12 +618,14 @@ jaca_check() {
         [ -n "$line" ] && JACA_EDITED+=("$line")
     done < <(install_source_edited_files "$APPDIR")
 
-    if ! JACA_REFERENCE_BUILD=1 \
-         XDG_SESSION_PATHS_HOME="$work" \
-         XDG_SESSION_PATHS_XDG_CONFIG_HOME="$work/config" \
-         XDG_SESSION_PATHS_XDG_DATA_HOME="$work/share" \
-         XDG_SESSION_PATHS_BIN_DIR="$work/bin" \
-         bash "$JACA_SELF/install.sh" >"$work/log" 2>&1; then
+    # The recipe for a reference build lives in tools/emit-payload.sh, which is
+    # the only place that knows it. It was inline here while --check was its
+    # only caller; installed-payload.sh now wants the same thing for a different
+    # pair of commits (JAN-938), and five environment variables that have to be
+    # exactly right are not a thing to keep two copies of — getting one wrong is
+    # not an error, it is an install into the caller's real directories reported
+    # as a successful comparison.
+    if ! emit_payload "$JACA_SELF" "$work" 2>"$work/log"; then
         printf 'could not build a reference install from %s:\n' "$JACA_SELF" >&2
         cat "$work/log" >&2
         exit 1

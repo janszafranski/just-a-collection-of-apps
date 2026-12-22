@@ -10,7 +10,8 @@
 # Exits non-zero when an application installed on this machine is missing
 # something that landed. Every gap is printed either way; what decides the exit
 # status is whether the commits in the gap touch that application's installed
-# payload — see "Behind by what, not just behind" below.
+# payload AND change what it emits — see "Behind by what, not just behind" and
+# "Decide on the output, not on the input" below.
 #
 # Why this file exists
 # --------------------
@@ -87,6 +88,54 @@
 #
 # `--strict` is the literal-equality reading for anyone who wants it. It is not
 # the default, and the reason is above.
+#
+# Decide on the output, not on the input
+# --------------------------------------
+# The classification above is a question about the INPUT — did a path that
+# reaches an installed build change — and within three weeks it produced the
+# same false red one level further on. Every manifest in this collection lists
+# `tools/install-common.sh`, because the installer writes a here-document into
+# the menu entry and an edit to it genuinely can change a file that lands. So
+# e0fac50 (JAN-913), which moved what the install *guard* asks about and emitted
+# not one different byte, read as `BEHIND 13` on six applications at once —
+# while GRAPHICartist sat on the same screen genuinely two commits behind with
+# `Controls.cpp` in the gap. A red that is wrong on a change which installs
+# nothing is the exact fault `installed-paths` exists to avoid.
+#
+# The conservative manifest is still right. What was wrong was letting it decide
+# the verdict, so the two are now separate (JAN-938):
+#
+#   trigger on the input    the manifest matches -> this does not get to skip,
+#                           it has to go and look. Unchanged.
+#   decide on the output    re-emit the payload at BOTH commits and compare the
+#                           files. Identical -> nothing Jan can see differs,
+#                           reported `current`. Different -> a finding, naming
+#                           the emitted files rather than the source paths.
+#
+# `installed_payload_emit_diff` beside this file is that stage, and it can only
+# ever narrow a finding: a repository with no re-emit recipe, an emission that
+# fails, or any difference at all leaves the input verdict standing. The failure
+# mode is staying red. That matters, because the alternative considered for
+# JAN-938 was a classifier that reasons about which installer edits are harmless
+# — and one whose failure mode is hiding a real gap is worse than the honest
+# conservative answer it replaces. This does not reason; it runs the installer
+# twice and hashes the result.
+#
+# What it costs, measured 22 December 2026: twelve emissions covering all six
+# behind applications, 8.9 s, no compiler and no build lock. Only the collection
+# can answer it — `tools/emit-payload.sh` exists here and not in graphicartist or
+# pagedesigner, where re-emitting a payload means a 400-second Qt link, and
+# where a changed `.cpp` makes the conservative answer the correct one anyway.
+#
+# Not re-stamped. The obvious follow-on is to rewrite `commit:` in
+# `.installed-from` to the landed commit once the payloads are proven identical,
+# so the next run is a string comparison. It is deliberately not done: the stamp
+# is the record of an install that HAPPENED, and `_isg_guard_against_installed`
+# decides whether a tree may be installed by asking whether it carries the
+# stamped commit. Move `collectionofapps` forward to `c6745dd` and a later
+# install from a branch descending from `8a1f855` but not from `c6745dd` is
+# refused over commits the payload does not contain — a false refusal in the
+# guard, bought to save nine seconds a day.
 #
 # Here and not copied into each repository, for the reason written at the top
 # of `pagedesigner/tools/session-paths.sh`: a second copy of this reasoning
@@ -362,6 +411,27 @@ for stamp in "$XDGS_DATA_HOME"/*/"$ISG_STAMP_NAME"; do
     if git -C "$repo" merge-base --is-ancestor "$commit" "$landed" 2>/dev/null; then
         behind="$(git -C "$repo" rev-list --count "$commit..$landed" 2>/dev/null || echo '?')"
         gap="$(installed_payload_changes "$repo" "$commit" "$landed" "$app" | sort -u)"
+        touched="$gap"
+        installs="nothing"
+
+        # The input says something installed changed. Before that becomes a
+        # verdict, ask the output: re-emit this application's payload at both
+        # commits and compare what comes out. See "Decide on the output" in the
+        # header, and the long version beside the function.
+        #
+        # This can only NARROW. A repository with no re-emit recipe, an emission
+        # that fails, or a real difference all leave `gap` exactly as the input
+        # left it — so the failure mode is staying red, which is the one the
+        # card that asked for this would accept.
+        if [ -n "$gap" ] && [ "$STRICT" != 1 ]; then
+            if emitted="$(installed_payload_emit_diff "$repo" "$commit" "$landed" "$app")"; then
+                gap="$emitted"
+                installs="nothing different"
+                [ -n "$gap" ] || note_once \
+                    "$app: the $behind commit(s) touch $(printf '%s' "$touched" | tr '\n' ' ')— re-emitted at both commits the payload is identical, so nothing on the machine differs"
+            fi
+        fi
+
         if [ -n "$gap" ] || [ "$STRICT" = 1 ]; then
             FINDINGS+=("$app: installed ${commit:0:7}, $behind commit(s) behind origin/main (${landed:0:7}) — reinstall from $repo
        missing from the machine: $(printf '%s' "$gap" | tr '\n' ' ')")
@@ -371,7 +441,13 @@ for stamp in "$XDGS_DATA_HOME"/*/"$ISG_STAMP_NAME"; do
             # "Behind by what" in the header — every documentation, test and
             # workflow merge lands here, and counting them would make this red
             # on the ordinary case.
-            LINES+=("$(printf '%-16s %-9s %s' "$app" "current" "${commit:0:7}, +$behind commit(s) that install nothing")")
+            #
+            # "install nothing" when no installed path was touched at all;
+            # "install nothing different" when one was and the emitted payload
+            # turned out identical anyway. Two different statements and the
+            # second is the weaker one, so it does not get to borrow the first's
+            # words.
+            LINES+=("$(printf '%-16s %-9s %s' "$app" "current" "${commit:0:7}, +$behind commit(s) that install $installs")")
         fi
     elif git -C "$repo" merge-base --is-ancestor "$landed" "$commit" 2>/dev/null; then
         # Ahead of what landed. Not a drift to close by installing — installing
