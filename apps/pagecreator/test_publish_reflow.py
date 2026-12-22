@@ -66,17 +66,27 @@ def published(objects, **site_kw):
         return fh.read()
 
 
-def rules_for(html, cls):
+BAND = '@media (max-width:760px){'    #: the one reflow band PAGEcreator emits
+
+
+def rules_for(html, cls, scope=None):
     """The lifted ``#oN{...}`` rules belonging to the one ``obj-<cls>`` on the page.
 
     ``page_html`` moves every object's inline style into the page's style block
     under an id it hands out in emission order, so the object's desktop rule and
     its reflow override are two separate blocks sharing one selector. Both are
-    wanted: which band a declaration landed in is the whole question.
+    returned by default: which band a declaration landed in is the whole
+    question, and ``scope='band'`` or ``scope='desktop'`` is how a case asks it
+    of one side without the other answering.
     """
     m = re.search(r'<(?:div|a|nav|form) id="(o\d+)" class="obj obj-' + cls, html)
     assert m, f'nothing published as obj-{cls}'
-    return ''.join(re.findall(r'#' + m.group(1) + r'\{[^}]*\}', html))
+    text = html
+    if scope:
+        assert scope in ('band', 'desktop'), scope
+        i = html.index(BAND)
+        text = html[i:] if scope == 'band' else html[:i]
+    return ''.join(re.findall(r'#' + m.group(1) + r'\{[^}]*\}', text))
 
 
 class ReflowedObjectsKeepTheirBox(unittest.TestCase):
@@ -146,6 +156,85 @@ class ReflowedObjectsKeepTheirBox(unittest.TestCase):
         html = published([P.mk('map', 10, 10, DRAWN_W, DRAWN_H, place='Dover')])
         self.assertNotIn('@media (max-width:760px)', html)
         self.assertNotIn('aspect-ratio', html)
+
+
+class ReflowedChromeKeepsItsShape(unittest.TestCase):
+    """JAN-947: the two arms WEBcreator's copy of this pass had and this one did not.
+
+    Both were read off the source as *hypotheses* by the card that raised them and
+    both were then measured in QtWebEngine at a 375px window, because reading the
+    CSS is exactly how JAN-946's defect was missed for three days.
+    """
+
+    def test_a_reflowed_button_or_nav_keeps_the_height_it_was_drawn_at(self):
+        """A button drawn 180x46 published 180x18 at a 375px window -- 39% of the
+        height it was drawn at -- because ``height:auto`` collapses it onto its own
+        line box. ``.obj-button`` is a ``display:flex`` column, so there is nothing
+        but the label's line height holding it open once the drawn height has gone.
+
+        The nav case is the same arm and a different story, and both readings are
+        here because the pair is what tells you the floor is a floor: a nav drawn at
+        the 40px ``DEF`` gives it measured **44px either way** -- the burger's own
+        content is already taller than the floor, so it never bites -- while a nav
+        drawn 420x72 measured 44px without the arm and 72px with it. A case that
+        only covered the default nav would pass with the arm deleted."""
+        for t, (w, h) in (('button', (180, 46)), ('nav', (420, 72))):
+            with self.subTest(t):
+                html = published([P.mk(t, 10, 10, w, h)], responsive=True)
+                self.assertIn(f'min-height:{h}px', rules_for(html, t, scope='band'),
+                              f'a reflowed {t} has nothing holding its drawn height')
+                self.assertNotIn('min-height', rules_for(html, t, scope='desktop'),
+                                 'the floor leaked into the desktop rule, where the '
+                                 'fixed canvas already sets an explicit height')
+
+    def test_a_reflowed_headline_wraps_instead_of_being_cut_off(self):
+        """``.obj-artistic{white-space:nowrap}`` with ``overflow:hidden`` over it, so a
+        headline drawn wider than the viewport is one unwrappable line cut off at the
+        frame edge -- Jan's §4a complaint about Serif's output, in our own.
+
+        Measured: an artistic drawn 720x74 reading "Joinery made to last" published
+        375px wide with 400px of text in it at a 375px window, ``scrollWidth 400``
+        against ``clientWidth 375``, the tail thrown away with nothing to say so.
+        With the arm it wraps to two lines and the frame grows from 46px to 92px to
+        hold them, and ``scrollWidth == clientWidth``.
+
+        The second half is the one that fixes the scope of the claim: an artistic
+        drawn **narrower** than the viewport is untouched, because ``max-width`` pins
+        the frame at its drawn width and so nothing narrows. Measured at 300x54 both
+        before and after: 300x46, no clipping either way. So this is a fix for
+        headlines drawn wide, and the case says which it is."""
+        html = published([P.mk('artistic', 10, 10, 720, 74,
+                               html='<p>Joinery made to last</p>', size=40)],
+                         responsive=True)
+        band = rules_for(html, 'artistic', scope='band')
+        self.assertIn('white-space:normal', band,
+                      'the reflowed headline is still one unwrappable line')
+        self.assertIn('overflow:visible', band,
+                      'the headline wraps but the frame still clips what it wraps to')
+        self.assertNotIn('white-space', rules_for(html, 'artistic', scope='desktop'),
+                         'the override leaked into the desktop rule, where nowrap is '
+                         'what the author drew and saw on the canvas')
+
+    def test_light_text_still_gets_its_contrast_chip_beside_the_new_arms(self):
+        """The regression the JAN-947 restructure could have caused, and the reason the
+        arms are additive rather than an if/elif chain.
+
+        Until JAN-947 this pass was one ``if/elif`` chain, which was *equivalent* only
+        because no arm above the contrast chip matched a ``button`` or an
+        ``artistic``. Adding the two arms above to a chain would have silently taken
+        the chip away from exactly the objects most likely to need it -- a white
+        headline that relied on a now-hidden backing shape for its contrast. So the
+        case asserts both declarations on one object, which no chain can satisfy."""
+        for t, (w, h) in (('artistic', (720, 74)), ('button', (180, 46))):
+            with self.subTest(t):
+                html = published([P.mk(t, 10, 10, w, h, color='#ffffff', fill='')],
+                                 responsive=True)
+                band = rules_for(html, t, scope='band')
+                self.assertIn('background:rgba(0,0,0,.55)', band,
+                              f'light {t} lost its contrast chip to the new arm')
+                expect = 'white-space:normal' if t == 'artistic' else f'min-height:{h}px'
+                self.assertIn(expect, band,
+                              f'the {t} arm lost out to the contrast chip instead')
 
 
 if __name__ == '__main__':
