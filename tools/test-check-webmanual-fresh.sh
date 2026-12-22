@@ -31,6 +31,15 @@
 # if the working copy is already dirty.
 set -uo pipefail
 
+# What this one mutates is a committed .html and not a source file, so the
+# JAN-966 fault cannot come from this test's own edits. The export is here
+# anyway because the guard it drives imports build-webmanual.py, which
+# exec_modules apps/webcreator/webcreator.py -- so this test is one of the
+# things that leaves a (mtime, size)-keyed cache behind for the next run to
+# read. tools/check-all.py's "A stale bytecode cache can make every one of them
+# lie" has the measurement.
+export PYTHONDONTWRITEBYTECODE=1
+
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 CHECK="$HERE/check-webmanual-fresh.py"
 MANUAL="$HERE/../apps/webcreator/manual.html"

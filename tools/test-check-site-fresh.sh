@@ -43,9 +43,22 @@
 # The mutations are made in the working tree and undone by a trap. The test
 # refuses to start unless docs/, apps/ and tools/build-site.py are clean,
 # because the undo is `git checkout --` and it would otherwise eat work.
+#
+# This file is the reason JAN-966 exists, and it is the one that must not be
+# caught by it. It mutates tools/build-site.py and puts it back, and
+# check-site-fresh.py *imports* that file -- so any `.pyc` left in
+# tools/__pycache__ is keyed on (mtime, size) alone and a size-neutral edit
+# reverted inside one second keeps it, which makes the guard read code that is
+# in no commit and in no working file. Both halves are needed: the export stops
+# a cache being written, the rm stops one an earlier direct run left from being
+# read. See tools/check-all.py's "A stale bytecode cache can make every one of
+# them lie" for the measurement.
 set -u
 
+export PYTHONDONTWRITEBYTECODE=1
+
 cd "$(dirname "$0")/.."
+rm -rf tools/__pycache__
 ROOT=$(pwd)
 CHECK="python3 tools/check-site-fresh.py"
 GUARDED="docs apps/webcreator/assets tools/build-site.py"

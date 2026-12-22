@@ -303,8 +303,88 @@ Three properties, all of them deliberate and all of them matching `gate_note`:
 made, in `tools/install-common.sh`: a reference install was copying all 817
 licensed typefaces into a throwaway tree that `jaca_check` then skipped.
 
-The three guards-on-the-guard
------------------------------
+A stale bytecode cache can make every one of them lie
+-----------------------------------------------------
+Most of the guards here do not read an app's source, they **run** it:
+`importlib.util.spec_from_file_location` then `exec_module`, on
+`tools/build-site.py` and on each `apps/*/*.py`. Thirty files in `tools/` do it
+between them -- twenty-four in their own process, and six more that write a
+child program out and run it under a second `python3`. Every one of those
+imports writes a `.pyc` beside the source, and CPython's default cache is
+**timestamp-validated**: the key is exactly `(mtime, size)`.
+
+So a source file that changes without its mtime or its size changing keeps the
+old cache, and the guard then executes code that is not in the repository. That
+is not hypothetical and it is not rare in this fleet, because driving a guard
+red is done by mutating a source, importing it and reverting -- the technique
+`test-check-site-fresh.sh` is built on and the right one. Measured here on
+2026-12-22, Python 3.14.8, on `build-site.py` with one size-neutral edit --
+`{e(n['ancestor'])}` for `a predecessor name`, both 18 characters -- and its
+mtime put back, so that `_native_block` can no longer name the ancestor
+`check-native-blocks.py` requires it to name:
+
+    1. pristine          python3 tools/check-native-blocks.py  -> 0, "each describes its own app"
+    2. mutated           python3 tools/check-native-blocks.py  -> 0, "each describes its own app"   ***
+       same tree, same second, through this file                -> 1, RED
+
+    pyc flags  : 0   (0 = timestamp-validated, not hash-based)
+    pyc records: mtime=1797947341 size=73520
+    src actual : mtime=1797947341 size=73520
+
+Line 2 is a guard passing a tree that is broken in exactly the way that guard
+exists to catch, because the `.pyc` it imported was compiled from the file as it
+was a second earlier. `git status` is clean, `git diff` is empty and `git grep`
+finds nothing: there is no artefact of the fault anywhere a person would look
+except inside `tools/__pycache__`. It cost four runs on JAN-959 before anyone
+saw it, and it fails in both directions -- `check-site-fresh.py` reported RED
+against a tree that was provably correct, and `check-shot-coverage.py` reported
+OK while running a generator with a cap removed. A false red teaches people
+`--no-verify`; a false green is worse, and both were one afternoon's work.
+
+Two things here, and they answer different halves (JAN-966):
+
+  * **nothing this file starts writes a cache.**
+    `PYTHONDONTWRITEBYTECODE=1` in each guard's environment, which the
+    interpreter obeys and which every grandchild inherits -- and the guards do
+    start grandchildren: `check-theme.py`, `check-checked-plate.py` and
+    `check-guide-viewer.py` among them write a child program out and run it
+    under a second `python3`, and that child is where their import happens. Set
+    in the environment rather than as `sys.dont_write_bytecode` here, because
+    this file imports nothing it owns; what needs the flag is the thirty
+    processes below it.
+  * **and nothing it inherits is read.** `clear_bytecode_caches` deletes every
+    `__pycache__` in the checkout before the first guard runs. The flag above
+    cannot help a cache that was already poisoned by a direct
+    `python3 tools/check-site-fresh.py` in somebody's edit loop, and the gate's
+    whole value is that its verdict is about the tree it is standing in.
+    Measured on this checkout: 48ms on the first call, 18ms once the directory
+    tree is in the page cache, against the 193s a `--push` run of all 29 guards
+    took on 2026-12-22. `tools/__pycache__` is gitignored, so nothing depends on
+    it existing -- `check-banners.py` keeps a scratch PNG in there and makes the
+    directory itself, which is why a full run still ends with that directory
+    present and empty, and why `test-bytecode-cache.py` asserts on `.pyc` files
+    rather than on the directory.
+
+Neither is optional and neither is a note: a guard whose verdict cannot be
+trusted is not a guard. What is deliberately *not* done is making the cache
+hash-based (`py_compile` with `CHECKED_HASH`): it is the correct fix for a
+cache worth keeping, and this one is not worth keeping. None of these guards is
+import-bound -- all 29 of them are 193 seconds of Qt and rasterising, and
+`check-native-blocks.py`, the lightest of them and so the one in which a cold
+import is the largest share of anything, measured 0.05s cold against 0.04s
+warm. Ten milliseconds, once, is the whole of what the cache was buying.
+
+What this does not reach is a guard an agent runs **by hand**. The way to run
+one in a loop is `tools/check-all.py --only <part-of-its-name> --verbose`, which
+comes through here and is what the pre-push hook prints when a guard goes red;
+`tools/hooks/pre-push`, `test-check-site-fresh.sh` and
+`test-check-webmanual-fresh.sh` export the variable themselves, so the gate and
+both mutate-and-revert harnesses are covered. A bare
+`python3 tools/check-site-fresh.py` still writes a cache, and the next run
+through this file sweeps it.
+
+The four guards-on-the-guard
+----------------------------
 `test-check-site-fresh.sh` (~9 min) and `test-check-webmanual-fresh.sh` (~1
 min) break those two guards on purpose and check they notice. They are tests of
 a guard rather than guards, they mutate the working tree and require it clean,
@@ -319,15 +399,28 @@ instead of doing anything. It exists because the mode is now parsed from input,
 and a decision made from parsed input can quietly start coming out the other
 way.
 
-None of the three is globbed (`check-*.py` matches neither `test-check-*.sh`
-nor `test-pre-push.sh`) and none is run from a push. Run the one whose subject
-you changed.
+`test-bytecode-cache.py` (~1s) is the fourth and is about this file rather than
+about a guard: it poisons `tools/__pycache__` the way a direct run does, makes
+the size-neutral edit of "A stale bytecode cache can make every one of them
+lie", and asserts that the gate goes red where a bare
+`python3 tools/check-native-blocks.py` on the same tree in the same second says
+OK. Both mechanisms are checked separately, and it was confirmed to fail with
+either one deleted: without the sweep the gate passes the broken tree, without
+`PYTHONDONTWRITEBYTECODE` the run leaves a `.pyc` behind. It exists because
+neither mechanism has any visible effect when it is working -- there is no
+output to notice the absence of -- and the fault it prevents is one that
+survives `git status`, `git diff` and `git grep`.
+
+None of the four is globbed (`check-*.py` matches neither `test-check-*.sh`,
+`test-pre-push.sh` nor `test-bytecode-cache.py`) and none is run from a push.
+Run the one whose subject you changed.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -452,6 +545,55 @@ TIMEOUT = 600
 #: that every worktree of a clone resolves it against its own top -- see that
 #: file for why an absolute path would be wrong.
 HOOKS_PATH = "tools/hooks"
+
+
+#: Directories `clear_bytecode_caches` walks past rather than into. `.git`
+#: holds no Python; a vendored `node_modules` holds somebody else's, and its
+#: caches are not this repository's business to delete. Correctness and not
+#: speed: the whole walk is tens of milliseconds with or without them.
+UNSWEPT = {".git", "node_modules"}
+
+
+def clear_bytecode_caches() -> None:
+    """Delete every `__pycache__` in the checkout, before any guard runs.
+
+    See this file's "A stale bytecode cache can make every one of them lie".
+    The short of it: most guards `exec_module` a source file, CPython's default
+    cache is keyed on `(mtime, size)` alone, and a size-neutral edit reverted
+    inside the same second -- which is how a guard is driven red -- leaves a
+    cache that makes the next import run code the repository does not contain.
+    `PYTHONDONTWRITEBYTECODE=1` in `run_one` stops this run creating one; this
+    stops it *reading* one left by a direct `python3 tools/check-...` earlier.
+
+    Discovered and not listed, for the reason `guards()` is: the guards import
+    `tools/build-site.py`, each `apps/*/*.py` and `assets/serif-reader/serif/`,
+    and the next thing they import will be covered the day it lands.
+
+    Silent. There is nothing for a reader to do about it, and a note printed on
+    most runs is one that teaches people to scroll past the notes below that do
+    want reading. Failures are swallowed for the same reason: a directory that
+    will not open or will not delete is a permissions fault in somebody's
+    checkout, not a verdict about the tree, and a crash here would take the
+    whole gate down over housekeeping.
+
+    Symlinked directories are not followed. `apps/*/assets` is a real
+    directory in this repository, but a checkout where one of them points at a
+    shared tree elsewhere is somebody's arrangement, and deleting through it
+    would reach outside the checkout this run is about.
+    """
+    pending = [ROOT]
+    while pending:
+        try:
+            entries = list(pending.pop().iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_symlink() or not entry.is_dir():
+                continue
+            if entry.name == "__pycache__":
+                shutil.rmtree(entry, ignore_errors=True)
+            elif entry.name not in UNSWEPT:
+                pending.append(entry)
 
 
 def guards() -> list[Path]:
@@ -664,6 +806,17 @@ def run_one(path: Path, args: list[str], timeout: int) -> tuple[str, float, str]
     # guard that wants a real display can still be given one by exporting
     # QT_QPA_PLATFORM before calling this.
     env.setdefault("QT_QPA_PLATFORM", "offscreen")
+    # No bytecode cache, ever, from anything this file starts. Most guards
+    # exec_module an app's source, CPython's default cache is keyed on
+    # (mtime, size) alone, and a size-neutral revert inside one second leaves
+    # the guard importing code the repository does not contain -- JAN-966, and
+    # this file's "A stale bytecode cache can make every one of them lie".
+    #
+    # Assigned and not setdefault, against QT_QPA_PLATFORM above: there is no
+    # caller who wants a guard to write one. The interpreter reads it on
+    # startup, so the guards that write a child program out and run it under a
+    # second python3 inherit it without knowing they have.
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
 
     started = time.monotonic()
     try:
@@ -766,6 +919,12 @@ def main() -> int:
         if gate:
             print(f"\nnote: {gate}")
         return 0
+
+    # Before the first guard and after --list has returned: --list runs nothing,
+    # so it has nothing to be poisoned by. Unconditional in every other mode,
+    # --only and --fast included, because the mode a guard is driven red in *is*
+    # --only and that is the loop the fault was found in (JAN-966).
+    clear_bytecode_caches()
 
     width = max(len(p.name) for p in selected)
     tty = sys.stdout.isatty()
