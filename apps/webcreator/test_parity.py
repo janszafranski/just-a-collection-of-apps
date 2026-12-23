@@ -332,6 +332,54 @@ class TheWindow(unittest.TestCase):
             win.a[key].trigger()
             self.assertEqual(bool(read()), before, f'View > {key} did not come back')
 
+    def test_the_ruler_corner_switches_mouse_and_crosshair_and_remembers(self):
+        """JAN-992. The square where the rulers meet is the mouse/crosshair
+        switch: a click flips ``win.crosshair`` and the View tick with it, the
+        pointer tool's cursor follows, the choice is written to the settings so
+        the next window opens with it, and the face is a *mouse* when the
+        crosshair is off -- Jan asked for the device where it drew an arrow."""
+        win = window()
+        corner = win.corner_toggle
+        win.set_tool('pointer')
+
+        def face():
+            img = QImage(corner.size(), QImage.Format_ARGB32); img.fill(0)
+            corner.render(img)
+            return img
+
+        def press():
+            QApplication.sendEvent(corner, QMouseEvent(
+                QEvent.MouseButtonPress, QPointF(10, 10), QPointF(10, 10),
+                Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+
+        before = win.crosshair
+        if before:
+            press()
+        self.assertFalse(win.crosshair)
+        mouse = face()
+        # The mouse: the body's outline crosses the middle row at x=6 and x=14,
+        # and the centre of the square -- where the crosshair has its dot and
+        # the old arrow had its shaft -- is the bare background.
+        bg = mouse.pixelColor(1, 1)
+        self.assertNotEqual(mouse.pixelColor(6, 12), bg, 'no mouse body on the left')
+        self.assertNotEqual(mouse.pixelColor(14, 12), bg, 'no mouse body on the right')
+        self.assertEqual(mouse.pixelColor(10, 13), bg, 'something drawn inside the body')
+        self.assertEqual(win.view.viewport().cursor().shape(), Qt.ArrowCursor)
+
+        press()
+        self.assertTrue(win.crosshair)
+        self.assertTrue(win.a['crosshair'].isChecked())
+        self.assertTrue(win.settings.value('crosshair', False, type=bool))
+        self.assertEqual(win.view.viewport().cursor().shape(), Qt.CrossCursor)
+        self.assertNotEqual(face(), mouse, 'the face did not change')
+
+        press()
+        self.assertFalse(win.crosshair)
+        self.assertFalse(win.settings.value('crosshair', True, type=bool))
+        self.assertEqual(face(), mouse)
+        if before:
+            press()
+
     def test_the_four_zoom_commands_move_the_view(self):
         win = window()
         win.view.set_zoom(1.0)

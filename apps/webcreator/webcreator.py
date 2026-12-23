@@ -15018,7 +15018,8 @@ class Canvas(QGraphicsView):
                    'n': Qt.SizeVerCursor, 's': Qt.SizeVerCursor, 'e': Qt.SizeHorCursor, 'w': Qt.SizeHorCursor}.get(hk)
             if hk == 'rot': cur = Qt.CrossCursor
             if cur is None:
-                cur = {'pointer': Qt.ArrowCursor, 'hand': Qt.OpenHandCursor, 'zoom': Qt.PointingHandCursor,
+                cur = {'pointer': Qt.CrossCursor if win.crosshair else Qt.ArrowCursor,
+                       'hand': Qt.OpenHandCursor, 'zoom': Qt.PointingHandCursor,
                        'imgpos': Qt.SizeAllCursor}.get(win.tool, Qt.CrossCursor)
                 if win.tool == 'pointer':
                     it = self.obj_at(vpos)
@@ -15236,7 +15237,10 @@ class Canvas(QGraphicsView):
 
 class CornerToggle(QWidget):
     """The ruler-intersection square: click to switch between the mouse pointer and
-    the crosshair guide. Draws a NW-pointing arrow (mouse) or a crosshair (on)."""
+    the crosshair guide. Draws a small mouse (off) or a crosshair (on).
+
+    JAN-992: Jan asked for the mouse -- the device -- where this drew a pointer
+    arrow, to match PAGEdesigner's ruler corner, which wears the same pair."""
     def __init__(self, win):
         super().__init__()
         self.win = win; self.setFixedSize(20, 20); self.setCursor(Qt.PointingHandCursor)
@@ -15252,9 +15256,15 @@ class CornerToggle(QWidget):
             p.drawLine(3, 10, 7, 10); p.drawLine(13, 10, 17, 10)
             p.setPen(Qt.NoPen); p.setBrush(ink); p.drawEllipse(QPointF(10, 10), 1.2, 1.2)
         else:
-            p.setPen(QPen(ink, 1.2)); p.setBrush(ink)
-            p.drawPolygon(QPolygonF([QPointF(5, 4), QPointF(5, 15), QPointF(8, 12),
-                                     QPointF(10.5, 17), QPointF(12, 16), QPointF(9.5, 11), QPointF(13, 11)]))
+            # A mouse seen from above: the body, the line under the two buttons,
+            # the split between them, and the left button filled in.
+            p.setPen(Qt.NoPen); p.setBrush(pal.color(QPalette.Highlight))
+            left = QPainterPath(); left.moveTo(10, 8.5); left.lineTo(6, 8.5); left.lineTo(6, 7)
+            left.arcTo(QRectF(6, 3, 8, 8), 180, -90); left.closeSubpath()
+            p.drawPath(left)
+            p.setPen(QPen(ink, 1.2)); p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(QRectF(6, 3, 8, 14), 4, 4)
+            p.drawLine(QPointF(6, 8.5), QPointF(14, 8.5)); p.drawLine(QPointF(10, 3), QPointF(10, 8.5))
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -16557,7 +16567,7 @@ class MainWindow(QMainWindow):
         self.tool = 'pointer'
         self.show_grid = self.settings.value('grid', False, type=bool)
         self.snap_grid = self.settings.value('snap', True, type=bool)
-        self.crosshair = False
+        self.crosshair = self.settings.value('crosshair', False, type=bool)
         self.editor = None; self.edit_id = None; self.edit_snap = None
         self._eyedrop = False
         self.clip = []
@@ -16819,6 +16829,7 @@ class MainWindow(QMainWindow):
                                    tip='Write the selected text frame’s text in a resizable window instead of on the canvas')
         self.a['rulers'].setChecked(self.settings.value('rulers', True, type=bool))
         self.a['grid'].setChecked(self.show_grid); self.a['snap'].setChecked(self.snap_grid)
+        a = self.a['crosshair']; a.blockSignals(True); a.setChecked(self.crosshair); a.blockSignals(False)
         for k in ('cut', 'copy', 'paste', 'undo', 'redo', 'selall', 'bold', 'italic', 'underline'):
             self.a[k].setShortcutContext(Qt.WindowShortcut)
 
@@ -19210,7 +19221,8 @@ class MainWindow(QMainWindow):
         if tid not in ('poly', 'hotspot'): self.view.pen = None
         if tid != 'nodeedit': self.view.nodes = None
         self.tool = tid; self.tool_actions[tid].setChecked(True)
-        self.view.viewport().setCursor({'pointer': Qt.ArrowCursor, 'hand': Qt.OpenHandCursor, 'zoom': Qt.PointingHandCursor,
+        self.view.viewport().setCursor({'pointer': Qt.CrossCursor if self.crosshair else Qt.ArrowCursor,
+                                        'hand': Qt.OpenHandCursor, 'zoom': Qt.PointingHandCursor,
                                         'imgpos': Qt.SizeAllCursor}.get(tid, Qt.CrossCursor))
         if tid in ('artistic', 'text') and getattr(self, 'd_fonts', None):
             self.d_fonts.show(); self.d_fonts.raise_()   # bring the Fonts panel forward when a text tool is picked
@@ -23761,6 +23773,7 @@ class MainWindow(QMainWindow):
 
     def toggle_crosshair(self, *_):
         self.crosshair = not self.crosshair
+        self.settings.setValue('crosshair', self.crosshair)   # remembered, like rulers and grid
         a = self.a.get("crosshair")
         if a is not None and a.isChecked() != self.crosshair:
             a.blockSignals(True); a.setChecked(self.crosshair); a.blockSignals(False)
