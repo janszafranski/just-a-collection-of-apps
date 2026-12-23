@@ -1,0 +1,24 @@
+# installed-paths — the paths in this repository that reach an installed
+# just a... SOCIALscheduler. Format and purpose: apps/paint/packaging/installed-paths
+# and tools/install-common.sh.
+
+# The program, its two modules, and the menu entry.
+apps/socialscheduler/socialscheduler.py
+apps/socialscheduler/scheduler_core.py
+apps/socialscheduler/connectors.py
+apps/socialscheduler/socialscheduler.desktop
+
+# The menu and taskbar icon, one file per size.
+apps/socialscheduler/icon-32.png
+apps/socialscheduler/icon-48.png
+apps/socialscheduler/icon-64.png
+apps/socialscheduler/icon-128.png
+apps/socialscheduler/icon-256.png
+
+# The recipe.
+apps/socialscheduler/install.sh
+tools/install-common.sh
+tools/install-source-guard.sh
+tools/xdg-session-paths.sh
+
+# Not here: README.md (documentation) and test_scheduler.py (a test).

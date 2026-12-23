@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=just a... SOCIALscheduler
+GenericName=Social Media Scheduler
+Comment=Plan, queue and send posts to Mastodon, Bluesky and more — from your own desktop
+Exec=socialscheduler
+Icon=socialscheduler
+Terminal=false
+Categories=Network;Office;
+Keywords=social;mastodon;bluesky;schedule;post;queue;calendar;
