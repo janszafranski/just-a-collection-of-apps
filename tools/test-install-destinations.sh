@@ -22,7 +22,7 @@
 set -uo pipefail
 
 REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-APPS=(collectionofapps digitalartist draw movie pagecreator paint webcreator)
+APPS=(collectionofapps digitalartist draw movie pagecreator paint socialscheduler webcreator)
 
 PASS=0
 FAIL=0

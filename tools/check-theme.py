@@ -62,6 +62,7 @@ APPS = [
     'movie',
     'pagecreator',
     'paint',
+    'socialscheduler',
     'webcreator',
 ]
 
