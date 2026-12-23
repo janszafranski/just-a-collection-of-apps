@@ -378,7 +378,7 @@ APPS_META = [
                      windows=dict(
                          url="https://github.com/janszafranski/pagedesigner/releases/download/"
                              "v2.612-03/PAGEdesigner-2.612-03-windows-x64-setup.exe",
-                         version="2.612-03", date="22 Dec 2026", size="46.7 MB",
+                         version="2.612-03", date="23 Dec 2026", size="46.7 MB",
                          missing="spell check, colour profiles and opening PagePlus "
                                  "(<code>.ppp</code>) files and asset packs"),
                      deps="sudo pacman -S --needed cmake ninja qt6-base qt6-svg "
