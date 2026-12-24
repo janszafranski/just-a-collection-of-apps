@@ -12327,11 +12327,16 @@ class Main(QMainWindow):
         v.addSpacing(10)
         # JAN-535 item 5: a block heading wears the bars' grey, and says so in
         # the kit rather than in a <b> of its own.
-        hdr = QLabel('Clip Art / Samples'); flat_block_head(hdr); v.addWidget(hdr)
+        # Headings wrap as well: an unwrapped one is a floor under the content's
+        # width, and 'Congratulations / New job' at 173px was wider than the
+        # panel's own 180px floor leaves inside the scroll bar -- so at that width
+        # every row was cut at the bar after all (JAN-1006, found on the install).
+        hdr = QLabel('Clip Art / Samples'); flat_block_head(hdr); hdr.setWordWrap(True)
+        v.addWidget(hdr)
         intro = QLabel('Click a sample to drop it as an editable vector:'); intro.setWordWrap(True)
         v.addWidget(intro)
         for cat, motifs in CLIPART_LIBRARY:
-            lbl = QLabel(cat); flat_block_head(lbl)
+            lbl = QLabel(cat); flat_block_head(lbl); lbl.setWordWrap(True)
             v.addWidget(lbl)
             cw = QWidget(); cg = FlowLayout(cw)
             for name, fn in motifs:
