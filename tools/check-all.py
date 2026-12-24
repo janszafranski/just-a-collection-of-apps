@@ -441,6 +441,7 @@ SLOW = {
     "check-hints.py",
     "check-site-fresh.py",
     "check-about-links.py",
+    "check-panel-tone.py",
 }
 
 #: Guards whose default mode asks a question a *branch* cannot answer, and the
@@ -531,6 +532,12 @@ NOT_PORTABLE = {
         "rather than after the red runs check-canvas-desk.py cost: cause 2 above "
         "is known in advance and this guard is squarely in it (JAN-889), "
         "measured at 104s here",
+    "check-panel-tone.py":
+        "builds the five docked apps' real windows offscreen, MOVIEeditor's "
+        "among them, and switches each dark -> light -> dark, so it holds the "
+        "same live widget tree check-hints.py does, QMediaPlayer and "
+        "QVideoWidget included. On ubuntu-latest it gave no verdict after 180s "
+        "in run 51678017915 against 24.7s here, which is cause 2 above (JAN-1014)",
 }
 
 #: A guard that has not finished in this many seconds has hung, and a hung
