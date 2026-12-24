@@ -96,6 +96,19 @@ APPS = {
     "webcreator": "Assets panel section",
 }
 
+#: Apps whose live window cannot be built on a GitHub Actions runner, and why.
+#: Per app rather than check-all.py's NOT_PORTABLE for the whole guard, because
+#: the other two apps here measure fine there and would lose their CI copy.
+#: Measured on JAN-1007: with MOVIEeditor in, this guard gave no verdict after
+#: check-all's 180s on ubuntu-latest (run 51614785846) against 3.4s here -- the
+#: same QMediaPlayer/QVideoWidget hang check-all.py records for check-hints.py
+#: and check-canvas-desk.py. The pre-push hook, which is the gate, runs on the
+#: machine with the apps installed and measures it there.
+NOT_ON_RUNNER = {
+    "movie": "its window holds a QMediaPlayer and a QVideoWidget, which do not "
+             "finish building on ubuntu-latest",
+}
+
 #: The left-tab apps, and the dock How to is tabbed beside in each. MOVIEeditor
 #: joined on JAN-1007, beside its Media bin, in GRAPHICartist's shape.
 LEFT_TAB_PARTNER = {"draw": "d_assets", "movie": "media_dock"}
@@ -323,8 +336,13 @@ def main():
                     help="print what each app carries and exit 0 unless it is broken")
     args = ap.parse_args()
 
-    bad, seen = [], {}
+    bad, seen, skipped = [], {}, []
+    on_runner = os.environ.get("GITHUB_ACTIONS") == "true"
     for app, where in APPS.items():
+        if on_runner and app in NOT_ON_RUNNER:
+            skipped.append(app)
+            print(f"{app}: not measured on this runner -- {NOT_ON_RUNNER[app]}")
+            continue
         d = probe(app)
         seen[app] = d
         bad += faults(app, where, d)
@@ -354,8 +372,9 @@ def main():
               "opened the card.")
         return 1
     jobs = sum(len(d.get("topics") or []) for d in seen.values())
-    print(f"how-to: OK -- {len(APPS)} app(s), {jobs} job(s) between them, each panel "
-          f"where Jan asked for it and Help ▸ Tutorials opens it")
+    note = f" ({', '.join(skipped)} not measured on this runner)" if skipped else ""
+    print(f"how-to: OK -- {len(seen)} app(s), {jobs} job(s) between them, each panel "
+          f"where Jan asked for it and Help ▸ Tutorials opens it{note}")
     return 0
 
 
