@@ -41,6 +41,20 @@ class HowTo(unittest.TestCase):
     def test_every_tool_panel_and_menu_has_a_job(self):
         self.assertEqual(self.w.howto_unmapped(), [])
 
+    def test_every_job_title_is_whole_at_every_width(self):
+        """No title runs past the list's right-hand edge, where it is drawn with
+        an ellipsis (JAN-1008: the list's 2px spacing did that to a title that
+        only just fitted on one line)."""
+        L = self.w.howto_list
+        try:
+            for width in range(120, 421, 10):
+                self.w.resizeDocks([self.w.d_howto], [width], Qt.Horizontal); pump(20)
+                cut = [L.item(i).text() for i in range(L.count())
+                       if L.visualItemRect(L.item(i)).right() >= L.viewport().width()]
+                self.assertEqual(cut, [], f'at {self.w.d_howto.width()}px')
+        finally:
+            self.w.resizeDocks([self.w.d_howto], [240], Qt.Horizontal); pump()
+
     def test_every_picture_matches_the_window(self):
         self.assertEqual(self.w.howto_stale(), [])
 

@@ -11948,11 +11948,16 @@ class Main(QMainWindow):
         # No side padding on the rows: Qt wraps an item's text to the full row and
         # then draws it inside the sheet's padding, so a title that wraps to two
         # lines on the wider measure needs three on the narrower one and is cut to
-        # 'Fill an area enclosed by ...'. The list's spacing stands in for it.
+        # 'Fill an area enclosed by ...'.
+        # No spacing either (JAN-1008): Qt lays a row out as if it started at the
+        # list's edge, so the 2px that used to stand in for the padding pushed a
+        # title that only just fits on one line 2px past the right-hand edge,
+        # where it was drawn as 'Pick the colour to paint …'. The rows' own
+        # vertical padding keeps them apart.
         self.howto_list = QListWidget()
         flat_list(self.howto_list, extra='QAbstractItemView::item{padding-left:0px;'
                                          'padding-right:0px;}')
-        self.howto_list.setSpacing(2)
+        self.howto_list.setSpacing(0)
         self.howto_list.setToolTip('Pick a job here and the steps for it appear below')
         # The panel opens at 210px and 'Punch a hole through a picture' is wider than
         # that, so without these the list grows a horizontal scroll bar and the longest
