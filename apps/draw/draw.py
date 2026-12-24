@@ -11936,9 +11936,8 @@ class Main(QMainWindow):
         # Follow (JAN-1006, PAGEdesigner's JAN-1003 e): on, the panel turns to the job
         # about whatever was last clicked — a tool, a panel, a menu. On by default and
         # remembered. It never raises this tab and never takes the keyboard.
-        self.howto_follow_btn = QToolButton(); self.howto_follow_btn.setText('Follow')
+        self.howto_follow_btn = QCheckBox('Follow')
         self.howto_follow_btn.setObjectName('howToFollow')
-        self.howto_follow_btn.setCheckable(True); self.howto_follow_btn.setAutoRaise(True)
         self.howto_follow_btn.setToolTip('Show the job about what you click — a tool, a panel '
                                          'or a menu. Untick to keep this one in place')
         self.howto_follow_btn.setChecked(self.settings.value('howto_follow', True, type=bool))
@@ -12077,11 +12076,9 @@ class Main(QMainWindow):
             return False
         row = next(i for i, t in enumerate(HOWTO) if t['id'] == tid)
         if row != self.howto_list.currentRow():
-            self.howto_list.setCurrentRow(row)
+            self.howto_list.setCurrentRow(row)      # a new job is drawn from its top
         if step >= 0:
             self.howto_steps.scrollToAnchor(f'step-{step}')
-        elif row != self.howto_list.currentRow():
-            self.howto_steps.verticalScrollBar().setValue(0)
         return True
 
     def _howto_follow_wire(self):

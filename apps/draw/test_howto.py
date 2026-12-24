@@ -52,12 +52,12 @@ class HowTo(unittest.TestCase):
 
     def test_follows_a_tool_and_keeps_its_place_elsewhere(self):
         self.w.howto_follow_btn.setChecked(True)
+        self.w.canvas.setFocus(); pump()
         self.w.tool_acts['knife'].trigger(); pump()
         self.assertEqual(self.current(), 'warp-cut')
+        self.assertIs(APP.focusWidget(), self.w.canvas, 'following took the keyboard')
         QTest.mouseClick(self.w.howto_steps.viewport(), Qt.LeftButton, pos=QPoint(4, 4)); pump()
         self.assertEqual(self.current(), 'warp-cut', 'a click in How to moved How to')
-        self.assertNotIn(APP.focusWidget(), (self.w.howto_list, self.w.howto_steps),
-                         'following took the keyboard')
 
     def test_follows_a_panel_and_a_menu_command(self):
         self.w.howto_follow_btn.setChecked(True)
