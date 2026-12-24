@@ -11,12 +11,13 @@ try:
     from PySide6.QtCore import (Qt, QRectF, QPointF, QSizeF, QTimer, QSettings, QUrl,
                                 QByteArray, QBuffer, QIODevice, QSize, QLineF, QEvent,
                                 Signal, QMimeData, QPoint, QFileSystemWatcher,
-                                QObject, QVariantAnimation, QEasingCurve)
+                                QObject, QVariantAnimation, QEasingCurve, QRect)
     from PySide6.QtGui import (QAction, QActionGroup, QIcon, QPixmap, QImage, QPainter, QColor, QDrag,
                                QPen, QBrush, QFont, QFontMetrics, QPainterPath, QPalette, QTransform,
                                QTextDocument, QTextOption, QTextCursor, QTextCharFormat, QTextFormat,
                                QTextBlockFormat, QAbstractTextDocumentLayout, QKeySequence,
-                               QDesktopServices, QPolygonF, QCursor, QLinearGradient, QRadialGradient)
+                               QDesktopServices, QPolygonF, QCursor, QLinearGradient, QRadialGradient,
+                               qGray)
     from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QGraphicsView, QGraphicsScene,
                                    QGraphicsItem, QGraphicsTextItem, QToolBar, QDockWidget,
                                    QLabel, QComboBox, QSpinBox, QDoubleSpinBox,
@@ -28,7 +29,7 @@ try:
                                    QMessageBox, QColorDialog, QSlider, QPlainTextEdit, QTextEdit,
                                    QTableWidget, QTableWidgetItem, QMenu, QFrame, QSizePolicy,
                                    QGroupBox, QAbstractItemView, QStyle, QProxyStyle,
-                                   QInputDialog)
+                                   QInputDialog, QTabBar, QTextBrowser, QAbstractButton)
 except ImportError:
     print("just a... WEBcreator needs PySide6 (use your distro package, not pip, so it follows your theme):\n"
           "  Arch/CachyOS:        sudo pacman -S --needed pyside6\n"
@@ -5513,27 +5514,88 @@ class DockBanner(QLabel):
 
     Height follows the width through heightForWidth, capped at MAX_H so a panel
     dragged wide gets a banner strip and not a poster.
-    tools/check-panel-banner.py --live is what says the floor has not moved."""
+    tools/check-panel-banner.py --live is what says the floor has not moved.
+
+    PAGEdesigner's JAN-1000 banner, brought across on JAN-1009 as GRAPHICartist
+    (JAN-1006) and MOVIEeditor (JAN-1007) have it:
+
+    * **It fills the column, edge to edge.** Past the cap the art is narrower
+      than the panel; the gaps either side are painted with the art's own
+      outermost columns, so its background carries on to the edge.
+    * **A click folds it to one line** -- the art's top row, which is background
+      only, with the app's name on it left-justified -- and a second click opens
+      it again. Space or Return do the same with focus. The choice is kept in
+      the app's settings under COLLAPSED_KEY and shared by every banner in the
+      window, so the Assets and How to tabs never disagree."""
 
     MAX_H = 64
+    COLLAPSED_KEY = 'panel_banner_collapsed'
+    #: Every live banner, so a fold on one tab folds the other.
+    _all = []
 
     def __init__(self, path, parent=None):
         super().__init__(parent)
         self._pm = QPixmap(path)
         self.setAlignment(Qt.AlignCenter)
         self.setMinimumWidth(1)
+        self._collapsed = QSettings(ORG, 'WEBcreator').value(
+            self.COLLAPSED_KEY, False, type=bool)
         # setMaximumHeight as well as the MAX_H inside _banner_height: the cap then
         # still holds if a layout declines to ask heightForWidth and falls back to the
         # pixmap's own 320px sizeHint.
         self.setMaximumHeight(self.MAX_H)
-        self.setToolTip(APP)
+        self.setCursor(Qt.PointingHandCursor)
+        # Tab reaches it for Space and Return; a click does not take focus from
+        # whatever the user was typing in.
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAccessibleName(APP)
         sp = QSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         sp.setHeightForWidth(True)
         self.setSizePolicy(sp)
+        # White on a dark banner, near-black on a light one, judged at the top-left
+        # corner, which is where the strip's name starts.
+        img = self._pm.toImage()
+        self._strip_text = (QColor('#ffffff') if img.isNull() or qGray(img.pixel(0, 0)) < 140
+                            else QColor('#1a1a1a'))
+        self._sync_hint()
+        DockBanner._all.append(self)
+        self.destroyed.connect(lambda *_a, me=self: DockBanner._all.remove(me)
+                               if me in DockBanner._all else None)
+
+    def is_collapsed(self):
+        return self._collapsed
+
+    def set_collapsed(self, collapsed, _spread=True):
+        """Fold or unfold it, remember which, and fold the window's other banners."""
+        collapsed = bool(collapsed)
+        if collapsed == self._collapsed:
+            return
+        self._collapsed = collapsed
+        self._sync_hint()
+        self.updateGeometry()          # the layout asks heightForWidth again
+        self.update()
+        if _spread:
+            QSettings(ORG, 'WEBcreator').setValue(self.COLLAPSED_KEY, collapsed)
+            for other in list(DockBanner._all):
+                if other is not self:
+                    try:
+                        other.set_collapsed(collapsed, _spread=False)
+                    except RuntimeError:
+                        pass                # its window has gone
+
+    def _sync_hint(self):
+        tip = 'Click to show the banner' if self._collapsed else 'Click to shrink the banner to one line'
+        self.setToolTip(tip)
+        self.setAccessibleDescription(tip)
+
+    def collapsed_height(self):
+        return self.fontMetrics().height() + 4
 
     def _banner_height(self, w):
         if self._pm.isNull() or self._pm.width() <= 0 or w <= 0:
             return 0
+        if self._collapsed:
+            return self.collapsed_height()
         return max(1, min(self.MAX_H, round(w * self._pm.height() / self._pm.width())))
 
     def hasHeightForWidth(self):
@@ -5552,7 +5614,62 @@ class DockBanner(QLabel):
         super().resizeEvent(e)
         w, h = e.size().width(), e.size().height()
         if not self._pm.isNull() and w > 0 and h > 0:
-            self.setPixmap(self._pm.scaled(w, h, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            # Scaled to the box the art would have unfolded, so a fold and an
+            # unfold do not each cost a rescale of the full 1200px original.
+            full = max(1, min(self.MAX_H, round(w * self._pm.height() / self._pm.width())))
+            self.setPixmap(self._pm.scaled(w, full, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+    def paintEvent(self, _e):
+        if self._pm.isNull():
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        r = self.rect()
+        pm = self.pixmap()
+        if self._collapsed:
+            # The art's top row is all background: the lettering starts below it.
+            p.drawPixmap(r, self._pm, QRect(0, 0, self._pm.width(), 1))
+            p.setPen(self._strip_text)
+            pad = 6
+            p.drawText(r.adjusted(pad, 0, -pad, 0), Qt.AlignLeft | Qt.AlignVCenter,
+                       self.fontMetrics().elidedText(APP, Qt.ElideRight, r.width() - 2 * pad))
+        elif pm is not None and not pm.isNull():
+            left = (r.width() - pm.width()) // 2
+            right = left + pm.width()
+            # The gaps either side carry the art's own edge columns out to the edge.
+            if left > 0:
+                p.drawPixmap(QRect(0, 0, left, r.height()), self._pm,
+                             QRect(0, 0, 1, self._pm.height()))
+            if right < r.width():
+                p.drawPixmap(QRect(right, 0, r.width() - right, r.height()), self._pm,
+                             QRect(self._pm.width() - 1, 0, 1, self._pm.height()))
+            p.drawPixmap(left, (r.height() - pm.height()) // 2, pm)
+        if self.hasFocus():
+            p.setPen(QPen(self._strip_text, 1, Qt.DotLine))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(r.adjusted(0, 0, -1, -1))
+        p.end()
+
+    def mousePressEvent(self, e):
+        # Taken, so the release comes back here and not to the panel beneath.
+        if e.button() == Qt.LeftButton:
+            e.accept()
+            return
+        super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.set_collapsed(not self._collapsed)
+            e.accept()
+            return
+        super().mouseReleaseEvent(e)
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+            self.set_collapsed(not self._collapsed)
+            e.accept()
+            return
+        super().keyPressEvent(e)
 
 
 def add_dock_banner(dock):
@@ -13777,8 +13894,35 @@ class ThumbGrid(QListWidget):
         vw = self.viewport().width()
         cols = max(1, vw // self._min)
         cell = max(40, min(self._max, vw // cols - 2 * self.spacing() - 2))
-        self.setIconSize(QSize(cell - 10, cell - 10)); self.setGridSize(QSize(cell, cell))
-        for i in range(self.count()): self.item(i).setSizeHint(QSize(cell - 4, cell - 4))
+        self.setIconSize(QSize(cell - 10, cell - 10))
+        heads = [self.item(i) for i in range(self.count())
+                 if self.item(i).data(Qt.UserRole + 2) == 'header']
+        if not heads:
+            self.setWordWrap(False); self.setSpacing(2)
+            self.setUniformItemSizes(True); self.setGridSize(QSize(cell, cell))
+            for i in range(self.count()): self.item(i).setSizeHint(QSize(cell - 4, cell - 4))
+            return
+        # Clip Art's group headings each take a row of their own, the full width
+        # across. In a cell like a thumbnail's, 'Congratulations / New job' was cut
+        # to 'atulations / Ne', and no wrap could save a word wider than the cell
+        # (JAN-1009, fix d). A fixed grid puts every item in a cell, so the cells
+        # are the items' own size here, the spacing standing in for the grid's gap.
+        self.setUniformItemSizes(False); self.setGridSize(QSize())
+        gap = (vw // cols - (cell - 4)) // 2 - self.spacing()
+        self.setSpacing(max(2, gap))
+        # Wrapped, and as tall as the wrap makes it, for the narrowest panel: Qt
+        # breaks a word wider than the row rather than cutting it.
+        self.setWordWrap(True)
+        head_w = max(1, vw - 2 * self.spacing() - 2)
+        for i in range(self.count()):
+            it = self.item(i)
+            if it.data(Qt.UserRole + 2) == 'header':
+                fm = QFontMetrics(it.font())
+                tall = fm.boundingRect(QRect(0, 0, head_w - 8, 10000),
+                                       Qt.TextWordWrap | Qt.TextWrapAnywhere, it.text()).height()
+                it.setSizeHint(QSize(head_w, tall + 10))
+            else:
+                it.setSizeHint(QSize(cell - 4, cell - 4))
 
 
 TOOLS = [
@@ -13910,7 +14054,7 @@ HOWTO_RECIPES = [
          '<b>File ▸ New Site</b> and pick one of the ready-made templates — it arrives '
          'with pages, a navigation bar and a colour scheme already set.',
          'Pick the colour scheme in the same chooser; every page follows it, and it '
-         'can be changed afterwards from <b>File ▸ Settings</b>.',
+         'can be changed afterwards from <b>Help ▸ Settings</b>.',
          'Save it straight away with <b>File ▸ Save</b>; everything after that is '
          'editing a real site rather than a blank page.',
      ]},
@@ -13924,6 +14068,17 @@ HOWTO_RECIPES = [
          'ours, so save it under its own name.',
          'Anything WebPlus had that this app has no model for is listed when the read '
          'finishes, rather than dropped silently.',
+     ]},
+    {'id': 'keep-work', 'group': 'Starting out',
+     'title': 'Save your site and come back to it', 'action': 'save',
+     'keywords': 'save open recent file keep reopen copy name',
+     'steps': [
+         'Click <b>Save</b> on the toolbar (Ctrl+S). The site is one file, holding every '
+         'page and picture.',
+         '<b>Open…</b> brings a saved site back; <b>File ▸ Open Recent</b> lists the last '
+         'few.',
+         '<b>File ▸ Save As…</b> keeps a copy under a new name, and leaves the old one '
+         'as it was.',
      ]},
     {'id': 'import-folder', 'group': 'Starting out',
      'title': 'Take over a website you already have', 'action': 'import',
@@ -13986,6 +14141,8 @@ HOWTO_RECIPES = [
          'and start typing. Text wraps inside the frame.',
          '<b>Format ▸ Writing Window</b> (Ctrl+Shift+E) gives that frame’s text a '
          'full-size window to write in instead of the canvas.',
+         '<b>Artistic Text</b> is for a headline that grows as you resize it; '
+         '<b>Table</b> lays words out in rows and columns.',
      ]},
     {'id': 'headings', 'group': 'Words and pictures',
      'title': 'Make a line a heading', 'action': 'head1',
@@ -14014,7 +14171,7 @@ HOWTO_RECIPES = [
          'In this panel, click <b>Browse…</b> for a whole folder or <b>Open…</b> for '
          'one file — or drop pictures straight onto the thumbnails.',
          'Double-click a thumbnail to place it, or drag it onto the page where you '
-         'want it.',
+         'want it. <b>Picture</b> on the tool rail draws an empty frame to fill.',
          'The <b>Clip Art</b> and <b>Library</b> buttons above hold pictures that come '
          'with the app, so you need none of your own to start.',
          '<b>Edit in PAINTcanvas</b> hands the chosen picture to the paint app and '
@@ -14054,6 +14211,90 @@ HOWTO_RECIPES = [
          'the same dialog.',
      ]},
 
+    {'id': 'format-text', 'group': 'Words and pictures',
+     'title': 'Make words bold, a list, or a different font', 'action': 'bold',
+     'keywords': 'bold italic underline font size centre center align list bullet '
+                 'style colour spacing',
+     'steps': [
+         'Select the words, then <b>Format ▸ Bold</b> (Ctrl+B), Italic or Underline.',
+         '<b>Align Left</b>, <b>Align Centre</b> and <b>Align Right</b> on the toolbar '
+         'line the paragraph up; <b>Bulleted List</b> on the tool rail makes it a list.',
+         'The <b>Fonts</b>, <b>Character</b> and <b>Paragraph</b> panels on the right '
+         'set the typeface, the size and the spacing.',
+         'The <b>Styles</b> panel keeps a look you like, to put on other words with one '
+         'click.',
+     ]},
+    {'id': 'edit-picture', 'group': 'Words and pictures',
+     'title': 'Crop, turn or cut out a picture', 'action': 'picframe',
+     'keywords': 'crop rotate turn trim background remove cutout position frame fit '
+                 'paint photo',
+     'steps': [
+         'Select the picture, then <b>Crop Picture</b> on the tool rail and drag its '
+         'edges in; <b>Rotate</b> turns it.',
+         '<b>Position Image</b> slides the photo about inside its frame, and <b>Edit '
+         'Properties</b> sets how it fits the frame.',
+         '<b>Cutout Studio</b> takes the background away, here in the app.',
+         '<b>Edit in PAINTcanvas</b> opens it in the paint app and brings the result back.',
+     ]},
+    {'id': 'shapes', 'group': 'Words and pictures',
+     'title': 'Draw a box, a circle or a line', 'action': 'insert:rect',
+     'keywords': 'shape rectangle square ellipse circle line draw box star arrow '
+                 'pen curve node panel',
+     'steps': [
+         'Pick <b>Rectangle</b>, <b>Ellipse</b> or <b>Line</b> on the tool rail and drag '
+         'on the page. Hold Shift for a square or a circle.',
+         '<b>Panel</b> draws a styled box that holds the things you put on it together.',
+         '<b>Insert ▸ QuickShapes</b> has stars, arrows, hearts and speech bubbles.',
+         '<b>Pen / Curve</b> draws a shape of your own; <b>Node Edit</b> moves its '
+         'points afterwards.',
+     ]},
+    {'id': 'colours', 'group': 'Words and pictures',
+     'title': 'Change a colour, an outline or how see-through something is',
+     'action': '',
+     'keywords': 'colour color fill outline border line thickness transparent opacity '
+                 'swatch background scheme',
+     'steps': [
+         'Select it, then pick <b>Fill</b>, <b>Line</b> or <b>Text</b> at the top of the '
+         '<b>Colour</b> panel, and pick the colour below.',
+         'The <b>Swatches</b> panel holds the site’s own scheme colours, one click each.',
+         'The <b>Line</b> panel sets how thick an outline is; <b>Transparency</b> lets '
+         'what is behind show through.',
+         'The <b>Page background</b> button on the context toolbar colours the page '
+         'itself.',
+     ]},
+    {'id': 'layers', 'group': 'Words and pictures',
+     'title': 'Put one thing in front of another', 'action': 'front',
+     'keywords': 'front back behind order layer stack hide lock arrange',
+     'steps': [
+         'Select it, then <b>Arrange ▸ Bring to Front</b> or <b>Send to Back</b>.',
+         'The <b>Layers</b> panel lists everything on the page, front first.',
+         'Its buttons hide one, lock it so a click cannot move it, or step it '
+         '<b>Forward One</b> or <b>Back One</b>.',
+     ]},
+    {'id': 'widgets', 'group': 'Words and pictures',
+     'title': 'Add a video, a map or another ready-made feature',
+     'action': 'insert:youtube',
+     'keywords': 'video youtube vimeo map audio music faq accordion tabs ticker '
+                 'counter search share zoom 360 flip before after portfolio widget',
+     'steps': [
+         '<b>Insert ▸ Media</b> holds YouTube and Vimeo videos, a video player, sound, '
+         'a background video and a Google Map.',
+         '<b>Insert ▸ Panels &amp; Lists</b> holds questions and answers, tabs, '
+         'rotating words, a ticker, a skills chart and a visitor counter.',
+         'Every one is on the tool rail too: pick it and drag out where it goes, then '
+         'double-click it to fill it in.',
+     ]},
+    {'id': 'html-code', 'group': 'Words and pictures',
+     'title': 'Put your own HTML or CSS on a page', 'action': 'insert:html',
+     'keywords': 'html code css embed script widget source',
+     'steps': [
+         'Pick <b>HTML Code</b> on the tool rail, drag out a box and paste the code.',
+         '<b>Custom CSS…</b>, just below it, adds style rules to the whole site.',
+         '<b>Insert ▸ Code &amp; Embeds ▸ Embed</b> takes the code a blog, forum or '
+         'booking service gives you.',
+         '<b>View HTML</b> on the toolbar shows the page as it will be published.',
+     ]},
+
     # --- Navigation and links ---
     {'id': 'nav-bar', 'group': 'Navigation and links',
      'title': 'Put a navigation bar on the page', 'action': 'insert:nav',
@@ -14074,6 +14315,8 @@ HOWTO_RECIPES = [
          '<b>Insert ▸ Navigation &amp; Buttons ▸ Hyperlink</b> (Ctrl+K) asks where it '
          'goes — another page in this site, a web address, an email, or a file.',
          'A new button starts with no link at all: type its label first, then Ctrl+K.',
+         '<b>Hotspot</b> on the tool rail makes part of a picture a link; '
+         '<b>Rollover</b> gives a button a second picture for when the mouse is on it.',
      ]},
     {'id': 'anchor', 'group': 'Navigation and links',
      'title': 'Link to a place part-way down a page', 'action': 'link',
@@ -14107,6 +14350,8 @@ HOWTO_RECIPES = [
          'Formspree, or a plain email address.',
          'There is no server to set up: the published page posts straight to whichever '
          'of those you chose.',
+         'The <b>Insert a contact detail</b> button at the foot of the tool rail puts '
+         'your email, phone or address from <b>Help ▸ Settings</b> on the page instead.',
      ]},
     {'id': 'popup-form', 'group': 'Forms, news and payments',
      'title': 'Open a contact form in a pop-up', 'action': 'insert:popupform',
@@ -14165,7 +14410,7 @@ HOWTO_RECIPES = [
      'title': 'See the site as a phone sees it', 'action': 'prevwin',
      'keywords': 'preview phone tablet mobile responsive width browser test',
      'steps': [
-         '<b>Preview ▸ Preview as Website / Phone / Tablet</b> (F11) opens it in a '
+         '<b>Preview ▸ Preview as Website / Phone / Tablet</b> opens it in a '
          'window here and switches widths without leaving the app.',
          '<b>Preview ▸ Preview Site in Browser</b> (Shift+F12) opens the whole thing '
          'in your real browser, which is the last check before publishing.',
@@ -14205,6 +14450,50 @@ HOWTO_RECIPES = [
          'Select two or more objects, then pick one of <b>Arrange ▸ Align</b>.',
          '<b>Space Evenly Across</b> and <b>Space Evenly Down</b> in that same submenu '
          'even out the gaps between three or more.',
+         'The <b>Transform</b> and <b>Align</b> panels on the right take an exact '
+         'position and size, typed in.',
+     ]},
+    {'id': 'move-about', 'group': 'The window itself',
+     'title': 'Pick things out, move round the page and zoom', 'action': 'zfit',
+     'keywords': 'select pointer hand scroll zoom fit move pan magnify',
+     'steps': [
+         '<b>Pointer</b> at the top of the tool rail picks things out: click one, or '
+         'drag round several.',
+         '<b>Hand</b> drags the page about; <b>Zoom</b> clicks in closer.',
+         '<b>View ▸ Fit Page Width</b> puts the whole width of the page back on the '
+         'screen.',
+     ]},
+    {'id': 'undo', 'group': 'The window itself',
+     'title': 'Undo a mistake', 'action': 'undo',
+     'keywords': 'undo redo mistake back wrong',
+     'steps': [
+         'Click <b>Undo</b> on the toolbar (Ctrl+Z) to step back one change at a time.',
+         '<b>Redo</b> (Ctrl+Y) steps forward again.',
+     ]},
+    {'id': 'copy-paste', 'group': 'The window itself',
+     'title': 'Copy, move or delete something', 'action': 'dup',
+     'keywords': 'copy paste cut duplicate delete remove move',
+     'steps': [
+         'Select it, then <b>Cut</b>, <b>Copy</b> and <b>Paste</b> on the toolbar, or '
+         'Ctrl+X, Ctrl+C and Ctrl+V.',
+         '<b>Edit ▸ Duplicate</b> (Ctrl+D) puts a copy beside it.',
+         '<b>Edit ▸ Delete</b>, or the Delete key, takes it off the page.',
+     ]},
+    {'id': 'reminders', 'group': 'The window itself',
+     'title': 'Note something to come back to', 'action': '',
+     'keywords': 'reminder note todo task monitor list later',
+     'steps': [
+         'Open the <b>Task Monitor</b> tab on the right.',
+         'Add a reminder; it stays with the site until you tick it off.',
+     ]},
+    {'id': 'other-apps', 'group': 'The window itself',
+     'title': 'Make a matching flyer, or touch up a picture, in another app',
+     'action': '',
+     'keywords': 'flyer print document page designer paint suite other app',
+     'steps': [
+         '<b>Documents</b> on the Apps toolbar opens PAGEdesigner, for printed things '
+         'that match the site.',
+         '<b>Edit in PAINTcanvas</b> beside it opens the chosen picture in the paint app.',
      ]},
     # The one recipe with no command behind it, and honestly so: "get a panel back"
     # is a different tick under View for every panel, so a Do it button would have to
@@ -14215,9 +14504,13 @@ HOWTO_RECIPES = [
      'steps': [
          'Every studio panel is listed under <b>View ▸ Studio</b> — tick one to bring '
          'it back.',
-         'The <b>Assets</b> button on the Standard toolbar shows and hides this panel.',
-         'If a whole side has collapsed to the window edge, tick <b>View ▸ Pin left '
-         'panel open</b> or <b>Pin right panels open</b>.',
+         'The <b>Assets</b> button on the Standard toolbar shows and hides the Assets '
+         'panel; it and this one are the two tabs on the left.',
+         'If a whole side has collapsed to the window edge, click its <b>📌</b> on the '
+         'toolbar, or tick <b>View ▸ Pin left panel open</b> or <b>Pin right panels '
+         'open</b>.',
+         '<b>Help ▸ Tutorials (How to)</b> brings this panel forward whenever it has '
+         'wandered off.',
      ]},
 ]
 
@@ -14258,6 +14551,267 @@ def howto_search(query):
         if all(t in hay for t in terms):
             out.append(r)
     return out
+
+
+# ===================================================================== How to
+# The How to tab (JAN-1009, PAGEdesigner's JAN-1003 e and JAN-998, after
+# GRAPHICartist's JAN-1006 and MOVIEeditor's JAN-1007): the recipes above,
+# with a picture under the steps that have one, and Follow, which turns the
+# tab to the job about whatever was last clicked.
+#
+# `HOWTO_SHOTS` are those pictures: `(step, target)` per recipe, each
+# photographed from the live window, the thing to click ringed, in both
+# themes, by `webcreator.py --howto-shots` (tools/howto-shots-webcreator.sh).
+# A target is
+#
+#   tool:<label>            a toolbar or tool-rail button, by its label
+#   panel:<panel name>      a panel brought to the front
+#   menu:<Menu>/<item>[/…]  the menu open on that item; a bare menu-bar
+#                           command such as Publish is menu:<Command>
+#
+# matched against the live window, so a renamed button, panel or menu item is
+# a stale picture that `MainWindow.howto_stale()` and tools/check-howto.py name.
+HOWTO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'howto')
+
+HOWTO_SHOTS = {
+    'start-site': [(0, 'tool:New Site…'), (0, 'menu:File/New Site…'),
+                   (1, 'menu:Help/Settings…'), (2, 'menu:File/Save')],
+    'open-webplus': [(0, 'menu:File/Open WebPlus Site…')],
+    'keep-work': [(0, 'tool:Save'), (1, 'tool:Open…'), (1, 'menu:File/Open Recent'),
+                  (2, 'menu:File/Save As…')],
+    'import-folder': [(0, 'menu:File/Import Website Folder…')],
+    'add-page': [(0, 'menu:Insert/Page…'), (1, 'panel:Site'), (1, 'tool:New page')],
+    'page-properties': [(0, 'menu:Format/Page Properties…')],
+    'master-page': [(1, 'tool:Edit master page'),
+                    (2, 'menu:Arrange/Move Repeated Objects to Master Page…')],
+    'index-page': [(0, 'menu:Insert/Index Page'), (0, 'tool:Index Page')],
+    'edit-words': [(1, 'tool:Creative Frame Text'), (2, 'menu:Format/Writing Window…'),
+                   (3, 'tool:Artistic Text'), (3, 'tool:Table')],
+    'headings': [(0, 'menu:Format/Heading/Heading 1'),
+                 (1, 'menu:Format/Heading/Normal Paragraph')],
+    'spelling': [(0, 'menu:Format/Check Spelling…')],
+    'format-text': [(0, 'menu:Format/Bold'), (1, 'tool:Align Centre'),
+                    (1, 'tool:Bulleted List'), (2, 'panel:Fonts'), (2, 'panel:Character'),
+                    (2, 'panel:Paragraph'), (3, 'panel:Styles')],
+    'place-picture': [(0, 'panel:Assets'), (1, 'tool:Picture'),
+                      (3, 'tool:Edit in PAINTcanvas')],
+    'edit-picture': [(0, 'tool:Crop Picture'), (0, 'tool:Rotate'), (2, 'tool:Cutout Studio')],
+    'shapes': [(0, 'tool:Rectangle'), (0, 'tool:Ellipse'), (0, 'tool:Line'), (1, 'tool:Panel'),
+               (2, 'menu:Insert/QuickShapes/Star (5-point)'), (3, 'tool:Pen / Curve'),
+               (3, 'tool:Node Edit')],
+    'colours': [(0, 'panel:Colour'), (1, 'panel:Swatches'), (2, 'panel:Line'),
+                (2, 'panel:Transparency'), (3, 'tool:Page background')],
+    'layers': [(0, 'menu:Arrange/Bring to Front'), (1, 'panel:Layers'),
+               (2, 'tool:Show / hide'), (2, 'tool:Lock / Unlock'),
+               (2, 'menu:Arrange/Forward One')],
+    'gallery': [(0, 'menu:Insert/Pictures/Photo Gallery'), (0, 'tool:Photo Gallery'),
+                (2, 'tool:Lightbox Gallery')],
+    'lightbox': [(0, 'menu:Insert/Pictures/Lightbox Image'), (0, 'tool:Lightbox Image')],
+    'slider': [(0, 'menu:Insert/Panels & Lists/Slider / Carousel'),
+               (0, 'tool:Slider / Carousel')],
+    'widgets': [(0, 'menu:Insert/Media/YouTube Video'), (0, 'tool:Google Map'),
+                (1, 'menu:Insert/Panels & Lists/Accordion (FAQs)'), (2, 'tool:YouTube Video')],
+    'html-code': [(0, 'tool:HTML Code'), (1, 'tool:Custom CSS…'),
+                  (2, 'menu:Insert/Code & Embeds/Embed (blog, forum, members, forms…)…'),
+                  (3, 'tool:View HTML')],
+    'nav-bar': [(0, 'menu:Insert/Navigation & Buttons/Navigation Bar'),
+                (0, 'tool:Navigation Bar')],
+    'hyperlink': [(1, 'menu:Insert/Navigation & Buttons/Hyperlink…'), (1, 'tool:Hyperlink…'),
+                  (2, 'tool:Button'), (3, 'tool:Hotspot'), (3, 'tool:Rollover')],
+    'anchor': [(1, 'menu:Insert/Navigation & Buttons/Hyperlink…')],
+    'check-links': [(0, 'menu:File/Check Links…'), (1, 'menu:File/Resource Manager…')],
+    'form': [(0, 'menu:Insert/Forms & Payments/Form'), (0, 'tool:Form'),
+             (3, 'tool:Insert a contact detail from Settings')],
+    'popup-form': [(0, 'menu:Insert/Forms & Payments/Popup Form'), (0, 'tool:Popup Form')],
+    'blog': [(0, 'panel:Site'), (1, 'menu:Insert/Panels & Lists/News Feed'),
+             (2, 'menu:Insert/News from a Link…')],
+    'payment': [(0, 'menu:Insert/Forms & Payments/Product / Payment Button'),
+                (0, 'tool:Product / Payment Button')],
+    'seo-all': [(0, 'menu:SEO/Auto-generate SEO for all pages…'),
+                (1, 'menu:SEO/This Page’s SEO…')],
+    'seo-site': [(0, 'menu:SEO/Site-wide SEO…')],
+    'preview-phone': [(0, 'menu:Preview/Preview as Website / Phone / Tablet…'),
+                      (1, 'menu:Preview/Preview Site in Browser')],
+    'publish-ftp': [(0, 'menu:Publish')],
+    'publish-again': [(0, 'menu:Publish')],
+    'align-things': [(0, 'menu:View/Snap to Grid'),
+                     (1, 'menu:Arrange/Align/Align Left Edges'),
+                     (2, 'menu:Arrange/Align/Space Evenly Across (Distribute)'),
+                     (3, 'panel:Transform'), (3, 'panel:Align')],
+    'move-about': [(0, 'tool:Pointer'), (1, 'tool:Hand'), (1, 'tool:Zoom'),
+                   (2, 'menu:View/Fit Page Width')],
+    'undo': [(0, 'tool:Undo'), (1, 'tool:Redo')],
+    'copy-paste': [(0, 'tool:Cut'), (0, 'tool:Copy'), (0, 'tool:Paste'),
+                   (1, 'menu:Edit/Duplicate'), (2, 'menu:Edit/Delete')],
+    'reminders': [(0, 'panel:Task Monitor')],
+    'other-apps': [(0, 'tool:Documents'), (1, 'tool:Edit in PAINTcanvas')],
+    'panel-back': [(0, 'menu:View/Studio/Assets'), (1, 'tool:Assets'), (2, 'tool:pin-left'),
+                   (2, 'menu:View/Pin left panel open'), (3, 'menu:Help/Tutorials (How to)')],
+}
+
+#: What How to turns to when the user clicks a part of the window. Every
+#: toolbar and tool-rail button has one -- `MainWindow.howto_unmapped()` fails
+#: the check if one is added without -- and so does every panel and every
+#: menu-bar title. A menu command goes to the step whose picture shows it, else
+#: to its menu's job. Not here: the How to panel itself (clicking in it must
+#: not move it) and the page, where nearly every click lands while somebody is
+#: doing what the steps say -- a page click turning the tab would take the
+#: steps away from the person following them.
+HOWTO_FOR_TOOL = {
+    # Standard
+    'New Site…': 'start-site', 'Open…': 'keep-work', 'Save': 'keep-work',
+    'Undo': 'undo', 'Redo': 'undo', 'Cut': 'copy-paste', 'Copy': 'copy-paste',
+    'Paste': 'copy-paste', 'View HTML': 'html-code', 'Update Available': 'panel-back',
+    'Assets': 'place-picture', 'pin-left': 'panel-back', 'pin-right': 'panel-back',
+    # Insert, Apps, Context
+    'Site Structure': 'add-page', 'Align Left': 'format-text', 'Align Centre': 'format-text',
+    'Align Right': 'format-text', 'Edit in PAINTcanvas': 'edit-picture',
+    'Documents': 'other-apps', 'Page background': 'colours',
+    'Page Properties…': 'page-properties', 'Settings…': 'start-site',
+    'Grid': 'align-things', 'Snap to Grid': 'align-things',
+    # Photo tools
+    'Cutout Studio': 'edit-picture', 'Edit Properties': 'edit-picture',
+    'Position Image': 'edit-picture',
+    # The Layers and Site panels' own bars
+    'Show / hide': 'layers', 'Lock / Unlock': 'layers', 'Forward One': 'layers',
+    'Back One': 'layers',
+    'New page': 'add-page', 'Delete page': 'add-page', 'Move up': 'add-page',
+    'Move down': 'add-page', 'Make sub-page': 'blog', 'Promote one level': 'blog',
+    'Page properties': 'page-properties',
+    'New master page': 'master-page', 'Edit master page': 'master-page',
+    'Master properties': 'master-page', 'Delete master page': 'master-page',
+    # The tool rail, top to bottom
+    'Pointer': 'move-about', 'Hand': 'move-about', 'Zoom': 'move-about',
+    'Artistic Text': 'edit-words', 'Creative Frame Text': 'edit-words', 'Table': 'edit-words',
+    'Picture': 'place-picture', 'Lightbox Image': 'lightbox', 'Photo Gallery': 'gallery',
+    'Rectangle': 'shapes', 'Ellipse': 'shapes', 'Line': 'shapes', 'Panel': 'shapes',
+    'Navigation Bar': 'nav-bar', 'Button': 'hyperlink', 'Form': 'form',
+    'Search Box': 'widgets', 'Share Buttons': 'widgets', 'HTML Code': 'html-code',
+    'Custom CSS…': 'html-code',
+    'YouTube Video': 'widgets', 'Vimeo Video': 'widgets', 'Audio': 'widgets',
+    'Google Map': 'widgets', 'News Feed': 'blog', 'Slider / Carousel': 'slider',
+    'Product / Payment Button': 'payment', 'Text Rotator': 'widgets',
+    'Accordion (FAQs)': 'widgets', 'Skills Chart': 'widgets', 'Image Zoom': 'widgets',
+    '360° Viewer': 'widgets', 'Background Video': 'widgets', 'Popup Form': 'popup-form',
+    'Back to Top': 'widgets', 'Page Flip': 'widgets', 'Before / After': 'widgets',
+    'Lightbox Gallery': 'gallery', 'Feature Tabs': 'widgets', 'News Ticker': 'widgets',
+    'Video Player': 'widgets', 'Portfolio Grid': 'widgets', 'Visitor Counter': 'widgets',
+    'Rotate': 'edit-picture', 'Crop Picture': 'edit-picture', 'Pen / Curve': 'shapes',
+    'Node Edit': 'shapes', 'Hotspot': 'hyperlink', 'Rollover': 'hyperlink',
+    'Bulleted List': 'format-text', 'Add Button': 'hyperlink', 'Page…': 'add-page',
+    'Index Page': 'index-page', 'News from a Link…': 'blog',
+    'Insert a contact detail from Settings': 'form', 'Hyperlink…': 'hyperlink',
+}
+HOWTO_FOR_PANEL = {
+    'Assets': 'place-picture', 'Site': 'add-page', 'Colour': 'colours',
+    'Swatches': 'colours', 'Line': 'colours', 'Transparency': 'colours',
+    'Transform': 'align-things', 'Layers': 'layers', 'Fonts': 'format-text',
+    'Character': 'format-text', 'Paragraph': 'format-text', 'Align': 'align-things',
+    'Styles': 'format-text', 'Task Monitor': 'reminders',
+}
+HOWTO_FOR_MENU = {
+    'File': 'keep-work', 'Edit': 'copy-paste', 'View': 'panel-back', 'Insert': 'widgets',
+    'Format': 'format-text', 'Arrange': 'layers', 'Preview': 'preview-phone',
+    'Publish': 'publish-ftp', 'SEO': 'seo-all', 'Help': 'panel-back',
+}
+#: Panels that are not a subject of their own.
+HOWTO_NOT_A_TOPIC = ('How to',)
+
+
+def howto_plain(text):
+    """A menu or action label as read: 'Markers && chapters…' -> 'Markers & chapters…',
+    and 'Delete\\tDel' -> 'Delete' (Qt carries a shortcut after a tab)."""
+    text = (text or '').split('\t', 1)[0]
+    # '&' before a space is a literal ampersand, not a mnemonic marker.
+    return re.sub(r'&(.)', lambda m: '& ' if m.group(1) == ' ' else m.group(1), text)
+
+
+def howto_shots(rid):
+    return HOWTO_SHOTS.get(rid, [])
+
+
+def howto_shot_key(rid, n):
+    """A picture's file name without the theme: '<recipe>-<n>', counting from 1."""
+    return f'{rid}-{n}'
+
+
+def howto_shot_path(key, dark):
+    return os.path.join(HOWTO_DIR, f'{key}-{"dark" if dark else "light"}.png')
+
+
+def howto_place(kind, name):
+    """(recipe id, step) for a tool, a panel or a menu title; step -1 = the job as
+    a whole. (None, -1) where nothing is mapped."""
+    table = {'tool': HOWTO_FOR_TOOL, 'panel': HOWTO_FOR_PANEL, 'menu': HOWTO_FOR_MENU}[kind]
+    rid = table.get(name)
+    if rid is None:
+        return None, -1
+    want = f'{kind}:{name}'
+    for step, target in howto_shots(rid):
+        if target == want:
+            return rid, step
+    return rid, -1
+
+
+def howto_place_for_action(path):
+    """(recipe id, step) for a menu command, by its menu path ('Edit/Undo'): the
+    step whose picture shows it, else its menu's job."""
+    want = 'menu:' + path
+    for r in HOWTO_RECIPES:
+        for step, target in howto_shots(r['id']):
+            if target == want:
+                return r['id'], step
+    return HOWTO_FOR_MENU.get(path.split('/', 1)[0]), -1
+
+
+class HowToSteps(QTextBrowser):
+    """The How to steps view. Its pictures are held here rather than as document
+    resources, because setHtml() clears a document's resources and the pictures
+    have to outlive every redraw. `redraw` is set by the panel."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.images = {}
+        self.redraw = lambda: None
+        self.setOpenLinks(False)
+
+    def loadResource(self, kind, url):
+        if url.scheme() == 'howto' and url.path() in self.images:
+            return self.images[url.path()]
+        return super().loadResource(kind, url)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if e.oldSize().width() != e.size().width():
+            self.redraw()
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() == QEvent.PaletteChange:
+            self.redraw()               # the other theme's pictures
+
+
+class _HowToClicks(QObject):
+    """Sees every mouse press in the application and passes the ones in `win` on,
+    once each: a press that a child ignores is offered again to its parent, and
+    that second offer is the same click."""
+
+    def __init__(self, win):
+        super().__init__(win)
+        self._win = win
+        self._last = None
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.MouseButtonPress and isinstance(obj, QWidget):
+            try:
+                mine = obj.window() is self._win
+            except RuntimeError:
+                return False
+            stamp = (ev.timestamp(), ev.button())
+            if mine and stamp != self._last:
+                self._last = stamp
+                self._win._howto_clicked(obj, ev.position().toPoint())
+        return False
 
 
 class LinelessTree(QTreeWidget):
@@ -16571,8 +17125,27 @@ class ToolRail(QToolBar):
                     bar.addAction(a)
             for bar in self._cols:
                 bar.setVisible(bool(self.isVisible() and bar.actions()))
+                self._match_spacing(bar)
         finally:
             self._busy = False
+
+    def _match_spacing(self, bar):
+        """Give column `bar` the rail's own padding and spacing.
+
+        A column is built hidden and its sheet's padding and spacing reach its
+        layout only on a style change, which being shown is not. So a fresh
+        window's columns sat on Qt's 4px and 1px, out of line with the rail
+        beside them, until a light/dark switch set their sheets again and they
+        jumped into line, moving the Assets panel and the page 4px with them
+        (JAN-1009, fix b). Set again here, once shown -- cleared first, since Qt
+        takes the same sheet set twice as no change at all."""
+        mine, theirs = self.layout(), bar.layout()
+        if not bar.isVisible() or (theirs.spacing() == mine.spacing()
+                                   and theirs.contentsMargins() == mine.contentsMargins()):
+            return
+        sheet = bar.styleSheet()
+        bar.setStyleSheet('')
+        bar.setStyleSheet(sheet)
 
 
 class MainWindow(QMainWindow):
@@ -16618,6 +17191,9 @@ class MainWindow(QMainWindow):
         # rebuilt later -- build_ctx() per selection, the studio tabs -- call it
         # again themselves, and menus are hinted as they open by the kit's filter.
         apply_control_hints(self)
+        # Last of the layout, so it wins over the tab a saved layout put on top.
+        self._howto_on_top()
+        self._howto_follow_wire()
         QTimer.singleShot(0, self.flatten_dock_tabs)   # again once the tab bars are realised
         QTimer.singleShot(0, self.setup_adaptive_tabs)  # re-attach after tab bars are realised
         QTimer.singleShot(0, self.after_show)
@@ -16703,9 +17279,15 @@ class MainWindow(QMainWindow):
         self.rx, self.ry = Ruler(self.view, True), Ruler(self.view, False)
         corner = CornerToggle(self); self.corner_toggle = corner
         self.banner = QFrame(); bl = QHBoxLayout(self.banner); bl.setContentsMargins(10, 6, 10, 6)
-        self.banner.setAutoFillBackground(True)
-        pal = self.banner.palette(); pal.setColor(QPalette.Window, pal.color(QPalette.Highlight)); pal.setColor(QPalette.WindowText, pal.color(QPalette.HighlightedText))
-        self.banner.setPalette(pal)
+        # The master-page strip, in the scheme's highlight. A sheet through
+        # flat_restyle and not a palette copied here: the copy kept the scheme the
+        # window was opened in, so after a light/dark switch the strip came up in
+        # the old scheme's blue with the old scheme's ink (JAN-1009, fix b).
+        self.banner.setObjectName('masterBanner')
+        flat_restyle(self.banner, lambda f: (
+            lambda pal: f'QFrame#masterBanner{{background:{pal.color(QPalette.Highlight).name()};}}'
+                        f'QFrame#masterBanner QLabel{{color:'
+                        f'{pal.color(QPalette.HighlightedText).name()};}}')(flat_source_palette(f)))
         self.banner_label = QLabel(); bl.addWidget(self.banner_label, 1)
         bb = QPushButton('Back to page'); bb.clicked.connect(lambda: self.goto_page(self.cur_page)); bl.addWidget(bb)
         self.banner.hide()
@@ -17443,6 +18025,16 @@ class MainWindow(QMainWindow):
             'QTabBar::scroller{width:0px;}')
         docks = self.findChildren(QDockWidget)
         for tb in self.findChildren(QTabBar):
+            if self._is_left_tabbar(tb):
+                # Two short names in a 196px panel: no scroll pads, no painted
+                # arrows, no icon to stand in for a name there is room for
+                # (JAN-1009). Elided below the two tabs' width rather than scrolled,
+                # so the bar does not set the panel's floor and neither tab can be
+                # pushed out of reach: squeezed, they read 'Ass…' and 'How…'.
+                flat_tabs(tb)
+                tb.setElideMode(Qt.ElideRight); tb.setExpanding(False)
+                tb.setUsesScrollButtons(False)
+                continue
             flat_tabs(tb, extra=extra)
             tb.setElideMode(Qt.ElideNone)   # keep the full tab name; scroll to the hidden ones
             tb.setExpanding(False)
@@ -17454,6 +18046,12 @@ class MainWindow(QMainWindow):
             tb.setUsesScrollButtons(not in_panel)
             tb.setMinimumWidth(40)
             self._add_tabbar_arrows(tb)
+
+    def _is_left_tabbar(self, tb):
+        """Is `tb` the left side's tab bar -- Assets and How to, and nothing else?"""
+        left = {'Assets', 'How to'}
+        names = {tb.tabText(i).strip() for i in range(tb.count())}
+        return bool(names) and names <= left and len(names) == tb.count()
 
     def _label_blank_tabs(self, tb):
         """A tabified dock whose title was blanked (to hide its untabbed title bar) shows
@@ -17524,7 +18122,7 @@ class MainWindow(QMainWindow):
 
     def _init_adaptive_bar(self, tb):
         from PySide6.QtWidgets import QTabBar
-        if getattr(tb, '_adaptive', False): return
+        if getattr(tb, '_adaptive', False) or self._is_left_tabbar(tb): return
         # Only adapt bars whose tabs correspond to our studio docks (text we recognise).
         full = [tb.tabText(i).strip() for i in range(tb.count())]
         if not full or not any(t for t in full): return
@@ -17922,7 +18520,7 @@ class MainWindow(QMainWindow):
         for b in (browse, add_file, add_ai, paint): b.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
         # full words, no truncation — scroll the row with the < > arrows when it overflows
         al.addWidget(self._hscroll_row([browse, add_file, add_ai, paint]))
-        self.asset_filter = 'all'; self.asset_cat_group = QButtonGroup(self); crow = QHBoxLayout(); crow.setSpacing(3)
+        self.asset_filter = 'all'; self.asset_cat_group = QButtonGroup(self); cats = []
         for i, (fk, lbl) in enumerate((('all', 'All'), ('pictures', 'Pictures'), ('graphics', 'Graphics'),
                                        ('samples', 'Clip Art'), ('library', 'Library'))):
             b = QToolButton(); b.setText(lbl); b.setCheckable(True); b.setChecked(fk == 'all'); b.setToolButtonStyle(Qt.ToolButtonTextOnly)
@@ -17931,8 +18529,11 @@ class MainWindow(QMainWindow):
             if fk == 'samples':
                 b.setToolTip('Built-in Clip Art / Samples — grouped by theme; double-click or drag onto the page')
             b.clicked.connect(lambda _=False, fk=fk: self._set_asset_filter(fk))
-            self.asset_cat_group.addButton(b, i); crow.addWidget(b)
-        crow.addStretch(); al.addLayout(crow)
+            b.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+            self.asset_cat_group.addButton(b, i); cats.append(b)
+        # Full words, scrolled with the < > arrows like the row above, rather than
+        # squeezed to 'Pi…es' and 'Gr…cs' at the panel's default width (JAN-1009).
+        al.addWidget(self._hscroll_row(cats, spacing=3))
         self.lib_combo = QComboBox(); self.lib_combo.setVisible(False)
         self.lib_combo.setToolTip('Which picture library the thumbnails below are drawn from')
         self.lib_combo.currentIndexChanged.connect(lambda _=0: self.refresh_assets())
@@ -17949,11 +18550,13 @@ class MainWindow(QMainWindow):
         self.asset_list.customContextMenuRequested.connect(self.asset_context_menu)
         self.asset_list.filesDropped.connect(self.import_asset_files)
         al.addWidget(self.asset_list, 1)
-        al.addWidget(QLabel('<span style="color:gray">Double-click or drag onto the page · drop pictures here to add · hover for the name.</span>'))
-        # The 'How to' section Jan asked for (JAN-753): *"In Assets there is no 'how to
-        # section'."* It sits under the thumbnails and starts COLLAPSED, so the heading is
-        # there to be found while the grid keeps every pixel of height it has now.
-        al.addWidget(self._howto_section())
+        # Wrapped, so a narrow panel shows the whole line and not 'onto the pag'
+        # (JAN-1009, fix d: what is in the panel is whole at every width).
+        tip_lbl = QLabel('<span style="color:gray">Double-click or drag onto the page · drop pictures here to add · hover for the name.</span>')
+        tip_lbl.setWordWrap(True)
+        al.addWidget(tip_lbl)
+        # The How to that used to sit here, folded under the thumbnails (JAN-753), is
+        # the tab beside this one now -- see below, after the banner.
         self.d_assets = self.dock('Assets', aw, 'assets')
         self.d_assets.setWindowTitle('')   # keep windowTitle blank
         # Hide the empty dock title strip entirely: the in-panel 'Assets' heading is the title now, so
@@ -17981,6 +18584,22 @@ class MainWindow(QMainWindow):
         # app's own banner.png, rescaled to the panel's width and asking for none of its
         # own, so the dock still shrinks to the width it shrank to before (JAN-758).
         add_dock_banner(self.d_assets)
+        # How to, tabbed beside Assets (JAN-1009). It carries the banner too, so the
+        # left side shows it whichever tab is up, and the two fold together. Neither
+        # tab's strip paints a name -- nothing sits above the banner but the strip's
+        # buttons (PAGEdesigner's JAN-1003 c) -- while each keeps its title, which
+        # is what its tab underneath is labelled with. It is the tab on top at
+        # start-up: see _howto_on_top, called after a saved layout is restored.
+        self.d_assets.setWindowTitle('Assets')
+        # Assets' own 104px floor, so the left panel narrows as far as it did before
+        # this tab joined it (tools/check-panel-banner.py --live).
+        hp = self._howto_panel(); hp.setMinimumWidth(104)
+        self.d_howto = self.dock('How to', hp, 'howto')
+        self._hide_dock_title(self.d_howto); self.d_howto.setWindowTitle('How to')
+        self.addDockWidget(Qt.LeftDockWidgetArea, self.d_howto)
+        add_dock_banner(self.d_howto)
+        self.tabifyDockWidget(self.d_assets, self.d_howto)
+        self.d_howto.raise_()
         self.d_colour.raise_(); self.d_site.raise_()
         self.resizeDocks([self.d_colour, self.d_site], [320, 410], Qt.Vertical)
         self.resizeDocks([self.d_assets], [196], Qt.Horizontal)  # two columns; narrow for one
@@ -18363,7 +18982,7 @@ class MainWindow(QMainWindow):
         """Wire the pinnable auto-hide helper to each side, add the pin buttons and View-menu
         toggles. Default is BOTH SIDES PINNED, so nothing collapses and the window is byte-identical
         to before — the strips/animations only ever appear once a side is unpinned."""
-        left_docks = [self.d_assets]
+        left_docks = [self.d_assets, self.d_howto]
         right_docks = [self.d_colour, self.d_site, self.d_swatch, self.d_line,
                        self.d_trans, self.d_xform, self.d_layers, self.d_fonts,
                        self.d_char, self.d_para, self.d_align, self.d_styles, self.d_task]
@@ -18380,14 +18999,22 @@ class MainWindow(QMainWindow):
         self.act_pin_left.setChecked(True); self.act_pin_right.setChecked(True)
         self.view_menu.addAction(self.act_pin_left); self.view_menu.addAction(self.act_pin_right)
         # Little 📌 pin buttons on the Standard toolbar — a discoverable, always-visible control.
+        # A 📌 stand-in for each, kept in step with it, rather than the action itself
+        # renamed to '📌': the same action is on the View menu, which then read '📌'
+        # twice and nothing else (JAN-1009, as GRAPHICartist's JAN-1006 and
+        # MOVIEeditor's JAN-1007 found taking the How to pictures of that menu).
         if getattr(self, '_std_toolbar', None):
             self._std_toolbar.addSeparator()
-            self._std_toolbar.addAction(self.act_pin_left)
-            self._std_toolbar.addAction(self.act_pin_right)
-            for a in (self.act_pin_left, self.act_pin_right):
-                w = self._std_toolbar.widgetForAction(a)
+            for key, a in (('pin-left', self.act_pin_left), ('pin-right', self.act_pin_right)):
+                pin = QAction('📌', self); pin.setCheckable(True)
+                pin.setChecked(a.isChecked()); pin.setToolTip(a.toolTip())
+                pin.setProperty('howtoKey', key)
+                a.toggled.connect(pin.setChecked)
+                pin.triggered.connect(a.trigger)
+                self._std_toolbar.addAction(pin)
+                w = self._std_toolbar.widgetForAction(pin)
                 if w:
-                    a.setText('📌'); w.setToolButtonStyle(Qt.ToolButtonTextOnly)
+                    w.setToolButtonStyle(Qt.ToolButtonTextOnly)
         # Restore each side's persisted pin state (default True = pinned). Deferred so it runs
         # after restore_layout has realised the docks.
         # One show/hide entry per panel, generated off the live window -- the
@@ -20191,36 +20818,34 @@ class MainWindow(QMainWindow):
             if ok:
                 self.commit(); o['caption'] = cap.strip(); self.refresh()
 
-    # ------------------------------------------------------------ Assets ▸ How to
-    def _howto_section(self):
-        """The Assets panel's 'How to' block: a collapsible heading, a search box, the
-        recipes grouped in a tree, their steps, and a button that runs the command the
-        chosen recipe is about (JAN-753, rebuilt by JAN-928).
-
-        Collapsed on first run. A section that claimed 240px of a 196px-wide panel the
-        first time the app started would have answered Jan's note by taking the thumbnail
-        grid he uses every day, so the heading is always there and the body is one click
-        — and after that it is whichever way he last left it (`howtoOpen`).
-
-        The ▸/▾ checkable-QToolButton heading is the same idiom as the Fonts panel's
-        groups, so the two read as the same control.
-        """
-        from PySide6.QtWidgets import QTextBrowser
-        box = QWidget(); v = QVBoxLayout(box)
-        v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0)
-        self.howto_hdr = QToolButton(); self.howto_hdr.setCheckable(True)
-        self.howto_hdr.setCursor(Qt.PointingHandCursor)
-        self.howto_hdr.setToolTip('Open or shut the step-by-step answers to the common jobs')
-        self.howto_hdr.setStyleSheet(
-            'QToolButton{text-align:left;border:0;font-weight:700;color:palette(highlight);'
-            'padding:8px 10px;background:palette(alternate-base)}')
-        # No size policy of its own, deliberately. A QToolButton left at Qt's default
-        # sizes to its own text and the sheet's `text-align:left` then reads as left,
-        # which is what the Fonts groups beside it look like. Preferred/Fixed makes the
-        # layout stretch it the full panel width and Qt centres the label inside it --
-        # measured at 188px and centred, against the Fonts headers' 150px and left.
-        body = QWidget(); bl = QVBoxLayout(body)
-        bl.setContentsMargins(0, 4, 0, 0); bl.setSpacing(4)
+    # ------------------------------------------------------------ How to
+    # The left-hand How to tab (JAN-1009): the recipes, searchable and grouped,
+    # the steps for the one picked with a picture under each step that has one,
+    # Do it, and Follow, which turns it to the job about whatever was last
+    # clicked. It was a collapsible section at the foot of Assets (JAN-753, as
+    # Jan's note put it there); it is the tab beside Assets now, in the same
+    # left panel, because PAGEdesigner's JAN-1003 makes How to the tab the left
+    # side opens on -- and a section folded under the thumbnails cannot be that.
+    def _howto_panel(self):
+        """The How to tab's body. Not wrapped in a QScrollArea: the tree and the
+        steps scroll themselves, and a scroll area round a scrolling widget gives
+        two bars arguing about one list."""
+        w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(6, 6, 6, 6); v.setSpacing(4)
+        head = QHBoxLayout(); head.setSpacing(4)
+        hdr = QLabel('How to'); flat_block_head(hdr); head.addWidget(hdr, 1)
+        # Follow (PAGEdesigner's JAN-1003 e): on, the tab turns to the job about
+        # whatever was last clicked -- a button, a panel, a menu. On by default and
+        # remembered. It never raises this tab and never takes the keyboard.
+        self.howto_follow_btn = QCheckBox('Follow')
+        self.howto_follow_btn.setObjectName('howToFollow')
+        self.howto_follow_btn.setFocusPolicy(Qt.NoFocus)
+        self.howto_follow_btn.setToolTip('Show the job about what you click — a button, a '
+                                         'panel or a menu. Untick to keep this one in place')
+        self.howto_follow_btn.setChecked(self.settings.value('howto_follow', True, type=bool))
+        self.howto_follow_btn.toggled.connect(
+            lambda on: self.settings.setValue('howto_follow', on))
+        head.addWidget(self.howto_follow_btn)
+        v.addLayout(head)
         self.howto_search = QLineEdit()
         self.howto_search.setPlaceholderText('What are you trying to do?')
         self.howto_search.setClearButtonEnabled(True)
@@ -20231,7 +20856,7 @@ class MainWindow(QMainWindow):
         # still contains the open recipe should leave it open.
         self.howto_search.textChanged.connect(
             lambda _='': self._howto_fill((self.howto_current() or {}).get('id', '')))
-        bl.addWidget(self.howto_search)
+        v.addWidget(self.howto_search)
         self.howto_tree = LinelessTree()
         self.howto_tree.setHeaderHidden(True); self.howto_tree.setIndentation(16)
         self.howto_tree.setToolTip('The jobs, grouped — pick one for its steps')
@@ -20248,34 +20873,32 @@ class MainWindow(QMainWindow):
         # anyway.)
         self.howto_tree.setTextElideMode(Qt.ElideRight)
         self.howto_tree.currentItemChanged.connect(lambda *_: self._howto_show())
-        bl.addWidget(self.howto_tree, 1)
-        self.howto_steps = QTextBrowser()
-        self.howto_steps.setOpenExternalLinks(True)
-        self.howto_steps.setToolTip('The steps for the job chosen above, in the order to do them')
+        v.addWidget(self.howto_tree, 2)
+        self.howto_steps = HowToSteps()
+        self.howto_steps.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.howto_steps.setToolTip('The steps for the job picked above, in the order to do '
+                                    'them. Click a picture to see it full size')
         self.howto_steps.setMinimumHeight(120)
-        bl.addWidget(self.howto_steps, 1)
+        self.howto_steps.anchorClicked.connect(self._howto_link)
+        # The pictures are scaled to the panel and drawn in the theme it wears, so a
+        # resize or a scheme switch draws them again -- once, after the event.
+        self._howto_redraw = QTimer(self); self._howto_redraw.setSingleShot(True)
+        self._howto_redraw.setInterval(0)
+        self._howto_redraw.timeout.connect(self._howto_show)
+        self.howto_steps.redraw = self._howto_redraw.start
+        v.addWidget(self.howto_steps, 3)
         # What makes this worth having over a page of the manual: the recipe is a thing
         # you can read AND a thing you can run. The button fires the very action the
         # steps name, off `self.a`, so there is no second copy of the command here.
         self.howto_do = QPushButton(ticon(['system-run', 'media-playback-start'], ''), 'Do it')
         self.howto_do.clicked.connect(self._howto_run)
-        bl.addWidget(self.howto_do)
+        v.addWidget(self.howto_do)
         guide = QPushButton(ticon(['help-contents', 'help-browser'], ''), 'The full guide')
         guide.setToolTip('Open the complete illustrated manual in a window you can print and enlarge')
         guide.clicked.connect(self.open_manual)
-        bl.addWidget(guide)
-
-        def toggle(open_):
-            self.howto_hdr.setText(('▾ ' if open_ else '▸ ') + 'How to')
-            body.setVisible(open_)
-            self.settings.setValue('howtoOpen', bool(open_))
-        self.howto_hdr.toggled.connect(toggle)
-        v.addWidget(self.howto_hdr); v.addWidget(body)
+        v.addWidget(guide)
         self._howto_fill(self.settings.value('howtoTopic', '') or '')
-        was_open = self.settings.value('howtoOpen', False, type=bool)
-        self.howto_hdr.setChecked(was_open)
-        toggle(was_open)
-        return box
+        return w
 
     def howto_command(self, action):
         """The QAction a recipe's `action` id names, or None when this build has no
@@ -20314,6 +20937,7 @@ class MainWindow(QMainWindow):
         if chosen is not None:
             self.howto_tree.setCurrentItem(chosen)   # fires _howto_show
         else:
+            self._howto_shown = None
             self.howto_steps.setHtml(f'<p><i>Nothing matches “{esc(query)}”.</i></p>')
             self.howto_do.setEnabled(False)
             self.howto_do.setToolTip('Pick a job above first')
@@ -20324,15 +20948,44 @@ class MainWindow(QMainWindow):
         return howto_recipe(it.data(0, Qt.UserRole)) if it is not None else None
 
     def _howto_show(self):
-        """Put the chosen recipe's steps in the box, and arm (or explain) Do it."""
+        """Put the chosen recipe's steps in the box, each picture under the step it
+        belongs to, scaled to fit the panel and never past its own size; and arm
+        (or explain) Do it."""
         r = self.howto_current()
         if r is None:
             return
         self.settings.setValue('howtoTopic', r['id'])
-        items = ''.join(f'<li style="margin-bottom:5px">{s}</li>' for s in r['steps'])
-        self.howto_steps.setHtml(
-            f'<p style="margin:0 0 6px 0"><b>{esc(r["title"])}</b></p>'
-            f'<ol style="margin:0; -qt-list-indent:1">{items}</ol>')
+        view = self.howto_steps
+        dark = theme_polarity(view.palette().color(QPalette.Base)) == 'dark'
+        # The list's own indent and the document margins come off the width: a
+        # picture as wide as the viewport is a picture with a sideways scroll bar.
+        room = max(40, view.viewport().width() - 60)
+        shots = {}
+        for n, (step, _target) in enumerate(howto_shots(r['id']), 1):
+            shots.setdefault(step, []).append(howto_shot_key(r['id'], n))
+        view.images.clear()
+        items = []
+        for i, s in enumerate(r['steps']):
+            pics = ''
+            for key in shots.get(i, []):
+                img = QImage(howto_shot_path(key, dark))
+                if img.isNull():
+                    continue
+                w = min(img.width(), room)
+                h = round(img.height() * w / img.width())
+                if h > 360:
+                    w, h = round(w * 360 / h), 360
+                view.images[key] = img
+                pics += (f'<p style="margin:4px 0 2px 0"><a href="enlarge:{key}">'
+                         f'<img src="howto:{key}" width="{w}" height="{h}"></a></p>')
+            items.append(f'<li style="margin-bottom:5px"><a name="step-{i}"></a>{s}{pics}</li>')
+        bar = view.verticalScrollBar(); keep = bar.value()
+        same = getattr(self, '_howto_shown', None) == r['id']
+        view.setHtml(f'<p style="margin:0 0 6px 0"><b>{esc(r["title"])}</b></p>'
+                     f'<ol style="margin:0; -qt-list-indent:1">{"".join(items)}</ol>')
+        self._howto_shown = r['id']
+        if same:
+            bar.setValue(keep)          # a redraw is not a reason to lose the place
         act = self.howto_command(r['action'])
         self.howto_do.setEnabled(act is not None)
         self.howto_do.setToolTip(
@@ -20346,20 +20999,386 @@ class MainWindow(QMainWindow):
         if act is not None:
             act.trigger()
 
-    def show_howto(self):
-        """Help ▸ Tutorials: bring the Assets panel forward and open its How to section.
+    def _howto_link(self, url):
+        if url.scheme() == 'enlarge':
+            self.howto_enlarge(url.path())
+        else:
+            QDesktopServices.openUrl(url)
 
-        The same place Jan's note put it — 'how to' belongs in Assets here, where
-        GRAPHICartist puts it in its own left tab (JAN-753).
-        """
+    def howto_enlarge(self, key):
+        """The picture at full size, in a window of its own beside the site."""
+        img = self.howto_steps.images.get(key)
+        if img is None or img.isNull():
+            return None
+        dlg = QDialog(self); dlg.setObjectName('how-to-picture')
+        dlg.setWindowTitle(f'{APP} — How to'); dlg.setAttribute(Qt.WA_DeleteOnClose)
+        lay = QVBoxLayout(dlg); lay.setContentsMargins(8, 8, 8, 8)
+        lbl = QLabel(); lbl.setPixmap(QPixmap.fromImage(img)); lbl.setAlignment(Qt.AlignCenter)
+        sa = QScrollArea(); sa.setWidget(lbl); sa.setWidgetResizable(True)
+        sa.setFrameShape(QFrame.NoFrame); lay.addWidget(sa)
+        scr = self.screen()
+        room = scr.availableSize() * 0.9 if scr is not None else img.size()
+        dlg.resize(img.size().boundedTo(room) + QSize(40, 40))
+        dlg.show()
+        return dlg
+
+    def show_howto(self):
+        """Help ▸ Tutorials: bring the How to tab forward and put the cursor in its
+        search box."""
         ah = getattr(self, 'ah_left', None)
         if ah is not None and not ah.is_pinned():
             ah.set_pinned(True)
-        self.d_assets.setVisible(True)
-        self.d_assets.raise_()
-        self.howto_hdr.setChecked(True)
+        self.d_howto.setVisible(True)
+        self.d_howto.raise_()
         self.howto_search.setFocus(Qt.OtherFocusReason)
-        self.hint('How to — search or pick a job in the Assets panel, then Do it.')
+        self.hint('How to — search or pick a job in the left panel, then Do it.')
+
+    def _hide_ghost_tabbars(self, docks):
+        """Hide the stale copy of `docks`' tab bar that Qt 6.12 can leave behind.
+
+        Measured on GRAPHICartist (JAN-1006): with one tab group already in one
+        dock area, tabifying two docks in another can give the window two tab
+        bars carrying the same tabs, both visible. Qt lays out one and never
+        touches the other again, so the stale one sits where it was first put,
+        across the panel. The live bar is the one that follows `raise_()`: raise
+        each dock in turn, and any bar with the same tabs that did not follow is
+        the copy."""
+        titles = {d.windowTitle() for d in docks}
+        bars = [tb for tb in self.findChildren(QTabBar)
+                if {tb.tabText(i) for i in range(tb.count())} == titles]
+        if len(bars) < 2:
+            return
+        live = set(bars)
+        for d in docks:
+            d.raise_()
+            live &= {tb for tb in bars if tb.tabText(tb.currentIndex()) == d.windowTitle()}
+        if len(live) == 1:
+            for tb in bars:
+                if tb not in live:
+                    tb.hide()
+
+    def _howto_on_top(self):
+        """How to is the tab the left side opens on, for a new install and an old
+        one alike: a saved layout remembers which tab was on top, and here How to
+        wins over it (JAN-1009, from PAGEdesigner's JAN-1003 e). A saved layout
+        from before this tab existed knows nothing of it, so it is put back beside
+        Assets if the restore left it anywhere else. Raised, never focused."""
+        d, a = self.d_howto, self.d_assets
+        if self.dockWidgetArea(d) != self.dockWidgetArea(a) or d not in self.tabifiedDockWidgets(a):
+            self.tabifyDockWidget(a, d)
+        if a.isVisible() or not d.isVisible():
+            d.show()
+        self._hide_ghost_tabbars([a, d])
+        d.raise_()
+
+    # ---- How to follows the click (PAGEdesigner's JAN-1003 e) -------------------
+    def howto_follow(self, rid, step=-1):
+        """Turn How to to recipe `rid` (and `step`, counted from 0, when there is
+        one).
+
+        Does nothing with Follow off or nothing mapped, so the job on show stays
+        rather than blanking. Never raises the tab and never moves the keyboard
+        focus: this is the panel keeping up with the user, not interrupting them.
+        A search in progress is cleared, since the job asked for may not be in it."""
+        btn = getattr(self, 'howto_follow_btn', None)
+        if btn is None or not btn.isChecked() or howto_recipe(rid) is None:
+            return False
+        if (self.howto_current() or {}).get('id') != rid:
+            if self.howto_search.text():
+                self.howto_search.blockSignals(True)
+                self.howto_search.clear()
+                self.howto_search.blockSignals(False)
+            self._howto_fill(rid)             # a new job is drawn from its top
+        if step >= 0:
+            self.howto_steps.scrollToAnchor(f'step-{step}')
+        return True
+
+    def _howto_follow_wire(self):
+        for ma in self.menuBar().actions():
+            m = ma.menu()
+            if m is None:
+                continue
+            title = howto_plain(m.title())
+            m.aboutToShow.connect(lambda t=title: self.howto_follow(*howto_place('menu', t)))
+            m.triggered.connect(lambda act, t=title, top=m: self.howto_follow(
+                *howto_place_for_action(self._howto_action_path(top, act) or t)))
+        self._howto_clicks = _HowToClicks(self)
+        QApplication.instance().installEventFilter(self._howto_clicks)
+
+    def _howto_action_path(self, menu, act, prefix=None):
+        """'View/Studio/Assets' for `act` under top-level `menu`, or None."""
+        prefix = prefix or howto_plain(menu.title())
+        for a in menu.actions():
+            if a is act:
+                return f'{prefix}/{howto_plain(a.text())}'
+            if a.menu() is not None:
+                found = self._howto_action_path(a.menu(), act, f'{prefix}/{howto_plain(a.text())}')
+                if found:
+                    return found
+        return None
+
+    def _howto_bars(self):
+        """Every toolbar whose buttons are How to tools: all of them but the hint row,
+        which is a line of text and not a tool."""
+        return [tb for tb in self.findChildren(QToolBar) if tb.objectName() != 'hintBarRow']
+
+    def _howto_tool_key(self, tb, a):
+        """The name a toolbar button goes by in How to: its label, or for a widget
+        with no label of its own, the widget's text or the first line of its
+        tooltip. '' for what is not a tool -- a separator, or a plain label."""
+        if a.isSeparator():
+            return ''
+        key = a.property('howtoKey') or howto_plain(a.text())
+        if key:
+            return key
+        w = tb.widgetForAction(a)
+        if w is None or isinstance(w, QLabel):
+            return ''
+        text = howto_plain(w.text()) if hasattr(w, 'text') else ''
+        return text or (w.toolTip() or '').split('\n', 1)[0].strip()
+
+    def howto_tools(self):
+        """{tool name: the button on show for it}, for every tool in the window."""
+        out = {}
+        for tb in self._howto_bars():
+            for a in tb.actions():
+                key = self._howto_tool_key(tb, a)
+                w = tb.widgetForAction(a)
+                if key and w is not None and a.isVisible() and key not in out:
+                    out[key] = w
+        return out
+
+    def _howto_areas(self):
+        """Every panel How to can turn to, by name."""
+        return {d.property('flatDockTitle') or d.windowTitle(): d
+                for d in self.findChildren(QDockWidget)}
+
+    def _howto_clicked(self, widget, pos):
+        """A press somewhere in this window: follow the tool, the tab, the panel or
+        the menu-bar command it landed on. Menus with a drop-down are followed as
+        they open (`_howto_follow_wire`)."""
+        if isinstance(widget, QTabBar):
+            i = widget.tabAt(pos)
+            if i >= 0:
+                name = widget.tabText(i) or widget.tabToolTip(i)
+                if name not in HOWTO_NOT_A_TOPIC:
+                    self.howto_follow(*howto_place('panel', name))
+            return
+        if widget is self.menuBar():
+            act = widget.actionAt(pos)
+            if act is not None and act.menu() is None:
+                self.howto_follow(*howto_place_for_action(howto_plain(act.text())))
+            return
+        tools = {w: k for k, w in self.howto_tools().items()}
+        areas = {w: name for name, w in self._howto_areas().items()}
+        w = widget
+        while w is not None:
+            if w in tools:
+                self.howto_follow(*howto_place('tool', tools[w]))
+                return
+            if w in areas:
+                if areas[w] not in HOWTO_NOT_A_TOPIC:   # a click in How to must not move it
+                    self.howto_follow(*howto_place('panel', areas[w]))
+                return
+            w = w.parentWidget()
+
+    # ---- How to coverage: what tools/check-howto.py asks ------------------------
+    def howto_unmapped(self):
+        """Every tool, panel and menu-bar title with no How to job, as sentences."""
+        bad = [f'tool {k!r} has no How to job' for k in self.howto_tools()
+               if k not in HOWTO_FOR_TOOL]
+        bad += [f'panel {name!r} has no How to job' for name in self._howto_areas()
+                if name not in HOWTO_FOR_PANEL and name not in HOWTO_NOT_A_TOPIC]
+        bad += [f'menu {howto_plain(a.text())!r} has no How to job'
+                for a in self.menuBar().actions()
+                if not a.isSeparator() and howto_plain(a.text()) not in HOWTO_FOR_MENU]
+        for table in (HOWTO_FOR_TOOL, HOWTO_FOR_PANEL, HOWTO_FOR_MENU):
+            bad += [f'{name!r} points at How to job {rid!r}, which does not exist'
+                    for name, rid in table.items() if howto_recipe(rid) is None]
+        bad += [f'pictures are listed for {rid!r}, which is not a How to job'
+                for rid in HOWTO_SHOTS if howto_recipe(rid) is None]
+        return bad
+
+    def _howto_menu_chain(self, path):
+        """[(menu, action), …] down `path` ('View/Studio/Assets'), [] for a bare
+        menu-bar command ('Publish'), or None when the window has no such item."""
+        parts = path.split('/')
+        top = next((a for a in self.menuBar().actions()
+                    if howto_plain(a.text()) == parts[0]), None)
+        if top is None:
+            return None
+        if top.menu() is None:
+            return [] if len(parts) == 1 else None
+        menu, chain, rest = top.menu(), [], parts[1:]
+        while rest and menu is not None:
+            # The longest label that matches, so 'Slider / Carousel' is one
+            # segment although it has a '/' in it.
+            hit = None
+            for a in menu.actions():
+                if a.isSeparator() or not a.isVisible():
+                    continue
+                label = howto_plain(a.text())
+                for k in range(len(rest), 0, -1):
+                    if label == '/'.join(rest[:k]):
+                        hit = (a, k); break
+                if hit:
+                    break
+            if hit is None:
+                return None
+            a, k = hit
+            chain.append((menu, a)); rest = rest[k:]
+            menu = a.menu()
+        return chain if not rest and chain else None
+
+    def howto_target_ok(self, target):
+        kind, _, name = target.partition(':')
+        if kind == 'tool':
+            return name in self.howto_tools()
+        if kind == 'panel':
+            return name in self._howto_areas()
+        if kind == 'menu':
+            return self._howto_menu_chain(name) is not None
+        return False
+
+    def howto_stale(self):
+        """Every picture that no longer matches the window, as sentences: a target
+        the window does not have, a file missing for either theme, a job with no
+        picture, and a file in howto/ that no job uses."""
+        bad, want = [], set()
+        for r in HOWTO_RECIPES:
+            if not howto_shots(r['id']):
+                bad.append(f'job {r["id"]!r} has no picture')
+            for n, (step, target) in enumerate(howto_shots(r['id']), 1):
+                key = howto_shot_key(r['id'], n)
+                if not 0 <= step < len(r['steps']):
+                    bad.append(f'{key}: step {step} is not one of the job\'s steps')
+                if not self.howto_target_ok(target):
+                    bad.append(f'{key}: {target!r} is not in the window any more')
+                for dark in (False, True):
+                    path = howto_shot_path(key, dark)
+                    want.add(os.path.basename(path))
+                    if not os.path.isfile(path):
+                        bad.append(f'{key}: {os.path.basename(path)} is missing -- run '
+                                   f'tools/howto-shots-webcreator.sh')
+        if os.path.isdir(HOWTO_DIR):
+            bad += [f'howto/{f} is not used by any job' for f in sorted(os.listdir(HOWTO_DIR))
+                    if f.endswith('.png') and f not in want]
+        return bad
+
+    # ---- How to pictures: `webcreator.py --howto-shots DIR` ---------------------
+    def howto_shoot(self, out_dir):
+        """Photograph every How to target in this window, in the theme it wears.
+
+        Run once per theme by tools/howto-shots-webcreator.sh, so rerunning that
+        script is the whole of keeping the pictures true when the window changes."""
+        os.makedirs(out_dir, exist_ok=True)
+        self._howto_pump(20)
+        dark = theme_polarity(self.palette().color(QPalette.Window)) == 'dark'
+        made = 0
+        for r in HOWTO_RECIPES:
+            for n, (_step, target) in enumerate(howto_shots(r['id']), 1):
+                img = self._howto_capture(target)
+                self._howto_pump(4)
+                if img is None or img.isNull():
+                    print(f'howto-shots: could not stage {target!r}', file=sys.stderr)
+                    continue
+                img.save(os.path.join(out_dir, os.path.basename(
+                    howto_shot_path(howto_shot_key(r['id'], n), dark))))
+                made += 1
+        return made
+
+    def _howto_pump(self, n=6):
+        app = QApplication.instance()
+        for _ in range(n):
+            app.processEvents()
+
+    @staticmethod
+    def _howto_ring(img, rect):
+        """Ring `rect` on `img` -- the thing the step says to click."""
+        p = QPainter(img); p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor('#e5484d'), 2.5)); p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(rect).adjusted(1.5, 1.5, -1.5, -1.5), 5, 5)
+        p.end()
+        return img
+
+    def _howto_capture(self, target):
+        kind, _, name = target.partition(':')
+        if kind == 'tool':
+            btn = self.howto_tools().get(name)
+            host = btn.parentWidget() if btn is not None else None
+            if host is None or not btn.isVisible():
+                return None             # not built, or folded into its bar's overflow
+            # The button among its neighbours, so it can be found again in the
+            # real window: its row (or, down the tool rail, its column) and up to
+            # a button's length either way along it.
+            g = btn.geometry()
+            if isinstance(host, QToolBar) and host.orientation() == Qt.Vertical:
+                pad_x, pad_y = 4, min(110, max(40, g.height() * 2))
+            else:
+                pad_x, pad_y = min(160, max(40, g.width())), 6
+            r = QRect(max(0, g.left() - pad_x), max(0, g.top() - pad_y), 0, 0)
+            r.setRight(min(host.width() - 1, g.right() + pad_x))
+            r.setBottom(min(host.height() - 1, g.bottom() + pad_y))
+            img = host.grab(r).toImage()
+            return self._howto_ring(img, g.translated(-r.left(), -r.top()))
+        if kind == 'panel':
+            d = self._howto_areas().get(name)
+            if d is None:
+                return None
+            d.show(); d.raise_()
+            self._howto_pump(10)
+            img = d.grab().toImage()
+            if img.height() > 520:
+                img = img.copy(0, 0, img.width(), 520)
+            if img.width() > 560:
+                img = img.scaledToWidth(560, Qt.SmoothTransformation)
+            return img
+        if kind == 'menu':
+            return self._howto_menu_capture(name)
+        return None
+
+    def _howto_menu_capture(self, path):
+        """The menu bar's title, then each menu down the path cascaded to the
+        right, the item it ends on highlighted and ringed. A bare menu-bar command
+        is its title among its neighbours, ringed."""
+        chain = self._howto_menu_chain(path)
+        if chain is None:
+            return None
+        mb = self.menuBar()
+        if not chain:
+            act = next(a for a in mb.actions() if howto_plain(a.text()) == path)
+            g = mb.actionGeometry(act)
+            r = QRect(max(0, g.left() - 90), 0, 0, 0)
+            r.setRight(min(mb.width() - 1, g.right() + 90)); r.setBottom(mb.height() - 1)
+            img = mb.grab(r).toImage()
+            return self._howto_ring(img, g.translated(-r.left(), -r.top()))
+        top_act = next(a for a in mb.actions() if a.menu() is chain[0][0])
+        title = mb.grab(mb.actionGeometry(top_act)).toImage()
+        pieces, x, y = [], 0, title.height()
+        opened = []
+        for depth, (menu, act) in enumerate(chain):
+            menu.popup(self.mapToGlobal(QPoint(0, 0))); opened.append(menu)
+            self._howto_pump(8)
+            menu.setActiveAction(act); self._howto_pump(4)
+            img = menu.grab().toImage()
+            ar = menu.actionGeometry(act)
+            if depth == len(chain) - 1:
+                self._howto_ring(img, ar)
+            pieces.append((img, x, y))
+            x += img.width() - 6; y += ar.top()
+        for m in reversed(opened):
+            m.hide()
+        self._howto_pump(4)
+        w = max(px + im.width() for im, px, _py in pieces)
+        h = max(py + im.height() for im, _px, py in pieces)
+        out = QImage(max(w, title.width()), h, QImage.Format_ARGB32_Premultiplied)
+        out.fill(self.palette().color(QPalette.Window))
+        p = QPainter(out)
+        p.drawImage(0, 0, title)
+        for im, px, py in pieces:
+            p.drawImage(px, py, im)
+        p.end()
+        return out
 
     # ------------------------------------------------------------ Assets panel
     def _set_asset_filter(self, fk):
@@ -25685,7 +26704,22 @@ def main():
     # keep it filled (JAN-206). Without this every palette() reference in the
     # app resolves to Fusion grey under Hyprland, whatever the session is wearing.
     theme_follow_desktop(app)
+    # `--howto-shots DIR`: photograph the How to pictures in the theme in force and
+    # quit (JAN-1009). tools/howto-shots-webcreator.sh runs it once per theme. No
+    # startup chooser and no update check: neither has anything to do with them.
+    shots = '--howto-shots' in sys.argv
+    if shots:
+        MainWindow.after_show = lambda self: None
     w = MainWindow(); w.show()
+    if shots:
+        out = sys.argv[sys.argv.index('--howto-shots') + 1]
+        # Wide enough that no top bar folds a button into its overflow chevron.
+        w.resize(1920, 1080)
+        for _ in range(20):
+            app.processEvents()
+        made = w.howto_shoot(out)
+        print(f'howto-shots: {made} picture(s) in {out}')
+        sys.exit(0 if made else 1)
     # Every scroll bar in the app, as a line instead of Fusion's grooved box
     # with a stepper at each end (Jan, 4 Dec). Hung on the window, but set on
     # the application, so the dialogs and popups get it too.

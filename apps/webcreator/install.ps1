@@ -125,6 +125,15 @@ foreach ($d in @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'q
   if (Test-Path (Join-Path $Self $d)) { Copy-Item -Force (Join-Path $Self $d) (Join-Path $AppDir $d) }
 }
 
+# The How to pictures (JAN-1009), read from a howto folder beside the program.
+$HowSrc = Join-Path $Self 'howto'
+if (Test-Path $HowSrc) {
+  $HowDst = Join-Path $AppDir 'howto'
+  if (Test-Path $HowDst) { Remove-Item -Recurse -Force $HowDst }
+  New-Item -ItemType Directory -Force -Path $HowDst | Out-Null
+  Copy-Item -Force (Join-Path $HowSrc '*.png') $HowDst
+}
+
 # ----- bundled fonts: copy beside the app AND register them for this user ----
 $FontSrc = Join-Path $Self 'fonts'
 if (Test-Path $FontSrc) {

@@ -62,13 +62,15 @@ What is checked, per app, on the live widget tree
   * The window really shows it. GRAPHICartist must carry a QDockWidget titled
     'How to', in the LEFT dock area, tabified with Gallery -- "in left tabs" is
     where Jan asked for it and a floating panel would answer the letter of the
-    note and not the note. WEBcreator must carry the collapsible section inside
-    the Assets panel, which is where his own note put it.
+    note and not the note. The same holds for every app here: WEBcreator's
+    collapsible section inside Assets, where his own note put it, became the
+    tab beside Assets in the same left panel on JAN-1009, so that How to could
+    be the tab the left side opens on (PAGEdesigner's JAN-1003).
   * Help ▸ Tutorials is **on the Help menu**, and **triggering it actually opens
     the thing**. Not "an action with that label exists somewhere", and not "is
     connected to something": the item is read off the Help menu's own actions,
-    then fired, and then the panel is asked whether it is the raised tab
-    (GRAPHIC) or open (WEB). Both of those weaker readings were tried first and
+    then fired, and then the panel is asked whether it is the raised tab.
+    Both of those weaker readings were tried first and
     both passed a tree that was broken -- see the note at the probe.
 
 Run as a subprocess per app, offscreen, for check-hints.py's reasons: a
@@ -94,7 +96,7 @@ APPS = {
     "draw": "left-tab panel",
     "movie": "left-tab panel",
     "paint": "left-tab panel",
-    "webcreator": "Assets panel section",
+    "webcreator": "left-tab panel",
 }
 
 #: Apps whose live window cannot be built on a GitHub Actions runner, and why.
@@ -112,8 +114,12 @@ NOT_ON_RUNNER = {
 
 #: The left-tab apps, and the dock How to is tabbed beside in each. MOVIEeditor
 #: joined on JAN-1007, beside its Media bin, in GRAPHICartist's shape, and
-#: PAINTcanvas on JAN-1008, beside its Samples.
-LEFT_TAB_PARTNER = {"draw": "d_assets", "movie": "media_dock", "paint": "d_samples"}
+#: PAINTcanvas on JAN-1008, beside its Samples. WEBcreator joined on JAN-1009:
+#: its How to was the collapsible section at the foot of Assets that Jan's
+#: note asked for, and is the tab beside Assets now, in the same left panel,
+#: because PAGEdesigner's JAN-1003 makes How to the tab the left side opens on.
+LEFT_TAB_PARTNER = {"draw": "d_assets", "movie": "media_dock", "paint": "d_samples",
+                    "webcreator": "d_assets"}
 
 #: The floor on content. See the docstring: a floor, not a fixture.
 MIN_JOBS = 6
@@ -203,48 +209,32 @@ def left_tabbar_current():
     return best
 
 PARTNER = json.loads(sys.argv[3])
-if mod_name in PARTNER:
-    # JAN-1006: every tool, panel and menu turns How to to a job, and every
-    # picture still matches the window it was taken of. Both answered by the
-    # app's own methods, which the panel itself uses.
-    out["unmapped"] = w.howto_unmapped() if hasattr(w, "howto_unmapped") else ["no howto_unmapped()"]
-    out["stale"] = w.howto_stale() if hasattr(w, "howto_stale") else ["no howto_stale()"]
-    d = next((x for x in w.findChildren(QDockWidget) if x.windowTitle() == "How to"), None)
-    out["panel"] = d is not None
-    out["left"] = bool(d is not None and w.dockWidgetArea(d) == Qt.LeftDockWidgetArea)
-    partner = getattr(w, PARTNER[mod_name], None)
-    out["partner"] = partner.windowTitle() if partner is not None else PARTNER[mod_name]
-    out["tabbed"] = bool(d is not None and partner is not None
-                         and d in w.tabifiedDockWidgets(partner))
-    out["open_before"] = left_tabbar_current()
-    if act is not None:
-        act.trigger()
-        for _ in range(10):
-            APP.processEvents()
-    out["open_after"] = left_tabbar_current()
-    out["opens"] = out["open_after"] == "How to"
-else:
-    hdr = getattr(w, "howto_hdr", None)
-    # The recipe tree, since JAN-928 rebuilt the drop-down into one. Either is
-    # accepted as "the body", so this reads an app mid-port as well as a ported
-    # one -- it is the heading plus a body that is the panel, not the class of
-    # the body.
-    pick = getattr(w, "howto_tree", None) or getattr(w, "howto_pick", None)
-    out["panel"] = bool(hdr is not None and pick is not None)
-    # Inside the Assets panel, not merely somewhere in the window: Jan's note put
-    # it in Assets, and a section parented anywhere else would pass a findChildren.
-    host = hdr
-    while host is not None and host.objectName() != "assetpanel":
-        host = host.parentWidget()
-    out["left"] = host is not None
-    out["tabbed"] = True                  # a section, not a tab; nothing to check
-    out["open_before"] = "open" if (pick is not None and pick.isVisible()) else "shut"
-    if act is not None:
-        act.trigger()
-        for _ in range(10):
-            APP.processEvents()
-    out["open_after"] = "open" if (pick is not None and pick.isVisible()) else "shut"
-    out["opens"] = out["open_after"] == "open"
+# Every app here is a left-tab app (WEBcreator's section became a tab on JAN-1009).
+# JAN-1006: every tool, panel and menu turns How to to a job, and every
+# picture still matches the window it was taken of. Both answered by the
+# app's own methods, which the panel itself uses.
+out["unmapped"] = w.howto_unmapped() if hasattr(w, "howto_unmapped") else ["no howto_unmapped()"]
+out["stale"] = w.howto_stale() if hasattr(w, "howto_stale") else ["no howto_stale()"]
+d = next((x for x in w.findChildren(QDockWidget) if x.windowTitle() == "How to"), None)
+out["panel"] = d is not None
+out["left"] = bool(d is not None and w.dockWidgetArea(d) == Qt.LeftDockWidgetArea)
+partner = getattr(w, PARTNER[mod_name], None)
+out["partner"] = partner.windowTitle() if partner is not None else PARTNER[mod_name]
+out["tabbed"] = bool(d is not None and partner is not None
+                     and d in w.tabifiedDockWidgets(partner))
+# How to is the tab every app opens on now (JAN-1003 e), so the menu item would
+# pass by doing nothing: put the partner on top first, and make it turn back.
+if partner is not None:
+    partner.raise_()
+    for _ in range(10):
+        APP.processEvents()
+out["open_before"] = left_tabbar_current()
+if act is not None:
+    act.trigger()
+    for _ in range(10):
+        APP.processEvents()
+out["open_after"] = left_tabbar_current()
+out["opens"] = out["open_after"] == "How to"
 
 print(json.dumps(out))
 '''
@@ -368,9 +358,9 @@ def main():
         print(f"\n{len(bad)} fault(s):")
         for b in bad:
             print(f"  {b}")
-        print("\nJan asked for a How to panel in GRAPHICartist's left tabs and a How to\n"
-              "section in WEBcreator's Assets, both reachable from Help ▸ Tutorials\n"
-              "(JAN-753). A menu item that silently does nothing is the fault that\n"
+        print("\nJan asked for a How to panel in the left tabs, reachable from Help ▸\n"
+              "Tutorials (JAN-753), and for every tool, panel and menu to turn it\n"
+              "(JAN-1003). A menu item that silently does nothing is the fault that\n"
               "opened the card.")
         return 1
     jobs = sum(len(d.get("topics") or []) for d in seen.values())
