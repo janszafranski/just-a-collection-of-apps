@@ -28,6 +28,7 @@ apps/webcreator/webcreator-mime.xml
 apps/webcreator/banner.png
 apps/webcreator/webcreator.desktop
 apps/webcreator/guide_example_site.png
+apps/webcreator/howto
 
 # Installed deliberately, unlike every other test in this repository: the
 # WebPlus importer's test travels with the app so an import failure on Jan's

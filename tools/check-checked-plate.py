@@ -345,13 +345,17 @@ def run(app: str, main: str) -> dict:
 #: wants a kit helper for a standalone checkable tool, which is three apps' worth
 #: of widgets and a card of its own. Named and counted here so that it cannot
 #: grow while it waits, and so that the day it is closed these are all zeroes.
+#:
+#: `webcreator` went 10 -> 4 on 24 December 2026 (JAN-1009): the How to fold-out
+#: heading went when How to became a tab, and the five Assets filter chips moved
+#: into the scrolling row the buttons above them use, whose sheet paints them.
 LOOSE = {
     "digitalartist": 0,
     "draw": 0,
     "movie": 1,
     "paint": 0,
     "pagecreator": 9,
-    "webcreator": 10,
+    "webcreator": 4,
 }
 
 

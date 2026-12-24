@@ -83,6 +83,7 @@ $Matrix = @(
      modules = @('test_webplus_import.py');
      data = @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'quickstart.html',
               'serif-templates.json', 'guide_example_site.png');
+     appdirs = @('howto');
      assets = @(@{ from = 'serif-reader'; to = 'serif-reader' },
                 @{ from = 'theme-assets'; to = 'theme-assets' }) },
   # MOVIEeditor renders with ffmpeg, so its .exe bundles ffmpeg.exe + ffprobe.exe
@@ -168,7 +169,7 @@ function Build-One {
   }
 
   # folders out of the app's own directory, kept as folders (the How to
-  # pictures, JAN-1006/JAN-1007/JAN-1008): DRAW, MOVIE and PAINT read
+  # pictures, JAN-1006/JAN-1007/JAN-1008/JAN-1009): DRAW, MOVIE, PAINT and WEB read
   # howto\<name>.png beside themselves.
   foreach ($d in @($entry.appdirs)) {
     if (-not $d) { continue }

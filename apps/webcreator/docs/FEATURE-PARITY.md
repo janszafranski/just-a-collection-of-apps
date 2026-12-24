@@ -1940,21 +1940,24 @@ siblings had never happened here, so there is nothing to port. The risk is that
       snows without being asked is a worse defect than one that cannot snow.
       Evidence:
       `BeyondX8.test_the_snowfall_and_the_custom_scrollbar_are_opt_in_and_reach_the_page`.
-- [x] `O-14` **The How to panel — twenty-nine recipes you can read *and* run**
+- [x] `O-14` **The How to panel — forty-two recipes you can read *and* run**
       <br>X8 answered "how do I…" with a help file in another window. This is
-      twenty-nine jobs, grouped and searchable, inside the Assets panel beside
-      the page — and each one carries the **id of the command it describes**, so
+      forty-two jobs, grouped and searchable, in the How to tab beside Assets
+      (the tab the left side opens on, since JAN-1009), with a picture of the
+      control under the steps that name one — and each one carries the **id of the command it describes**, so
       *Do it* runs the very thing the steps name. That is the whole argument for
       it over a page of the manual, and it is also the thing that rots silently:
       a recipe pointing at a command nobody wired is the dead-menu-item fault one
       level in. Hence the census — every `action` resolved against the window's
       own registry, not against a list of ids — and the button driven through to
-      the object it inserts. Which recipe you were reading, and whether the
-      section was open, survive the session. Evidence:
+      the object it inserts. Which recipe you were reading survives the session,
+      and Follow turns the tab to the job about whatever was last clicked.
+      Evidence:
       `HowTo.test_every_recipe_action_names_a_command_this_window_really_has`,
       `HowTo.test_do_it_runs_the_command_the_chosen_recipe_describes`,
       `HowTo.test_a_new_session_opens_on_the_recipe_the_last_one_was_reading`,
-      and `tools/check-howto.py` for the same question on a shown window.
+      `test_howto.py`, and `tools/check-howto.py` for the same question on a
+      shown window.
 
 **Already ticked in A–L, and ours rather than X8's.** These are not repeated as
 boxes here; the lines above say so where they sit: the **SEO menu** and the

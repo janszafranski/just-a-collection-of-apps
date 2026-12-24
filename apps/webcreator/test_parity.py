@@ -291,14 +291,17 @@ class TheWindow(unittest.TestCase):
         that is what the filter is for rather than a name list: the hint row at
         the base of the window is also a QDockWidget, but one pinned with
         ``NoDockWidgetFeatures`` and no grab handle, which makes it chrome
-        rather than a panel."""
+        rather than a panel.
+
+        Plus one of ours: the How to tab beside Assets (JAN-1009), which X8 did
+        not have and which is not counted among its fourteen."""
         win = window()
         docks = sorted(d.objectName() for d in win.findChildren(QDockWidget)
                        if d.features() != QDockWidget.NoDockWidgetFeatures)
         self.assertEqual(docks, sorted([
             'site', 'swatches', 'colour', 'line', 'transparency', 'transform',
             'layers', 'fonts', 'assets', 'character', 'paragraph', 'aligndock',
-            'stylesdock', 'taskmonitor']))
+            'stylesdock', 'taskmonitor', 'howto']))
 
     def test_the_base_of_the_window_is_a_hint_row_over_a_status_row(self):
         """Two rows, as of JAN-620: the hint sentence on its own line directly
@@ -2957,7 +2960,7 @@ class Assets(unittest.TestCase):
 # --------------------------------------------------------------------------
 
 class HowTo(unittest.TestCase):
-    """The Assets panel's How to recipes.
+    """The How to recipes (the left tab beside Assets since JAN-1009).
 
     The point of the rebuild is that a recipe is a thing you can read *and* a
     thing you can run, so the case that matters is the action census: every
@@ -3098,48 +3101,39 @@ class HowTo(unittest.TestCase):
 
     def test_a_new_session_opens_on_the_recipe_the_last_one_was_reading(self):
         """Persisted across sessions, measured by building a second window --
-        the only honest reading of 'across sessions' in one process. The two
-        keys are written by the panel itself (choosing a recipe writes
-        ``howtoTopic``; the heading writes ``howtoOpen``), so this sets them
-        the way a previous session would have left them and then asks a fresh
-        window what it opens on."""
+        the only honest reading of 'across sessions' in one process. The key is
+        written by the panel itself (choosing a recipe writes ``howtoTopic``),
+        so this chooses one the way a previous session would have and then asks
+        a fresh window what it opens on. (``howtoOpen`` went with the fold-out
+        section: How to is a tab of its own since JAN-1009, and always there.)"""
         win = window()
-        keep = (win.settings.value('howtoTopic', ''), win.settings.value('howtoOpen'))
+        keep = win.settings.value('howtoTopic', '')
         try:
             win.howto_search.setText('')
             win._howto_fill('publish-ftp')
             self.assertEqual(win.settings.value('howtoTopic'), 'publish-ftp',
                              'choosing a recipe did not record which one')
-            win.howto_hdr.setChecked(True)
-            self.assertIs(win.settings.value('howtoOpen', False, type=bool), True)
             win.settings.sync()
             fresh = W.MainWindow()
             try:
                 self.assertEqual(fresh.howto_current()['id'], 'publish-ftp')
-                self.assertTrue(fresh.howto_hdr.isChecked(),
-                                'a session that left the section open came back shut')
             finally:
                 fresh.close(); fresh.deleteLater()
         finally:
-            win.settings.setValue('howtoTopic', keep[0])
-            if keep[1] is None:
-                win.settings.remove('howtoOpen')
-            else:
-                win.settings.setValue('howtoOpen', keep[1])
+            win.settings.setValue('howtoTopic', keep)
             win.settings.sync()
 
-    def test_help_tutorials_opens_the_section(self):
+    def test_help_tutorials_opens_the_tab(self):
         """The other half of JAN-753's fault: the menu item has to reach it.
         (``isVisible`` says nothing here -- nothing in this file shows the
-        window -- so the dock is read as not-hidden and the heading as open,
-        which is what ``show_howto`` actually sets. ``tools/check-howto.py``
-        answers the same question on a shown window.)"""
+        window -- so the dock is read as not-hidden, which is what
+        ``show_howto`` actually sets. ``tools/check-howto.py`` and
+        ``test_howto.py`` answer the same question on a shown window.)"""
         win = window()
-        win.howto_hdr.setChecked(False)
+        win.d_howto.hide()
         act = next(a for a in win.a.values() if 'Tutorials' in a.text())
         act.trigger()
-        self.assertTrue(win.howto_hdr.isChecked())
-        self.assertFalse(win.d_assets.isHidden())
+        self.assertFalse(win.d_howto.isHidden())
 
 
 # --------------------------------------------------------------------------
