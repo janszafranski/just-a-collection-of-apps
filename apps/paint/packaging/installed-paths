@@ -27,6 +27,7 @@ apps/paint/organiser.py
 apps/paint/organiser_store.py
 apps/paint/organiser_view.py
 apps/paint/banner.png
+apps/paint/howto
 apps/paint/paint.desktop
 
 # The manual and the quick start, copied beside the program.

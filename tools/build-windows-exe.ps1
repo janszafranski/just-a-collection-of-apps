@@ -44,6 +44,7 @@ $Matrix = @(
   @{ id = 'paint';       product = 'just a... PAINTcanvas';  main = 'paint.py';
      modules = @();
      data = @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'quickstart.html');
+     appdirs = @('howto');
      assets = @(@{ from = 'serif-reader'; to = 'serif-reader' }) },
   # Renamed from 'just a... DRAWmaster' for v1.0.4. The product name is what
   # names the .exe, and the .exe name is what the website's Windows button and
@@ -167,8 +168,8 @@ function Build-One {
   }
 
   # folders out of the app's own directory, kept as folders (the How to
-  # pictures, JAN-1006/JAN-1007): DRAW and MOVIE read howto\<name>.png beside
-  # themselves.
+  # pictures, JAN-1006/JAN-1007/JAN-1008): DRAW, MOVIE and PAINT read
+  # howto\<name>.png beside themselves.
   foreach ($d in @($entry.appdirs)) {
     if (-not $d) { continue }
     $src = Join-Path $AppDir $d
