@@ -24,6 +24,7 @@
 apps/draw/draw.py
 apps/draw/banner.png
 apps/draw/draw.desktop
+apps/draw/howto
 
 # The manual and the quick start, copied beside the program.
 apps/draw/manual.html

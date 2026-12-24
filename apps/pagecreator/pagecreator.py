@@ -574,7 +574,7 @@ def _readout_edges(p, widget, box, along, beside):
 # setting, so the suite follows "windows dark" there without this file existing.
 import json as _TJson, os as _TOs, re as _TRe
 from PySide6.QtCore import (QFileSystemWatcher as _TWatcher, QObject as _TObject,
-                            QTimer as _TTimer, Qt as _TQt)
+                            QTimer as _TTimer, Qt as _TQt, Signal as _TSignal)
 from PySide6.QtGui import (QActionGroup as _TActionGroup, QColor as _TColor,
                            QPalette as _TPalette)
 from PySide6.QtWidgets import (QApplication as _TApp, QMenu as _TMenu,
@@ -1128,10 +1128,16 @@ class _ThemeFollower(_TObject):
     follows exactly one change and then goes deaf.
     """
 
+    #: The mode moved -- from this app's menu or from another app's (JAN-310).
+    #: Emitted even when the palette does not move (auto to light on a light
+    #: desktop), because the corner glyph names the mode, not the colours.
+    modeChanged = _TSignal(str)
+
     def __init__(self, app):
         super().__init__(app)
         self._app = app
         self._mode = theme_mode()
+        self._told = self._mode             # the mode modeChanged last announced
         self._wearing = None
         self._watcher = _TWatcher(self)
         self._watcher.fileChanged.connect(self._bump)
@@ -1192,6 +1198,9 @@ class _ThemeFollower(_TObject):
             saved = theme_saved_mode()
             if saved is not None:
                 self._mode = saved
+        if self._mode != self._told:
+            self._told = self._mode
+            self.modeChanged.emit(self._mode)
         pal, polarity, _ = theme_resolve(self._mode)
         try:
             self._app.styleHints().setColorScheme(
@@ -1341,6 +1350,18 @@ def theme_button(parent=None):
     # theme_menu() already does for its own check marks, for the same reason.
     btn.menu().aboutToShow.connect(refresh)
     btn.menu().aboutToHide.connect(refresh)
+    # ...but not *only* there. A menu hides before the action it was closed by
+    # fires, so the re-read on the way out read the mode being left, and the
+    # glyph stayed one switch behind until the menu was next opened -- the one
+    # difference between a switched window and one opened in that mode
+    # (JAN-1006). The follower says when the mode moves, from anywhere.
+    if follower is not None:
+        def told(_mode):
+            try:
+                refresh()
+            except RuntimeError:
+                pass                        # the button went with its window
+        follower.modeChanged.connect(told)
     return btn
 
 

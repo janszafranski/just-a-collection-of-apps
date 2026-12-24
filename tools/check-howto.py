@@ -183,6 +183,11 @@ def left_tabbar_current():
     return best
 
 if mod_name == "draw":
+    # JAN-1006: every tool, panel and menu turns How to to a job, and every
+    # picture still matches the window it was taken of. Both answered by the
+    # app's own methods, which the panel itself uses.
+    out["unmapped"] = w.howto_unmapped() if hasattr(w, "howto_unmapped") else ["no howto_unmapped()"]
+    out["stale"] = w.howto_stale() if hasattr(w, "howto_stale") else ["no howto_stale()"]
     d = next((x for x in w.findChildren(QDockWidget) if x.windowTitle() == "How to"), None)
     out["panel"] = d is not None
     out["left"] = bool(d is not None and w.dockWidgetArea(d) == Qt.LeftDockWidgetArea)
@@ -267,6 +272,12 @@ def faults(app, where, d):
             bad.append(f"{app}: no step under '{title}' names a control the reader can "
                        f"go and find (no '<b>' round a menu path or a button label), "
                        f"so a reader who follows it still has to go looking")
+
+    for gap in d.get("unmapped") or []:
+        bad.append(f"{app}: {gap} -- clicking it leaves How to where it was, and Jan "
+                   f"asked for every tool, panel and menu to turn it (JAN-1003 e)")
+    for pic in d.get("stale") or []:
+        bad.append(f"{app}: How to picture {pic}")
 
     for action in d.get("dead_actions") or []:
         bad.append(f"{app}: a recipe's Do it names '{action}', which is not a command "
