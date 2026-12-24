@@ -26,6 +26,7 @@ apps/movie/movie.py
 apps/movie/movie-mime.xml
 apps/movie/banner.png
 apps/movie/movie.desktop
+apps/movie/howto
 
 # The manual and the quick start, copied beside the program.
 apps/movie/manual.html

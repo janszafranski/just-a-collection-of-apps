@@ -91,6 +91,11 @@ fi
 log "Installing the app"
 install -Dm755 "$SELF/movie.py" "$APPDIR/movie.py"
 install -Dm644 "$SELF/banner.png" "$APPDIR/banner.png"
+# The How to pictures (JAN-1007), read from beside the program. Replaced whole, so
+# a picture a later version no longer takes is not left behind.
+rm -rf "$APPDIR/howto"
+install -d "$APPDIR/howto"
+install -m644 "$SELF/howto/"*.png "$APPDIR/howto/"
 for d in manual.pdf quickstart.pdf manual.html quickstart.html; do
   [[ -f "$SELF/$d" ]] && install -Dm644 "$SELF/$d" "$APPDIR/$d"
 done

@@ -92,8 +92,13 @@ ROOT = Path(__file__).resolve().parent.parent
 #: the probe below needs no change to read it.
 APPS = {
     "draw": "left-tab panel",
+    "movie": "left-tab panel",
     "webcreator": "Assets panel section",
 }
+
+#: The left-tab apps, and the dock How to is tabbed beside in each. MOVIEeditor
+#: joined on JAN-1007, beside its Media bin, in GRAPHICartist's shape.
+LEFT_TAB_PARTNER = {"draw": "d_assets", "movie": "media_dock"}
 
 #: The floor on content. See the docstring: a floor, not a fixture.
 MIN_JOBS = 6
@@ -182,7 +187,8 @@ def left_tabbar_current():
             best = tb.tabText(tb.currentIndex())
     return best
 
-if mod_name == "draw":
+PARTNER = json.loads(sys.argv[3])
+if mod_name in PARTNER:
     # JAN-1006: every tool, panel and menu turns How to to a job, and every
     # picture still matches the window it was taken of. Both answered by the
     # app's own methods, which the panel itself uses.
@@ -191,8 +197,10 @@ if mod_name == "draw":
     d = next((x for x in w.findChildren(QDockWidget) if x.windowTitle() == "How to"), None)
     out["panel"] = d is not None
     out["left"] = bool(d is not None and w.dockWidgetArea(d) == Qt.LeftDockWidgetArea)
-    out["tabbed"] = bool(d is not None and getattr(w, "d_assets", None) is not None
-                         and d in w.tabifiedDockWidgets(w.d_assets))
+    partner = getattr(w, PARTNER[mod_name], None)
+    out["partner"] = partner.windowTitle() if partner is not None else PARTNER[mod_name]
+    out["tabbed"] = bool(d is not None and partner is not None
+                         and d in w.tabifiedDockWidgets(partner))
     out["open_before"] = left_tabbar_current()
     if act is not None:
         act.trigger()
@@ -232,7 +240,8 @@ def probe(app):
     env = dict(os.environ)
     env.setdefault("QT_QPA_PLATFORM", "offscreen")
     try:
-        r = subprocess.run([sys.executable, "-c", PROBE, str(ROOT / "apps" / app), app],
+        r = subprocess.run([sys.executable, "-c", PROBE, str(ROOT / "apps" / app), app,
+                            json.dumps(LEFT_TAB_PARTNER)],
                            capture_output=True, text=True, timeout=300, env=env)
     except subprocess.TimeoutExpired:
         return {"error": "the window did not finish building in 300s"}
@@ -291,8 +300,8 @@ def faults(app, where, d):
         bad.append(f"{app}: the How to panel exists but is not in the {where} Jan asked "
                    f"for it in")
     elif not d.get("tabbed"):
-        bad.append(f"{app}: the How to panel is not tabbed beside Gallery, so it is not "
-                   f"in the left tabs")
+        bad.append(f"{app}: the How to panel is not tabbed beside "
+                   f"{d.get('partner') or 'Gallery'}, so it is not in the left tabs")
 
     if not d.get("help_menus"):
         bad.append(f"{app}: no Help menu was found to look in, so this guard cannot "
