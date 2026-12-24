@@ -48,9 +48,12 @@ $Matrix = @(
   # Renamed from 'just a... DRAWmaster' for v1.0.4. The product name is what
   # names the .exe, and the .exe name is what the website's Windows button and
   # the launcher's winexe fetch by, so the three move together with a release.
+  # appdirs: folders beside the program that the app reads by name, bundled
+  # under the same name (data files land in the bundle root instead).
   @{ id = 'draw';        product = 'just a... GRAPHICartist'; main = 'draw.py';
      modules = @();
-     data = @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'quickstart.html') },
+     data = @('banner.png', 'manual.pdf', 'quickstart.pdf', 'manual.html', 'quickstart.html');
+     appdirs = @('howto') },
   # assets/pageplus-templates travels inside this one: the catalogue is the
   # index and these are the files it indexes, and PAGEdesigner hides the whole
   # section unless both are present. Licensed Serif content, committed and
@@ -160,6 +163,15 @@ function Build-One {
     $src = Join-Path $AppDir $d
     if (Test-Path $src) { $pyargs += @('--add-data', "$src$Sep.") }
     else { Warn "  (data file $d not present — skipping)" }
+  }
+
+  # folders out of the app's own directory, kept as folders (the How to
+  # pictures, JAN-1006): DRAW reads howto\<name>.png beside itself.
+  foreach ($d in @($entry.appdirs)) {
+    if (-not $d) { continue }
+    $src = Join-Path $AppDir $d
+    if (Test-Path $src) { $pyargs += @('--add-data', ($src + $Sep + $d)) }
+    else { Warn "  (folder $d not present — skipping)" }
   }
 
   # Shared resources out of <repo>\assets\ — Jan's typefaces and the PagePlus

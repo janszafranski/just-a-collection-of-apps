@@ -51,11 +51,28 @@ jobs:
 
       - name: Fetch ffmpeg for MOVIEeditor
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           # MOVIEeditor shells out to ffmpeg/ffprobe; bundle a static Windows build
           # into <repo>\ffmpeg\ so its .exe works without ffmpeg installed.
           $url = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip'
-          Invoke-WebRequest -Uri $url -OutFile ffmpeg.zip
+          try {
+            Invoke-WebRequest -Uri $url -OutFile ffmpeg.zip
+          } catch {
+            # BtbN re-creates the `latest` release after each autobuild, and in
+            # between it answers 404 -- for over 35 minutes on 24 Dec 2026, which
+            # failed run 51604687213 before anything was built (JAN-1006). The
+            # same master build is on the dated autobuild release, so take it
+            # from the newest one that has it.
+            $hdr = @{ Authorization = "Bearer $env:GH_TOKEN" }
+            $rels = Invoke-RestMethod -Headers $hdr -Uri 'https://api.github.com/repos/BtbN/FFmpeg-Builds/releases?per_page=5'
+            $asset = $rels | ForEach-Object { $_.assets } |
+              Where-Object { $_.name -match '^ffmpeg-N-.*-win64-gpl\.zip$' } | Select-Object -First 1
+            if (-not $asset) { throw 'latest is missing and no recent autobuild has a win64-gpl master build' }
+            Write-Host "latest is missing; using $($asset.name)"
+            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile ffmpeg.zip
+          }
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_dl -Force
           New-Item -ItemType Directory -Force -Path ffmpeg | Out-Null
           Get-ChildItem -Recurse ffmpeg_dl -Include ffmpeg.exe, ffprobe.exe |

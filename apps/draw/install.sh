@@ -92,6 +92,11 @@ if compgen -G "$SELF/fonts/*.ttf" >/dev/null 2>&1; then
   fi
 fi
 install -Dm644 "$SELF/banner.png" "$DATA/draw/banner.png"
+# The How to pictures (JAN-1006), read from beside the program. Replaced whole, so
+# a picture a later version no longer takes is not left behind.
+rm -rf "$DATA/draw/howto"
+install -d "$DATA/draw/howto"
+install -m644 "$SELF/howto/"*.png "$DATA/draw/howto/"
 for d in manual.pdf quickstart.pdf manual.html quickstart.html; do
   [[ -f "$SELF/$d" ]] && install -Dm644 "$SELF/$d" "$DATA/draw/$d"
 done
