@@ -75,12 +75,18 @@ class App:
 #: The five apps with a left-hand dock. Floors measured 19 December 2026,
 #: offscreen, on apps/ as of 53c4a4d -- the merge before this guard.
 APPS = [
-    App('draw', 'Main', 'd_assets', 68),
+    # 180, not 68: the Gallery's own content floor since JAN-1006, and a How to
+    # tab beside it. Read with the Gallery raised (see measure()); at 68 the
+    # guard was reading a covered tab.
+    App('draw', 'Main', 'd_assets', 180),
     # 208, not the 248 measured at 53c4a4d: that floor was a second, fixed 236px
     # copy of the banner which the Media bin carried above this one, and which
     # JAN-1007 took out. Re-measured with --live --baseline on that commit.
     App('movie', 'Main', 'media_dock', 208),
-    App('paint', 'Main', 'd_samples', 68),
+    # 131, not 68: Samples is tabbed with How to since JAN-1008, and a tab group
+    # is as narrow as its widest member allows. How to's floor is its heading
+    # beside the Follow box. The banner itself asks for no width.
+    App('paint', 'Main', 'd_samples', 131),
     App('pagecreator', 'MainWindow', 'd_assets', 104),
     App('webcreator', 'MainWindow', 'd_assets', 104),
 ]
@@ -154,6 +160,13 @@ def measure(app, baseline):
     def pump():
         for _ in range(4):
             qapp.processEvents()
+
+    # The panel on top of its tab group, so its width is the one on screen: a
+    # tab under another keeps whatever width it had when it was covered, and
+    # read there it reports a floor nobody can see (JAN-1008, where How to is
+    # raised over Samples at start-up and Samples read 187px of a 131px column).
+    dock.raise_()
+    pump()
 
     if baseline:
         # Measuring the pre-banner tree: record the floor this guard asserts.

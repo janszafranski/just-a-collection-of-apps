@@ -194,6 +194,11 @@ install -Dm755 "$SELF/paint.py" "$DATA/paint/paint.py"
 install -Dm644 "$SELF/organiser.py" "$DATA/paint/organiser.py"
 install -Dm644 "$SELF/organiser_store.py" "$DATA/paint/organiser_store.py"
 install -Dm644 "$SELF/organiser_view.py" "$DATA/paint/organiser_view.py"
+# The How to pictures (JAN-1008), read from beside the program. Replaced whole, so
+# a picture a later version no longer takes is not left behind.
+rm -rf "$DATA/paint/howto"
+install -d "$DATA/paint/howto"
+install -m644 "$SELF/howto/"*.png "$DATA/paint/howto/"
 # Bundled fonts (shared across the just a... suite): a copy beside the app so it loads
 # them even where they aren't installed, plus desktop-wide registration via fontconfig.
 if compgen -G "$SELF/fonts/*.ttf" >/dev/null 2>&1; then

@@ -93,6 +93,7 @@ ROOT = Path(__file__).resolve().parent.parent
 APPS = {
     "draw": "left-tab panel",
     "movie": "left-tab panel",
+    "paint": "left-tab panel",
     "webcreator": "Assets panel section",
 }
 
@@ -110,8 +111,9 @@ NOT_ON_RUNNER = {
 }
 
 #: The left-tab apps, and the dock How to is tabbed beside in each. MOVIEeditor
-#: joined on JAN-1007, beside its Media bin, in GRAPHICartist's shape.
-LEFT_TAB_PARTNER = {"draw": "d_assets", "movie": "media_dock"}
+#: joined on JAN-1007, beside its Media bin, in GRAPHICartist's shape, and
+#: PAINTcanvas on JAN-1008, beside its Samples.
+LEFT_TAB_PARTNER = {"draw": "d_assets", "movie": "media_dock", "paint": "d_samples"}
 
 #: The floor on content. See the docstring: a floor, not a fixture.
 MIN_JOBS = 6
