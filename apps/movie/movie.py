@@ -2811,6 +2811,29 @@ class _FlatDockBar(_FQWidget):
         return _FQSize(0, FLAT_DOCK_BTN + 2)
 
 
+def flat_is_dark():
+    """True when the live scheme is dark: its text is lighter than its window."""
+    pal = _FQApp.palette()
+    return (flat_lstar(pal.color(_FQPalette.WindowText))
+            > flat_lstar(pal.color(_FQPalette.Window)))
+
+
+def flat_dock_body_tone(level=1):
+    """The tone inside a Studio panel, as a QColor: the bottom row's on a dark scheme.
+
+    Jan, 24 December 2026, on JAN-1012: *"the inner panels on the right tab are
+    too black... lighten them... possibly to the same colour as the bottom row
+    of the app... and the same on the left tab."* On his scheme the panels were
+    the window, `#0d0d0d`, against a `#262626` hint line, so on a dark scheme a
+    panel wears `flat_bar_tone()` -- the rung and not the byte, so it is the
+    bottom row on any scheme. On a light one nothing moves: the panel stays on
+    rung `level - 1`, the window, where it has always been.
+    """
+    if flat_is_dark():
+        return _FQColor(flat_bar_tone())
+    return _FQColor(flat_tone(level - 1))
+
+
 def flat_dock_titlebar(dock, title, win=None, level=1, show_title=True):
     """Give `dock` the suite's title strip, and the features it needs to work.
 
@@ -2850,14 +2873,38 @@ def flat_dock_titlebar(dock, title, win=None, level=1, show_title=True):
         # The strip is the panel's own tone, so it reads as the top of the panel
         # rather than as a bar sitting on it; the buttons only appear under the
         # pointer, which is how this look does hover everywhere else.
-        return (f'#{name}{{background:{flat_tone(level - 1)};border:none;}}'
+        body = flat_dock_body_tone(level)
+        return (f'#{name}{{background:{body.name()};border:none;}}'
                 f'#{name} QToolButton{{background:transparent;border:none;'
                 f'border-radius:{FLAT_R_CARD}px;}}'
-                f'#{name} QToolButton:hover{{background:{flat_tone(level + 1)};}}'
-                f'#{name} QToolButton:pressed{{background:{flat_tone(level + 2)};}}'
+                f'#{name} QToolButton:hover{{background:{flat_step(body, 2).name()};}}'
+                f'#{name} QToolButton:pressed{{background:{flat_step(body, 3).name()};}}'
                 f'#{name} QToolButton::menu-indicator{{image:none;width:0;}}')
 
     flat_restyle(bar, sheet, anchor=dock)
+    dock_name = _flat_id(dock, 'flatdock')
+
+    def dock_sheet(d):
+        # The panel's interior -- see `flat_dock_body_tone`. The dock paints the
+        # tone itself, so a panel body that paints nothing shows it rather than
+        # the main window behind; and a scroll area's contents are told
+        # `transparent`, because `QScrollArea.setWidget` switches
+        # `autoFillBackground` on and that fill is the raw window colour, under
+        # every other rule (JAN-1012). A sheet with a background is what makes Qt
+        # turn that fill off again.
+        #
+        # The same sheet on a light scheme, carrying the window's own tone, and
+        # never an empty one: clearing a dock's sheet mid-switch re-polishes its
+        # whole subtree, and the next application sheet `flat_scroll` set took
+        # the process down (segfault on the first dark -> light switch, measured
+        # on all four Studio apps; see `flat_restyle` for the same trap).
+        return (f'QDockWidget#{dock_name}{{background:{flat_dock_body_tone(level).name()};}}'
+                f'QDockWidget#{dock_name} QScrollArea,'
+                f'QDockWidget#{dock_name} QScrollArea > QWidget > QWidget'
+                f'{{background:transparent;}}')
+
+    dock.setAttribute(_FQt.WA_StyledBackground, True)
+    flat_restyle(dock, dock_sheet)
     # The glyphs are painted in the text colour, so they are stale the moment the
     # scheme moves. flat_restyle only rebuilds the sheet, hence this.
     base = bar._flat_restyle
