@@ -2023,11 +2023,14 @@ RATCHET = {
 #: got the 'How to' panel back (JAN-753), which is a list of jobs under a block
 #: heading -- one more surface through `flat_list`, one more through
 #: `flat_block_head`, which is this ratchet pointing the way it is supposed to.
+#:
+#: `movie`'s `list` and `header` each went 1 -> 2 on 24 December 2026 for the same
+#: reason: MOVIEeditor's left tabs gained a 'How to' panel (JAN-1007).
 APPLIED = {
     "collectionofapps": {"list": 2, "tabs": 0, "toolbar": 1, "header": 2, "hint": 0, "card": 0, "swatch": 0, "desk": 0, "scroll": 1, "menubar": 0, "dock": 0},
     "digitalartist": {"list": 2, "tabs": 0, "toolbar": 1, "header": 2, "hint": 0, "card": 0, "swatch": 3, "desk": 1, "scroll": 1, "menubar": 1, "dock": 0},
     "draw": {"list": 3, "tabs": 1, "toolbar": 4, "header": 3, "hint": 2, "card": 1, "swatch": 4, "desk": 3, "scroll": 1, "menubar": 1, "dock": 3},
-    "movie": {"list": 1, "tabs": 1, "toolbar": 2, "header": 1, "hint": 1, "card": 2, "swatch": 0, "desk": 6, "scroll": 1, "menubar": 1, "dock": 4},
+    "movie": {"list": 2, "tabs": 1, "toolbar": 2, "header": 2, "hint": 1, "card": 2, "swatch": 0, "desk": 6, "scroll": 1, "menubar": 1, "dock": 4},
     "pagecreator": {"list": 2, "tabs": 1, "toolbar": 11, "header": 1, "hint": 1, "card": 2, "swatch": 2, "desk": 5, "scroll": 1, "menubar": 1, "dock": 4},
     "paint": {"list": 3, "tabs": 1, "toolbar": 4, "header": 3, "hint": 1, "card": 8, "swatch": 6, "desk": 4, "scroll": 2, "menubar": 1, "dock": 4},
     "webcreator": {"list": 4, "tabs": 1, "toolbar": 11, "header": 1, "hint": 1, "card": 2, "swatch": 2, "desk": 4, "scroll": 1, "menubar": 1, "dock": 3},

@@ -8,7 +8,7 @@
 # Project files are plain JSON with a .movp extension. Part of the "just a..."
 # CREATORsuite family (shares the ~/Documents|Pictures/just a... folders and the
 # ~/.local/share/justapps/recents.json log the launcher reads).
-import sys, os, json, time, math, shutil, subprocess, tempfile, uuid, hashlib
+import sys, os, re, json, time, math, shutil, subprocess, tempfile, uuid, hashlib
 
 try:
     from PySide6.QtWidgets import (
@@ -18,11 +18,12 @@ try:
         QSpinBox, QDoubleSpinBox, QDialogButtonBox, QColorDialog, QMenu, QSlider,
         QStyle, QProgressDialog, QCheckBox, QTextEdit, QSizePolicy,
         QAbstractItemView, QToolButton, QGroupBox, QStackedWidget,
-        QTableWidget, QTableWidgetItem, QHeaderView, QFrame, QSplitter, QTabBar)
+        QTableWidget, QTableWidgetItem, QHeaderView, QFrame, QSplitter, QTabBar,
+        QTextBrowser, QAbstractButton)
     from PySide6.QtGui import (
         QAction, QIcon, QColor, QPainter, QPen, QBrush, QPixmap, QImage, QFont,
         QKeySequence, QActionGroup, QLinearGradient, QRadialGradient, QFontMetrics, QPolygonF,
-        QCursor, QMouseEvent)
+        QCursor, QMouseEvent, QPalette, qGray)
     from PySide6.QtCore import (
         Qt, QSize, QRect, QRectF, QPoint, QPointF, QSettings, QTimer, QThread,
         Signal, QUrl, QMarginsF, QObject, QEvent, QEasingCurve, QVariantAnimation)
@@ -3328,6 +3329,8 @@ CONTROL_HINTS = {
     'full-screen preview': 'Play the preview on the whole screen with nothing else '
                            'in the way',
     'media bin': 'The pool of video, pictures and sound this project can draw on',
+    'how to': 'Step-by-step answers to the common jobs, beside the film rather '
+              'than in a separate window',
     'effects': 'Filters, colour corrections and the transition into the selected clip',
     'main': 'The row of buttons for the commands used most',
 
@@ -3859,6 +3862,8 @@ EXT = ".movp"
 FMT = "justamovie1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 BANNER_IMG = os.path.join(HERE, 'banner.png')
+#: The How to pictures (JAN-1007): howto/<topic>-<n>-light.png and -dark.png.
+HOWTO_DIR = os.path.join(HERE, 'howto')
 MANUAL = next((p for p in (os.path.join(HERE, 'manual.pdf'), os.path.join(HERE, 'manual.html')) if os.path.isfile(p)), os.path.join(HERE, 'manual.pdf'))
 QUICKSTART = next((p for p in (os.path.join(HERE, 'quickstart.pdf'), os.path.join(HERE, 'quickstart.html')) if os.path.isfile(p)), os.path.join(HERE, 'quickstart.pdf'))
 
@@ -3873,7 +3878,7 @@ QUICKSTART = next((p for p in (os.path.join(HERE, 'quickstart.pdf'), os.path.joi
 # using it, so there is nothing to draw -- only somewhere to put it.
 
 class DockBanner(QLabel):
-    """The app's banner.png across the top of a dock panel.
+    """The app's banner.png across the top of a left-hand panel.
 
     The artwork is 1200x320, four to six times the width of the panel it has to
     sit in, so it is rescaled to whatever width the dock currently is. The point
@@ -3891,27 +3896,86 @@ class DockBanner(QLabel):
 
     Height follows the width through heightForWidth, capped at MAX_H so a panel
     dragged wide gets a banner strip and not a poster.
-    tools/check-panel-banner.py --live is what says the floor has not moved."""
+    tools/check-panel-banner.py --live is what says the floor has not moved.
+
+    PAGEdesigner's JAN-1000 banner, brought across on JAN-1006:
+
+    * **It fills the column, edge to edge.** Past the cap the art is narrower
+      than the panel; the gaps either side are painted with the art's own
+      outermost columns, so its background carries on to the edge.
+    * **A click folds it to one line** -- the art's top row, which is background
+      only, with the app's name on it left-justified -- and a second click opens
+      it again. Space or Return do the same with focus. The choice is kept in
+      the app's settings under COLLAPSED_KEY and shared by every banner in the
+      window, so the Gallery and How to tabs never disagree."""
 
     MAX_H = 64
+    COLLAPSED_KEY = 'panel_banner_collapsed'
+    #: Every live banner, so a fold on one tab folds the other.
+    _all = []
 
     def __init__(self, path, parent=None):
         super().__init__(parent)
         self._pm = QPixmap(path)
         self.setAlignment(Qt.AlignCenter)
         self.setMinimumWidth(1)
+        self._collapsed = QSettings(ORG, 'MOVIEeditor').value(
+            self.COLLAPSED_KEY, False, type=bool)
         # setMaximumHeight as well as the MAX_H inside _banner_height: the cap then
         # still holds if a layout declines to ask heightForWidth and falls back to the
         # pixmap's own 320px sizeHint.
         self.setMaximumHeight(self.MAX_H)
-        self.setToolTip(APP)
+        self.setCursor(Qt.PointingHandCursor)
+        # Tab reaches it for Space and Return; a click does not take focus from
+        # whatever the user was typing in.
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAccessibleName(APP)
         sp = QSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         sp.setHeightForWidth(True)
         self.setSizePolicy(sp)
+        # White on a dark banner, near-black on a light one, judged at the top-left
+        # corner, which is where the strip's name starts.
+        img = self._pm.toImage()
+        self._strip_text = (QColor('#ffffff') if img.isNull() or qGray(img.pixel(0, 0)) < 140
+                            else QColor('#1a1a1a'))
+        self._sync_hint()
+        DockBanner._all.append(self)
+        self.destroyed.connect(lambda *_a, me=self: DockBanner._all.remove(me)
+                               if me in DockBanner._all else None)
+
+    def is_collapsed(self):
+        return self._collapsed
+
+    def set_collapsed(self, collapsed, _spread=True):
+        """Fold or unfold it, remember which, and fold the window's other banners."""
+        collapsed = bool(collapsed)
+        if collapsed == self._collapsed:
+            return
+        self._collapsed = collapsed
+        self._sync_hint()
+        self.updateGeometry()          # the layout asks heightForWidth again
+        self.update()
+        if _spread:
+            QSettings(ORG, 'MOVIEeditor').setValue(self.COLLAPSED_KEY, collapsed)
+            for other in list(DockBanner._all):
+                if other is not self:
+                    try:
+                        other.set_collapsed(collapsed, _spread=False)
+                    except RuntimeError:
+                        pass                # its window has gone
+    def _sync_hint(self):
+        tip = 'Click to show the banner' if self._collapsed else 'Click to shrink the banner to one line'
+        self.setToolTip(tip)
+        self.setAccessibleDescription(tip)
+
+    def collapsed_height(self):
+        return self.fontMetrics().height() + 4
 
     def _banner_height(self, w):
         if self._pm.isNull() or self._pm.width() <= 0 or w <= 0:
             return 0
+        if self._collapsed:
+            return self.collapsed_height()
         return max(1, min(self.MAX_H, round(w * self._pm.height() / self._pm.width())))
 
     def hasHeightForWidth(self):
@@ -3930,7 +3994,63 @@ class DockBanner(QLabel):
         super().resizeEvent(e)
         w, h = e.size().width(), e.size().height()
         if not self._pm.isNull() and w > 0 and h > 0:
-            self.setPixmap(self._pm.scaled(w, h, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            # Scaled to the box the art would have unfolded, so a fold and an
+            # unfold do not each cost a rescale of the full 1200px original.
+            full = max(1, min(self.MAX_H, round(w * self._pm.height() / self._pm.width())))
+            self.setPixmap(self._pm.scaled(w, full, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+    def paintEvent(self, _e):
+        if self._pm.isNull():
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        r = self.rect()
+        pm = self.pixmap()
+        if self._collapsed:
+            # The art's top row is all background: the lettering starts below it.
+            p.drawPixmap(r, self._pm, QRect(0, 0, self._pm.width(), 1))
+            p.setPen(self._strip_text)
+            pad = 6
+            p.drawText(r.adjusted(pad, 0, -pad, 0), Qt.AlignLeft | Qt.AlignVCenter,
+                       self.fontMetrics().elidedText(APP, Qt.ElideRight, r.width() - 2 * pad))
+        elif pm is not None and not pm.isNull():
+            left = (r.width() - pm.width()) // 2
+            right = left + pm.width()
+            # The gaps either side carry the art's own edge columns out to the edge.
+            if left > 0:
+                p.drawPixmap(QRect(0, 0, left, r.height()), self._pm,
+                             QRect(0, 0, 1, self._pm.height()))
+            if right < r.width():
+                p.drawPixmap(QRect(right, 0, r.width() - right, r.height()), self._pm,
+                             QRect(self._pm.width() - 1, 0, 1, self._pm.height()))
+            p.drawPixmap(left, (r.height() - pm.height()) // 2, pm)
+        if self.hasFocus():
+            p.setPen(QPen(self._strip_text, 1, Qt.DotLine))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(r.adjusted(0, 0, -1, -1))
+        p.end()
+
+    def mousePressEvent(self, e):
+        # Taken, so the release comes back here and not to the panel beneath.
+        if e.button() == Qt.LeftButton:
+            e.accept()
+            return
+        super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.set_collapsed(not self._collapsed)
+            e.accept()
+            return
+        super().mouseReleaseEvent(e)
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+            self.set_collapsed(not self._collapsed)
+            e.accept()
+            return
+        super().keyPressEvent(e)
+
 
 
 def add_dock_banner(dock):
@@ -9506,6 +9626,281 @@ class StartupAssistant(QDialog):
 LAYOUT_VERSION = 1
 
 
+# ===================================================================== How to
+# The How to panel (JAN-1007, PAGEdesigner's JAN-1003 e and JAN-998, after
+# GRAPHICartist's JAN-1006): a job per entry, phrased the way somebody stuck
+# would ask for it, the steps naming the real button or menu path, and under a
+# step a picture of the part of the window it points at.
+#
+# `shots` are those pictures: `(step, target)`, each photographed from the live
+# window, the thing to click ringed, in both themes, by `movie.py --howto-shots`
+# (tools/howto-shots-movie.sh). A target is
+#
+#   tool:<tool id>            a button: the toolbar, the Media bin, the
+#                             preview's transport or the timeline's own bar
+#   panel:<panel name>        a side panel brought to the front, or the
+#                             Preview or the Timeline
+#   menu:<Menu>/<item>[/…]    the menu open on that item
+#
+# matched against the live window, so a renamed button, panel or menu item is
+# a stale picture that `Main.howto_stale()` and tools/check-howto.py name.
+HOWTO = [
+    dict(id='import', title='Bring in your clips, photos and music', steps=[
+        'Click <b>Import media…</b> at the top of the Media bin, or on the toolbar.',
+        'Pick one file or several. Video, photos and sound can all go in together.',
+        'Each one lands in the <b>Media bin</b> as a picture of its first frame.',
+        'A MoviePlus project comes in through <b>File ▸ Open MoviePlus project…</b>.',
+    ], shots=[(0, 'tool:bin-import'), (0, 'tool:import'), (2, 'panel:Media bin'),
+              (3, 'menu:File/Open MoviePlus project…')]),
+    dict(id='add-clips', title='Put clips on the timeline', steps=[
+        'Double-click a clip in the <b>Media bin</b>.',
+        'Or select one or more and click <b>+ Add to timeline</b>.',
+        'Video and photos go on the Video track, sound on the Audio track, one after '
+        'the other.',
+    ], shots=[(0, 'panel:Media bin'), (1, 'tool:bin-add')]),
+    dict(id='arrange', title='Move clips about on the timeline', steps=[
+        'Click a clip on the <b>Timeline</b> to select it.',
+        'Drag it along its track to move it, or drag its end to make it longer or '
+        'shorter.',
+        'Tick <b>Edit ▸ Ripple insert</b> to push the later clips along instead of '
+        'covering them.',
+    ], shots=[(0, 'panel:Timeline'), (2, 'menu:Edit/Ripple insert (push later clips)')]),
+    dict(id='zoom', title='See more or less of the timeline', steps=[
+        'Click <b>🔍+</b> above the timeline to spread the clips out.',
+        'Click <b>🔍−</b> to fit more of the movie in.',
+        'The bar under the tracks slides along a long movie.',
+    ], shots=[(0, 'tool:zoom-in'), (1, 'tool:zoom-out')]),
+    dict(id='cut', title='Cut a clip in two or shorten it', steps=[
+        'Move the red playhead to where the cut should go, by clicking the ruler.',
+        'Click <b>Split at playhead</b> (Ctrl+K): the clip is now two.',
+        '<b>Edit ▸ Trim clip</b> (Ctrl+T) sets where a clip starts and how long it '
+        'runs, in seconds.',
+    ], shots=[(1, 'tool:split'), (2, 'menu:Edit/Trim clip (In / Duration)…')]),
+    dict(id='remove', title='Take a clip out', steps=[
+        'Select the clip, then click <b>Delete clip</b>: it goes and leaves a gap.',
+        '<b>Edit ▸ Ripple delete</b> (Shift+Del) closes the gap, so the later clips '
+        'move up.',
+        '<b>Edit ▸ Undo</b> (Ctrl+Z) brings it back.',
+    ], shots=[(0, 'tool:delete'), (1, 'menu:Edit/Ripple delete (close gap)')]),
+    dict(id='titles', title='Add a title or a caption', steps=[
+        'Click <b>+ Title</b> under the Media bin, or <b>Timeline ▸ Add title…</b>.',
+        'Type the words, pick a look, and set how long it stays up.',
+        'To put it over a clip rather than between clips, drag it to the '
+        '<b>V2</b> track.',
+    ], shots=[(0, 'tool:bin-title'), (0, 'menu:Timeline/Add title…')]),
+    dict(id='clip-settings', title="Change a clip's length, speed or loudness", steps=[
+        'Select the clip and open the <b>Properties</b> tab on the right.',
+        'Type its <b>Duration</b>, <b>Speed</b> or <b>Volume</b>. A change shows at once.',
+        'Click <b>Edit all properties…</b>, or <b>Properties…</b> above the timeline, '
+        'for crop, keyframes and masks.',
+    ], shots=[(0, 'panel:Properties'), (2, 'tool:props')]),
+    dict(id='effects', title='Change how a clip looks', steps=[
+        'Select the clip and open the <b>Effects</b> tab on the right.',
+        'Pick a look under <b>Video effects</b> and click <b>Apply filter effect</b>.',
+        'Corrections such as Levels and White balance stack: pick one and click '
+        '<b>Add correction to stack</b>.',
+    ], shots=[(0, 'panel:Effects')]),
+    dict(id='transitions', title='Blend one clip into the next', steps=[
+        'Select the second of the two clips.',
+        'In the <b>Effects</b> tab, pick a blend under <b>Transition into this clip</b> '
+        'and click <b>Apply transition</b>.',
+        'The <b>Transition</b> box in the Properties tab sets the same thing.',
+    ], shots=[(1, 'panel:Effects'), (2, 'panel:Properties')]),
+    dict(id='layers', title='Put one picture over another', steps=[
+        'Drop the clip that goes on top on the <b>V2</b> track.',
+        'Lower its <b>Opacity</b> in the Properties tab to let the one beneath show '
+        'through.',
+        '<b>Timeline ▸ Add video track</b> gives you another layer.',
+    ], shots=[(0, 'panel:Timeline'), (2, 'menu:Timeline/Add video track')]),
+    dict(id='sound', title='Add music or your own voice', steps=[
+        'Import a sound file and double-click it: it goes on the <b>Audio</b> track.',
+        '<b>Timeline ▸ Record narration…</b> records your voice from the microphone.',
+        '<b>Timeline ▸ Audio buses / mixer…</b> sets how loud each track is.',
+    ], shots=[(0, 'tool:bin-import'), (1, 'menu:Timeline/Record narration…'),
+              (2, 'menu:Timeline/Audio buses / mixer…')]),
+    dict(id='watch', title='Watch the movie so far', steps=[
+        'Click <b>Build &amp; Play preview</b> (F5) under the picture.',
+        '<b>⏸</b> holds it on a frame and starts it again from there; <b>⏹</b> goes back '
+        'to the start.',
+        'Drag the slider under the picture to move through it.',
+        '<b>View ▸ Full-screen preview</b> (F11) fills the screen.',
+    ], shots=[(0, 'tool:play'), (1, 'tool:pause'), (1, 'tool:stop'),
+              (3, 'menu:View/Full-screen preview')]),
+    dict(id='storyboard', title='Put the clips in a different order', steps=[
+        'Click <b>Storyboard</b> above the timeline, or <b>View ▸ Storyboard</b> '
+        '(Ctrl+B).',
+        'Each clip is a card. Drag a card to where it should go.',
+        'Click <b>Storyboard</b> again to go back to the timeline.',
+    ], shots=[(0, 'tool:storyboard'), (0, 'menu:View/Storyboard')]),
+    dict(id='markers', title='Mark a moment, or make disc chapters', steps=[
+        'Move the playhead there and press <b>M</b>, or <b>Timeline ▸ Add marker at '
+        'playhead</b>.',
+        '<b>Timeline ▸ Markers &amp; chapters…</b> names them; each one is a chapter on '
+        'a disc.',
+        '<b>Timeline ▸ Clear markers</b> takes them all away.',
+    ], shots=[(0, 'menu:Timeline/Add marker at playhead'),
+              (1, 'menu:Timeline/Markers & chapters…')]),
+    dict(id='quick', title='Make a movie in one go', steps=[
+        'Open <b>File ▸ QuickMovie Studio…</b>.',
+        'Pick your clips and photos, a title and a look.',
+        'It lays the whole movie out on the timeline, ready to change.',
+    ], shots=[(0, 'menu:File/QuickMovie Studio…')]),
+    dict(id='finish', title='Save the finished movie, or put it on a disc', steps=[
+        'Click <b>Export MP4</b> on the toolbar, or <b>File ▸ Export movie…</b> (Ctrl+E).',
+        'Pick the size and quality. The MP4 plays on phones, televisions and the web.',
+        '<b>File ▸ Author disc</b> makes a DVD folder or an ISO with a chapter menu.',
+        '<b>File ▸ Save frame as image…</b> keeps one frame as a picture.',
+    ], shots=[(0, 'tool:export'), (0, 'menu:File/Export movie…'),
+              (2, 'menu:File/Author disc (DVD folder / ISO)…'),
+              (3, 'menu:File/Save frame as image…')]),
+    dict(id='keep-work', title='Keep your work and come back to it', steps=[
+        'Click <b>Save</b> on the toolbar (Ctrl+S). The project keeps every clip and '
+        'every change.',
+        '<b>Open</b> brings a saved project back; <b>New</b> starts an empty one.',
+        'If clips have moved folder, <b>File ▸ Relink missing media…</b> finds them.',
+        '<b>File ▸ Convert video files…</b> turns odd formats into ones that edit '
+        'smoothly.',
+    ], shots=[(0, 'tool:save'), (1, 'tool:open'), (1, 'tool:new'),
+              (2, 'menu:File/Relink missing media…'), (3, 'menu:File/Convert video files…')]),
+    dict(id='undo', title='Undo a mistake', steps=[
+        '<b>Edit ▸ Undo</b> (Ctrl+Z) steps back one change at a time.',
+        '<b>Edit ▸ Redo</b> (Ctrl+Y) steps forward again.',
+    ], shots=[(0, 'menu:Edit/Undo'), (1, 'menu:Edit/Redo')]),
+    dict(id='settings', title='Set the movie size and frame rate', steps=[
+        'Open <b>Timeline ▸ Project settings…</b>.',
+        'Pick the width, height and frames a second. Set it before you export.',
+    ], shots=[(0, 'menu:Timeline/Project settings…')]),
+    dict(id='panel-back', title='Get a panel back', steps=[
+        'Every panel is a tab: click its tab to bring it forward.',
+        'If a side has folded to the window edge, click its <b>📌</b> on the toolbar, '
+        'or tick <b>View ▸ Pin Media bin open</b>.',
+        'A panel you closed is under <b>View ▸ Panels</b>: tick it to bring it back.',
+        '<b>Help ▸ Tutorials (How to)</b> brings this panel back whenever it has '
+        'wandered off.',
+    ], shots=[(1, 'tool:pin-left'), (1, 'menu:View/Pin Media bin open'),
+              (2, 'menu:View/Panels/Media bin'), (3, 'menu:Help/Tutorials (How to)')]),
+]
+
+#: The `(job, [steps])` shape tools/check-howto.py also reads.
+HOWTO_TOPICS = [(t['title'], t['steps']) for t in HOWTO]
+HOWTO_BY_ID = {t['id']: t for t in HOWTO}
+
+#: What How to turns to when the user clicks a part of the window. Every tool
+#: and every panel has one -- `Main.howto_unmapped()` fails the check if one is
+#: added without -- and every menu-bar title. A menu command goes to the step
+#: whose picture shows it, else to its menu's topic. The How to panel itself is
+#: not here: clicking in it must not move it.
+HOWTO_FOR_TOOL = {
+    'new': 'keep-work', 'open': 'keep-work', 'save': 'keep-work',
+    'import': 'import', 'export': 'finish',
+    'pin-left': 'panel-back', 'pin-right': 'panel-back',
+    'bin-import': 'import', 'bin-add': 'add-clips', 'bin-title': 'titles',
+    'play': 'watch', 'pause': 'watch', 'stop': 'watch',
+    'zoom-in': 'zoom', 'zoom-out': 'zoom', 'split': 'cut', 'delete': 'remove',
+    'props': 'clip-settings', 'storyboard': 'storyboard',
+}
+HOWTO_FOR_PANEL = {
+    'Media bin': 'add-clips', 'Properties': 'clip-settings', 'Effects': 'effects',
+    'Preview': 'watch', 'Timeline': 'arrange',
+}
+HOWTO_FOR_MENU = {
+    'File': 'keep-work', 'Edit': 'undo', 'View': 'watch', 'Timeline': 'arrange',
+    'Help': 'panel-back',
+}
+#: Panels that are not a subject of their own.
+HOWTO_NOT_A_TOPIC = ('How to',)
+
+
+def howto_plain(text):
+    """A menu or action label as read: 'Markers && chapters…' -> 'Markers & chapters…'."""
+    # '&' before a space is a literal ampersand, not a mnemonic marker.
+    return re.sub(r'&(.)', lambda m: '& ' if m.group(1) == ' ' else m.group(1), text or '')
+
+
+def howto_shot_key(topic_id, n):
+    """A picture's file name without the theme: '<topic>-<n>', counting from 1."""
+    return f'{topic_id}-{n}'
+
+
+def howto_shot_path(key, dark):
+    return os.path.join(HOWTO_DIR, f'{key}-{"dark" if dark else "light"}.png')
+
+
+def howto_place(kind, name):
+    """(topic id, step) for a tool, a panel or a menu title; step -1 = the topic as
+    a whole. (None, -1) where nothing is mapped."""
+    table = {'tool': HOWTO_FOR_TOOL, 'panel': HOWTO_FOR_PANEL, 'menu': HOWTO_FOR_MENU}[kind]
+    tid = table.get(name)
+    if tid is None:
+        return None, -1
+    want = f'{kind}:{name}'
+    for step, target in HOWTO_BY_ID[tid]['shots']:
+        if target == want:
+            return tid, step
+    return tid, -1
+
+
+def howto_place_for_action(path):
+    """(topic id, step) for a menu command, by its menu path ('Edit/Undo'): the
+    step whose picture shows it, else its menu's topic."""
+    want = 'menu:' + path
+    for t in HOWTO:
+        for step, target in t['shots']:
+            if target == want:
+                return t['id'], step
+    return HOWTO_FOR_MENU.get(path.split('/', 1)[0]), -1
+
+
+class HowToSteps(QTextBrowser):
+    """The How to steps view. Its pictures are held here rather than as document
+    resources, because setHtml() clears a document's resources and the pictures
+    have to outlive every redraw. `redraw` is set by the panel."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.images = {}
+        self.redraw = lambda: None
+        self.setOpenLinks(False)
+
+    def loadResource(self, kind, url):
+        if url.scheme() == 'howto' and url.path() in self.images:
+            return self.images[url.path()]
+        return super().loadResource(kind, url)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if e.oldSize().width() != e.size().width():
+            self.redraw()
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() == QEvent.PaletteChange:
+            self.redraw()               # the other theme's pictures
+
+
+class _HowToClicks(QObject):
+    """Sees every mouse press in the application and passes the ones in `win` on,
+    once each: a press that a child ignores is offered again to its parent, and
+    that second offer is the same click."""
+
+    def __init__(self, win):
+        super().__init__(win)
+        self._win = win
+        self._last = None
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.MouseButtonPress and isinstance(obj, QWidget):
+            try:
+                mine = obj.window() is self._win
+            except RuntimeError:
+                return False
+            stamp = (ev.timestamp(), ev.button())
+            if mine and stamp != self._last:
+                self._last = stamp
+                self._win._howto_clicked(obj, ev.position().toPoint())
+        return False
+
+
 # ===================================================================== main window
 class Main(QMainWindow):
     def __init__(self):
@@ -9540,6 +9935,13 @@ class Main(QMainWindow):
         # Last, so it overrides the default size above and the docks it restores
         # are ones that have already been laid out (JAN-741).
         self.restore_layout()
+        # How to is the tab the left side opens on, for a new install and an old
+        # one alike: a saved layout remembers which tab was on top, and here How
+        # to wins over it (JAN-1007, from PAGEdesigner's JAN-1003 e). Raised,
+        # never focused.
+        self._hide_ghost_tabbars([self.media_dock, self.d_howto])
+        self.d_howto.raise_()
+        self._howto_follow_wire()
         QTimer.singleShot(0, self._check_ffmpeg)
 
     # ================================================= Remembered window layout
@@ -9577,7 +9979,7 @@ class Main(QMainWindow):
         super().closeEvent(e)
 
     # -- dock helper (matches GRAPHICartist: hidden native title bar, not floatable) ----------
-    def _dock(self, title, widget, areas=None):
+    def _dock(self, title, widget, areas=None, show_title=True):
         d = QDockWidget(title, self)
         # A dock with no objectName is a dock restoreState cannot find: it matches
         # the saved layout to panels BY NAME, and silently restores nothing for an
@@ -9595,7 +9997,7 @@ class Main(QMainWindow):
         # `QWidget()` that used to go here was 0px tall, so there was no float or
         # close button, no tab-group menu, and nothing to drag the panel by
         # either. View ▸ Panels brings a closed one back.
-        flat_dock_titlebar(d, title, self)
+        flat_dock_titlebar(d, title, self, show_title=show_title)
         return d
 
     # -- UI construction -------------------------------------------------------
@@ -9644,7 +10046,7 @@ class Main(QMainWindow):
         v.addWidget(self.scrub)
         # transport
         row = QHBoxLayout()
-        self.play_btn = QPushButton(' Build & Play preview')
+        self.play_btn = QPushButton(' Build && Play preview')
         self.play_btn.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
         self.play_btn.clicked.connect(lambda: self.play_preview())
         self.pause_btn = QPushButton(); self.pause_btn.setIcon(self.style().standardIcon(QStyle.SP_MediaPause))
@@ -9655,6 +10057,8 @@ class Main(QMainWindow):
         self.stop_btn.setToolTip('Stop the preview and go back to the start')
         self.stop_btn.clicked.connect(self.stop_preview)
         self.time_lbl = QLabel('0:00 / 0:00')
+        self._howto_tool('play', self.play_btn); self._howto_tool('pause', self.pause_btn)
+        self._howto_tool('stop', self.stop_btn)
         row.addWidget(self.play_btn); row.addWidget(self.pause_btn); row.addWidget(self.stop_btn)
         row.addStretch(1); row.addWidget(self.time_lbl)
         v.addLayout(row)
@@ -9667,18 +10071,23 @@ class Main(QMainWindow):
 
     def _build_media_dock(self):
         w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(6, 6, 6, 6)
-        if os.path.isfile(BANNER_IMG):
-            b = QLabel(); pm = QPixmap(BANNER_IMG)
-            if not pm.isNull():
-                b.setPixmap(pm.scaledToWidth(236, Qt.SmoothTransformation))
-            v.addWidget(b)
+        # The banner is add_dock_banner's, below. A second, fixed 236px copy used
+        # to sit here as well, so the bin showed the banner twice and could not be
+        # narrowed past it (JAN-1007).
         imp = QPushButton('Import media…'); imp.clicked.connect(self.import_media)
+        self._howto_tool('bin-import', imp)
         v.addWidget(imp)
         self.media = QListWidget()
         flat_list(self.media)
         self.media.setViewMode(QListWidget.IconMode)
         self.media.setIconSize(QSize(120, 72)); self.media.setResizeMode(QListWidget.Adjust)
         self.media.setSpacing(6); self.media.setMovement(QListWidget.Static)
+        # Every thumbnail whole at every width (JAN-1007, fix d). Without the wrap
+        # an item is as wide as its name, and 'Background — Fireworks' is wider
+        # than the bin at its narrowest, so it was cut through behind a sideways
+        # scroll bar. Wrapped, an item is no wider than its picture.
+        self.media.setWordWrap(True)
+        self.media.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.media.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.media.itemDoubleClicked.connect(lambda it: self.add_to_timeline(it))
         v.addWidget(self.media, 1)
@@ -9687,14 +10096,30 @@ class Main(QMainWindow):
         addrow = QHBoxLayout()
         at = QPushButton('+ Add to timeline'); at.clicked.connect(lambda: self.add_to_timeline())
         tt = QPushButton('+ Title'); tt.clicked.connect(self.add_title)
+        self._howto_tool('bin-add', at); self._howto_tool('bin-title', tt)
         addrow.addWidget(at); addrow.addWidget(tt); v.addLayout(addrow)
+        # No name on the left panels' title strips: the banner is the first thing
+        # in each, and nothing sits above it but the strip's buttons (JAN-1007,
+        # PAGEdesigner's JAN-1003 c). The tabs underneath still name them.
         self.media_dock = self._dock('Media bin', w,
-                                     Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea)
+                                     Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea,
+                                     show_title=False)
         self.addDockWidget(Qt.LeftDockWidgetArea, self.media_dock)
         # Jan asked for the banner over this panel (page 3, *(All sites)*). It is the
         # app's own banner.png, rescaled to the panel's width and asking for none of its
         # own, so the dock still shrinks to the width it shrank to before (JAN-758).
         add_dock_banner(self.media_dock)
+        # How to, tabbed beside it (JAN-1007). It carries the banner too, so the
+        # left side shows it whichever tab is up, and the two fold together. It
+        # is the tab on top at start-up -- see the end of __init__, which runs
+        # after a saved layout is restored.
+        self.d_howto = self._dock('How to', self._howto_panel(),
+                                  Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea,
+                                  show_title=False)
+        self.addDockWidget(Qt.LeftDockWidgetArea, self.d_howto)
+        add_dock_banner(self.d_howto)
+        self.tabifyDockWidget(self.media_dock, self.d_howto)
+        self.d_howto.raise_()
         self._media_items = {}  # row -> clip template dict
         # Pre-fill with a procedurally-rendered starter set the first time the bin is empty
         # (never clobbers a user's imported media — it's added only when the bin has 0 items).
@@ -9743,11 +10168,17 @@ class Main(QMainWindow):
         self.sb_btn = QToolButton(); self.sb_btn.setText('Storyboard'); self.sb_btn.setCheckable(True)
         self.sb_btn.setToolTip('Toggle Storyboard view of the base video track')
         self.sb_btn.toggled.connect(self.set_storyboard)
+        for tid, b in (('zoom-in', zin), ('zoom-out', zout), ('split', split),
+                       ('delete', dele), ('props', props), ('storyboard', self.sb_btn)):
+            self._howto_tool(tid, b)
         bar.addWidget(zin); bar.addWidget(zout); bar.addSpacing(10)
         bar.addWidget(split); bar.addWidget(dele); bar.addWidget(props); bar.addSpacing(10)
         bar.addWidget(self.sb_btn); bar.addStretch(1)
         self.dur_lbl = QLabel('Movie length 0:00'); bar.addWidget(self.dur_lbl)
-        v.addLayout(bar)
+        # In a widget of its own, so How to knows these buttons as the timeline's tools.
+        self.timeline_bar = QWidget(); bar.setContentsMargins(0, 0, 0, 0)
+        self.timeline_bar.setLayout(bar)
+        v.addWidget(self.timeline_bar)
         self.timeline = Timeline(self)
         self.scroll = QScrollArea(); self.scroll.setWidget(self.timeline); self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
@@ -9770,6 +10201,7 @@ class Main(QMainWindow):
         flat_splitter(self.split, rung=-1)
         self.split.addWidget(self.preview_pane)
         self.split.addWidget(wrap)
+        self.timeline_pane = wrap
         self.split.setStretchFactor(0, 3)
         self.split.setStretchFactor(1, 2)
         self.setCentralWidget(self.split)
@@ -10071,7 +10503,7 @@ class Main(QMainWindow):
         """Pinnable auto-hide for the left Media bin and the right Properties/Effects group.
         DEFAULT PINNED — nothing collapses until a 📌 toggle (toolbar + View menu) is unpinned.
         Ported from GRAPHICartist so dock behaviour matches across the suite."""
-        self.ah_left = AutoHidePanels(self, [self.media_dock], Qt.LeftDockWidgetArea,
+        self.ah_left = AutoHidePanels(self, [self.media_dock, self.d_howto], Qt.LeftDockWidgetArea,
                                       'Media', self._autohide_changed)
         self.ah_right = AutoHidePanels(self, [self.prop_dock, self.fx_dock], Qt.RightDockWidgetArea,
                                        'Panels', self._autohide_changed)
@@ -10088,11 +10520,20 @@ class Main(QMainWindow):
         tb = getattr(self, 'main_toolbar', None)
         if tb is not None:
             tb.addSeparator()
-            tb.addAction(self.act_pin_left); tb.addAction(self.act_pin_right)
-            for a in (self.act_pin_left, self.act_pin_right):
-                wdg = tb.widgetForAction(a)
+            # A 📌 stand-in for each, kept in step with it, rather than the action
+            # itself renamed to '📌': the same action is on the View menu, which
+            # then read '📌' twice and nothing else (JAN-1007, as GRAPHICartist's
+            # JAN-1006 found taking the How to pictures of that menu).
+            for tid, a in (('pin-left', self.act_pin_left), ('pin-right', self.act_pin_right)):
+                pin = QAction('📌', self); pin.setCheckable(True)
+                pin.setChecked(a.isChecked()); pin.setToolTip(a.toolTip())
+                a.toggled.connect(pin.setChecked)
+                pin.triggered.connect(a.trigger)
+                tb.addAction(pin)
+                self._howto_tool(tid, pin)
+                wdg = tb.widgetForAction(pin)
                 if wdg:
-                    a.setText('📌'); wdg.setToolButtonStyle(Qt.ToolButtonTextOnly)
+                    wdg.setToolButtonStyle(Qt.ToolButtonTextOnly)
         # View ▸ Panels: one show/hide entry per panel, and the other half of
         # the close button JAN-752 added -- a panel you can shut from its own
         # title bar and cannot get back is worse than the missing button was.
@@ -10210,6 +10651,8 @@ class Main(QMainWindow):
         hm = mb.addMenu('&Help')
         self._act(hm, 'Welcome Screen…', self.startup)
         hm.addSeparator()
+        self._act(hm, 'Tutorials (How to)', self.show_howto).setToolTip(
+            'Bring the How to panel forward, with a job for every button and panel')
         self._act(hm, 'Quick Start', self.open_quickstart)
         self._act(hm, 'User Guide', self.open_manual)
         self._act(hm, f'About {APP}', self.about)
@@ -10219,12 +10662,16 @@ class Main(QMainWindow):
         tb = QToolBar('Main'); tb.setObjectName('main'); tb.setMovable(False); self.addToolBar(tb)
         flat_toolbar(tb, labels=True)   # icon over label, no chrome at rest (R6/R7)
         self.main_toolbar = tb       # kept so build_autohide can add the 📌 pin buttons
-        tb.addAction(self._icon(QStyle.SP_FileIcon), 'New', self.new_project)
-        tb.addAction(self._icon(QStyle.SP_DirOpenIcon), 'Open', self.open_project)
-        tb.addAction(self._icon(QStyle.SP_DialogSaveButton), 'Save', self.save_project)
-        tb.addSeparator()
-        tb.addAction(self._icon(QStyle.SP_ArrowDown), 'Import media', self.import_media)
-        tb.addAction(self._icon(QStyle.SP_DialogYesButton), 'Export MP4', self.export_movie)
+        for tid, sp, label, slot in (
+                ('new', QStyle.SP_FileIcon, 'New', self.new_project),
+                ('open', QStyle.SP_DirOpenIcon, 'Open', self.open_project),
+                ('save', QStyle.SP_DialogSaveButton, 'Save', self.save_project),
+                (None, None, None, None),
+                ('import', QStyle.SP_ArrowDown, 'Import media', self.import_media),
+                ('export', QStyle.SP_DialogYesButton, 'Export MP4', self.export_movie)):
+            if tid is None:
+                tb.addSeparator(); continue
+            self._howto_tool(tid, tb.addAction(self._icon(sp), label, slot))
 
     def _act(self, menu, text, slot, shortcut=None):
         a = QAction(text, self)
@@ -10233,6 +10680,455 @@ class Main(QMainWindow):
         if shortcut:
             a.setShortcut(shortcut)
         menu.addAction(a); return a
+
+    # ================================================================ How to
+    # The left-hand How to panel (JAN-1007): the list of jobs, the steps for the
+    # one picked with a picture under each step it has one for, and Follow,
+    # which turns it to the job about whatever was last clicked.
+    def _howto_tool(self, tid, w):
+        """Register button or toolbar action `w` as tool `tid`, for How to to
+        follow and to photograph. Returns `w`."""
+        tools = self.__dict__.setdefault('howto_tools', {})
+        tools[tid] = w
+        sig = w.triggered if isinstance(w, QAction) else w.clicked
+        sig.connect(lambda *_a, t=tid: self.howto_follow(*howto_place('tool', t)))
+        return w
+
+    def _howto_tool_widget(self, tid):
+        w = self.howto_tools.get(tid)
+        if isinstance(w, QAction):
+            return self.main_toolbar.widgetForAction(w)
+        return w
+
+    def _hide_ghost_tabbars(self, docks):
+        """Hide the stale copy of `docks`' tab bar that Qt 6.12 can leave behind.
+
+        Measured on GRAPHICartist (JAN-1006): with one tab group already in one
+        dock area, tabifying two docks in another can give the window two tab
+        bars carrying the same tabs, both visible. Qt lays out one and never
+        touches the other again, so the stale one sits where it was first put,
+        across the panel. The live bar is the one that follows `raise_()`: raise
+        each dock in turn, and any bar with the same tabs that did not follow is
+        the copy."""
+        titles = {d.windowTitle() for d in docks}
+        bars = [tb for tb in self.findChildren(QTabBar)
+                if {tb.tabText(i) for i in range(tb.count())} == titles]
+        if len(bars) < 2:
+            return
+        live = set(bars)
+        for d in docks:
+            d.raise_()
+            live &= {tb for tb in bars if tb.tabText(tb.currentIndex()) == d.windowTitle()}
+        if len(live) == 1:
+            for tb in bars:
+                if tb not in live:
+                    tb.hide()
+
+    def _howto_panel(self):
+        """The How to panel. Not wrapped in a QScrollArea: the steps view scrolls
+        itself, and a scroll area round a scrolling widget gives two bars arguing
+        about one list."""
+        w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(8, 8, 8, 8); v.setSpacing(6)
+        head = QHBoxLayout(); head.setSpacing(4)
+        hdr = QLabel('How to'); flat_block_head(hdr); head.addWidget(hdr, 1)
+        # Follow (PAGEdesigner's JAN-1003 e): on, the panel turns to the job about
+        # whatever was last clicked -- a button, a panel, a menu. On by default and
+        # remembered. It never raises this tab and never takes the keyboard.
+        self.howto_follow_btn = QCheckBox('Follow')
+        self.howto_follow_btn.setObjectName('howToFollow')
+        self.howto_follow_btn.setFocusPolicy(Qt.NoFocus)
+        self.howto_follow_btn.setToolTip('Show the job about what you click — a button, a '
+                                         'panel or a menu. Untick to keep this one in place')
+        self.howto_follow_btn.setChecked(self.settings.value('howto_follow', True, type=bool))
+        self.howto_follow_btn.toggled.connect(
+            lambda on: self.settings.setValue('howto_follow', on))
+        head.addWidget(self.howto_follow_btn)
+        v.addLayout(head)
+        # No side padding on the rows: Qt wraps an item's text to the full row and
+        # then draws it inside the sheet's padding, so a title that wraps on the
+        # wider measure is cut on the narrower one. The list's spacing stands in.
+        self.howto_list = QListWidget()
+        flat_list(self.howto_list, extra='QAbstractItemView::item{padding-left:0px;'
+                                         'padding-right:0px;}')
+        self.howto_list.setSpacing(2)
+        self.howto_list.setToolTip('Pick a job here and the steps for it appear below')
+        self.howto_list.setWordWrap(True)
+        self.howto_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        for t in HOWTO:
+            it = QListWidgetItem(t['title'], self.howto_list); it.setData(Qt.UserRole, t['id'])
+        self.howto_list.currentRowChanged.connect(self._howto_show)
+        v.addWidget(self.howto_list, 2)
+        self.howto_steps = HowToSteps()
+        self.howto_steps.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.howto_steps.setToolTip('The steps for the job picked above, in the order to do '
+                                    'them. Click a picture to see it full size')
+        self.howto_steps.anchorClicked.connect(self._howto_link)
+        # The pictures are scaled to the panel and drawn in the theme it wears, so a
+        # resize or a scheme switch draws them again -- once, after the event.
+        self._howto_redraw = QTimer(self); self._howto_redraw.setSingleShot(True)
+        self._howto_redraw.setInterval(0)
+        self._howto_redraw.timeout.connect(lambda: self._howto_show(self.howto_list.currentRow()))
+        self.howto_steps.redraw = self._howto_redraw.start
+        v.addWidget(self.howto_steps, 3)
+        gb = QPushButton('User Guide')
+        gb.setToolTip('The full User Guide, every menu and panel, in a window of its own')
+        gb.clicked.connect(self.open_manual)
+        v.addWidget(gb)
+        self.howto_list.setCurrentRow(0)
+        return w
+
+    def _howto_show(self, row):
+        """Put the steps for job `row` below the list, each picture under the step
+        it belongs to, scaled to fit the panel and never past its own size."""
+        if not 0 <= row < len(HOWTO):
+            return
+        t = HOWTO[row]
+        view = self.howto_steps
+        dark = theme_polarity(view.palette().color(QPalette.Base)) == 'dark'
+        # The list's own indent and the document margins come off the width: a
+        # picture as wide as the viewport is a picture with a sideways scroll bar.
+        room = max(40, view.viewport().width() - 60)
+        shots = {}
+        for n, (step, _target) in enumerate(t['shots'], 1):
+            shots.setdefault(step, []).append(howto_shot_key(t['id'], n))
+        view.images.clear()
+        items = []
+        for i, s in enumerate(t['steps']):
+            pics = ''
+            for key in shots.get(i, []):
+                img = QImage(howto_shot_path(key, dark))
+                if img.isNull():
+                    continue
+                w = min(img.width(), room)
+                h = round(img.height() * w / img.width())
+                if h > 360:
+                    w, h = round(w * 360 / h), 360
+                view.images[key] = img
+                pics += (f'<p style="margin:4px 0 2px 0"><a href="enlarge:{key}">'
+                         f'<img src="howto:{key}" width="{w}" height="{h}"></a></p>')
+            items.append(f'<li style="margin-bottom:6px"><a name="step-{i}"></a>{s}{pics}</li>')
+        bar = view.verticalScrollBar(); keep = bar.value()
+        same = getattr(self, '_howto_shown', None) == t['id']
+        view.setHtml(f'<p style="margin:0 0 6px 0"><b>{t["title"]}</b></p>'
+                     f'<ol style="margin:0; -qt-list-indent:1">{"".join(items)}</ol>')
+        self._howto_shown = t['id']
+        if same:
+            bar.setValue(keep)          # a redraw is not a reason to lose the place
+
+    def _howto_link(self, url):
+        if url.scheme() == 'enlarge':
+            self.howto_enlarge(url.path())
+        else:
+            open_external(url.toString())
+
+    def howto_enlarge(self, key):
+        """The picture at full size, in a window of its own beside the movie."""
+        img = self.howto_steps.images.get(key)
+        if img is None or img.isNull():
+            return None
+        dlg = QDialog(self); dlg.setObjectName('how-to-picture')
+        dlg.setWindowTitle(f'{APP} — How to'); dlg.setAttribute(Qt.WA_DeleteOnClose)
+        lay = QVBoxLayout(dlg); lay.setContentsMargins(8, 8, 8, 8)
+        lbl = QLabel(); lbl.setPixmap(QPixmap.fromImage(img)); lbl.setAlignment(Qt.AlignCenter)
+        sa = QScrollArea(); sa.setWidget(lbl); sa.setWidgetResizable(True)
+        sa.setFrameShape(QFrame.NoFrame); lay.addWidget(sa)
+        scr = self.screen()
+        room = scr.availableSize() * 0.9 if scr is not None else img.size()
+        dlg.resize(img.size().boundedTo(room) + QSize(40, 40))
+        dlg.show()
+        return dlg
+
+    def show_howto(self):
+        """Help ▸ Tutorials: bring the How to panel forward and put the cursor in it."""
+        ah = getattr(self, 'ah_left', None)
+        if ah is not None and not ah.is_pinned():
+            ah.reveal()
+        self.d_howto.show(); self.d_howto.raise_()
+        self.howto_list.setFocus(Qt.OtherFocusReason)
+        self.statusBar().showMessage('How to — pick a job in the left panel for the steps.', 4000)
+
+    # ---- How to follows the click (PAGEdesigner's JAN-1003 e) -------------------
+    def howto_follow(self, tid, step=-1):
+        """Turn How to to job `tid` (and `step`, counted from 0, when there is one).
+
+        Does nothing with Follow off or nothing mapped, so the job on show stays
+        rather than blanking. Never raises the tab and never moves the keyboard
+        focus: this is the panel keeping up with the user, not interrupting them."""
+        btn = getattr(self, 'howto_follow_btn', None)
+        if btn is None or not btn.isChecked() or tid not in HOWTO_BY_ID:
+            return False
+        row = next(i for i, t in enumerate(HOWTO) if t['id'] == tid)
+        if row != self.howto_list.currentRow():
+            self.howto_list.setCurrentRow(row)      # a new job is drawn from its top
+        if step >= 0:
+            self.howto_steps.scrollToAnchor(f'step-{step}')
+        return True
+
+    def _howto_follow_wire(self):
+        for ma in self.menuBar().actions():
+            m = ma.menu()
+            if m is None:
+                continue
+            title = howto_plain(m.title())
+            m.aboutToShow.connect(lambda t=title: self.howto_follow(*howto_place('menu', t)))
+            m.triggered.connect(lambda act, t=title, top=m: self.howto_follow(
+                *howto_place_for_action(self._howto_action_path(top, act) or t)))
+        self._howto_clicks = _HowToClicks(self)
+        QApplication.instance().installEventFilter(self._howto_clicks)
+
+    def _howto_action_path(self, menu, act, prefix=None):
+        """'View/Panels/Media bin' for `act` under top-level `menu`, or None."""
+        prefix = prefix or howto_plain(menu.title())
+        for a in menu.actions():
+            if a is act:
+                return f'{prefix}/{howto_plain(a.text())}'
+            if a.menu() is not None:
+                found = self._howto_action_path(a.menu(), act, f'{prefix}/{howto_plain(a.text())}')
+                if found:
+                    return found
+        return None
+
+    def _howto_areas(self):
+        """Every panel How to can turn to, by name: the docks, the preview and the
+        timeline."""
+        out = {d.property('flatDockTitle') or d.windowTitle(): d
+               for d in self.findChildren(QDockWidget)}
+        out['Preview'] = self.preview_pane
+        out['Timeline'] = self.timeline_pane
+        return out
+
+    def _howto_clicked(self, widget, pos):
+        """A press somewhere in this window: follow the panel it landed in. A
+        press on a tool is left to the tool's own clicked/triggered, which also
+        hears the keyboard."""
+        if isinstance(widget, QTabBar):
+            i = widget.tabAt(pos)
+            if i >= 0:
+                name = widget.tabText(i) or widget.tabToolTip(i)
+                if name not in HOWTO_NOT_A_TOPIC:
+                    self.howto_follow(*howto_place('panel', name))
+            return
+        tools = {self._howto_tool_widget(t) for t in self.howto_tools}
+        areas = {w: name for name, w in self._howto_areas().items()}
+        w = widget
+        while w is not None:
+            if w in tools:
+                return
+            if w in areas:
+                if areas[w] not in HOWTO_NOT_A_TOPIC:   # a click in How to must not move it
+                    self.howto_follow(*howto_place('panel', areas[w]))
+                return
+            w = w.parentWidget()
+
+    # ---- How to coverage: what tools/check-howto.py asks ------------------------
+    def _howto_tool_hosts(self):
+        """Where the tools live: every button in these is one."""
+        return [self.media_dock.widget(), self.preview_pane, self.timeline_bar]
+
+    def howto_unmapped(self):
+        """Every tool, panel and menu-bar title with no How to job, as sentences."""
+        bad = [f'tool {tid!r} has no How to job' for tid in self.howto_tools
+               if tid not in HOWTO_FOR_TOOL]
+        known = set(self.howto_tools.values())
+        known_w = {self._howto_tool_widget(t) for t in self.howto_tools}
+        for a in self.main_toolbar.actions():
+            if not a.isSeparator() and a.isVisible() and a not in known:
+                bad.append(f'toolbar button {howto_plain(a.text())!r} is not a How to tool')
+        for host in self._howto_tool_hosts():
+            for b in host.findChildren(QAbstractButton):
+                if b not in known_w:
+                    bad.append(f'button {howto_plain(b.text()) or b.toolTip()!r} is not a '
+                               f'How to tool')
+        bad += [f'panel {name!r} has no How to job' for name in self._howto_areas()
+                if name not in HOWTO_FOR_PANEL and name not in HOWTO_NOT_A_TOPIC]
+        bad += [f'menu {howto_plain(a.text())!r} has no How to job'
+                for a in self.menuBar().actions()
+                if a.menu() is not None and howto_plain(a.text()) not in HOWTO_FOR_MENU]
+        for table in (HOWTO_FOR_TOOL, HOWTO_FOR_PANEL, HOWTO_FOR_MENU):
+            bad += [f'{name!r} points at How to job {tid!r}, which does not exist'
+                    for name, tid in table.items() if tid not in HOWTO_BY_ID]
+        return bad
+
+    def _howto_menu_chain(self, path):
+        """[(menu, action), …] down `path` ('View/Panels/Media bin'), or None."""
+        parts = path.split('/')
+        menu = next((a.menu() for a in self.menuBar().actions()
+                     if a.menu() is not None and howto_plain(a.text()) == parts[0]), None)
+        if menu is None:
+            return None
+        chain, rest = [], parts[1:]
+        while rest and menu is not None:
+            # The longest label that matches, so 'Audio buses / mixer…' is one
+            # segment although it has a '/' in it.
+            hit = None
+            for a in menu.actions():
+                label = howto_plain(a.text())
+                for k in range(len(rest), 0, -1):
+                    if label == '/'.join(rest[:k]):
+                        hit = (a, k); break
+                if hit:
+                    break
+            if hit is None:
+                return None
+            a, k = hit
+            chain.append((menu, a)); rest = rest[k:]
+            menu = a.menu()
+        return chain if not rest else None
+
+    def howto_target_ok(self, target):
+        kind, _, name = target.partition(':')
+        if kind == 'tool':
+            return name in self.howto_tools
+        if kind == 'panel':
+            return name in self._howto_areas()
+        if kind == 'menu':
+            return self._howto_menu_chain(name) is not None
+        return False
+
+    def howto_stale(self):
+        """Every picture that no longer matches the window, as sentences: a target
+        the window does not have, a file missing for either theme, a job with no
+        picture, and a file in howto/ that no job uses."""
+        bad, want = [], set()
+        for t in HOWTO:
+            if not t['shots']:
+                bad.append(f'job {t["id"]!r} has no picture')
+            for n, (step, target) in enumerate(t['shots'], 1):
+                key = howto_shot_key(t['id'], n)
+                if not 0 <= step < len(t['steps']):
+                    bad.append(f'{key}: step {step} is not one of the job\'s steps')
+                if not self.howto_target_ok(target):
+                    bad.append(f'{key}: {target!r} is not in the window any more')
+                for dark in (False, True):
+                    path = howto_shot_path(key, dark)
+                    want.add(os.path.basename(path))
+                    if not os.path.isfile(path):
+                        bad.append(f'{key}: {os.path.basename(path)} is missing -- run '
+                                   f'tools/howto-shots-movie.sh')
+        if os.path.isdir(HOWTO_DIR):
+            bad += [f'howto/{f} is not used by any job' for f in sorted(os.listdir(HOWTO_DIR))
+                    if f.endswith('.png') and f not in want]
+        return bad
+
+    # ---- How to pictures: `movie.py --howto-shots DIR` --------------------------
+    def howto_shoot(self, out_dir):
+        """Photograph every How to target in this window, in the theme it wears.
+
+        Run once per theme by tools/howto-shots-movie.sh, so rerunning that script
+        is the whole of keeping the pictures true when the window changes. Two of
+        the sample cards go on the timeline first, and the first is selected, so
+        the timeline and the clip panels are pictured with something in them."""
+        os.makedirs(out_dir, exist_ok=True)
+        app = QApplication.instance()
+        self._howto_pump(20)
+        cards = [self.media.item(i) for i in range(self.media.count())
+                 if self.media.item(i).data(Qt.UserRole)]
+        for it in cards[:2]:
+            self.add_to_timeline(it)
+        self._howto_pump(10)
+        first = next(((ti, tr['clips'][0]) for ti, tr in enumerate(self.proj['tracks'])
+                      if tr['clips']), None)
+        if first is not None:
+            self.timeline.sel = (first[0], first[1]['id'])
+            self.timeline.selectionChanged.emit()
+            self.timeline.update()
+        self._howto_pump(10)
+        dark = theme_polarity(self.palette().color(QPalette.Window)) == 'dark'
+        made = 0
+        for t in HOWTO:
+            for n, (_step, target) in enumerate(t['shots'], 1):
+                img = self._howto_capture(target)
+                for _ in range(4):
+                    app.processEvents()
+                if img is None or img.isNull():
+                    print(f'howto-shots: could not stage {target!r}', file=sys.stderr)
+                    continue
+                img.save(os.path.join(out_dir, os.path.basename(
+                    howto_shot_path(howto_shot_key(t['id'], n), dark))))
+                made += 1
+        return made
+
+    def _howto_pump(self, n=6):
+        app = QApplication.instance()
+        for _ in range(n):
+            app.processEvents()
+
+    @staticmethod
+    def _howto_ring(img, rect):
+        """Ring `rect` on `img` -- the thing the step says to click."""
+        p = QPainter(img); p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor('#e5484d'), 2.5)); p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(rect).adjusted(1.5, 1.5, -1.5, -1.5), 5, 5)
+        p.end()
+        return img
+
+    def _howto_capture(self, target):
+        kind, _, name = target.partition(':')
+        if kind == 'tool':
+            btn = self._howto_tool_widget(name) if name in self.howto_tools else None
+            host = btn.parentWidget() if btn is not None else None
+            if host is None:
+                return None
+            # The button among its neighbours, so it can be found again in the
+            # real window: its row, and up to a button's width either side.
+            g = btn.geometry()
+            pad_x = min(160, max(40, g.width())); pad_y = 6
+            r = QRect(max(0, g.left() - pad_x), max(0, g.top() - pad_y), 0, 0)
+            r.setRight(min(host.width() - 1, g.right() + pad_x))
+            r.setBottom(min(host.height() - 1, g.bottom() + pad_y))
+            img = host.grab(r).toImage()
+            return self._howto_ring(img, g.translated(-r.left(), -r.top()))
+        if kind == 'panel':
+            w = self._howto_areas().get(name)
+            if w is None:
+                return None
+            if isinstance(w, QDockWidget):
+                w.show(); w.raise_()
+            self._howto_pump(10)
+            img = w.grab().toImage()
+            if img.height() > 520:
+                img = img.copy(0, 0, img.width(), 520)
+            if img.width() > 560:
+                img = img.scaledToWidth(560, Qt.SmoothTransformation)
+            return img
+        if kind == 'menu':
+            return self._howto_menu_capture(name)
+        return None
+
+    def _howto_menu_capture(self, path):
+        """The menu bar's title, then each menu down the path cascaded to the
+        right, the item it ends on highlighted and ringed."""
+        chain = self._howto_menu_chain(path)
+        if not chain:
+            return None
+        mb = self.menuBar()
+        top_act = next(a for a in mb.actions() if a.menu() is chain[0][0])
+        title = mb.grab(mb.actionGeometry(top_act)).toImage()
+        pieces, x, y = [], 0, title.height()
+        opened = []
+        for depth, (menu, act) in enumerate(chain):
+            menu.popup(self.mapToGlobal(QPoint(0, 0))); opened.append(menu)
+            self._howto_pump(8)
+            menu.setActiveAction(act); self._howto_pump(4)
+            img = menu.grab().toImage()
+            ar = menu.actionGeometry(act)
+            if depth == len(chain) - 1:
+                self._howto_ring(img, ar)
+            pieces.append((img, x, y))
+            x += img.width() - 6; y += ar.top()
+        for m in reversed(opened):
+            m.hide()
+        self._howto_pump(4)
+        w = max(px + im.width() for im, px, _py in pieces)
+        h = max(py + im.height() for im, _px, py in pieces)
+        out = QImage(max(w, title.width()), h, QImage.Format_ARGB32_Premultiplied)
+        out.fill(self.palette().color(QPalette.Window))
+        p = QPainter(out)
+        p.drawImage(0, 0, title)
+        for im, px, py in pieces:
+            p.drawImage(px, py, im)
+        p.end()
+        return out
 
     def buy_coffee(self):
         url = BMC_URL
@@ -11645,6 +12541,16 @@ def main():
     # app resolves to Fusion grey under Hyprland, whatever the session is wearing.
     theme_follow_desktop(app)
     w = Main(); w.show()
+    # `--howto-shots DIR`: photograph the How to pictures in the theme in force and
+    # quit (JAN-1007). tools/howto-shots-movie.sh runs it once per theme.
+    if '--howto-shots' in sys.argv:
+        out = sys.argv[sys.argv.index('--howto-shots') + 1]
+        w.resize(1320, 860)
+        for _ in range(20):
+            app.processEvents()
+        made = w.howto_shoot(out)
+        print(f'howto-shots: {made} picture(s) in {out}')
+        sys.exit(0 if made else 1)
     # Every scroll bar in the app, as a line instead of Fusion's grooved box
     # with a stepper at each end (Jan, 4 Dec). Hung on the window, but set on
     # the application, so the dialogs and popups get it too.

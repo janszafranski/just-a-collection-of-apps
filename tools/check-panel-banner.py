@@ -76,7 +76,10 @@ class App:
 #: offscreen, on apps/ as of 53c4a4d -- the merge before this guard.
 APPS = [
     App('draw', 'Main', 'd_assets', 68),
-    App('movie', 'Main', 'media_dock', 248),
+    # 208, not the 248 measured at 53c4a4d: that floor was a second, fixed 236px
+    # copy of the banner which the Media bin carried above this one, and which
+    # JAN-1007 took out. Re-measured with --live --baseline on that commit.
+    App('movie', 'Main', 'media_dock', 208),
     App('paint', 'Main', 'd_samples', 68),
     App('pagecreator', 'MainWindow', 'd_assets', 104),
     App('webcreator', 'MainWindow', 'd_assets', 104),
