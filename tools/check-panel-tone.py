@@ -28,6 +28,9 @@ switched to light and back to dark on the fixtures, and on each pass:
     mid-switch did exactly that -- a segfault in the next application sheet,
     on all four Studio apps -- which is why the light sheet is not empty.
 
+WEBcreator's status bar, the thin second row under its hint row, is held to the
+same two rules (JAN-1016): it was the last window-black strip on a dark scheme.
+
 One interpreter per app, so a crash is one app's fault and says which.
 """
 
@@ -116,6 +119,19 @@ def phase(key, cls_name):
                            f'{d.styleSheet()[:80]!r}')
         if not seen:
             bad.append(f'{mode}: no visible panel to measure')
+        # WEBcreator's second row, the status bar under its hint row (JAN-1016):
+        # the same rule as a panel -- the bottom row's tone on dark, unmoved on light.
+        if getattr(win, 'hint_row', None) is not None:
+            sb = win.statusBar()
+            if now == 'dark':
+                c = colours(img, sb, win)
+                share = c[window] / (sum(c.values()) or 1)
+                if share > MAX_WINDOW_SHARE or not c[bar]:
+                    bad.append(f'status row ({mode}): {share:.0%} window {window}, '
+                               f'{c[bar]} samples of the bottom row {bar}')
+            elif f'background:{window};' not in sb.styleSheet():
+                bad.append(f'status row ({mode}): the sheet does not carry the '
+                           f'window {window}: {sb.styleSheet()[:80]!r}')
         print(f'{key}: {mode} -- {seen} panel(s) measured, window {window}, '
               f'bottom row {bar}')
     return bad
