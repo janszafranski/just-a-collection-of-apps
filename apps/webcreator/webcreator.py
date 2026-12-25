@@ -17859,6 +17859,16 @@ class MainWindow(QMainWindow):
         # the second row and stays on the window tone, because two rows in the
         # same grey is one row again. `build_hint_bar` has the workings.
         #
+        # Except on a dark scheme (JAN-1016): once JAN-1014 put the Studio panels
+        # on the bottom row's tone, this was the one strip left window-black
+        # (`#0d0d0d` under a `#262626` hint row on Jan's scheme), against his
+        # "lighter dark chrome". So dark wears `flat_bar_tone()`, the hint row's
+        # own rung. Light keeps the window colour it always showed -- stated, not
+        # cleared, because clearing a sheet mid-switch is what crashed JAN-1014.
+        flat_restyle(sb, lambda bar: (
+            f'QStatusBar{{background:'
+            f'{flat_bar_tone() if flat_is_dark() else flat_tone(0)};border:none;}}'))
+        #
         # The hint text used to live here, in the stretch slot. It has its own row
         # now, so this slot carries what PAGEdesigner's leftmost segment carries:
         # the current tool. Nothing left the window -- the hint moved up one row.
