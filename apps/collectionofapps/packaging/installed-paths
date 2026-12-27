@@ -23,6 +23,7 @@
 # The launcher itself and the window dressing it loads from beside itself.
 apps/collectionofapps/collectionofapps.py
 apps/collectionofapps/banner.png
+apps/collectionofapps/bmc-qr.png
 apps/collectionofapps/collectionofapps.desktop
 
 # The manual and the quick start. There is no manual.pdf for this one — the
@@ -63,9 +64,3 @@ apps/collectionofapps/install.sh
 tools/install-common.sh
 tools/install-source-guard.sh
 tools/xdg-session-paths.sh
-
-# Not here, deliberately: bmc-qr.png, which collectionofapps.py reads from
-# beside itself at run time (BMC_QR, guarded by os.path.isfile) but which the
-# installer never copies, so an installed suite silently shows no QR. That is a
-# bug about the installer rather than about this list, so the path stays out
-# until the installer copies it.

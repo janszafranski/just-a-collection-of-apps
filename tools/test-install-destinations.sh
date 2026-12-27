@@ -322,6 +322,47 @@ for app in "${APPS[@]}"; do
 done
 echo
 
+# --- an install carries every file the app reads from beside itself -----------
+# Each app names the files it loads from its own directory as
+# os.path.join(HERE, '<file>') — HERE being the installed payload directory —
+# and almost every such read is guarded by os.path.isfile, so a file the
+# installer forgot is not an error but a quietly missing feature: a source-tree
+# run shows CREATORsuite's Buy-Me-a-Coffee QR and an installed one did not
+# (JAN-911). So read the names out of the source, and require every one that
+# exists beside the source to exist beside the installed payload. A name with
+# no file in the source tree (icon.png, written from icon-256.png; a manual.pdf
+# an app does not ship) has nothing to compare and is skipped.
+echo "an install carries what the app reads from beside itself (JAN-911):"
+for app in "${APPS[@]}"; do
+    tree="$WORK/reads-$app"
+    mkdir -p "$tree"
+    if ! build "$app" "$tree"; then
+        bad "$app builds a reference install to look inside" "$(tail -3 "$tree/log")"
+        continue
+    fi
+    names="$(grep -ohE "os\.path\.join\(_?HERE, *'[^'/]+'\)" "$REPO/apps/$app/$app.py" \
+             | sed -E "s/.*'([^']+)'\)/\1/" | sort -u)"
+    if [ -z "$names" ]; then
+        bad "$app names files it reads from beside itself" \
+            "no os.path.join(HERE, '...') in apps/$app/$app.py, so this case checks nothing"
+        continue
+    fi
+    missing=""
+    checked=0
+    for f in $names; do
+        [ -f "$REPO/apps/$app/$f" ] || continue
+        checked=$((checked + 1))
+        [ -f "$tree/share/$app/$f" ] || missing+="$f "
+    done
+    if [ -z "$missing" ]; then
+        ok "$app installs all $checked file(s) it reads from beside itself"
+    else
+        bad "$app installs every file it reads from beside itself" \
+            "not installed: $missing— the app reads these from $tree/share/$app"
+    fi
+done
+echo
+
 # --- the flags themselves -----------------------------------------------------
 echo "flags:"
 for app in "${APPS[@]}"; do
