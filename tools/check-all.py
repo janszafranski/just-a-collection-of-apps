@@ -879,6 +879,20 @@ def run_one(path: Path, args: list[str], timeout: int) -> tuple[str, float, str]
     # caller who exports ISG_SIBLINGS (even empty, for the suite's own default
     # search) is still asking it.
     env.setdefault("ISG_SIBLINGS", "none")
+    # None of git's repository-locating variables, which git exports into the
+    # pre-push hook this file is run from (githooks(7)). Every guard runs with
+    # cwd=ROOT and finds the repository from there; what these variables do
+    # instead is aim a guard's *scratch* repositories at the real clone. The
+    # first push after the install suites joined (JAN-912) put
+    # test-install-guard.sh's fixture commits and branches into this clone and
+    # set its core.bare = true. The list is git's own, so it cannot go stale.
+    try:
+        for name in subprocess.run(
+                ["git", "rev-parse", "--local-env-vars"], capture_output=True,
+                text=True, timeout=30).stdout.split():
+            env.pop(name, None)
+    except (OSError, subprocess.SubprocessError):
+        pass  # no git: then nothing in env can point at a repository either
 
     started = time.monotonic()
     try:

@@ -41,6 +41,15 @@
 # accident.
 set -uo pipefail
 
+# Every fixture below is a scratch repository driven by a bare `git`, so none
+# of git's repository-locating variables may survive into this process. Git
+# exports GIT_DIR and its siblings into a hook (githooks(7)), and the first run
+# of this suite from the pre-push hook (JAN-912) put every fixture commit,
+# branch and worktree into the real clone and set its `core.bare = true`,
+# which stopped every worktree of it working. `--local-env-vars` is git's own
+# list of them.
+unset $(git rev-parse --local-env-vars)
+
 REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 GUARD="$REPO/tools/install-source-guard.sh"
 
