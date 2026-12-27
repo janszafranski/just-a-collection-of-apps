@@ -87,6 +87,7 @@ fi
 log "Installing the launcher app"
 install -Dm755 "$SELF/collectionofapps.py" "$DATA/collectionofapps/collectionofapps.py"
 install -Dm644 "$SELF/banner.png" "$DATA/collectionofapps/banner.png"
+install -Dm644 "$SELF/bmc-qr.png" "$DATA/collectionofapps/bmc-qr.png"   # the Buy-Me-a-Coffee QR (JAN-911)
 # The guides: the User Guide, and the Quick Start in both forms (JAN-766). The
 # app opens the PDF when it is there and the HTML when it is not, so both are
 # installed. `continue` rather than `&&` as the body's last command, because
