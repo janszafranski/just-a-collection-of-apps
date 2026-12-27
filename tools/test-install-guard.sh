@@ -41,6 +41,15 @@
 # accident.
 set -uo pipefail
 
+# Every fixture below is a scratch repository driven by a bare `git`, so none
+# of git's repository-locating variables may survive into this process. Git
+# exports GIT_DIR and its siblings into a hook (githooks(7)), and the first run
+# of this suite from the pre-push hook (JAN-912) put every fixture commit,
+# branch and worktree into the real clone and set its `core.bare = true`,
+# which stopped every worktree of it working. `--local-env-vars` is git's own
+# list of them.
+unset $(git rev-parse --local-env-vars)
+
 REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 GUARD="$REPO/tools/install-source-guard.sh"
 
@@ -965,7 +974,7 @@ else
         "the guard would be back to asking about all seven applications"
 fi
 
-# --- the seven real manifests -------------------------------------------------
+# --- the real manifests -------------------------------------------------------
 # Omitting a path that IS installed costs a false `clean`, which is the
 # direction that lies, and a rename is how it happens. Every line is checked to
 # still name something, and no manifest may name another application.
@@ -992,9 +1001,14 @@ for d in "$REPO"/apps/*/; do
         && ok "apps/$app: the manifest names no other application" \
         || bad "apps/$app: the manifest names no other application" "foreign:$foreign"
 done
-[ "$scope_apps" = 7 ] \
-    && ok "all seven applications carry a manifest" \
-    || bad "all seven applications carry a manifest" "found $scope_apps"
+# Counted against the installers rather than against a number: this said
+# "all seven" and went red the day socialscheduler made eight, which nothing
+# saw because nothing ran this file (JAN-912).
+n_installers="$(find "$REPO/apps" -mindepth 2 -maxdepth 2 -name install.sh | wc -l)"
+[ "$scope_apps" -gt 0 ] && [ "$scope_apps" = "$n_installers" ] \
+    && ok "every application with an install.sh carries a manifest" \
+    || bad "every application with an install.sh carries a manifest" \
+           "found $scope_apps manifest(s) for $n_installers installer(s)"
 echo
 
 # --- the three copies --------------------------------------------------------

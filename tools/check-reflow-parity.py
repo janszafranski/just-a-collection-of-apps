@@ -31,8 +31,8 @@ stays two copies with a guard**:
     changing how every application installs: a second, larger piece of work
     hiding inside a defect card.
   * only this road is enforceable in the gate as it stands. `tools/check-all.py`
-    globs `tools/check-*.py` and CI runs those guards and **nothing else** --
-    never any application's unittest suite. A shared module would be correct and
+    globs `tools/check-*.py` (and the install suites) and CI runs those and
+    **nothing else** -- never any application's unittest suite. A shared module would be correct and
     unguarded; a guard is wrong-proof the day it is committed.
   * it would have caught the actual fault. Take the map arm back out of
     PAGEcreator's copy -- which is exactly how that file read between JAN-930

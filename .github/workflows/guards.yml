@@ -1,6 +1,7 @@
 name: Guards
 
-# Runs tools/check-all.py, which runs every tools/check-*.py.
+# Runs tools/check-all.py, which runs every tools/check-*.py and the
+# tools/test-install-*.sh suites.
 #
 # This is the half of JAN-723 that was missing: fourteen guards, each able to
 # prove its own point, and nothing that ran any of them. See tools/check-all.py

@@ -412,8 +412,46 @@ output to notice the absence of -- and the fault it prevents is one that
 survives `git status`, `git diff` and `git grep`.
 
 None of the four is globbed (`check-*.py` matches neither `test-check-*.sh`,
-`test-pre-push.sh` nor `test-bytecode-cache.py`) and none is run from a push.
-Run the one whose subject you changed.
+`test-pre-push.sh` nor `test-bytecode-cache.py`, and `test-install-*.sh` below
+matches none of them either) and none is run from a push. Run the one whose
+subject you changed.
+
+The install suites are run, and one of them is not
+-------------------------------------------------
+`tools/test-install-*.sh` is globbed beside `check-*.py` and every match runs
+as a guard, under `bash`, in every mode (JAN-912). Until then nothing ran them:
+`test-install-guard.sh` held 111 cases -- 25 of them there only to notice
+`jaca_init` stop calling `jaca_install_source_scope` -- and the first time this
+file ran it, it was already red on `main` over a count of "all seven
+applications" that socialscheduler had made eight. Nobody had seen, because
+nobody ran it. That is the whole argument of this file again, and the reason
+these are discovered by a glob rather than listed.
+
+Measured on this box, 27 December 2026:
+
+    test-install-guard.sh          8.3s   a static read and scratch repos
+    test-install-destinations.sh 119.2s   sandboxed real installs; in SLOW
+    test-install-drift.sh         68.0s   not run, see NOT_SUITES
+
+`test-install-drift.sh` matches the glob and is the one exclusion, by name, in
+`NOT_SUITES`. It is a guard-on-*this*-file in the class of the four above: it
+runs `check-all.py` itself, so running it from here would be this file starting
+itself, and it rewrites `apps/draw/draw.py` and needs a real `~/.local` to
+compare against, neither of which a gate or a runner may assume. A new
+`test-install-*.sh` is run the day it lands, as a new guard is.
+
+**The sibling copies are not this checkout's question.** `test-install-guard.sh`
+ends by reading `tools/install-source-guard.sh` out of graphicartist's and
+pagedesigner's `main`, and a sibling it cannot find is a failure there on
+purpose. Asked from here, that makes a branch of this repository red for the
+state of another repository's `main`, which the branch neither caused nor can
+fix -- red by construction, again -- and on a runner, where there are no
+siblings at all, it is red on path alone. So `run_one` gives every guard
+`ISG_SIBLINGS=none` unless the caller has exported a value: the suite's own way
+of saying "deliberately not checking the siblings here". The fleet question is
+JAN-527's. To ask it, export `ISG_SIBLINGS=/path/to/graphicartist:/path/to/pagedesigner`
+(or empty, for the suite's own search beside the main checkout, which finds
+nothing from a managed Paperclip workspace) and run `--only install-guard`.
 """
 
 from __future__ import annotations
@@ -442,6 +480,15 @@ SLOW = {
     "check-site-fresh.py",
     "check-about-links.py",
     "check-panel-tone.py",
+    "test-install-destinations.sh",
+}
+
+#: Matches of `test-install-*.sh` that are not run, and why. See this file's
+#: "The install suites are run, and one of them is not".
+NOT_SUITES = {
+    "test-install-drift.sh":
+        "runs check-all.py itself, rewrites apps/draw/draw.py and needs a real "
+        "~/.local -- a test of this file, run by hand when install_drift changes",
 }
 
 #: Guards whose default mode asks a question a *branch* cannot answer, and the
@@ -604,9 +651,12 @@ def clear_bytecode_caches() -> None:
 
 
 def guards() -> list[Path]:
-    """Every guard in tools/ except this file, which the glob also matches."""
-    return sorted(p for p in TOOLS.glob("check-*.py")
-                  if p.name != Path(__file__).name)
+    """Every guard in tools/ except this file, which the glob also matches,
+    then every install suite except those in `NOT_SUITES`."""
+    return (sorted(p for p in TOOLS.glob("check-*.py")
+                   if p.name != Path(__file__).name)
+            + sorted(p for p in TOOLS.glob("test-install-*.sh")
+                     if p.name not in NOT_SUITES))
 
 
 def installers() -> list[Path]:
@@ -824,11 +874,30 @@ def run_one(path: Path, args: list[str], timeout: int) -> tuple[str, float, str]
     # startup, so the guards that write a child program out and run it under a
     # second python3 inherit it without knowing they have.
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    # test-install-guard.sh's sibling copies are another repository's question
+    # -- see this file's "The install suites are run". setdefault, so that a
+    # caller who exports ISG_SIBLINGS (even empty, for the suite's own default
+    # search) is still asking it.
+    env.setdefault("ISG_SIBLINGS", "none")
+    # None of git's repository-locating variables, which git exports into the
+    # pre-push hook this file is run from (githooks(7)). Every guard runs with
+    # cwd=ROOT and finds the repository from there; what these variables do
+    # instead is aim a guard's *scratch* repositories at the real clone. The
+    # first push after the install suites joined (JAN-912) put
+    # test-install-guard.sh's fixture commits and branches into this clone and
+    # set its core.bare = true. The list is git's own, so it cannot go stale.
+    try:
+        for name in subprocess.run(
+                ["git", "rev-parse", "--local-env-vars"], capture_output=True,
+                text=True, timeout=30).stdout.split():
+            env.pop(name, None)
+    except (OSError, subprocess.SubprocessError):
+        pass  # no git: then nothing in env can point at a repository either
 
     started = time.monotonic()
     try:
         proc = subprocess.run(
-            [sys.executable, str(path), *args],
+            ["bash" if path.suffix == ".sh" else sys.executable, str(path), *args],
             cwd=ROOT, env=env, timeout=timeout,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         )
@@ -849,7 +918,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__.splitlines()[0],
         epilog="Guards are discovered, not listed: anything matching "
-               "tools/check-*.py is run.")
+               "tools/check-*.py or tools/test-install-*.sh is run.")
     ap.add_argument("--fast", action="store_true",
                     help=f"skip the {len(SLOW)} guards measured over 10s "
                          f"(~6s instead of ~96s); they are named when skipped")
