@@ -1,6 +1,7 @@
 # Two gates, and which one is authoritative
 
-`tools/check-all.py` runs every `tools/check-*.py`. Two things run it:
+`tools/check-all.py` runs every `tools/check-*.py` and every
+`tools/test-install-*.sh` but `NOT_SUITES` (JAN-912). Two things run it:
 
 | | runs | covers | authoritative? |
 |---|---|---|---|
@@ -8,7 +9,7 @@
 | `.github/workflows/guards.yml` | every guard **except `NOT_PORTABLE`**, `--push --portable` | every clone, including one nobody installed the hook into — but never the refresh commit's own question | no — required on `main`, bypassable |
 
 Neither row carries a count on purpose. Guards are discovered by glob
-(`TOOLS.glob("check-*.py")`), the number has gone 13 → 14 → 16 → 23 since
+(`TOOLS.glob("check-*.py")`, then `test-install-*.sh`), the number has gone 13 → 14 → 16 → 23 since
 JAN-723, and every place that wrote it out in English drifted without anything
 noticing. It went 22 → 23 in the hour it took to write this paragraph, when
 `check-howto.py` landed in `c7e36cb`. So ask the repository instead:

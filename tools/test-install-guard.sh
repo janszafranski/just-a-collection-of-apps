@@ -965,7 +965,7 @@ else
         "the guard would be back to asking about all seven applications"
 fi
 
-# --- the seven real manifests -------------------------------------------------
+# --- the real manifests -------------------------------------------------------
 # Omitting a path that IS installed costs a false `clean`, which is the
 # direction that lies, and a rename is how it happens. Every line is checked to
 # still name something, and no manifest may name another application.
@@ -992,9 +992,14 @@ for d in "$REPO"/apps/*/; do
         && ok "apps/$app: the manifest names no other application" \
         || bad "apps/$app: the manifest names no other application" "foreign:$foreign"
 done
-[ "$scope_apps" = 7 ] \
-    && ok "all seven applications carry a manifest" \
-    || bad "all seven applications carry a manifest" "found $scope_apps"
+# Counted against the installers rather than against a number: this said
+# "all seven" and went red the day socialscheduler made eight, which nothing
+# saw because nothing ran this file (JAN-912).
+n_installers="$(find "$REPO/apps" -mindepth 2 -maxdepth 2 -name install.sh | wc -l)"
+[ "$scope_apps" -gt 0 ] && [ "$scope_apps" = "$n_installers" ] \
+    && ok "every application with an install.sh carries a manifest" \
+    || bad "every application with an install.sh carries a manifest" \
+           "found $scope_apps manifest(s) for $n_installers installer(s)"
 echo
 
 # --- the three copies --------------------------------------------------------
