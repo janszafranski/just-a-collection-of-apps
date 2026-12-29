@@ -576,7 +576,10 @@ NATIVE_FEATURES = {
                 "Master-page objects editable only on the master; Move Repeated Objects to Master Page",
                 "Page Manager: add, remove, duplicate and rearrange pages; drag to reorder in "
                 "the Pages panel; Page Properties names a page",
-                "Layers per page: create, reorder, lock, hide, move objects between layers",
+                "Layers per page: create, drag to reorder, lock, hide, move objects between "
+                "layers, each object listed under its layer; Flatten Layers and Flatten All",
+                "Resize Publication: the same design on another size of page, refitted rather "
+                "than stretched, as a copy or in place",
                 "Page numbering: fields, page count, sections, restart numbering, formats; "
                 "headers and footers",
                 "Table of contents and index, generated and updated in place",
@@ -622,11 +625,18 @@ NATIVE_FEATURES = {
                 "Find and Replace across the publication, with Find Next",
                 "Font substitution when a publication names a font that is not installed",
                 "Fill with placeholder text (F5)",
+                "Artistic text drawn to the height of the box, or typed at a click; a "
+                "right-click Properties sheet for font, size, fill and letter outline",
+                "Text Effects in one click &mdash; Echo, Hollow, Splice, Neon, Glitch and "
+                "Background Box &mdash; and a Curve slider that bends a line up to a full circle",
             ],
             "Objects & tools": [
                 "Nineteen slots on the tool rail, eight of them flyouts, and a context toolbar "
                 "of its own for every tool and selection state",
                 "Pointer, Rotate (with a custom centre of rotation), Pan, Zoom and the Guide tool",
+                "A turn knob above every selection, with a soft snap on the quarter turns and "
+                "Shift for 15&deg; steps",
+                "A right-click menu on every object and on the empty page",
                 "Pencil (freehand with curve fitting), Pen (B&eacute;zier) and Straight Line",
                 "Smart Shapes &mdash; 24 parametric shapes with slider handles, the same set in "
                 "the same order as the Python build&rsquo;s QuickShapes",
@@ -635,9 +645,10 @@ NATIVE_FEATURES = {
                 "Convert to curves, combine curves, join outlines, crop to shape",
                 "Mesh Warp envelopes: perspective, slant and bulge",
                 "Move, resize with and without proportion lock, rotate, shear, flip",
-                "Align and distribute, to each other and to the page",
+                "Align and distribute, to each other and to the page; Tidy Up snaps a loose "
+                "row, column or grid into line",
                 "Order: front, forward, backward, back; group and ungroup, with enter-group editing",
-                "Lock Object and Unlock All; duplicate and replicate (step and repeat)",
+                "Lock Object, Lock Position and Unlock All; duplicate and replicate (step and repeat)",
                 "Undo and redo across every operation, with a named undo history",
                 "Hyperlink tool, and a panel listing every hyperlink in the publication &mdash; "
                 "a page, a web address, an email or a file, with a Browse&hellip; that stores "
@@ -656,11 +667,18 @@ NATIVE_FEATURES = {
                 "Embed or link a placed picture; relink, update, and the embedded / linked report",
                 "Place a GRAPHICartist <code>.jai</code> drawing as a linked vector picture, "
                 "updating without re-importing",
-                "Square crop, irregular crop and crop to shape, dragged on the canvas, with the "
-                "crop outline kept separate from the wrap outline",
+                "Crop by Shift-dragging a selected picture&rsquo;s handles; square crop, "
+                "irregular crop, crop to shape and crop to selection, with the crop outline "
+                "kept separate from the wrap outline",
+                "Pixel selections on a picture &mdash; Lasso, Polygonal Lasso, Rectangle and "
+                "Ellipse Select, Magic Wand &mdash; with feather, modify, grow and similar; "
+                "fill, delete, filter, move or turn just the selected pixels",
+                "Brush, pixel Pencil and Eraser on a picture&rsquo;s own pixels, and an "
+                "Eyedropper that reads them",
+                "Picture grids and collages, filled by dragging pictures in from a file manager",
                 "Cutout: brush to keep or discard, uniform-background removal, feather and matte",
-                "Photo Filters: non-destructive brightness, contrast, levels, curves, white "
-                "balance and red-eye, plus creative effects, brush-based masking to filter part "
+                "Photo Filters: non-destructive brightness, contrast, levels, curves, "
+                "hue/saturation with colourise, white balance and red-eye, plus creative effects, brush-based masking to filter part "
                 "of a picture, and savable favourite combinations",
                 "Retouching: straighten, crop, red-eye, spot repair",
                 "A picture from a description, through the one provider that needs no account",
@@ -674,6 +692,9 @@ NATIVE_FEATURES = {
                 "through the session&rsquo;s desktop portal on Wayland, where one program cannot "
                 "read another&rsquo;s pixels",
                 "Spot colours, and a publication palette that collects every colour used",
+                "Click with the Fill tool to fill what is under the pointer &mdash; a letter, an "
+                "outline, the inside of a shape, a patch of a picture or the page",
+                "Brand Kit: your colours, fonts and logos, there in every publication",
                 "Replace Colour across the publication",
                 "Colour Schemes: preset schemes applied in one click, customised, or made new",
                 "Gradient fills &mdash; linear, radial, conical, ellipse, square and plasma "

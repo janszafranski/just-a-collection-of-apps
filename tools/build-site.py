@@ -310,7 +310,9 @@ APPS_META = [
                 "Multiple named master pages (A/B/C) with per-page assignment; guides, page numbers",
                 "Schemes, Text Styles, Paragraph and Align studio tabs; Space-evenly distribute",
                 "CMYK colour mode, named spot colours and a Print/eBook colour intent",
-                "Interactive crop tools (square, crop-to-shape, feather); decorative picture frames",
+                "Crop by Shift-dragging a picture's handles, or to a selection; decorative picture frames",
+                "Pixel tools on pictures: Magic Wand, lassos, Brush, Eraser, Eyedropper, click-to-fill",
+                "Layers with Flatten; Text Effects and Curve; Brand Kit, Picture Grid, Resize Publication",
                 "Fill & Transparency tools; live colour-scheme switch; Group / Ungroup",
                 "Tables with AutoFormats; Calendar wizard, CSV mail merge, My Templates",
                 "698 PagePlus X8 publications in the Startup Assistant — business packs, "
@@ -368,6 +370,8 @@ APPS_META = [
                      install="./install.sh --replace",
                      restore="./install.sh --restore",
                      replaces=True,
+                     # JAN-1110: its guide, synced from the rebuild's docs/guide/.
+                     guide="manual/pagedesigner",
                      # JAN-977: built on windows-latest by the repository's own
                      # .github/workflows/windows.yml and smoke-started there.
                      # Pinned to the tag, not releases/latest: the asset name
@@ -515,6 +519,23 @@ HUB_META = dict(key="collectionofapps", slug="creatorsuite.html", title="CREATOR
     gallery=[("shot-hub.png", "Your apps down one side, everything you have made down the other — "
               "a Recent list and a browser of your “just a…” folders.")],
     deps="sudo pacman -S --needed pyside6")
+
+
+def _guide_links(n):
+    """The rebuild's own User Guide and Quick Start, published beside its page.
+
+    The four files are the ones `guidegen` writes into the rebuild's
+    `docs/guide/` and Help ▸ User Guide opens; `tools/sync-pagedesigner-guide.sh`
+    copies them under `docs/<guide>/`. This generator only links to them, so the
+    copy is whatever was last synced, never a second rendering of the guide."""
+    g = n.get("guide")
+    if not g:
+        return ""
+    return f"""
+<p class="small mute"><b>The manual, online:</b> the
+<a href="{g}/manual.html">User Guide</a> (<a href="{g}/manual.pdf">PDF</a>) and the
+<a href="{g}/quickstart.html">Quick Start</a> (<a href="{g}/quickstart.pdf">PDF</a>) &mdash;
+the same guide Help &rsaquo; User Guide opens in the application.</p>"""
 
 
 def _native_block(meta):
@@ -701,7 +722,7 @@ C++/Qt application &mdash; the same app, compiled, with {e(n['ancestor'])}&rsquo
 panels rather than an approximation of them. {standing}The rebuild&rsquo;s own
 <a href="{n['repo']}/blob/main/docs/FEATURE-PARITY.md">feature-parity checklist</a> is the
 honest, current answer on what it does and does not do yet &mdash; it is kept there, beside
-the code, rather than copied here where it would quietly go out of date.</p>{platform}
+the code, rather than copied here where it would quietly go out of date.</p>{_guide_links(n)}{platform}
 <pre><code>{e(n['deps'])}
 git clone {n['repo']}.git
 cd {e(n['dir'])}
