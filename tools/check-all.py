@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Run every guard in tools/ and say which ones are red, then say whether what
-is installed on this machine is what is in this checkout.
+"""Run every guard in tools/ and every app's unit suite and say which ones are
+red, then say whether what is installed on this machine is what is in this
+checkout.
 
     tools/check-all.py             # all of them in their default modes, ~96s,
                                    # non-zero if any is red. What a push to
@@ -452,6 +453,52 @@ of saying "deliberately not checking the siblings here". The fleet question is
 JAN-527's. To ask it, export `ISG_SIBLINGS=/path/to/graphicartist:/path/to/pagedesigner`
 (or empty, for the suite's own search beside the main checkout, which finds
 nothing from a managed Paperclip workspace) and run `--only install-guard`.
+
+The app suites are run too
+--------------------------
+`apps/*/test_*.py` is globbed after the install suites and every match runs as
+a guard, as `python3 apps/<app>/test_<x>.py` from the top of the checkout
+(JAN-873). Until then nothing here ran any of them. Measured 20 December 2026:
+`main` at `752f4e7` was green in CI and red in its own `apps/paint/test_parity.py`,
+on `test_every_case_is_cited_and_every_citation_exists` -- the case that
+`check-parity-register.py`'s docstring names as the enforcement of the
+register's central rule, "enforced where the cases are". Nothing went there.
+`main` carried it for five hours with a green badge, and a second agent hit it
+cold and filed JAN-869 for it.
+
+**One guard per suite, not one guard for all of them**, and that is the point
+rather than tidiness. The suites are not all cheap and not all portable, so each
+needs its own line in `SLOW` and `NOT_PORTABLE`, its own `--timeout`, its own
+row in the output and its own `--only`. A single `check-app-suites.py` would
+have had to rebuild all four of those inside itself, and on a runner its one
+timeout would have covered five minutes of suites against the workflow's 180s.
+In those two sets an app suite is keyed by its path from the top -- see
+`name_of` -- because four apps each have a `test_howto.py`.
+
+Each suite is its own process, which is also how each of them is written to
+be run: every one builds its own `QApplication` at import and ends in
+`unittest.main()`, whose exit status is 1 on a failure, so RED, CRASH and
+TIMEOUT mean here what they mean for a guard. A skipped case is a pass, as
+unittest says it is -- `apps/paint/test_parity.py` skips 19 here for `rawpy`
+and `.spp` samples, and those are the suite's own decision about its own
+dependencies, not this file's.
+
+Measured on this box, 30 December 2026, one at a time, offscreen, through this
+file:
+
+    apps/paint/test_howto.py       100.1s   apps/digitalartist/test_punch.py  8.7s
+    apps/draw/test_punch.py         72.0s   apps/pagecreator/test_picture_fit 8.5s
+    apps/webcreator/test_howto.py   67.8s   apps/webcreator/test_parity.py    5.8s
+    apps/movie/test_howto.py        36.1s   ...and eleven more under 5s each
+    apps/paint/test_parity.py       24.7s
+
+    total 344.5s, 19 suites; the five above 10s are in SLOW.
+
+That is the largest single addition the gate has had, and it is paid rather
+than trimmed for the reason the guards' 96 seconds was: the expensive suites
+are expensive because they drive the real windows, which is the half a static
+read cannot replace. `apps/movie/test_howto.py` builds `movie.Main()` and so
+went into `NOT_PORTABLE` the day it joined, under cause 2.
 """
 
 from __future__ import annotations
@@ -481,6 +528,12 @@ SLOW = {
     "check-about-links.py",
     "check-panel-tone.py",
     "test-install-destinations.sh",
+    # The app suites over ten seconds, measured 30 December 2026 (JAN-873).
+    "apps/draw/test_punch.py",
+    "apps/movie/test_howto.py",
+    "apps/paint/test_howto.py",
+    "apps/paint/test_parity.py",
+    "apps/webcreator/test_howto.py",
 }
 
 #: Matches of `test-install-*.sh` that are not run, and why. See this file's
@@ -585,6 +638,11 @@ NOT_PORTABLE = {
         "same live widget tree check-hints.py does, QMediaPlayer and "
         "QVideoWidget included. On ubuntu-latest it gave no verdict after 180s "
         "in run 51678017915 against 24.7s here, which is cause 2 above (JAN-1014)",
+    "apps/movie/test_howto.py":
+        "builds MOVIEeditor's real window (`movie.Main()`), QMediaPlayer and "
+        "QVideoWidget included, which is cause 2 above. Written in on the day "
+        "the app suites joined the gate rather than after the red runs "
+        "check-canvas-desk.py cost (JAN-873); 33.9s here",
 }
 
 #: A guard that has not finished in this many seconds has hung, and a hung
@@ -652,11 +710,21 @@ def clear_bytecode_caches() -> None:
 
 def guards() -> list[Path]:
     """Every guard in tools/ except this file, which the glob also matches,
-    then every install suite except those in `NOT_SUITES`."""
+    then every install suite except those in `NOT_SUITES`, then every app's
+    unit suite."""
     return (sorted(p for p in TOOLS.glob("check-*.py")
                    if p.name != Path(__file__).name)
             + sorted(p for p in TOOLS.glob("test-install-*.sh")
-                     if p.name not in NOT_SUITES))
+                     if p.name not in NOT_SUITES)
+            + sorted(ROOT.glob("apps/*/test_*.py")))
+
+
+def name_of(path: Path) -> str:
+    """What a guard is called in `SLOW`, `NOT_PORTABLE`, `--only` and the
+    output. A file in tools/ by its filename, as it always was; an app suite by
+    its path from the top, because `test_howto.py` alone names four suites."""
+    return (path.name if path.parent == TOOLS
+            else path.relative_to(ROOT).as_posix())
 
 
 def installers() -> list[Path]:
@@ -918,7 +986,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__.splitlines()[0],
         epilog="Guards are discovered, not listed: anything matching "
-               "tools/check-*.py or tools/test-install-*.sh is run.")
+               "tools/check-*.py, tools/test-install-*.sh or apps/*/test_*.py "
+               "is run.")
     ap.add_argument("--fast", action="store_true",
                     help=f"skip the {len(SLOW)} guards measured over 10s "
                          f"(~6s instead of ~96s); they are named when skipped")
@@ -952,19 +1021,19 @@ def main() -> int:
 
     selected, skipped = [], []
     for path in found:
-        if args.only and not any(s in path.name for s in args.only):
+        if args.only and not any(s in name_of(path) for s in args.only):
             continue
-        if args.portable and path.name in NOT_PORTABLE:
-            skipped.append((path.name, NOT_PORTABLE[path.name]))
+        if args.portable and name_of(path) in NOT_PORTABLE:
+            skipped.append((name_of(path), NOT_PORTABLE[name_of(path)]))
             continue
-        if args.fast and path.name in SLOW:
-            skipped.append((path.name, "over 10s, skipped by --fast"))
+        if args.fast and name_of(path) in SLOW:
+            skipped.append((name_of(path), "over 10s, skipped by --fast"))
             continue
         selected.append(path)
 
     if args.only and not selected:
         print(f"check-all: nothing matched {args.only}; "
-              f"have: {', '.join(p.name for p in found)}", file=sys.stderr)
+              f"have: {', '.join(name_of(p) for p in found)}", file=sys.stderr)
         return 2
 
     argv_for = (lambda n: PUSH_ARGS.get(n, [])) if args.push else (lambda n: [])
@@ -984,9 +1053,9 @@ def main() -> int:
 
     if args.list:
         for path in selected:
-            extra = " ".join(argv_for(path.name))
-            cost = " (over 10s)" if path.name in SLOW else ""
-            print(f"  {path.name}{' ' + extra if extra else ''}{cost}")
+            extra = " ".join(argv_for(name_of(path)))
+            cost = " (over 10s)" if name_of(path) in SLOW else ""
+            print(f"  {name_of(path)}{' ' + extra if extra else ''}{cost}")
         for name, why in skipped:
             print(f"  {name}  -- skipped: {why}")
         if ask_installs:
@@ -1002,7 +1071,7 @@ def main() -> int:
     # --only and that is the loop the fault was found in (JAN-966).
     clear_bytecode_caches()
 
-    width = max(len(p.name) for p in selected)
+    width = max(len(name_of(p)) for p in selected)
     tty = sys.stdout.isatty()
     results = []
     total = 0.0
@@ -1010,8 +1079,8 @@ def main() -> int:
     print(f"{len(selected)} guard(s), one at a time, "
           f"{os.environ.get('QT_QPA_PLATFORM', 'offscreen')}:")
     for path in selected:
-        extra = argv_for(path.name)
-        shown = path.name + ("" if not extra else " " + " ".join(extra))
+        extra = argv_for(name_of(path))
+        shown = name_of(path) + ("" if not extra else " " + " ".join(extra))
         # Say which guard is running before running it, and overwrite the line
         # with its result: the slow five take half a minute each, and a push
         # that shows nothing for 96 seconds looks hung. Only on a terminal --
@@ -1021,7 +1090,7 @@ def main() -> int:
             print(f"  {'...':>7}  {shown}", end="\r", flush=True)
         result, spent, output = run_one(path, extra, args.timeout)
         total += spent
-        results.append((path.name, shown, result, spent, output))
+        results.append((name_of(path), shown, result, spent, output))
         note = verdict_line(output)[:90] if result == "ok" else result
         print(f"  {spent:6.1f}s  {shown:<{width}}  {note}", flush=True)
 
