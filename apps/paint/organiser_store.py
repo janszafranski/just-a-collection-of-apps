@@ -357,19 +357,38 @@ def read_keywords(path):
     return sorted(out)
 
 
-def _xmp_subjects(img):
-    """``dc:subject`` out of the XMP packet, however deeply Pillow nests it.
+_DC_SUBJECT = '{http://purl.org/dc/elements/1.1/}subject'
 
-    ``Image.getxmp`` hands back the XML as nested dictionaries, and how deep
-    ``subject`` sits depends on whether the writer used an ``rdf:Bag``, an
-    ``rdf:Seq`` or a bare value — so this walks for the key rather than
-    indexing a path that holds for one writer's files.
+
+def _xmp_subjects(img):
+    """``dc:subject`` out of the raw XMP packet, parsed with the standard library.
+
+    Not ``Image.getxmp``: that returns ``{}`` with only a warning unless
+    ``defusedxml`` is installed, and neither install script nor the Windows
+    build installs it -- so on every real install Lightroom's keywords never
+    arrived. Measured on the first CI run of this suite (JAN-873). The stdlib
+    parser resolves no external entities, so nothing is lost by not using
+    ``defusedxml``.
+
+    Every ``dc:subject`` in the packet is read, whether the writer used an
+    ``rdf:Bag``, an ``rdf:Seq``, a bare value or an attribute.
     """
-    try:
-        xmp = img.getxmp()
-    except Exception:                                           # pragma: no cover
+    from xml.etree import ElementTree
+    packet = img.info.get('xmp')
+    if packet is None and hasattr(img, 'tag_v2'):
+        packet = img.tag_v2.get(700)                            # TIFF's XMP tag
+    if isinstance(packet, bytes):
+        packet = packet.rstrip(b'\x00')
+    if not packet:
         return []
-    return _strings_under(_find_key(xmp, 'subject'))
+    try:
+        root = ElementTree.fromstring(packet)
+    except ElementTree.ParseError:
+        return []
+    out = [el.get(_DC_SUBJECT) for el in root.iter() if el.get(_DC_SUBJECT)]
+    for subject in root.iter(_DC_SUBJECT):
+        out += [text.strip() for text in subject.itertext() if text.strip()]
+    return out
 
 
 def _iptc_keywords(img):
@@ -393,41 +412,6 @@ def _xp_keywords(img):
     if not isinstance(raw, str):
         return []
     return raw.replace('\x00', '').split(';')
-
-
-def _find_key(blob, want):
-    """The first value under *want*, anywhere in nested dicts and lists."""
-    if isinstance(blob, dict):
-        if want in blob:
-            return blob[want]
-        for value in blob.values():
-            found = _find_key(value, want)
-            if found is not None:
-                return found
-    elif isinstance(blob, list):
-        for value in blob:
-            found = _find_key(value, want)
-            if found is not None:
-                return found
-    return None
-
-
-def _strings_under(blob):
-    if blob is None:
-        return []
-    if isinstance(blob, str):
-        return [blob]
-    if isinstance(blob, dict):
-        out = []
-        for value in blob.values():
-            out += _strings_under(value)
-        return out
-    if isinstance(blob, (list, tuple)):
-        out = []
-        for value in blob:
-            out += _strings_under(value)
-        return out
-    return []                                                   # pragma: no cover
 
 
 # --------------------------------------------------------------------------
