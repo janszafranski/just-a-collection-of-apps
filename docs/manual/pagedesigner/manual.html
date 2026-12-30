@@ -1,0 +1,971 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>just a… PAGEdesigner — User Guide</title>
+<style>
+  body { font-family: "Noto Serif", Georgia, serif; line-height: 1.5;
+         max-width: 46em; margin: 2em auto; padding: 0 1em; color: #1b2026; }
+  h1 { font-size: 2.1em; margin: 0 0 .2em; }
+  h2 { font-size: 1.5em; margin: 2em 0 .4em; border-bottom: 2px solid #d6dde4;
+       padding-bottom: .2em; }
+  h3 { font-size: 1.15em; margin: 1.6em 0 .3em; }
+  p, li { font-size: 1em; }
+  code, kbd { font-family: "Noto Sans Mono", monospace; font-size: .92em;
+              background: #f2f4f7; padding: .1em .3em; border-radius: 3px; }
+  kbd { border: 1px solid #c8d0d8; }
+  table { border-collapse: collapse; width: 100%; margin: .8em 0; }
+  th, td { text-align: left; vertical-align: top; padding: .3em .5em;
+           border-bottom: 1px solid #e4e9ee; font-size: .95em; }
+  th { background: #f2f4f7; }
+  .lede { font-size: 1.1em; color: #4b5a63; }
+  .note { background: #f6f8fa; border-left: 3px solid #2a7d6b; padding: .6em 1em;
+          margin: 1em 0; }
+  .toc a { text-decoration: none; }
+  footer { margin-top: 3em; padding-top: 1em; border-top: 1px solid #d6dde4;
+           color: #6b7680; font-size: .9em; }
+</style>
+</head>
+<body>
+<h1>just a… PAGEdesigner — User Guide</h1>
+<p class="lede">Desktop publishing on Linux: lay a page out, flow text through linked frames, place and crop pictures, build tables and calendars, check the job, and publish a PDF a printer will accept.</p>
+<h2>Contents</h2>
+<ol class="toc">
+<li><a href="#what-this-is">What this is</a></li>
+<li><a href="#starting-a-publication">Starting a publication</a></li>
+<li><a href="#the-window">The window</a></li>
+<li><a href="#how-do-i">How do I…?</a></li>
+<li><a href="#assets-templates-and-themes">Assets, templates and themes</a></li>
+<li><a href="#every-menu-item">Every menu item</a></li>
+<li><a href="#keyboard-shortcuts">Keyboard shortcuts</a></li>
+<li><a href="#files-preferences-and-where-everything-is-kept">Files, preferences and where everything is kept</a></li>
+<li><a href="#credits-and-licences">Credits and licences</a></li>
+</ol>
+<h2 id="what-this-is">What this is</h2>
+<p>A page-layout application. You put <b>frames</b> on a <b>page</b>, fill them with text and pictures, and the result is a press sheet rather than a screen: it counts in points and millimetres, it holds CMYK and spot colour without converting either, and it knows about bleed, overprint and imposition.</p>
+<p>It is a rebuild of the working style of Serif PagePlus X9 — the same tools in the same places — carrying over everything the Python PAGEdesigner added on top of it. It opens the <code>.pagc</code> publications you have already saved, and it reads Serif <code>.ppp</code> publications without ever writing to one.</p>
+<h2 id="starting-a-publication">Starting a publication</h2>
+<p>The <b>Startup Assistant</b> is what opens first, and <b>Help ▸ Welcome Screen</b> brings it back. Untick <i>Show this when PAGEdesigner opens</i> if you would rather it did not.</p>
+<ul>
+<li><b>Open</b> — what you were working on, and Browse for anything else. A file that has moved is shown and greyed rather than quietly dropped. <i>From Canva…</i> is here too: it is the same import as <b>File ▸ Import ▸ From Canva…</b>, offered where you arrive rather than only in the menu.</li>
+<li><b>New Publication</b> — the page before the publication: a type, a size from the stock table, and an orientation.</li>
+<li><b>Templates</b> — every template in one list, with a pulldown for each kind of publication: Brochure, Business Card, Greeting Card, Poster. The design templates and the PagePlus pack (when its archive is on the machine) sit side by side in the same pulldowns; the templates you have saved from a publication come first, and the theme layouts last. Each pulldown says how many it holds. The <i>Theme</i> list beside the preview starts on your company's Theme Colours when you have set them. The same list is the <b>Templates</b> tab of the Studio's Library group, down the left edge, for when the Assistant is closed or switched off.</li>
+<li><b>My Templates</b> — a folder of your own, wherever you keep it. <i>Choose folder…</i> points at it, and every <code>.ppp</code> and <code>.pagc</code> in that folder and below it is listed, under the folders you filed them in. Starting from one makes a new publication; the file you started from is never written to. If the folder is on a drive that is not plugged in the route says so and keeps the folder — plug the drive in and press <i>Look again</i>.</li>
+<li><b>Theme Colours</b> — your company's own five colours, typed as hex codes or picked from a swatch, and saved once. Every new publication then starts in them: a blank one, and any template, whose Theme list has them selected. <b>File ▸ Theme Colours…</b> is the same editor.</li>
+<li><b>Learn</b> — the How To topics, and this guide.</li>
+<li><b>News</b> — what this version brought.</li>
+</ul>
+<p>The <b>search box</b> reaches all of it at once: a publication's name, a page size — typing <code>210 297</code> finds the A4 layouts — or a template's name.</p>
+<h2 id="the-window">The window</h2>
+<p>Everything is where PagePlus put it, because that is the point: the menu bar across the top, the Standard, Attributes and Arrange toolbars under it, a <b>context toolbar</b> that swaps its whole contents for the tool you are holding and the thing you have selected, the Tools rail down the left, the Studio on the right, and the status and hint bars along the bottom.</p>
+<h3>The regions</h3>
+<table>
+<tr><th>Region</th><th>Size</th><th>Notes</th></tr>
+<tr><td>Title bar</td><td>30 h</td><td>frameless; grows to 56 to host the Publications tab strip when more than one publication is open</td></tr>
+<tr><td>Menu bar</td><td>48 h</td><td>double height (JAN-461); items centred in it</td></tr>
+<tr><td>Standard toolbar</td><td>32 h</td><td>§4's default set, not all twenty-two of its controls (§4.1, JAN-476)</td></tr>
+<tr><td>Attributes toolbar</td><td>32 h</td><td>shares row 2 with Arrange, left-aligned; **off by default** (§5, JAN-476)</td></tr>
+<tr><td>Arrange toolbar</td><td>32 h</td><td>shares row 2 with Attributes, right-aligned; **off by default** (§6, JAN-476)</td></tr>
+<tr><td>Context toolbar</td><td>32 h</td><td>the primary control surface, and the only row on by default beside Standard; hidden while it would be §9.1's publication bar (§8.1, JAN-476)</td></tr>
+<tr><td>Tools rail</td><td>34 w</td><td>left edge, full height between context toolbar and status bar</td></tr>
+<tr><td>Horizontal ruler</td><td>20 h</td><td></td></tr>
+<tr><td>Vertical ruler</td><td>20 w</td><td></td></tr>
+<tr><td>Canvas</td><td>flex</td><td>min 320×240 before the dock is forced to collapse</td></tr>
+<tr><td>Studio dock</td><td>320 w</td><td>right edge; 272 until JAN-461, where four 14px tab labels stopped fitting</td></tr>
+<tr><td>Bottom dock</td><td>148 h</td><td>hosts Chart Data, Charts, Images and Story — Story is the WritePlus row, the same galley §14.5 holds (JAN-683)</td></tr>
+<tr><td>Status bar</td><td>28 h</td><td></td></tr>
+<tr><td>Hint bar</td><td>26 h</td><td></td></tr>
+</table>
+<h3>The Tools rail</h3>
+<p>Each slot has a single-key shortcut, and eight of them are flyouts holding a family — the Smart Shapes slot alone holds 24. The hint bar's line for each is the third column, which is what it says when you hover.</p>
+<table>
+<tr><th>Tool</th><th>Key</th><th>What it does</th><th>Flyout</th></tr>
+<tr><td>Pointer</td><td><kbd>P</kbd></td><td>Click to select. Drag a handle to resize; Shift+drag a picture's handle to crop it. Drag the knob above it to turn it; Ctrl-drag the centre block to move the pivot.</td><td>Pointer, Lasso, Polygonal Lasso, Rectangle Select, Ellipse Select, Magic Wand, Rotate</td></tr>
+<tr><td>Pan</td><td><kbd>H</kbd></td><td>Drag to scroll the page.</td><td>—</td></tr>
+<tr><td>Zoom</td><td><kbd>Z</kbd></td><td>Click to zoom in, Shift-click out, or drag a region.</td><td>—</td></tr>
+<tr><td>Guide</td><td><kbd>G</kbd></td><td>Click a guide to select it. Drag from a ruler to make a new one.</td><td>—</td></tr>
+<tr><td></td><td></td><td></td><td>—</td></tr>
+<tr><td>Artistic Text</td><td><kbd>A</kbd></td><td>Drag a box and the capitals fill its height, or click to type. Artistic text scales as artwork.</td><td>Artistic Text, Straight Path Text, Curved Path Text, Freehand Path Text</td></tr>
+<tr><td>Frame Text</td><td><kbd>T</kbd></td><td>Drag to draw a text frame, then type. Text wraps and flows.</td><td>—</td></tr>
+<tr><td></td><td></td><td></td><td>—</td></tr>
+<tr><td>Table</td><td><kbd>B</kbd></td><td>Drag to place a table, then pick a format.</td><td>Table, Chart, Calendar</td></tr>
+<tr><td></td><td></td><td></td><td>—</td></tr>
+<tr><td>Picture Frame</td><td><kbd>F</kbd></td><td>Drag to draw an empty frame; drop a picture into it later.</td><td>Rectangle Frame, Rounded Frame, Ellipse Frame, Diamond Frame, Hexagon Frame, Star 5 Frame, Heart Frame, Arch Frame, Bevel Frame, Chevron Frame, Cloud Frame, Pennant Frame, Seal Frame, Speech Bubble Frame</td></tr>
+<tr><td>Picture</td><td><kbd>I</kbd></td><td>Drag to place a picture at a size, or click to place it at full size.</td><td>—</td></tr>
+<tr><td>Square Crop</td><td><kbd>C</kbd></td><td>Drag a handle to crop. The picture is hidden, not deleted.</td><td>Square Crop, Irregular Crop</td></tr>
+<tr><td>QR Code</td><td><kbd>Q</kbd></td><td>Click to place a QR code, then choose what it encodes.</td><td>—</td></tr>
+<tr><td></td><td></td><td></td><td>—</td></tr>
+<tr><td>Pencil</td><td><kbd>N</kbd></td><td>Drag to draw freehand. Smoothness controls the curve fit.</td><td>Pencil, Pen, Straight Line, Brush, Eraser</td></tr>
+<tr><td>Smart Shapes</td><td><kbd>S</kbd></td><td>Drag to draw. Drag the diamond handles to change the shape.</td><td>Rectangle, Ellipse, Triangle, Right Triangle, Diamond, Pentagon, Hexagon, Octagon, Star 5, Star 6, Arrow, Double Arrow, Chevron, Cross, Parallelogram, Trapezoid, Heart, Lightning, Speech Bubble, Cloud, Starburst, Seal, Ribbon, Pennant</td></tr>
+<tr><td></td><td></td><td></td><td>—</td></tr>
+<tr><td>Fill</td><td><kbd>L</kbd></td><td>Click to fill what is under the pointer, right-click for the background colour. Drag for a gradient.</td><td>Fill, Eyedropper</td></tr>
+<tr><td>Transparency</td><td><kbd>Y</kbd></td><td>Drag across the object to fade it.</td><td>—</td></tr>
+<tr><td>Shadow</td><td><kbd>W</kbd></td><td>Drag the nodes to set blur, opacity and offset.</td><td>—</td></tr>
+<tr><td>Mesh Warp</td><td><kbd>M</kbd></td><td>Drag a mesh node to warp the object.</td><td>—</td></tr>
+<tr><td></td><td></td><td></td><td>—</td></tr>
+<tr><td>Connector</td><td><kbd>K</kbd></td><td>Drag from one shape to another. The link survives moving them.</td><td>Connector, Elbow Connector, Connection Point</td></tr>
+<tr><td>Hyperlink</td><td><kbd>U</kbd></td><td>Click an object to give it a link.</td><td>—</td></tr>
+</table>
+<h3>The Studio</h3>
+<p>The property panels are in three groups down the <b>right</b> edge, each a tab strip, and the three asset browsers are a fourth group down the <b>left</b>. Groups are collapsible and re-dockable — the <b>&lt;</b> and <b>&gt;</b> on a group's own header move it between the two columns — and the arrangement is remembered: <b>View ▸ Workspace</b> has three built-in arrangements and as many of your own as you save.</p>
+<table>
+<tr><th>Where</th><th>Panels</th></tr>
+<tr><td>Group 3 (right)</td><td>Colour · Swatches · Line · Transparency · Styles · Schemes</td></tr>
+<tr><td>Group 1 (right)</td><td>Layers · Pages · Preflight</td></tr>
+<tr><td>Group 2 (right)</td><td>Character · Paragraph · Text Styles · Fonts · Transform · Align</td></tr>
+<tr><td>Group 4 (left)</td><td>Assets · Gallery · How To · Templates</td></tr>
+<tr><td>Bottom dock (Publication)</td><td>Chart Data · Charts · Images · Story</td></tr>
+</table>
+<div class="note"><b>Assets, Gallery and How To are the left-hand group</b>, and it is there when you first open the application rather than something to drag into place. They are browsers rather than property sheets and each wants 420px, which is more than the right-hand column has — so they have a column of their own, and no property panel is any narrower for it. They stay open until you close them.</div>
+<h3>The mouse wheel</h3>
+<p><b>The wheel zooms</b>, in and out about the pointer, so the place you are looking at is the place that stays still. <b>Ctrl</b> and the wheel zooms too, the way it does everywhere else. Hold <b>Shift</b> to scroll across instead. A plain wheel zooming is the opposite way round from most of the desktop, and it is the same as GRAPHICartist: the two applications ship together and you are holding one mouse.</p>
+<p>A notch of the wheel is one step of the Zoom box's own list of percentages, so the wheel can only land somewhere you could have typed. To scroll down, use the scroll bar or <b>Page Up</b> and <b>Page Down</b>; the Pan tool is there for getting about in any direction, and <b>View ▸ Fit Page</b> (<b>Ctrl+0</b>) always brings the whole page back.</p>
+<h3>The right button</h3>
+<p><b>Right-click</b> anything on the page for a menu of what you can do to it: Cut, Copy, Paste, Delete and Duplicate; Bring to Front and Send to Back; Group, Ungroup, Lock Object and Lock Position; Fill…, Line and Border… and Alt Text…; and Transform, which shows the Transform panel. Lock Object fixes everything about an object. Lock Position fixes only where it sits, its size and its angle, so you can still retype it, recolour it and give it effects; its handles turn amber and a pin shows by the corner. Text adds <b>Edit Text</b> at the top, and a text frame adds Text Frame Properties…. Right-clicking something you have not selected selects it first. Right-clicking inside a selection keeps all of it, so the menu acts on everything selected. Right-click the empty page for Paste, Select All and Layout Guides…. The <b>Menu</b> key opens the same menu over what is selected.</p>
+<p>With the <b>Fill</b> tool, a click recolours what is under the pointer with the foreground colour, and a right-click with the background colour instead of opening the menu: just the letter, the outline or the inside of a shape you clicked, the patch of a picture whose colour matches within the <b>Tolerance</b>, or on the empty page the page's background. With <b>Contiguous</b> off it takes every matching colour in what you clicked. With <b>Anti-alias</b> on, the edge of a picture fill blends into what is beside it instead of leaving a stair-stepped ring. A click on a transparent part of a selected picture fills all the transparency it touches, whatever colour it hides. The colours, Tolerance, Contiguous and Anti-alias are on the Fill bar. The <b>Menu</b> key still opens the menu.</p>
+<p>The <b>Lasso</b>, <b>Rectangle Select</b> and <b>Ellipse Select</b>, on the Pointer's flyout, select part of a picture when the drag starts on one: marching ants stay round it until you press <b>Esc</b>, choose Edit ▸ Deselect All or click away. Fill, Delete, Cut, Copy and a colour from the Colour or Swatches panel then change only what is inside them, and Paste puts copied pixels back where they came from as a picture of their own. Held as you press, <b>Shift</b> adds to the selection, <b>Alt</b> or <b>Ctrl</b> takes away, and both together keep only the overlap. With no ants on show, Shift makes the box a square (the ellipse a circle) and Alt or Ctrl draws it out from where you pressed; hold <b>Space</b> while dragging to move the box. Edit ▸ Select All and Invert Selection work on the ants while they are there. A drag that starts anywhere else selects the objects inside it.</p>
+<p>A selection's edge is soft. With <b>Anti-alias</b> on, the edge pixels of a loop or an ellipse are selected by how much of them is inside, and <b>Feather</b>, on the same bar, softens the edge of the next area you drag by that many pixels. Fill, Delete and Cut fade out across the soft edge; the ants go round the pixels at least half selected. Cut deselects, and Edit ▸ Select ▸ <b>Reselect</b> brings the ants back. Edit ▸ Modify Selection <b>Expands</b>, <b>Contracts</b>, <b>Feathers</b>, <b>Borders</b> (a ring along the edge) or <b>Smooths</b> the selection by the radius you type. Edit ▸ Select ▸ <b>Grow</b> adds the pixels joined to it whose colour is within the Magic Wand's Tolerance of a selected one, and <b>Similar</b> every such pixel of the picture.</p>
+<p>The <b>Polygonal Lasso</b>, on the same flyout, selects a straight-sided area: click at each corner. Click on the first corner again (a ring on the cursor shows when the next click will close), click twice on the last, press <b>Enter</b> or <b>Ctrl</b>-click to close it. <b>Backspace</b> or <b>Delete</b> takes back the last corner and <b>Esc</b> starts again. Hold <b>Shift</b> to keep the next side level, upright or at 45°. Shift, Alt or Ctrl on the first click add, take away or keep the overlap as with the Lasso.</p>
+<p>The <b>Magic Wand</b>, on the same flyout, selects by colour: click a picture and the pixels like the one you clicked get the marching ants. <b>Tolerance</b> (0 to 255) is how different a colour may be and still count, <b>Contiguous</b> keeps to the connected patch round the click, and <b>Sample Size</b> compares against the average of a square instead of one pixel. Shift adds, Alt or Ctrl takes away, and both together keep the overlap. A click on a transparent part selects the transparency.</p>
+<p>The <b>Brush</b>, on the Pencil's flyout, paints a picture's own pixels in the Fill tool's foreground colour: drag on a picture and the paint goes on, and one Undo takes the whole stroke back. <b>Brush Size</b> is in the picture's pixels, <b>Hardness</b> is how much of the tip is solid before its edge fades, and <b>Brush Opacity</b> is the most one stroke covers. <b>Pixel</b> paints hard whole pixels, as a pencil does. The ring round the pointer is the tip; <b>[</b> and <b>]</b> make it smaller and bigger, and with Shift softer and harder. Shift-click draws a straight line on from where the last stroke ended, and Shift-drag keeps the stroke level or upright. With marching ants on the picture the paint stays inside them. The Pencil itself still draws lines on the page.</p>
+<p>The <b>Eraser</b>, beside the Brush, rubs a picture's pixels out to transparent, so whatever is behind the picture shows through. It has the Brush's size, hardness, opacity, ring, Shift-click and Shift-drag, kept apart from the Brush's own. <b>Eraser Mode</b> picks a soft round tip, the <b>Pencil</b>'s hard whole pixels, or a <b>Block</b>, a square 16 screen pixels across whatever the zoom. One Undo puts a whole stroke back, and with marching ants on the picture only the pixels inside them go. To remove a whole object, select it and press Delete.</p>
+<p>To crop a picture, select it with the Pointer, hold <b>Shift</b> and drag one of its eight handles. That edge of what shows moves in or out and the picture itself stays where it is. A drag without Shift resizes, as before. While Shift is held, the handles turn into crop marks and the pointer into the crop pointer, so you can see which one a drag will do. Shift counts at the moment you press the mouse button: letting it go during the drag still crops, and pressing it only after a resize has started keeps that resize's proportions. One Undo puts each crop back.</p>
+<p>To turn something, select it with the Pointer. A thin line runs straight up from the small block in its middle, past its top edge, to a round <b>knob</b>; the pointer turns into curved arrows over it. Drag the knob and the selection turns about the block, and the angle shows by the pointer. The line and knob turn with the object, so the knob is always above its top as the object sees it. Near <b>0°, 90°, 180° and 270°</b> it catches: within a degree of one of them it goes to exactly that angle, so a picture dragged roughly level comes out level. Hold <b>Shift</b> to turn in 15° steps instead. One Undo puts a turn back. The knob is a fixed distance outside the object however small it is; when the top of the object is at the top of the window, the knob goes below the object instead. <b>Ctrl</b>-drag the block to turn about somewhere else, and double-click it to put it back in the middle. A locked object has no knob, and the status line says why. All eight handles resize. The same knob turns the pixels inside marching ants. An angle typed in the Transform panel is kept exactly as typed.</p>
+<p>To work on part of a picture rather than the whole object, drag over it with <b>Rectangle Select</b>: the marching ants mark an area of its pixels, and the picture's handles go, because you have not picked up the picture. A colour from the Colour or Swatches panel, or the Fill tool, fills just that area. <b>Delete</b> clears it to transparent, and Crop to Selection crops to it. Starting the drag on the picture, or on something on top of it, does not move either.</p>
+<p>To crop a picture to the marching ants, choose <b>Square Crop</b>: the frame closes in on the ants' edges and the ants go. Nothing is deleted. The picture stays where it was, and the handles still move every edge, outwards as well as in. <b>Irregular Crop</b> does the same and takes the ants' shape for its outline, so a lasso loop becomes the crop. <b>Crop to Selection</b> does it from any tool: it is on the Crop button, on the selection tools' bar while the ants are showing, and on the Arrange menu. If a crop control cannot act on what is selected, the hint line at the bottom of the window says why.</p>
+<p>The <b>Eyedropper</b>, beside the Fill tool, picks a colour from the page. Over a picture it reads the picture's own pixels, whatever the zoom, so a photograph gives the colour of its pixel and not a blend of what the screen shows; <b>Sample Size</b> averages a square of them. Over a shape it gives the shape's own colour. A click makes it the foreground colour and gives it to what is selected, as the Colour panel's Fill, Line or Text switch says; Alt-click makes it the background colour. Drag to keep picking. With the Fill tool or the Brush, hold Alt and click to pick without changing tools. <b>Pick from Screen</b> on the Colour panel is still there for other windows.</p>
+<p><b>Right-drag</b> pans instead, whatever tool you are holding, like dragging with the middle button. Once the pointer has moved a few pixels with the button down, it is a pan and no menu opens.</p>
+<h3>Text, shapes and layers</h3>
+<p>With the <b>Artistic Text</b> tool, drag a box and the capitals fill its height: the top edge is the top of the capitals and the bottom edge is the line they stand on. The width follows the text as you type, and Enter adds lines at the same size. Or click once and type at the blinking caret; no box is drawn until you click away or press Esc. Resizing the box afterwards rescales the letters. <b>Right-click</b> any text and choose <b>Properties…</b> for its font, size, fill, outline colour and width, bold, italic, alignment and line spacing. Each change shows at once and is one Undo; with letters selected only they change.</p>
+<p>The Artistic Text bar's <b>Text Effects</b> button, also on the Frame Text bar, gives one-click looks: Echo, Hollow, Splice, Neon, Glitch and Background Box, each in the text's own colour, and None to take it off. Edit Effects then adjusts the look. <b>Curve</b>, on the same bar, bends the line from straight (0) up over a circle or down round one, all the way round at ±100, and the letters keep their size.</p>
+<p>A new shape is drawn in the last fill colour you picked — the bar's Fill swatch, Format ▸ Fill, or the Colour or Swatches panel with nothing selected — and until you pick one, in pale blue with a dark outline, whatever the desktop's colours. A selected shape has Fill, Line Colour, Line Width and Line Style on its bar. Format ▸ Fill has a <b>Colour</b> row: No Fill, the publication's colours, and <b>Choose…</b> for the Colour Selector.</p>
+<p>A picture frame's Fill shows only where the picture does not cover the frame; when the picture covers all of it, the hint line says so and what will work. To colour a strip of page beside a picture, use the Fill tool on the page, or select an area that runs past the picture's edge and pick a colour: the part off the picture is filled as a shape. The Brush paints only a picture's pixels, and on bare page it says to use the Fill tool.</p>
+<p>The <b>Layers</b> panel opens in the right-hand column under Colour. Each layer is a row with its objects listed under it, front to back; the eye, lock and printer columns show, lock and print the layer, and the current layer is in bold. Drag a layer row up or down to restack it, as one Undo. <b>Move to</b> puts the selected objects on the layer you choose. Ctrl-click or Shift-click several layers and <b>Flatten Layers</b> merges them into the top one; <b>Flatten All</b> merges every layer of the page. Both are also on the panel's right-click menu, keep every object where it was on the page, and ask first when a hidden, locked or not-printed layer would be merged.</p>
+<h2 id="how-do-i">How do I…?</h2>
+<p>The same topics the <b>How To</b> panel carries — <b>Help ▸ How To Panel</b> — where each one also has a <b>Do It</b> button that runs the command it is about.</p>
+<h3>Starting out</h3>
+<p><b>Start from a design template</b></p>
+<ol>
+<li>File ▸ New from Template opens the Startup Assistant on its templates. With the Assistant closed or switched off, the Templates tab in the Studio's Library group, down the left edge, has the same list.</li>
+<li>Every template is in one list, with a pulldown for each kind of publication — Brochure, Business Card, Poster. Open one and pick a template.</li>
+<li>The Theme list starts on your company's Theme Colours when you have set them. Pick another to see the template in other colours.</li>
+<li>Click Start from this template. Nothing is saved until you say where.</li>
+</ol>
+<p><b>Set your company's Theme Colours</b></p>
+<ol>
+<li>File ▸ Theme Colours…, or Theme Colours on the Startup Assistant.</li>
+<li>Type your company's name, then each colour as a hex code from your brand sheet — #C8102E — or click its swatch to pick it. Start from fills all five from a ready-made scheme first.</li>
+<li>Save Theme Colours. Every new publication now starts in them: a blank one from File ▸ New, and any template, whose Theme list has them selected.</li>
+<li>Remove forgets them. Format ▸ Colour Schemes still changes one publication on its own.</li>
+</ol>
+<p><b>Set up a blank publication</b></p>
+<ol>
+<li>File ▸ New gives you an A4 page.</li>
+<li>Open Publication Setup to change the paper size, orientation, margins and bleed.</li>
+<li>Facing Pages makes it read as spreads; Dual Master Pages lets a background run across the fold.</li>
+</ol>
+<p><b>Put the design on another size of page</b></p>
+<ol>
+<li>File ▸ Resize Publication… and pick the new paper size and orientation.</li>
+<li>Make a resized copy opens the copy in a new window and leaves this one as it was; Resize this publication changes it, as one undo step.</li>
+<li>Everything is scaled by one amount and centred, so nothing is distorted; text frames are refitted so the words fall on the same lines.</li>
+</ol>
+<p><b>Open a PagePlus publication</b></p>
+<ol>
+<li>File ▸ Import ▸ PagePlus Publication.</li>
+<li>The `.ppp` is read without being changed, and what comes out is a new, unsaved publication.</li>
+<li>Anything PagePlus had that this application has no model for is listed when the import finishes.</li>
+</ol>
+<p><b>Save a publication as a template</b></p>
+<ol>
+<li>Get the publication looking the way you want every one to start.</li>
+<li>File ▸ Save as Template. Give it a name and, if you like, a category.</li>
+<li>File ▸ New from Template offers it under Saved from a Publication; starting from it makes a new publication and never changes the template.</li>
+<li>A template you downloaded or copied from elsewhere: File ▸ Import Templates, and pick the .pagc or .ppp files.</li>
+</ol>
+<h3>Text</h3>
+<p><b>Flow text through several frames</b></p>
+<ol>
+<li>Draw a text frame with the Frame Text tool, then another.</li>
+<li>Select both in the order you want them to read and use Text ▸ Link Frames.</li>
+<li>Text too long for the first frame appears in the second. The red overflow mark means it has run out of frames.</li>
+<li>Text ▸ AutoFlow makes as many frames and pages as the story needs.</li>
+</ol>
+<p><b>Fill a frame with placeholder text</b></p>
+<ol>
+<li>Select a text frame, or click into one.</li>
+<li>Press F5.</li>
+</ol>
+<p><b>Make a headline with artistic text</b></p>
+<ol>
+<li>Choose the Artistic Text tool. Drag a box and the capitals fill its height, or click and type at the caret; the box shows when you click away. Artistic text scales as artwork.</li>
+<li>Right-click the text and choose Properties… for its font, size, fill, outline colour and width; the Character panel and Swatches colour it too.</li>
+<li>On the Artistic Text bar, Text Effects gives one-click looks — Echo, Hollow, Splice, Neon, Glitch, Background Box — and Curve bends the line from straight to a full circle.</li>
+<li>The path text tools in the same flyout run text along a line, a curve or a freehand path.</li>
+<li>Tools ▸ Convert to ▸ Text Frame lets it wrap in a frame; ▸ Artistic Text turns a frame back, each line where it was.</li>
+</ol>
+<p><b>Use a paragraph style everywhere</b></p>
+<ol>
+<li>Format the paragraph the way you want it.</li>
+<li>In the Text Styles panel, choose Update from Selection on the style it uses — or New Style to make one.</li>
+<li>Every paragraph in that style changes with it.</li>
+</ol>
+<p><b>Line columns up across a spread</b></p>
+<ol>
+<li>Switch View ▸ Baseline Grid on to see it.</li>
+<li>Set its spacing in the Paragraph panel's Baseline Grid dialog.</li>
+<li>Switch Lock to Baseline on for the body paragraphs; their lines then sit on the grid whatever their frame does.</li>
+</ol>
+<p><b>Check the spelling</b></p>
+<ol>
+<li>Press F7, or Text ▸ Spell Check.</li>
+<li>The dictionaries are the system's. If none is installed the dialog says so and names the places it looked.</li>
+</ol>
+<h3>Pictures</h3>
+<p><b>Place a picture</b></p>
+<ol>
+<li>Insert ▸ Picture ▸ From File, or drag a file onto the page.</li>
+<li>To put it in a shape, draw a Picture Frame first and then drop the picture into it.</li>
+<li>Drag inside the frame with the Picture tool to pan, and the slider on the context bar to zoom.</li>
+</ol>
+<p><b>Add clip art, frames and backgrounds</b></p>
+<ol>
+<li>The Assets tab on the left holds Pictures, Graphics, Backgrounds, Picture Frames, Styles and Pages.</li>
+<li>Pick one and click Insert, or drag it onto the page.</li>
+<li>The Gallery tab beside it holds ready-made designs such as logos.</li>
+</ol>
+<p><b>Crop a picture</b></p>
+<ol>
+<li>Select the picture with the Pointer, hold Shift and drag one of its handles: that edge moves in or out and the picture stays put. While Shift is held the handles show as crop marks. A drag without Shift resizes.</li>
+<li>Or choose the Square Crop tool and drag the handles to take the edges in. The Irregular Crop tool crops to a path you draw.</li>
+<li>To crop to an area, select it with Rectangle Select or the Lasso, then choose Arrange ▸ Crop to Selection.</li>
+<li>Cropping never changes the file: what is cut off is hidden, not deleted, and the crop can be dragged back out.</li>
+</ol>
+<p><b>Select, paint or erase part of a picture</b></p>
+<ol>
+<li>Choose Rectangle Select, Ellipse Select, the Lasso, the Polygonal Lasso or the Magic Wand from the Pointer's flyout and drag, click or loop on the picture. Marching ants show the area; Shift adds to it and Alt takes away.</li>
+<li>Feather on the bar softens the edge of the next area, and Edit ▸ Modify Selection expands, contracts, feathers or smooths the one you have.</li>
+<li>A colour from the Colour panel or a click with the Fill tool fills the area, Delete clears it to transparent, and a Photo Filter changes only that area. Drag the knob above the ants to turn the pixels.</li>
+<li>The Brush, on the Pencil's flyout, paints the picture's pixels in the foreground colour; the Eraser beside it rubs them out. With ants on show both stay inside them.</li>
+<li>The Eyedropper, beside the Fill tool, picks a colour from the picture's own pixels.</li>
+</ol>
+<p><b>Make a picture grid or collage</b></p>
+<ol>
+<li>Insert ▸ Picture Grid… and pick a plain grid or one of the collages. Set the gap between the cells and the margin round them.</li>
+<li>Each cell is an empty picture frame. Drag pictures in from the file manager, or press Fill Cells on the grid's bar to fill the empty cells in reading order.</li>
+<li>Gap and Margin on the grid's bar reflow the cells, as one undo step.</li>
+</ol>
+<p><b>Take the background out of a photograph</b></p>
+<ol>
+<li>Select the picture and choose Edit ▸ Cutout.</li>
+<li>Brush over what you want to keep, then over what you do not.</li>
+<li>Feather softens the edge; the matte colour shows what is being removed.</li>
+</ol>
+<p><b>Adjust a photograph</b></p>
+<ol>
+<li>Select the picture and choose Edit ▸ Photo Filters.</li>
+<li>Add adjustments — brightness, contrast, levels, hue/saturation, white balance — and effects, in a stack you can reorder. Hue/Saturation's Colourise tints the whole picture one hue.</li>
+<li>Nothing is applied to the file. Switch the stack off and the original is back.</li>
+<li>To change only part of it, select that part first: a filter added with marching ants on the picture applies inside them.</li>
+</ol>
+<p><b>Edit a picture in another application</b></p>
+<ol>
+<li>Select the picture and choose Edit ▸ Edit in PAINTcanvas.</li>
+<li>Save there and the picture updates here, as one undo step.</li>
+<li>A linked picture is edited where it lives; an embedded one is sent out to a temporary file and comes back embedded.</li>
+<li>Tools ▸ Options ▸ General ▸ Edit pictures in names a different editor.</li>
+</ol>
+<h3>Layout</h3>
+<p><b>Put something on every page</b></p>
+<ol>
+<li>Insert ▸ Master Page, or pick an existing master in the Pages panel.</li>
+<li>Draw on the master; it shows through every page that uses it.</li>
+<li>Arrange ▸ Move Repeated Objects to Master Page finds things you have already drawn on several pages and offers to promote them.</li>
+</ol>
+<p><b>Number the pages</b></p>
+<ol>
+<li>Edit the master page, draw a small text frame where the number goes.</li>
+<li>Insert ▸ Page Number puts the field in it.</li>
+<li>Format ▸ Page Number Format sets where a section's numbering starts and what style it is in.</li>
+</ol>
+<p><b>Line things up</b></p>
+<ol>
+<li>File ▸ Layout Guides sets the margins and the row and column guides.</li>
+<li>Drag from a ruler for a guide of your own; the Guide tool moves, duplicates and distributes several at once.</li>
+<li>The Align panel lines objects up with each other, with the page or with the margins.</li>
+</ol>
+<p><b>Make a booklet</b></p>
+<ol>
+<li>In Publication Setup, choose Folded Publication and a booklet type.</li>
+<li>View ▸ Booklet View shows the order the sheets will print in.</li>
+<li>The imposition is honoured when you print — it is not a separate step.</li>
+</ol>
+<p><b>Work with layers</b></p>
+<ol>
+<li>The Layers panel, open in the right-hand column, lists the layers with each object under its layer. The eye, lock and printer columns show, lock and print each one; the current layer is in bold.</li>
+<li>Drag a layer up or down to restack it. Move to puts the selected objects on another layer, and Edit ▸ Select ▸ Objects on Layer selects everything on the current one.</li>
+<li>To merge layers, Ctrl-click or Shift-click them and press Flatten Layers, or right-click: they become the top one, every object kept where it was. Flatten All does the whole page.</li>
+</ol>
+<h3>Objects</h3>
+<p><b>Draw a shape or a line</b></p>
+<ol>
+<li>Pick a shape from the Smart Shapes flyout on the Tools rail and drag on the page. Drag the diamond handles to change the shape.</li>
+<li>For a line, choose the Pencil to draw freehand, the Pen for corners and curves, or Straight Line.</li>
+<li>The Pointer selects it again: drag a handle to resize it, and Shift keeps its proportions.</li>
+<li>A new shape is drawn in the last fill colour you picked, or pale blue with a dark outline until you pick one. Its bar has Fill and Line Colour, and Format ▸ Fill has a Colour row with No Fill and Choose….</li>
+</ol>
+<p><b>Colour, outline, transparency and shadow</b></p>
+<ol>
+<li>Select the object and pick a colour in the Colour or Swatches panel. Fill, Line and Text at the top say where it goes; with text selected it goes to the letters, and Fill colours the box behind them. Swatches opens on Standard RGB until the publication has colours of its own; Palette at the top switches. A selected shape has Fill and Line Colour on its bar, and Format ▸ Fill has the colours, No Fill and Choose… at the top. With nothing selected, the colour you pick is what the next shape is drawn with.</li>
+<li>The Line panel sets the outline's width and style.</li>
+<li>With the Fill tool, click a letter, an outline, the inside of a shape or a patch of a picture to recolour just that with the foreground colour, or right-click for the background colour; click the empty page for the page's background. Pick both colours, and how far a picture fill spreads, on the Fill bar. Drag across the object instead for a gradient, and the Transparency tool fades it the same way.</li>
+<li>The Shadow tool's nodes set blur, opacity and offset. Mesh Warp bends the object by dragging its mesh nodes.</li>
+</ol>
+<p><b>Move, align and group objects</b></p>
+<ol>
+<li>Select with the Pointer, or drag a loop round several objects with the Lasso, click corner to corner round them with the Polygonal Lasso, or drag a box across them with Rectangle Select.</li>
+<li>The Transform panel sets position, size and angle exactly. To turn an object by hand, drag the round knob on the line above it: it catches on 0°, 90°, 180° and 270°, and Shift turns it in 15° steps.</li>
+<li>The Align panel, or Arrange ▸ Align, lines several objects up; Arrange ▸ Tidy Up snaps a loose row, column or grid into line with even gaps.</li>
+<li>Arrange ▸ Group keeps them together as one.</li>
+<li>Arrange ▸ Lock Position fixes where an object sits, its size and angle, and leaves it editable; Lock Object fixes everything.</li>
+</ol>
+<p><b>Add a table, chart or calendar</b></p>
+<ol>
+<li>Choose the Table tool and drag to place a table, then pick a format.</li>
+<li>The Chart tool in the same flyout places a chart; edit its numbers in the Chart Data panel.</li>
+<li>The Calendar tool places a calendar; then choose its month and year.</li>
+<li>The Table menu adds and removes rows and columns, merges cells and sorts.</li>
+</ol>
+<p><b>Add a QR code or a link</b></p>
+<ol>
+<li>Choose the QR Code tool and click the page, then choose what it encodes.</li>
+<li>To make an object a link, choose the Hyperlink tool and click the object, or use Insert ▸ Hyperlink.</li>
+</ol>
+<p><b>Join shapes with connectors</b></p>
+<ol>
+<li>Choose the Connector tool and drag from one shape to another. The link survives moving them.</li>
+<li>The Elbow Connector routes the line in right angles.</li>
+<li>Connection Point adds a point on a shape for a connector to attach to.</li>
+</ol>
+<h3>Colour</h3>
+<p><b>Change every colour at once</b></p>
+<ol>
+<li>Objects drawn in scheme colours hold the *number*, not the colour.</li>
+<li>Pick another scheme in the Schemes panel and everything using a number is repainted.</li>
+<li>Format ▸ Colour Schemes makes a new one from a colour you choose.</li>
+</ol>
+<p><b>Print in a spot colour</b></p>
+<ol>
+<li>Select the object and tick Spot Colour in the Colour panel. To name the ink — a Pantone number — open the Colour Selector from Fill or Line Colour on the context toolbar, tick Spot Colour and type it in Ink.</li>
+<li>The ink's definition lives in the publication palette; an object holds its name and a tint, so 40% of it is still one plate.</li>
+<li>File ▸ Print ▸ Separations shows the plates the job will make.</li>
+</ol>
+<p><b>Replace one colour with another</b></p>
+<ol>
+<li>Tools ▸ Replace Colour.</li>
+<li>Choose the colour to find and the one to put in its place; it says how many uses will change.</li>
+<li>It walks every page, every master, every text run, the styles and the palette.</li>
+</ol>
+<h3>Output</h3>
+<p><b>Check a publication before printing</b></p>
+<ol>
+<li>File ▸ Preflight Check, or the dot in the status bar.</li>
+<li>Each issue is clickable: it turns to the page and selects the object it is about.</li>
+<li>Overflowing text, low-resolution pictures, objects in the bleed, RGB in a CMYK job and missing fonts are all reported, and under Accessibility pictures with no alt text, pale text and body text too small to read.</li>
+</ol>
+<p><b>Make a PDF for a printer</b></p>
+<ol>
+<li>File ▸ Export ▸ PDF.</li>
+<li>Choose a PDF/X profile when the printer has asked for one — X-1a for flattened CMYK, X-4 when transparency should survive.</li>
+<li>Bleed and press marks come from the publication's own setup.</li>
+<li>To protect the file, set a password on the Security tab. The PDF/X profiles cannot have one.</li>
+</ol>
+<p><b>Post a page to social media</b></p>
+<ol>
+<li>File ▸ Publish ▸ Publish to Social Media… sizes the page for the network you post to.</li>
+<li>Write the caption, hashtags and alt text, and tick the accounts to post to.</li>
+<li>Post Now sends it; Send to Scheduler… opens it in SOCIALscheduler to pick a time.</li>
+<li>File ▸ Publish ▸ Open Social Scheduler is where accounts are connected.</li>
+</ol>
+<p><b>Print it</b></p>
+<ol>
+<li>File ▸ Print/PDF Preview first: it shows the sheets exactly as they will come out.</li>
+<li>Print from inside the preview, or close it and use File ▸ Print.</li>
+<li>Tiling prints something bigger than the paper across several sheets.</li>
+</ol>
+<p><b>Send the job to someone else</b></p>
+<ol>
+<li>File ▸ Collect for Output.</li>
+<li>Every linked picture and every font the publication uses is gathered into one folder beside a copy of the publication.</li>
+</ol>
+<h3>The window</h3>
+<p><b>Move around the page</b></p>
+<ol>
+<li>The Zoom tool: click to zoom in, Shift-click to zoom out, or drag a region.</li>
+<li>The Pan tool drags the page around.</li>
+<li>View ▸ Zoom In and Zoom Out do the same from the menu.</li>
+</ol>
+<p><b>Show, hide and move panels</b></p>
+<ol>
+<li>View ▸ Studio shows or hides each panel.</li>
+<li>Each section's title bar has buttons to move it to the other side of the window, float it over the page, or close it.</li>
+<li>The Window menu arranges the publications you have open.</li>
+</ol>
+<p><b>Get help</b></p>
+<ol>
+<li>Help ▸ User Guide opens the full guide.</li>
+<li>This panel follows what you click: choose a tool, a menu or a panel and the topic about it opens here. Untick Follow to keep a topic in view.</li>
+<li>Help ▸ Settings changes how the application behaves.</li>
+</ol>
+<h2 id="assets-templates-and-themes">Assets, templates and themes</h2>
+<p>Everything in the browsers is <b>generated</b> rather than shipped as artwork, which is why an asset arrives as real, editable objects and in <b>your publication's own scheme colours</b> — change the scheme and the asset changes with it.</p>
+<h3>The Asset Browser</h3>
+<p>How many is what PAGEdesigner itself draws. If you own PagePlus or WebPlus and its <b>asset packs</b> are on this machine, their artwork is offered in Graphics, Backgrounds and Picture Frames as well, so those three categories will hold more than the numbers below. Nothing from a pack is part of PAGEdesigner: the artwork stays in your own copy, which is read and never written to. Pictures and My Designs are <i>yours</i>: they list your own folders, so how many is however many you have put there.</p>
+<table>
+<tr><th>Category</th><th>How many</th></tr>
+<tr><td>Pictures</td><td>yours</td></tr>
+<tr><td>Graphics</td><td>33</td></tr>
+<tr><td>Backgrounds</td><td>32</td></tr>
+<tr><td>Picture Frames</td><td>26</td></tr>
+<tr><td>Styles</td><td>35</td></tr>
+<tr><td>Pages</td><td>18</td></tr>
+<tr><td>My Designs</td><td>yours</td></tr>
+<tr><td>Brand Kit</td><td>yours</td></tr>
+</table>
+<h3>The Gallery</h3>
+<table>
+<tr><th>Category</th><th>How many</th></tr>
+<tr><td>Logos</td><td>8</td></tr>
+<tr><td>Flashes</td><td>8</td></tr>
+<tr><td>Picture Frames</td><td>6</td></tr>
+<tr><td>My Designs</td><td>yours</td></tr>
+</table>
+<h3>Design templates</h3>
+<table>
+<tr><th>Template</th><th>Family</th><th>Kind</th><th>Page</th></tr>
+<tr><td>Event poster</td><td>Promotion</td><td>Poster</td><td>210 × 297 mm</td></tr>
+<tr><td>Sale flyer</td><td>Promotion</td><td>Flyer</td><td>210 × 297 mm</td></tr>
+<tr><td>Gig poster</td><td>Promotion</td><td>Poster</td><td>210 × 297 mm</td></tr>
+<tr><td>Community newsletter</td><td>Publications</td><td>Newsletter</td><td>210 × 297 mm</td></tr>
+<tr><td>Café menu</td><td>Publications</td><td>Menu</td><td>210 × 297 mm</td></tr>
+<tr><td>Letterhead</td><td>Stationery</td><td>Letterhead</td><td>210 × 297 mm</td></tr>
+<tr><td>Certificate</td><td>Personal</td><td>Certificate</td><td>297 × 210 mm</td></tr>
+<tr><td>Party invitation</td><td>Personal</td><td>Invitation</td><td>148 × 210 mm</td></tr>
+<tr><td>Business card — classic</td><td>Stationery</td><td>Business Card</td><td>88 × 56 mm</td></tr>
+<tr><td>Business card — bold</td><td>Stationery</td><td>Business Card</td><td>88 × 56 mm</td></tr>
+<tr><td>Social — quote</td><td>Social</td><td>Social Post</td><td>212 × 212 mm</td></tr>
+<tr><td>Social — promo</td><td>Social</td><td>Social Post</td><td>212 × 212 mm</td></tr>
+<tr><td>Workshop poster</td><td>Promotion</td><td>Poster</td><td>210 × 297 mm</td></tr>
+<tr><td>Property for sale</td><td>Promotion</td><td>Flyer</td><td>210 × 297 mm</td></tr>
+<tr><td>Gift voucher</td><td>Personal</td><td>Voucher</td><td>210 × 101 mm</td></tr>
+<tr><td>Appointment card</td><td>Stationery</td><td>Business Card</td><td>88 × 56 mm</td></tr>
+<tr><td>Price list</td><td>Publications</td><td>Price List</td><td>210 × 297 mm</td></tr>
+<tr><td>Thank-you card</td><td>Personal</td><td>Greetings Card</td><td>148 × 210 mm</td></tr>
+</table>
+<h3>Theme layouts</h3>
+<p>Pick a theme, pick what you want to make in it, and every layout arrives as a page in those colours and those two faces. Delete the pages you do not want.</p>
+<table>
+<tr><th>Theme</th><th>Headings</th><th>Text</th></tr>
+<tr><td>Harbour</td><td>Noto Sans</td><td>Noto Sans</td></tr>
+<tr><td>Ironwork</td><td>Noto Serif</td><td>Noto Sans</td></tr>
+<tr><td>Orchard</td><td>Noto Sans</td><td>Noto Serif</td></tr>
+<tr><td>Seagrass</td><td>DejaVu Serif</td><td>DejaVu Sans</td></tr>
+<tr><td>Terracotta</td><td>DejaVu Sans</td><td>DejaVu Sans</td></tr>
+<tr><td>Plum</td><td>Noto Sans</td><td>Noto Sans</td></tr>
+<tr><td>Saffron</td><td>Noto Serif</td><td>Noto Sans</td></tr>
+<tr><td>Slate</td><td>Noto Sans</td><td>Noto Serif</td></tr>
+<tr><td>Heather</td><td>DejaVu Serif</td><td>DejaVu Sans</td></tr>
+<tr><td>Brickwork</td><td>DejaVu Sans</td><td>DejaVu Sans</td></tr>
+<tr><td>Moss</td><td>Noto Sans</td><td>Noto Sans</td></tr>
+<tr><td>Inkwell</td><td>Noto Serif</td><td>Noto Sans</td></tr>
+<tr><td>Monochrome</td><td>Noto Sans</td><td>Noto Serif</td></tr>
+<tr><td>Two Colour</td><td>DejaVu Serif</td><td>DejaVu Sans</td></tr>
+</table>
+<h3>Theme Colours</h3>
+<p><b>File ▸ Theme Colours…</b>, or the Startup Assistant's Theme Colours route, holds your company's colours: a name and five colours, each typed as a hex code from your brand sheet or picked from a swatch, or filled from one of the themes above with <i>Start from</i>. The five are the same five every scheme has — dark for text, your main colour, a light one for backgrounds, a contrast and an accent — and any you leave empty are filled for you. Once saved, every new publication starts in them: <b>File ▸ New</b>, and any design template or theme layout, whose <i>Theme</i> list has them selected. <i>Remove</i> forgets them. <b>Format ▸ Colour Schemes</b> still changes one publication on its own.</p>
+<h3>Brand Kit</h3>
+<p><b>Format ▸ Brand Kit…</b> keeps your brand's colours, fonts and logos on this computer, so they are there in every publication you open. Make a kit with <i>New Kit</i>, then give it named colours with <i>Add Colour…</i>, a Heading, Subheading and Body font, and logos with <i>Add Logo…</i>. You can have more than one kit. <i>Export…</i> writes a kit to a <code>.pagebrand</code> file, logos and all, and <i>Import…</i> reads one back on this or another computer. Nothing is saved until you press OK. In any publication, the kit's colours are an entry in the Swatches panel's <i>Palette</i> list, and a new publication opens on your first kit. Its fonts and logos are in <b>Assets ▸ Brand Kit</b>. One click on a font sets the selected text in it, or adds a heading, subheading or body text in that font when nothing is selected. Insert a logo as you would any asset. A logo is copied into the publication, so the file does not need the kit to open.</p>
+<h3>Alt text and accessible PDFs</h3>
+<p><b>Format ▸ Alt Text…</b>, also on the right-click menu and in Picture Frame Properties, says in words what a picture or graphic shows. A screen reader reads it out in place of the picture. Tick <i>Decorative</i> for a rule, a border or a flourish that carries no meaning, and it is skipped. Both are saved in the publication. <b>Preflight</b> has an <i>Accessibility</i> group that lists every picture with no alt text, text too pale against what is behind it to meet WCAG AA, and body text too small to read comfortably. Double-click one to select it. <b>File ▸ Export ▸ PDF</b> writes a <i>tagged</i> PDF in every profile but the PDF/X ones: headings from the paragraph styles, paragraphs in reading order, each picture with its alt text, the document's language, and the master page's running heads and page numbers marked as page furniture. The box is on the Options tab.</p>
+<h3>A PDF with a password</h3>
+<p>The <b>Security</b> tab of <b>File ▸ Export ▸ PDF</b> protects the file. A <i>password to open</i> is asked for before anything in it can be read. A <i>permissions password</i> lets you untick <i>Allow printing</i>, <i>Allow copying text and pictures</i> and <i>Allow editing</i>; whoever opens the file without that password gets only what is ticked, and filling in its form fields is always allowed. Use either password or both. The file is encrypted with AES-256, the PDF 2.0 standard, which Okular, Firefox, Chrome and Acrobat all open. The passwords are not saved anywhere, the publication included, so keep a note of them. The PDF/X profiles cannot have a password, because the standards forbid encryption: a press has to be able to open the file. For those profiles the tab is greyed out and says why.</p>
+<h3>PagePlus templates</h3>
+<p>Jan's PagePlus X8 Premium Template Pack is offered in the Startup Assistant when the archive is on the machine, with Serif's own preview for each, in the same list and the same pulldowns as the design templates. Picking one <b>imports</b> it: the <code>.ppp</code> is opened read-only and what comes out is a new, unsaved publication. Nothing from the pack is part of this application — it is read from <code>~/serif-archive</code>, or from wherever <code>PAGEDESIGNER_PAGEPLUS_TEMPLATES</code> points.</p>
+<h2 id="every-menu-item">Every menu item</h2>
+<p>All of them, in the order the menus list them. A command reachable from two menus shows its shortcut in both places and is bound once.</p>
+<table>
+<tr><th>Command</th><th>Shortcut</th></tr>
+<tr><td>File ▸ New…</td><td><kbd>Ctrl+N</kbd></td></tr>
+<tr><td>File ▸ New from Template…</td><td></td></tr>
+<tr><td>File ▸ Theme Colours…</td><td></td></tr>
+<tr><td>File ▸ Open…</td><td><kbd>Ctrl+O</kbd></td></tr>
+<tr><td>File ▸ Open Recent</td><td></td></tr>
+<tr><td>File ▸ Startup Assistant…</td><td></td></tr>
+<tr><td>File ▸ Close</td><td><kbd>Ctrl+W</kbd></td></tr>
+<tr><td>File ▸ Save</td><td><kbd>Ctrl+S</kbd></td></tr>
+<tr><td>File ▸ Save As…</td><td><kbd>Ctrl+Shift+S</kbd></td></tr>
+<tr><td>File ▸ Save as Template…</td><td></td></tr>
+<tr><td>File ▸ Import Templates…</td><td></td></tr>
+<tr><td>File ▸ Publication Setup…</td><td><kbd>Ctrl+Shift+P</kbd></td></tr>
+<tr><td>File ▸ Resize Publication…</td><td></td></tr>
+<tr><td>File ▸ Layout Guides…</td><td></td></tr>
+<tr><td>File ▸ Import ▸ Text File…</td><td></td></tr>
+<tr><td>File ▸ Import ▸ Picture…</td><td></td></tr>
+<tr><td>File ▸ Import ▸ PDF…</td><td></td></tr>
+<tr><td>File ▸ Import ▸ PagePlus Publication…</td><td></td></tr>
+<tr><td>File ▸ Import ▸ From Canva…</td><td></td></tr>
+<tr><td>File ▸ Export ▸ PDF…</td><td><kbd>Ctrl+E</kbd></td></tr>
+<tr><td>File ▸ Export ▸ eBook…</td><td></td></tr>
+<tr><td>File ▸ Export ▸ Picture…</td><td></td></tr>
+<tr><td>File ▸ Export ▸ EPS…</td><td></td></tr>
+<tr><td>File ▸ Export ▸ For Canva…</td><td></td></tr>
+<tr><td>File ▸ Collect for Output…</td><td></td></tr>
+<tr><td>File ▸ Preflight Check…</td><td><kbd>Ctrl+F9</kbd></td></tr>
+<tr><td>File ▸ Print/PDF Preview</td><td><kbd>Ctrl+Alt+P</kbd></td></tr>
+<tr><td>File ▸ Print…</td><td><kbd>Ctrl+P</kbd></td></tr>
+<tr><td>File ▸ Send by Email…</td><td></td></tr>
+<tr><td>File ▸ Publish ▸ Publish to Social Media…</td><td></td></tr>
+<tr><td>File ▸ Publish ▸ Open Social Scheduler</td><td></td></tr>
+<tr><td>File ▸ Properties…</td><td></td></tr>
+<tr><td>File ▸ Exit</td><td><kbd>Ctrl+Q</kbd></td></tr>
+<tr><td>Edit ▸ Undo</td><td><kbd>Ctrl+Z</kbd></td></tr>
+<tr><td>Edit ▸ Redo</td><td><kbd>Ctrl+Y</kbd></td></tr>
+<tr><td>Edit ▸ Undo History…</td><td></td></tr>
+<tr><td>Edit ▸ Cut</td><td><kbd>Ctrl+X</kbd></td></tr>
+<tr><td>Edit ▸ Copy</td><td><kbd>Ctrl+C</kbd></td></tr>
+<tr><td>Edit ▸ Paste</td><td><kbd>Ctrl+V</kbd></td></tr>
+<tr><td>Edit ▸ Paste Special…</td><td><kbd>Ctrl+Shift+V</kbd></td></tr>
+<tr><td>Edit ▸ Paste Format</td><td><kbd>Ctrl+Alt+V</kbd></td></tr>
+<tr><td>Edit ▸ Delete</td><td><kbd>Del</kbd></td></tr>
+<tr><td>Edit ▸ Duplicate</td><td><kbd>Ctrl+D</kbd></td></tr>
+<tr><td>Edit ▸ Replicate…</td><td><kbd>Ctrl+Shift+D</kbd></td></tr>
+<tr><td>Edit ▸ Select All</td><td><kbd>Ctrl+A</kbd></td></tr>
+<tr><td>Edit ▸ Deselect All</td><td><kbd>Ctrl+Shift+A</kbd></td></tr>
+<tr><td>Edit ▸ Invert Selection</td><td></td></tr>
+<tr><td>Edit ▸ Select ▸ Objects on Page</td><td></td></tr>
+<tr><td>Edit ▸ Select ▸ Objects on Layer</td><td></td></tr>
+<tr><td>Edit ▸ Select ▸ Within Group</td><td></td></tr>
+<tr><td>Edit ▸ Select ▸ Next Object</td><td><kbd>Tab</kbd></td></tr>
+<tr><td>Edit ▸ Select ▸ Previous Object</td><td><kbd>Shift+Tab</kbd></td></tr>
+<tr><td>Edit ▸ Select ▸ Grow</td><td></td></tr>
+<tr><td>Edit ▸ Select ▸ Similar</td><td></td></tr>
+<tr><td>Edit ▸ Select ▸ Reselect</td><td></td></tr>
+<tr><td>Edit ▸ Modify Selection ▸ Expand…</td><td></td></tr>
+<tr><td>Edit ▸ Modify Selection ▸ Contract…</td><td></td></tr>
+<tr><td>Edit ▸ Modify Selection ▸ Feather…</td><td></td></tr>
+<tr><td>Edit ▸ Modify Selection ▸ Border…</td><td></td></tr>
+<tr><td>Edit ▸ Modify Selection ▸ Smooth…</td><td></td></tr>
+<tr><td>Edit ▸ Find and Replace…</td><td><kbd>Ctrl+H</kbd></td></tr>
+<tr><td>Edit ▸ Find Next</td><td><kbd>F3</kbd></td></tr>
+<tr><td>Edit ▸ Edit in Cutout…</td><td></td></tr>
+<tr><td>Edit ▸ Edit in Photo Filters…</td><td></td></tr>
+<tr><td>Edit ▸ Edit in PAINTcanvas…</td><td></td></tr>
+<tr><td>Edit ▸ Edit Story…</td><td><kbd>Ctrl+Shift+W</kbd></td></tr>
+<tr><td>View ▸ Zoom In</td><td><kbd>Ctrl+=</kbd></td></tr>
+<tr><td>View ▸ Zoom Out</td><td><kbd>Ctrl+-</kbd></td></tr>
+<tr><td>View ▸ Actual Size</td><td><kbd>Ctrl+1</kbd></td></tr>
+<tr><td>View ▸ Fit Page</td><td><kbd>Ctrl+0</kbd></td></tr>
+<tr><td>View ▸ Fit Page Width</td><td><kbd>Ctrl+2</kbd></td></tr>
+<tr><td>View ▸ Fit Spread</td><td><kbd>Ctrl+3</kbd></td></tr>
+<tr><td>View ▸ Zoom Selection</td><td><kbd>Ctrl+4</kbd></td></tr>
+<tr><td>View ▸ Previous Zoom</td><td><kbd>Ctrl+5</kbd></td></tr>
+<tr><td>View ▸ Facing Pages</td><td></td></tr>
+<tr><td>View ▸ Booklet View</td><td></td></tr>
+<tr><td>View ▸ Multi-page View ▸ 1 × 2</td><td></td></tr>
+<tr><td>View ▸ Multi-page View ▸ 2 × 2</td><td></td></tr>
+<tr><td>View ▸ Multi-page View ▸ 2 × 3</td><td></td></tr>
+<tr><td>View ▸ Multi-page View ▸ 3 × 3</td><td></td></tr>
+<tr><td>View ▸ Multi-page View ▸ Custom…</td><td></td></tr>
+<tr><td>View ▸ Rulers</td><td><kbd>Ctrl+R</kbd></td></tr>
+<tr><td>View ▸ Ruler Guides</td><td></td></tr>
+<tr><td>View ▸ Margin Guides</td><td></td></tr>
+<tr><td>View ▸ Row and Column Guides</td><td></td></tr>
+<tr><td>View ▸ Bleed Guides</td><td></td></tr>
+<tr><td>View ▸ Clean Design</td><td></td></tr>
+<tr><td>View ▸ Dot Grid</td><td><kbd>Ctrl+'</kbd></td></tr>
+<tr><td>View ▸ Baseline Grid</td><td><kbd>Ctrl+Shift+'</kbd></td></tr>
+<tr><td>View ▸ Snapping</td><td><kbd>Ctrl+;</kbd></td></tr>
+<tr><td>View ▸ Snap To ▸ Grid</td><td></td></tr>
+<tr><td>View ▸ Snap To ▸ Guides</td><td></td></tr>
+<tr><td>View ▸ Snap To ▸ Margins</td><td></td></tr>
+<tr><td>View ▸ Snap To ▸ Objects</td><td></td></tr>
+<tr><td>View ▸ Snap To ▸ Dynamic Guides</td><td></td></tr>
+<tr><td>View ▸ Crosshair</td><td></td></tr>
+<tr><td>View ▸ Frame Edges</td><td></td></tr>
+<tr><td>View ▸ Text Flow Indicators</td><td></td></tr>
+<tr><td>View ▸ Formatting Marks</td><td><kbd>Ctrl+Shift+8</kbd></td></tr>
+<tr><td>View ▸ Master Page Objects</td><td></td></tr>
+<tr><td>View ▸ Toolbars ▸ Standard</td><td></td></tr>
+<tr><td>View ▸ Toolbars ▸ Attributes</td><td></td></tr>
+<tr><td>View ▸ Toolbars ▸ Arrange</td><td></td></tr>
+<tr><td>View ▸ Toolbars ▸ Tools</td><td></td></tr>
+<tr><td>View ▸ Toolbars ▸ Publications</td><td></td></tr>
+<tr><td>View ▸ Toolbars ▸ Context</td><td></td></tr>
+<tr><td>View ▸ Studio</td><td></td></tr>
+<tr><td>View ▸ Hint Bar</td><td></td></tr>
+<tr><td>View ▸ Status Bar</td><td></td></tr>
+<tr><td>View ▸ Full Screen</td><td><kbd>F11</kbd></td></tr>
+<tr><td>View ▸ Workspace ▸ Default</td><td></td></tr>
+<tr><td>View ▸ Workspace ▸ Typography</td><td></td></tr>
+<tr><td>View ▸ Workspace ▸ Layout</td><td></td></tr>
+<tr><td>View ▸ Workspace ▸ Save Layout…</td><td></td></tr>
+<tr><td>View ▸ Workspace ▸ Manage Layouts…</td><td></td></tr>
+<tr><td>Insert ▸ Page…</td><td><kbd>Ctrl+Shift+N</kbd></td></tr>
+<tr><td>Insert ▸ Master Page…</td><td></td></tr>
+<tr><td>Insert ▸ Headers and Footers…</td><td></td></tr>
+<tr><td>Insert ▸ Picture ▸ From File…</td><td><kbd>Ctrl+Shift+I</kbd></td></tr>
+<tr><td>Insert ▸ Picture ▸ From Library…</td><td></td></tr>
+<tr><td>Insert ▸ Picture ▸ Create with AI…</td><td></td></tr>
+<tr><td>Insert ▸ Picture ▸ Empty Picture Frame</td><td></td></tr>
+<tr><td>Insert ▸ Picture ▸ From Scanner…</td><td></td></tr>
+<tr><td>Insert ▸ Picture Grid…</td><td></td></tr>
+<tr><td>Insert ▸ Place PDF…</td><td></td></tr>
+<tr><td>Insert ▸ Text File…</td><td><kbd>Ctrl+T</kbd></td></tr>
+<tr><td>Insert ▸ Placeholder Text</td><td><kbd>F5</kbd></td></tr>
+<tr><td>Insert ▸ Table…</td><td><kbd>Ctrl+Shift+T</kbd></td></tr>
+<tr><td>Insert ▸ Chart…</td><td></td></tr>
+<tr><td>Insert ▸ Calendar…</td><td></td></tr>
+<tr><td>Insert ▸ QR Code…</td><td></td></tr>
+<tr><td>Insert ▸ Asset…</td><td></td></tr>
+<tr><td>Insert ▸ Gallery Item…</td><td></td></tr>
+<tr><td>Insert ▸ Page Number</td><td></td></tr>
+<tr><td>Insert ▸ Page Count</td><td></td></tr>
+<tr><td>Insert ▸ Date and Time…</td><td></td></tr>
+<tr><td>Insert ▸ User Detail</td><td></td></tr>
+<tr><td>Insert ▸ Variable</td><td></td></tr>
+<tr><td>Insert ▸ Special Character ▸ Em Dash</td><td></td></tr>
+<tr><td>Insert ▸ Special Character ▸ En Dash</td><td></td></tr>
+<tr><td>Insert ▸ Special Character ▸ Non-breaking Space</td><td></td></tr>
+<tr><td>Insert ▸ Special Character ▸ Non-breaking Hyphen</td><td></td></tr>
+<tr><td>Insert ▸ Special Character ▸ Optional Hyphen</td><td></td></tr>
+<tr><td>Insert ▸ Special Character ▸ Em Space</td><td></td></tr>
+<tr><td>Insert ▸ Special Character ▸ En Space</td><td></td></tr>
+<tr><td>Insert ▸ Special Character ▸ Thin Space</td><td></td></tr>
+<tr><td>Insert ▸ Symbol…</td><td></td></tr>
+<tr><td>Insert ▸ Column Break</td><td><kbd>Ctrl+Return</kbd></td></tr>
+<tr><td>Insert ▸ Frame Break</td><td><kbd>Alt+Return</kbd></td></tr>
+<tr><td>Insert ▸ Page Break</td><td><kbd>Ctrl+Shift+Return</kbd></td></tr>
+<tr><td>Insert ▸ Footnote…</td><td><kbd>Ctrl+Alt+F</kbd></td></tr>
+<tr><td>Insert ▸ Endnote…</td><td></td></tr>
+<tr><td>Insert ▸ Footnote and Endnote Options…</td><td></td></tr>
+<tr><td>Insert ▸ Cross-reference…</td><td></td></tr>
+<tr><td>Insert ▸ Anchor…</td><td></td></tr>
+<tr><td>Insert ▸ Hyperlink…</td><td><kbd>Ctrl+K</kbd></td></tr>
+<tr><td>Insert ▸ Table of Contents…</td><td></td></tr>
+<tr><td>Insert ▸ Index…</td><td></td></tr>
+<tr><td>Insert ▸ Mail and Photo Merge Field</td><td></td></tr>
+<tr><td>Format ▸ Character…</td><td><kbd>Ctrl+Alt+C</kbd></td></tr>
+<tr><td>Format ▸ Paragraph…</td><td><kbd>Ctrl+Alt+M</kbd></td></tr>
+<tr><td>Format ▸ Bullets and Numbering…</td><td></td></tr>
+<tr><td>Format ▸ Tabs…</td><td></td></tr>
+<tr><td>Format ▸ Text Styles</td><td></td></tr>
+<tr><td>Format ▸ Text Style Palette…</td><td></td></tr>
+<tr><td>Format ▸ Clear Formatting</td><td></td></tr>
+<tr><td>Format ▸ Reapply Style</td><td></td></tr>
+<tr><td>Format ▸ Bold</td><td><kbd>Ctrl+B</kbd></td></tr>
+<tr><td>Format ▸ Italic</td><td><kbd>Ctrl+I</kbd></td></tr>
+<tr><td>Format ▸ Underline</td><td><kbd>Ctrl+U</kbd></td></tr>
+<tr><td>Format ▸ Strikethrough</td><td></td></tr>
+<tr><td>Format ▸ Case ▸ Sentence</td><td></td></tr>
+<tr><td>Format ▸ Case ▸ lower</td><td></td></tr>
+<tr><td>Format ▸ Case ▸ UPPER</td><td></td></tr>
+<tr><td>Format ▸ Case ▸ Title</td><td></td></tr>
+<tr><td>Format ▸ Case ▸ tOGGLE</td><td></td></tr>
+<tr><td>Format ▸ Case ▸ Small Caps</td><td></td></tr>
+<tr><td>Format ▸ Superscript</td><td><kbd>Ctrl+Shift+=</kbd></td></tr>
+<tr><td>Format ▸ Subscript</td><td><kbd>Ctrl+Shift+-</kbd></td></tr>
+<tr><td>Format ▸ OpenType Features</td><td></td></tr>
+<tr><td>Format ▸ Align Left</td><td><kbd>Ctrl+Shift+L</kbd></td></tr>
+<tr><td>Format ▸ Align Centre</td><td><kbd>Ctrl+Shift+E</kbd></td></tr>
+<tr><td>Format ▸ Align Right</td><td><kbd>Ctrl+Shift+R</kbd></td></tr>
+<tr><td>Format ▸ Justify</td><td><kbd>Ctrl+Shift+J</kbd></td></tr>
+<tr><td>Format ▸ Line and Border…</td><td></td></tr>
+<tr><td>Format ▸ Fill…</td><td></td></tr>
+<tr><td>Format ▸ Transparency…</td><td></td></tr>
+<tr><td>Format ▸ Filter Effects…</td><td></td></tr>
+<tr><td>Format ▸ Instant 3D…</td><td></td></tr>
+<tr><td>Format ▸ Alt Text…</td><td></td></tr>
+<tr><td>Format ▸ Object Style ▸ Apply</td><td></td></tr>
+<tr><td>Format ▸ Object Style ▸ Save as Style…</td><td></td></tr>
+<tr><td>Format ▸ Object Style ▸ Clear</td><td></td></tr>
+<tr><td>Format ▸ Format Painter</td><td><kbd>Ctrl+Shift+F</kbd></td></tr>
+<tr><td>Format ▸ Colour Schemes…</td><td></td></tr>
+<tr><td>Format ▸ Brand Kit…</td><td></td></tr>
+<tr><td>Format ▸ Replace Colour…</td><td></td></tr>
+<tr><td>Format ▸ Page Number Format…</td><td></td></tr>
+<tr><td>Table ▸ Insert Table…</td><td></td></tr>
+<tr><td>Table ▸ Insert ▸ Rows Above</td><td></td></tr>
+<tr><td>Table ▸ Insert ▸ Rows Below</td><td></td></tr>
+<tr><td>Table ▸ Insert ▸ Columns Left</td><td></td></tr>
+<tr><td>Table ▸ Insert ▸ Columns Right</td><td></td></tr>
+<tr><td>Table ▸ Delete ▸ Rows</td><td></td></tr>
+<tr><td>Table ▸ Delete ▸ Columns</td><td></td></tr>
+<tr><td>Table ▸ Delete ▸ Table</td><td></td></tr>
+<tr><td>Table ▸ Select ▸ Cell</td><td></td></tr>
+<tr><td>Table ▸ Select ▸ Row</td><td></td></tr>
+<tr><td>Table ▸ Select ▸ Column</td><td></td></tr>
+<tr><td>Table ▸ Select ▸ Table</td><td></td></tr>
+<tr><td>Table ▸ Merge Cells</td><td></td></tr>
+<tr><td>Table ▸ Split Cells…</td><td></td></tr>
+<tr><td>Table ▸ Row Height…</td><td></td></tr>
+<tr><td>Table ▸ Column Width…</td><td></td></tr>
+<tr><td>Table ▸ Distribute Rows Evenly</td><td></td></tr>
+<tr><td>Table ▸ Distribute Columns Evenly</td><td></td></tr>
+<tr><td>Table ▸ AutoFit to Contents</td><td></td></tr>
+<tr><td>Table ▸ Cell Properties…</td><td></td></tr>
+<tr><td>Table ▸ Borders and Fills…</td><td></td></tr>
+<tr><td>Table ▸ Table Format…</td><td></td></tr>
+<tr><td>Table ▸ Save Format…</td><td></td></tr>
+<tr><td>Table ▸ Sort…</td><td></td></tr>
+<tr><td>Table ▸ Insert Function…</td><td></td></tr>
+<tr><td>Table ▸ Recalculate</td><td><kbd>F9</kbd></td></tr>
+<tr><td>Table ▸ Convert Text to Table…</td><td></td></tr>
+<tr><td>Table ▸ Convert Table to Text…</td><td></td></tr>
+<tr><td>Text ▸ Text Frame Properties…</td><td></td></tr>
+<tr><td>Text ▸ Frame Columns…</td><td></td></tr>
+<tr><td>Text ▸ Link Frames</td><td></td></tr>
+<tr><td>Text ▸ Unlink Frame</td><td></td></tr>
+<tr><td>Text ▸ AutoFlow</td><td></td></tr>
+<tr><td>Text ▸ Auto-frame</td><td></td></tr>
+<tr><td>Text ▸ Fit Text</td><td></td></tr>
+<tr><td>Text ▸ Enlarge Text to Fit</td><td></td></tr>
+<tr><td>Text ▸ Shrink Text on Overflow</td><td></td></tr>
+<tr><td>Text ▸ Autofit Options ▸ No Autofit</td><td></td></tr>
+<tr><td>Text ▸ Autofit Options ▸ Shrink on Overflow</td><td></td></tr>
+<tr><td>Text ▸ Autofit Options ▸ Autofit</td><td></td></tr>
+<tr><td>Text ▸ Autofit Options ▸ Auto-frame</td><td></td></tr>
+<tr><td>Text ▸ Text Wrap…</td><td></td></tr>
+<tr><td>Text ▸ Edit Wrap Outline</td><td></td></tr>
+<tr><td>Text ▸ Anchor Object…</td><td></td></tr>
+<tr><td>Text ▸ Anchor Properties…</td><td></td></tr>
+<tr><td>Text ▸ Baseline Grid…</td><td></td></tr>
+<tr><td>Text ▸ Lock to Baseline</td><td></td></tr>
+<tr><td>Text ▸ Path Text ▸ None</td><td></td></tr>
+<tr><td>Text ▸ Path Text ▸ Straight</td><td></td></tr>
+<tr><td>Text ▸ Path Text ▸ Top Circle</td><td></td></tr>
+<tr><td>Text ▸ Path Text ▸ Bottom Circle</td><td></td></tr>
+<tr><td>Text ▸ Path Text ▸ Freehand</td><td></td></tr>
+<tr><td>Text ▸ Path Text ▸ Curved</td><td></td></tr>
+<tr><td>Text ▸ Spell Check…</td><td><kbd>F7</kbd></td></tr>
+<tr><td>Text ▸ Spell as You Type</td><td></td></tr>
+<tr><td>Text ▸ AutoCorrect…</td><td></td></tr>
+<tr><td>Text ▸ Hyphenation…</td><td></td></tr>
+<tr><td>Text ▸ Language</td><td></td></tr>
+<tr><td>Text ▸ Word Count…</td><td></td></tr>
+<tr><td>Text ▸ Fill with Placeholder Text</td><td></td></tr>
+<tr><td>Text ▸ Edit Story…</td><td></td></tr>
+<tr><td>Tools ▸ Options…</td><td></td></tr>
+<tr><td>Tools ▸ Resource Manager…</td><td></td></tr>
+<tr><td>Tools ▸ Event Manager…</td><td></td></tr>
+<tr><td>Tools ▸ Mail and Photo Merge ▸ Create Merge List…</td><td></td></tr>
+<tr><td>Tools ▸ Mail and Photo Merge ▸ Merge to Print…</td><td></td></tr>
+<tr><td>Tools ▸ Mail and Photo Merge ▸ Merge to Publications…</td><td></td></tr>
+<tr><td>Tools ▸ Mail and Photo Merge ▸ Merge to Labels…</td><td></td></tr>
+<tr><td>Tools ▸ BookPlus…</td><td></td></tr>
+<tr><td>Tools ▸ Table Formats…</td><td></td></tr>
+<tr><td>Tools ▸ Colour Schemes…</td><td></td></tr>
+<tr><td>Tools ▸ Replace Colour…</td><td></td></tr>
+<tr><td>Tools ▸ Update Object Default</td><td></td></tr>
+<tr><td>Tools ▸ Save Defaults…</td><td></td></tr>
+<tr><td>Tools ▸ Convert to ▸ Curves</td><td></td></tr>
+<tr><td>Tools ▸ Convert to ▸ Picture</td><td></td></tr>
+<tr><td>Tools ▸ Convert to ▸ Table</td><td></td></tr>
+<tr><td>Tools ▸ Convert to ▸ Text Frame</td><td></td></tr>
+<tr><td>Tools ▸ Convert to ▸ Artistic Text</td><td></td></tr>
+<tr><td>Tools ▸ Launch Another just a… App</td><td></td></tr>
+<tr><td>Arrange ▸ Bring to Front</td><td><kbd>Ctrl+Shift+]</kbd></td></tr>
+<tr><td>Arrange ▸ Forward One</td><td><kbd>Ctrl+]</kbd></td></tr>
+<tr><td>Arrange ▸ Back One</td><td><kbd>Ctrl+[</kbd></td></tr>
+<tr><td>Arrange ▸ Send to Back</td><td><kbd>Ctrl+Shift+[</kbd></td></tr>
+<tr><td>Arrange ▸ Align and Distribute…</td><td></td></tr>
+<tr><td>Arrange ▸ Align ▸ Left Edges</td><td></td></tr>
+<tr><td>Arrange ▸ Align ▸ Centres Horizontally</td><td></td></tr>
+<tr><td>Arrange ▸ Align ▸ Right Edges</td><td></td></tr>
+<tr><td>Arrange ▸ Align ▸ Top Edges</td><td></td></tr>
+<tr><td>Arrange ▸ Align ▸ Middles Vertically</td><td></td></tr>
+<tr><td>Arrange ▸ Align ▸ Bottom Edges</td><td></td></tr>
+<tr><td>Arrange ▸ Align ▸ Centre on Page</td><td></td></tr>
+<tr><td>Arrange ▸ Distribute ▸ Space Evenly Across</td><td></td></tr>
+<tr><td>Arrange ▸ Distribute ▸ Space Evenly Down</td><td></td></tr>
+<tr><td>Arrange ▸ Tidy Up</td><td><kbd>Ctrl+Alt+T</kbd></td></tr>
+<tr><td>Arrange ▸ Group</td><td><kbd>Ctrl+G</kbd></td></tr>
+<tr><td>Arrange ▸ Ungroup</td><td><kbd>Ctrl+Shift+G</kbd></td></tr>
+<tr><td>Arrange ▸ Enter Group</td><td></td></tr>
+<tr><td>Arrange ▸ Leave Group</td><td></td></tr>
+<tr><td>Arrange ▸ Lock Object</td><td><kbd>Ctrl+L</kbd></td></tr>
+<tr><td>Arrange ▸ Lock Position</td><td></td></tr>
+<tr><td>Arrange ▸ Unlock All</td><td><kbd>Ctrl+Alt+L</kbd></td></tr>
+<tr><td>Arrange ▸ Rotate Left</td><td></td></tr>
+<tr><td>Arrange ▸ Rotate Right</td><td></td></tr>
+<tr><td>Arrange ▸ Rotate 180°</td><td></td></tr>
+<tr><td>Arrange ▸ Flip Horizontal</td><td></td></tr>
+<tr><td>Arrange ▸ Flip Vertical</td><td></td></tr>
+<tr><td>Arrange ▸ Rotate and Shear…</td><td></td></tr>
+<tr><td>Arrange ▸ Convert to Curves</td><td></td></tr>
+<tr><td>Arrange ▸ Combine Curves</td><td></td></tr>
+<tr><td>Arrange ▸ Join Outlines ▸ Add</td><td></td></tr>
+<tr><td>Arrange ▸ Join Outlines ▸ Subtract</td><td></td></tr>
+<tr><td>Arrange ▸ Join Outlines ▸ Intersect</td><td></td></tr>
+<tr><td>Arrange ▸ Join Outlines ▸ Exclude</td><td></td></tr>
+<tr><td>Arrange ▸ Crop to Shape</td><td></td></tr>
+<tr><td>Arrange ▸ Crop to Selection</td><td></td></tr>
+<tr><td>Arrange ▸ Split</td><td></td></tr>
+<tr><td>Arrange ▸ Move Repeated Objects to Master Page…</td><td></td></tr>
+<tr><td>Window ▸ New Window</td><td></td></tr>
+<tr><td>Window ▸ Cascade</td><td></td></tr>
+<tr><td>Window ▸ Tile Horizontally</td><td></td></tr>
+<tr><td>Window ▸ Tile Vertically</td><td></td></tr>
+<tr><td>Window ▸ Open Publications</td><td></td></tr>
+<tr><td>Window ▸ Close All</td><td></td></tr>
+<tr><td>Help ▸ Welcome Screen…</td><td></td></tr>
+<tr><td>Help ▸ User Guide</td><td><kbd>F1</kbd></td></tr>
+<tr><td>Help ▸ Quick Start Guide</td><td></td></tr>
+<tr><td>Help ▸ How To Panel</td><td></td></tr>
+<tr><td>Help ▸ Update Available</td><td></td></tr>
+<tr><td>Help ▸ Check for Updates…</td><td></td></tr>
+<tr><td>Help ▸ Settings…</td><td></td></tr>
+<tr><td>Help ▸ About just a… PAGEdesigner</td><td></td></tr>
+<tr><td>Help ▸ Buy Me a Coffee ☕</td><td></td></tr>
+</table>
+<h2 id="keyboard-shortcuts">Keyboard shortcuts</h2>
+<p>The whole register. Three of them differ from what a word processor would do, and on purpose: <kbd>Ctrl+L</kbd> locks an object rather than aligning text left, because that is the binding already in Jan's fingers; <kbd>F9</kbd> recalculates a table, so Preflight is <kbd>Ctrl+F9</kbd>; and <kbd>F5</kbd> and <kbd>F7</kbd> are Placeholder Text and Spell Check, carried across from the app this one replaces.</p>
+<table>
+<tr><th>Keys</th><th>Command</th></tr>
+<tr><td><kbd>Ctrl+[</kbd></td><td>Arrange ▸ Back One</td></tr>
+<tr><td><kbd>Ctrl+Shift+]</kbd></td><td>Arrange ▸ Bring to Front</td></tr>
+<tr><td><kbd>Ctrl+]</kbd></td><td>Arrange ▸ Forward One</td></tr>
+<tr><td><kbd>Ctrl+G</kbd></td><td>Arrange ▸ Group</td></tr>
+<tr><td><kbd>Ctrl+L</kbd></td><td>Arrange ▸ Lock Object</td></tr>
+<tr><td><kbd>Ctrl+Shift+[</kbd></td><td>Arrange ▸ Send to Back</td></tr>
+<tr><td><kbd>Ctrl+Alt+T</kbd></td><td>Arrange ▸ Tidy Up</td></tr>
+<tr><td><kbd>Ctrl+Shift+G</kbd></td><td>Arrange ▸ Ungroup</td></tr>
+<tr><td><kbd>Ctrl+Alt+L</kbd></td><td>Arrange ▸ Unlock All</td></tr>
+<tr><td><kbd>Ctrl+C</kbd></td><td>Edit ▸ Copy</td></tr>
+<tr><td><kbd>Ctrl+X</kbd></td><td>Edit ▸ Cut</td></tr>
+<tr><td><kbd>Del</kbd></td><td>Edit ▸ Delete</td></tr>
+<tr><td><kbd>Ctrl+Shift+A</kbd></td><td>Edit ▸ Deselect All</td></tr>
+<tr><td><kbd>Ctrl+D</kbd></td><td>Edit ▸ Duplicate</td></tr>
+<tr><td><kbd>Ctrl+Shift+W</kbd></td><td>Edit ▸ Edit Story…</td></tr>
+<tr><td><kbd>F3</kbd></td><td>Edit ▸ Find Next</td></tr>
+<tr><td><kbd>Ctrl+H</kbd></td><td>Edit ▸ Find and Replace…</td></tr>
+<tr><td><kbd>Ctrl+V</kbd></td><td>Edit ▸ Paste</td></tr>
+<tr><td><kbd>Ctrl+Alt+V</kbd></td><td>Edit ▸ Paste Format</td></tr>
+<tr><td><kbd>Ctrl+Shift+V</kbd></td><td>Edit ▸ Paste Special…</td></tr>
+<tr><td><kbd>Ctrl+Y</kbd></td><td>Edit ▸ Redo</td></tr>
+<tr><td><kbd>Ctrl+Shift+D</kbd></td><td>Edit ▸ Replicate…</td></tr>
+<tr><td><kbd>Ctrl+A</kbd></td><td>Edit ▸ Select All</td></tr>
+<tr><td><kbd>Tab</kbd></td><td>Edit ▸ Select ▸ Next Object</td></tr>
+<tr><td><kbd>Shift+Tab</kbd></td><td>Edit ▸ Select ▸ Previous Object</td></tr>
+<tr><td><kbd>Ctrl+Z</kbd></td><td>Edit ▸ Undo</td></tr>
+<tr><td><kbd>Ctrl+W</kbd></td><td>File ▸ Close</td></tr>
+<tr><td><kbd>Ctrl+Q</kbd></td><td>File ▸ Exit</td></tr>
+<tr><td><kbd>Ctrl+E</kbd></td><td>File ▸ Export ▸ PDF…</td></tr>
+<tr><td><kbd>Ctrl+N</kbd></td><td>File ▸ New…</td></tr>
+<tr><td><kbd>Ctrl+O</kbd></td><td>File ▸ Open…</td></tr>
+<tr><td><kbd>Ctrl+F9</kbd></td><td>File ▸ Preflight Check…</td></tr>
+<tr><td><kbd>Ctrl+Alt+P</kbd></td><td>File ▸ Print/PDF Preview</td></tr>
+<tr><td><kbd>Ctrl+P</kbd></td><td>File ▸ Print…</td></tr>
+<tr><td><kbd>Ctrl+Shift+P</kbd></td><td>File ▸ Publication Setup…</td></tr>
+<tr><td><kbd>Ctrl+S</kbd></td><td>File ▸ Save</td></tr>
+<tr><td><kbd>Ctrl+Shift+S</kbd></td><td>File ▸ Save As…</td></tr>
+<tr><td><kbd>Ctrl+Shift+E</kbd></td><td>Format ▸ Align Centre</td></tr>
+<tr><td><kbd>Ctrl+Shift+L</kbd></td><td>Format ▸ Align Left</td></tr>
+<tr><td><kbd>Ctrl+Shift+R</kbd></td><td>Format ▸ Align Right</td></tr>
+<tr><td><kbd>Ctrl+B</kbd></td><td>Format ▸ Bold</td></tr>
+<tr><td><kbd>Ctrl+Alt+C</kbd></td><td>Format ▸ Character…</td></tr>
+<tr><td><kbd>Ctrl+Shift+F</kbd></td><td>Format ▸ Format Painter</td></tr>
+<tr><td><kbd>Ctrl+I</kbd></td><td>Format ▸ Italic</td></tr>
+<tr><td><kbd>Ctrl+Shift+J</kbd></td><td>Format ▸ Justify</td></tr>
+<tr><td><kbd>Ctrl+Alt+M</kbd></td><td>Format ▸ Paragraph…</td></tr>
+<tr><td><kbd>Ctrl+Shift+-</kbd></td><td>Format ▸ Subscript</td></tr>
+<tr><td><kbd>Ctrl+Shift+=</kbd></td><td>Format ▸ Superscript</td></tr>
+<tr><td><kbd>Ctrl+U</kbd></td><td>Format ▸ Underline</td></tr>
+<tr><td><kbd>F1</kbd></td><td>Help ▸ User Guide</td></tr>
+<tr><td><kbd>Ctrl+Return</kbd></td><td>Insert ▸ Column Break</td></tr>
+<tr><td><kbd>Ctrl+Alt+F</kbd></td><td>Insert ▸ Footnote…</td></tr>
+<tr><td><kbd>Alt+Return</kbd></td><td>Insert ▸ Frame Break</td></tr>
+<tr><td><kbd>Ctrl+K</kbd></td><td>Insert ▸ Hyperlink…</td></tr>
+<tr><td><kbd>Ctrl+Shift+Return</kbd></td><td>Insert ▸ Page Break</td></tr>
+<tr><td><kbd>Ctrl+Shift+N</kbd></td><td>Insert ▸ Page…</td></tr>
+<tr><td><kbd>Ctrl+Shift+I</kbd></td><td>Insert ▸ Picture ▸ From File…</td></tr>
+<tr><td><kbd>F5</kbd></td><td>Insert ▸ Placeholder Text</td></tr>
+<tr><td><kbd>Ctrl+Shift+T</kbd></td><td>Insert ▸ Table…</td></tr>
+<tr><td><kbd>Ctrl+T</kbd></td><td>Insert ▸ Text File…</td></tr>
+<tr><td><kbd>F9</kbd></td><td>Table ▸ Recalculate</td></tr>
+<tr><td><kbd>F7</kbd></td><td>Text ▸ Spell Check…</td></tr>
+<tr><td><kbd>Ctrl+1</kbd></td><td>View ▸ Actual Size</td></tr>
+<tr><td><kbd>Ctrl+Shift+'</kbd></td><td>View ▸ Baseline Grid</td></tr>
+<tr><td><kbd>Ctrl+'</kbd></td><td>View ▸ Dot Grid</td></tr>
+<tr><td><kbd>Ctrl+0</kbd></td><td>View ▸ Fit Page</td></tr>
+<tr><td><kbd>Ctrl+2</kbd></td><td>View ▸ Fit Page Width</td></tr>
+<tr><td><kbd>Ctrl+3</kbd></td><td>View ▸ Fit Spread</td></tr>
+<tr><td><kbd>Ctrl+Shift+8</kbd></td><td>View ▸ Formatting Marks</td></tr>
+<tr><td><kbd>F11</kbd></td><td>View ▸ Full Screen</td></tr>
+<tr><td><kbd>Ctrl+5</kbd></td><td>View ▸ Previous Zoom</td></tr>
+<tr><td><kbd>Ctrl+R</kbd></td><td>View ▸ Rulers</td></tr>
+<tr><td><kbd>Ctrl+;</kbd></td><td>View ▸ Snapping</td></tr>
+<tr><td><kbd>Ctrl+=</kbd></td><td>View ▸ Zoom In</td></tr>
+<tr><td><kbd>Ctrl+-</kbd></td><td>View ▸ Zoom Out</td></tr>
+<tr><td><kbd>Ctrl+4</kbd></td><td>View ▸ Zoom Selection</td></tr>
+<tr><td><kbd>A</kbd></td><td>the Artistic Text tool</td></tr>
+<tr><td><kbd>K</kbd></td><td>the Connector tool</td></tr>
+<tr><td><kbd>L</kbd></td><td>the Fill tool</td></tr>
+<tr><td><kbd>T</kbd></td><td>the Frame Text tool</td></tr>
+<tr><td><kbd>G</kbd></td><td>the Guide tool</td></tr>
+<tr><td><kbd>U</kbd></td><td>the Hyperlink tool</td></tr>
+<tr><td><kbd>M</kbd></td><td>the Mesh Warp tool</td></tr>
+<tr><td><kbd>H</kbd></td><td>the Pan tool</td></tr>
+<tr><td><kbd>N</kbd></td><td>the Pencil tool</td></tr>
+<tr><td><kbd>F</kbd></td><td>the Picture Frame tool</td></tr>
+<tr><td><kbd>I</kbd></td><td>the Picture tool</td></tr>
+<tr><td><kbd>P</kbd></td><td>the Pointer tool</td></tr>
+<tr><td><kbd>Q</kbd></td><td>the QR Code tool</td></tr>
+<tr><td><kbd>W</kbd></td><td>the Shadow tool</td></tr>
+<tr><td><kbd>S</kbd></td><td>the Smart Shapes tool</td></tr>
+<tr><td><kbd>C</kbd></td><td>the Square Crop tool</td></tr>
+<tr><td><kbd>B</kbd></td><td>the Table tool</td></tr>
+<tr><td><kbd>Y</kbd></td><td>the Transparency tool</td></tr>
+<tr><td><kbd>Z</kbd></td><td>the Zoom tool</td></tr>
+</table>
+<p>In the guide's own window: <kbd>Esc</kbd> or <kbd>Ctrl+W</kbd> closes it, <kbd>Ctrl+P</kbd> prints it, <kbd>F11</kbd> fills the screen with it, <kbd>Ctrl+-</kbd> and <kbd>Ctrl++</kbd> make the text smaller and bigger, and <kbd>Ctrl+0</kbd> puts it back to 100%.</p>
+<h2 id="files-preferences-and-where-everything-is-kept">Files, preferences and where everything is kept</h2>
+<h3>What it opens and what it writes</h3>
+<table>
+<tr><th>Format</th><th>Read</th><th>Written</th></tr>
+<tr><td><code>.pagc</code> — this application's publication</td><td>versions 1, 2, 3 and 4</td><td>version 4</td></tr>
+<tr><td><code>.ppp</code> — Serif PagePlus</td><td>yes, read-only, onto a new publication</td><td>never</td></tr>
+<tr><td>PDF</td><td>placed as content</td><td>PDF, and PDF/X-1, X-1a, X-3, X-4, X-5</td></tr>
+<tr><td>Pictures</td><td>PNG, JPEG, TIFF, BMP, GIF, WebP, SVG, PSD, camera RAW</td><td>PNG, JPEG, TIFF, GIF, BMP, WebP, SVG</td></tr>
+<tr><td>eBooks</td><td>—</td><td>EPUB, reflowable or fixed-layout</td></tr>
+<tr><td>Other</td><td>RTF, plain text, CSV, iCalendar</td><td>EPS, PowerPoint (for Canva)</td></tr>
+</table>
+<div class="note">A publication saved by a <b>newer</b> version than yours is refused rather than half-read. Half-reading loses the half it did not understand the next time you save.</div>
+<h3>Preferences</h3>
+<p><b>Tools ▸ Options</b>, in nine pages: General, Saving, Layout, Appearance, Accessibility, Colour, Details, Updates and <b>Where</b> — which lists every path below, on the machine, so you never have to guess.</p>
+<table>
+<tr><th>What</th><th>Where</th></tr>
+<tr><td>Settings</td><td><code>$XDG_CONFIG_HOME/justapagecreator/PAGEdesigner.conf</code></td></tr>
+<tr><td>Recovery copies</td><td><code>$XDG_DATA_HOME/justapagecreator/PAGEdesigner/recovery</code></td></tr>
+<tr><td>Templates saved from a publication</td><td><code>$XDG_DATA_HOME/justapagecreator/PAGEdesigner/templates</code></td></tr>
+<tr><td>My Designs</td><td><code>$XDG_DATA_HOME/justapagecreator/PAGEdesigner/assets/my-designs.json</code></td></tr>
+<tr><td>Brand kits</td><td><code>$XDG_DATA_HOME/justapagecreator/PAGEdesigner/assets/brand-kits.json</code></td></tr>
+<tr><td>Bundled typefaces</td><td><code>$XDG_DATA_HOME/fonts/just-a-pagedesigner</code></td></tr>
+</table>
+<div class="note">These follow your session's XDG directories rather than <code>$HOME</code>. That is not pedantry: a session that sets <code>XDG_CONFIG_HOME</code> somewhere unusual, as Jan's does, would otherwise get an application that starts, looks right, and silently has defaults. The roots are <code>$XDG_CONFIG_HOME</code> (<code>~/.config</code> when your session does not set it) and <code>$XDG_DATA_HOME</code> (<code>~/.local/share</code> when your session does not set it).</div>
+<p>For the resolved paths on <i>this</i> machine, in <i>this</i> session, the application is the one to ask: <b>Tools ▸ Options ▸ Where</b> lists them, and <code>pagedesigner --paths</code> prints them. The guide prints the roots rather than one machine's answer, because a printed path from somebody else's session is worse than no path at all.</p>
+<h3>Updates</h3>
+<p><b>Help ▸ Check for Updates</b> reads <code>https://raw.githubusercontent.com/janszafranski/pagedesigner/main/VERSION</code> and compares it with this build (2.612-03). When there is an update and you are running out of a checkout, it gives you the command that applies it.</p>
+<h2 id="credits-and-licences">Credits and licences</h2>
+<p>This application is a <b>clean-room</b> reimplementation: it was written against Serif's published user guides, which describe what each tool does, and not against any Serif binary, code or artwork. Its icon set, its textures, its assets and its file format are its own.</p>
+<ul>
+<li><b>Qt 6</b> under the LGPL-3, dynamically linked.</li>
+<li><b>69 bundled typefaces</b>, every one under the SIL Open Font Licence 1.1 or the Apache Licence 2.0. The notice travels with them.</li>
+<li><b>Hunspell</b> and <b>LittleCMS</b> where the system has them; the application says so when it has not.</li>
+<li><b>zlib</b>, for the ZIP containers EPUB and the Canva bridge are.</li>
+</ul>
+<p>The full list, with what is deliberately <i>not</i> included, is in <code>docs/THIRD-PARTY.md</code>.</p>
+
+<footer><p>just a… PAGEdesigner 2.612-03 — this guide is generated from the application's own specification by <code>tools/guidegen</code>, so what it describes is what this build does.</p></footer>
+</body>
+</html>
