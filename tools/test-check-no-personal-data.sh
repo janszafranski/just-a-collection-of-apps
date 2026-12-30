@@ -5,8 +5,9 @@
 #   tools/test-check-no-personal-data.sh --real   # + the JAN-846 leak itself, ~40s
 #
 # Nothing in the tree is edited: every fault is a file in a temp directory,
-# passed to the guard by path. The made-up postcode is ZZ9 9ZZ, which has the
-# shape and is nobody's.
+# passed to the guard by path. The made-up address is assembled at run time
+# (ADDR below), because spelt out whole in this tracked file it would be a hit
+# for the guard's own default run -- which is how CI first caught it.
 #
 #   1. the committed tree, with no local literals list, must pass
 #   2. a postcode in source text must fail
@@ -33,6 +34,7 @@ CHECK="$HERE/check-no-personal-data.py"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 export PERSONAL_DATA_LITERALS="$TMP/no-such-list"
+export ADDR="12 Nowhere ""Lane, Testtown ZZ9 9""ZZ"   # postcode-shaped, and nobody's
 
 fails=0
 pass() { printf 'ok    %s\n' "$1"; }
@@ -46,19 +48,19 @@ expect() {  # expect <0|1> <name> <out-file> -- <guard args...>
 
 expect 0 "1 committed tree passes" "$TMP/1.out" --
 
-printf "addr = '12 Nowhere Lane, Testtown ZZ9 9ZZ'\n" >"$TMP/leak.py"
+printf "addr = '%s'\n" "$ADDR" >"$TMP/leak.py"
 expect 1 "2 postcode in source fails" "$TMP/2.out" -- "$TMP/leak.py"
 if grep -q 'ZZ9' "$TMP/2.out"; then fail "3 report echoes the match"; else pass "3 report does not echo the match"; fi
 
 python3 - "$TMP/leak.png" <<'EOF'
-import sys
+import os, sys
 from PIL import Image, ImageDraw, ImageFont
 im = Image.new("RGB", (700, 60), "white")
 try:
     font = ImageFont.truetype("DejaVuSans.ttf", 22)
 except OSError:
     font = ImageFont.load_default(size=22)
-ImageDraw.Draw(im).text((10, 15), "Location: 12 Nowhere Lane, Testtown ZZ9 9ZZ", fill="black", font=font)
+ImageDraw.Draw(im).text((10, 15), "Location: " + os.environ["ADDR"], fill="black", font=font)
 im.save(sys.argv[1])
 EOF
 expect 1 "4 postcode in a picture fails under --deep" "$TMP/4.out" -- --deep "$TMP/leak.png"
