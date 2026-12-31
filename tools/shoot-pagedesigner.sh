@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shoot-pagedesigner.sh — re-take the two screenshots docs/ serves of the
+# shoot-pagedesigner.sh — re-take the screenshots docs/ serves of the
 # NATIVE PAGEdesigner, which is a different program in a different repository.
 #
 #   tools/shoot-pagedesigner.sh                      # into docs/assets/
@@ -134,9 +134,32 @@ xdg_session_paths_resolve
 #   shot-page-start.png  "the Startup Assistant ... Open, New Publication,
 #                        Templates, My Templates, Learn and News"
 #                        -> `startup:`, which opens it on the Templates route.
+#   shot-page-glass-dark.png, shot-page-glass-light.png
+#                        "the glass look ... frosted over the wallpaper, the
+#                        page solid paper" (JAN-1135)
+#                        -> `glass-dark` / `glass-light`, which are NOT
+#                           `--screenshot` surfaces, see below.
+#
+# The two glass rows are the exception to "why not shoot-on-session.sh" above.
+# Glass is the desktop frosting the wallpaper behind a see-through window, and
+# `--screenshot` cannot show that: it grabs the window's own pixels, and the app
+# draws itself solid while it is being photographed (Glass.cpp ▸
+# `whyUnavailable`, "the window is being photographed"). The only picture of
+# glass is one taken from the compositor. So these two go through
+# PAGEdesigner's own `tools/shoot-on-session.sh`, which opens a headless output
+# on his live Hyprland -- his compositor, his wallpaper, his blur settings --
+# and puts nothing on the screen he is looking at. `--safe-config` is what
+# answers point 1 above: it shadows the recovery directory the closing kill
+# would otherwise leave a crash snapshot in, and keeps the run's writes off his
+# own settings. `PAGEDESIGNER_GLASS=1` forces glass on for that launch only;
+# his stored Glass setting is neither read nor written for it. A row whose log
+# does not say `glass: frosted` is refused, so a desktop that declined to
+# frost cannot publish a solid window as the glass picture.
 SHOTS="
-shot-page.png        window
-shot-page-start.png  startup
+shot-page.png              window
+shot-page-start.png        startup
+shot-page-glass-dark.png   glass-dark
+shot-page-glass-light.png  glass-light
 "
 
 REPO="${PAGEDESIGNER_REPO:-/home/jan/src/pagedesigner}"
@@ -247,13 +270,31 @@ pd() {  # pd <args...>
         "$BIN" "$@"
 }
 
+glass() {  # glass <light|dark> <out.png> -- see the glass rows' note at SHOTS
+    local raw="$WORK/glass-$1.png"
+    PAGEDESIGNER_GLASS=1 "$REPO/tools/shoot-on-session.sh" "$raw" \
+        --bin "$BIN" --safe-config --mode "$1" || return 1
+    if ! grep -q '^glass: frosted' "$raw.log"; then
+        echo "REFUSING: the desktop did not frost the window, so this is not glass:" >&2
+        grep '^glass:' "$raw.log" | sed 's/^/    /' >&2
+        return 1
+    fi
+    grep '^glass:' "$raw.log" | sed 's/^/  /'
+    # Down to the width of the site's other shots; a frosted frame does not
+    # compress, and at its native 1862 px it is ten times their size.
+    magick "$raw" -resize '1440x>' -strip "$2"
+}
+
 rc=0
 while read -r file surface; do
     [ -n "$file" ] || continue
     wanted "$file" || continue
     echo
     echo "=============== $file  ($surface:)"
-    pd --screenshot "$surface:$OUT_DIR/$file" || { rc=1; continue; }
+    case "$surface" in
+        glass-*) glass "${surface#glass-}" "$OUT_DIR/$file" || { rc=1; continue; } ;;
+        *)       pd --screenshot "$surface:$OUT_DIR/$file" || { rc=1; continue; } ;;
+    esac
     python3 - "$OUT_DIR/$file" <<'PY'
 import struct, sys
 d = open(sys.argv[1], 'rb').read(24)

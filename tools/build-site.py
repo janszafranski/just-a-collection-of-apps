@@ -317,7 +317,9 @@ APPS_META = [
                 "Tables with AutoFormats; Calendar wizard, CSV mail merge, My Templates",
                 "698 PagePlus X8 publications in the Startup Assistant — business packs, "
                 "greeting cards and home packs, each opened for real at its own page size",
-                "Vector PDF export with PDF/X-style profiles; eBook export; Export as Picture"],
+                "Vector PDF export with PDF/X-style profiles; eBook export; Export as Picture",
+                "Glass, light or dark: the bars and panels frost the desktop behind them while "
+                "the page stays solid paper — off until you tick View ▸ Appearance ▸ Glass"],
          based="PagePlus",
          grid=dict(dir="page", heading="Start from a template",
                    note="Ready-made designs — posters, flyers, menus, newsletters, business cards, "
@@ -341,7 +343,7 @@ APPS_META = [
          # colour, Pages and Master pages panels", which the rebuild groups
          # differently, and "your recent work one click away", which is a route
          # in the assistant rather than anything in the frame.
-         shots_of="The two pictures below are the native rebuild — the compiled C++/Qt "
+         shots_of="The pictures below are the native rebuild — the compiled C++/Qt "
                   "PAGEdesigner described at the foot of this page, which is the one your "
                   "applications menu opens. The Python build that the install lines further "
                   "down give you is the same app in a different coat: two rows of word "
@@ -353,7 +355,17 @@ APPS_META = [
                   ("shot-page-start.png", "The Startup Assistant: ready-made designs grouped by the "
                    "job — posters and flyers, newsletters and menus, stationery and personal cards — "
                    "each with a live preview at its own page size, and Open, New Publication, My "
-                   "Templates and your PagePlus library beside them.")],
+                   "Templates and your PagePlus library beside them."),
+                  # JAN-1135: glass is the desktop frosting the wallpaper behind
+                  # the window, so these two come off Jan's live Hyprland
+                  # through shoot-pagedesigner.sh's glass rows, not --screenshot.
+                  ("shot-page-glass-dark.png", "Glass, dark: View ▸ Appearance ▸ Glass on. The menu "
+                   "bar, the icon bars, the Studio panels and the area round the page are frosted "
+                   "over the desktop's wallpaper; the page stays solid paper, and there is no line "
+                   "under the icon bar."),
+                  ("shot-page-glass-light.png", "Glass, light: the same window with Appearance set to "
+                   "Light, where the bars carry near-black text. Menus and dialogs stay solid in "
+                   "both.")],
          # `replaces=True`, unlike the drawing app's: this rebuild has taken
          # the plain menu name over from the Python build and hidden its entry
          # (`./install.sh --replace`, JAN-210). The build lines are its own —
