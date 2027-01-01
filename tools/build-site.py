@@ -302,7 +302,8 @@ APPS_META = [
                 "Image watermarking on publish; cookie-consent banner; analytics / custom head code",
                 "Password-protected pages; publish by FTP/FTPS; opens Serif WebPlus .wpp sites",
                 "Optional glass look, off until you switch it on: a frosted window on Hyprland "
-                "and Windows 11 22H2 or later, with the web page kept solid"],
+                "and Windows 11 22H2 or later, with the web page kept solid; the menus join in "
+                "where the desktop frosts pop-ups, and the window opens already glass"],
          deps="sudo pacman -S --needed pyside6 python-beautifulsoup4 qt6-webengine"),
     dict(key="pagecreator", slug="pagedesigner.html", title="PAGEdesigner",
          banner="banner-pagecreator.png", tag="Print documents & PDF", ext=".pagc",
@@ -418,7 +419,8 @@ APPS_META = [
                 "Studios: Cutout, Warp/Liquify, PhotoFix; panorama & HDR merge; selective focus",
                 "Filters (surface blur, add noise, defringe) and drop shadow/glow on transparency",
                 "Optional glass look, off until you switch it on: a frosted window on Hyprland "
-                "and Windows 11 22H2 or later, with the picture and its grey desk kept solid"],
+                "and Windows 11 22H2 or later, with the picture and its grey desk kept solid; the menus join in "
+                "where the desktop frosts pop-ups, and the window opens already glass"],
          based="PhotoPlus",
          grid=dict(dir="paint", heading="Adjustments & filters, on one photo",
                    note="The same picture through every adjustment and filter in the app. None of these "
@@ -518,7 +520,8 @@ APPS_META = [
                 "Every format works out of the box, H.264 and AAC included — no key, no unlock, "
                 "no activation, ever",
                 "Optional glass look, off until you switch it on: a frosted window on Hyprland "
-                "and Windows 11 22H2 or later, with the preview and the clips kept solid"],
+                "and Windows 11 22H2 or later, with the preview and the clips kept solid; the menus join in "
+                "where the desktop frosts pop-ups, and the window opens already glass"],
          based="MoviePlus",
          # Not "a real recording", which the shot it captioned did not show
          # either: that frame had an empty Media bin and a black preview.
@@ -1207,7 +1210,7 @@ purpose.</p>
 <tr><th>Objects</th><td>Text, pictures, shapes, buttons, navigation bars, tables, forms, embedded HTML &mdash; drag, resize, rotate, align</td></tr>
 <tr><th>Publish</th><td>Plain HTML and CSS into a folder, with your own filenames. No build step, nothing to host but files</td></tr>
 <tr><th>Opens</th><td>Its own <code>.webc</code> sites, a website folder, and a Serif <strong>WebPlus</strong> <code>.wpp</code> publication &mdash; read-only on your original</td></tr>
-<tr><th>Glass</th><td>Optional, and off until you tick View &#9656; Appearance &#9656; Glass: the bars and panels frost the desktop behind them, light or dark, while the web page stays solid. On Hyprland, and on Windows 11 22H2 or later</td></tr>
+<tr><th>Glass</th><td>Optional, and off until you tick View &#9656; Appearance &#9656; Glass: the bars and panels frost the desktop behind them, light or dark, while the web page stays solid. The menus and drop-down lists join in where the desktop frosts pop-ups, and the window opens already glass. On Hyprland, and on Windows 11 22H2 or later</td></tr>
 </table>
 {feature_link(next(x for x in APPS_META if x['key'] == 'webcreator'))}
 
