@@ -2401,22 +2401,28 @@ def glass_window_rules(win):
         f'{sel("QPushButton:disabled")}{{color:{_faint};}}')
 
 
-def _glass_own_window_sheet(win):
-    """Hang `glass_window_rules` on the end of the main window's own sheet,
-    whichever builder that is (`flat_dock_separators` in three of the four)."""
-    state = getattr(win, '_flat_state', None)
-    if state is None:
-        flat_restyle(win, lambda _w: '')
-        state = win._flat_state
-    build = state['build']
-    if getattr(build, '_glass', False):
-        return
+#: Where the glass rules start in the main window's sheet. Everything before it
+#: belongs to whoever set the sheet (`flat_dock_separators`, in three of the four).
+GLASS_MARK = '/* glass (JAN-1138) */'
 
-    def with_glass(w, _build=build):
-        return (_build(w) or '') + glass_window_rules(w)
-    with_glass._glass = True
-    state['build'] = with_glass
-    state['colours'] = None
+
+def _glass_own_window_sheet():
+    """Put `glass_window_rules` on the end of the main window's sheet, or take
+    them off, leaving the rest of the sheet exactly as its owner set it. Run
+    after every repolish, because an owner that sets the sheet again does not
+    know the rules are there."""
+    win = _GLASS['window']
+    if win is None:
+        return
+    try:
+        cur = win.styleSheet()
+    except RuntimeError:
+        return
+    base = cur.split(GLASS_MARK, 1)[0]
+    rules = glass_window_rules(win)
+    new = base + (GLASS_MARK + rules if rules else '')
+    if new != cur:
+        win.setStyleSheet(new)
 
 
 def _glass_palette_hook(pal, polarity):
@@ -2491,8 +2497,6 @@ def _glass_update():
         return                              # a backdrop change repaints itself
     _FLAT_GLASS['window'] = win if want else None
     _FLAT_GLASS['layers'] = glass_layers if want else {}
-    if want:
-        _glass_own_window_sheet(win)
     _FLAT_GLASS['gen'] += 1
     _GLASS['gen'] += 1
     follower = theme_follow_desktop()
@@ -2905,6 +2909,7 @@ def glass_prepare(app, photographing=False):
     if _glass_menu not in THEME_HOOKS['menu']:
         THEME_HOOKS['menu'].append(_glass_menu)
         THEME_HOOKS['palette'].append(_glass_palette_hook)
+        THEME_HOOKS['repolish'].append(_glass_own_window_sheet)
 
 
 def glass_install(win):
@@ -3929,6 +3934,207 @@ assert tinted == 2, (
     return [f"{app}: the kit does not work when run -- {last[-1] if last else 'no output'}"]
 
 
+#: Where each glass app's document is, in its main window's coordinates: the part
+#: that must stay solid in glass mode. An expression over `w`, the main window.
+GLASS_DOCUMENT = {
+    "webcreator": "QRect(w.view.viewport().mapTo(w, w.view.mapFromScene(w.view.page_rect())"
+                  ".boundingRect().topLeft()), w.view.mapFromScene(w.view.page_rect())"
+                  ".boundingRect().size()).intersected(QRect(w.view.viewport().mapTo(w, QPoint(0, 0)),"
+                  " w.view.viewport().size()))",
+}
+
+
+def live_glass(app: str) -> list[str]:
+    """Glass, for real, on the app's own main window (offscreen, in a subprocess).
+
+    The flat rules still hold in solid mode and glass leaves nothing behind when
+    it goes; in glass mode the chrome is see-through, the document is solid, no
+    line is drawn under the horizontal icon bar, menus stay solid, and text
+    clears 4.5 to 1 on every layer over the worst backdrop there is.
+    """
+    import subprocess
+    probe = r'''
+import importlib.util, json, os, sys, tempfile
+os.environ['QT_QPA_PLATFORM'] = 'offscreen'
+os.environ.pop('JUSTA_GLASS', None)
+home = tempfile.mkdtemp(prefix='glass-live-')
+os.environ['HOME'] = home
+os.environ['XDG_CONFIG_HOME'] = os.path.join(home, 'config')
+os.environ.pop('HYPRLAND_INSTANCE_SIGNATURE', None)
+from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtGui import QColor, QImage
+from PySide6.QtWidgets import QApplication, QMenu, QToolBar, QDialog, QLineEdit
+src, name, doc = sys.argv[1], sys.argv[2], sys.argv[3]
+sys.path.insert(0, os.path.dirname(src))
+spec = importlib.util.spec_from_file_location('appmod', src)
+m = importlib.util.module_from_spec(spec); sys.modules['appmod'] = m
+spec.loader.exec_module(m)
+app = QApplication(['check-flat-glass'])
+m.theme_follow_desktop(app)
+m.glass_prepare(name)
+bad = []
+def fail(what): bad.append(what)
+
+# the judges, on the answers the desktops give
+ok = '{"option":"decoration:blur:enabled","bool":true}'
+if m.glass_judge(ok, '{"no_blur": false}', '{"opaque": false}') != (True, 'the desktop frosts this window'):
+    fail('judge: a clear Hyprland yes was not frosted')
+for args in (('{"bool": false}', '{"no_blur": false}', '{"opaque": false}'),
+             (ok, '{"no_blur": true}', '{"opaque": false}'),
+             (ok, '{"no_blur": false}', '{"opaque": true}'),
+             ('garbage', '{"no_blur": false}', '{"opaque": false}')):
+    if m.glass_judge(*args)[0]:
+        fail(f'judge: {args} was frosted')
+if m.glass_judge_windows(19045, True)[0] or m.glass_judge_windows(22621, False)[0] \
+        or m.glass_judge_windows(22621, None)[0] or not m.glass_judge_windows(22621, True)[0] \
+        or m.glass_judge_windows(26100, True, True, 0, -2147024809)[0]:
+    fail('judge: Windows answers judged wrongly')
+
+# off by default, and the switch is where the modes are
+if m.glass_wanted():
+    fail('glass is on with no setting')
+menu = m.theme_menu()
+if 'Glass' not in [a.text() for a in menu.actions()]:
+    fail('no Glass switch beside Light / Dark / Follow desktop')
+elif next(a for a in menu.actions() if a.text() == 'Glass').isEnabled():
+    fail('the Glass switch is enabled on a platform that cannot frost')
+
+MW = m.MainWindow
+if hasattr(MW, 'after_show'):
+    MW.after_show = lambda self: None
+w = m.glass_install(MW())
+w.resize(1600, 1000); w.show()
+m.flat_scroll(w)
+for _ in range(40): app.processEvents()
+if w.testAttribute(Qt.WA_TranslucentBackground):
+    fail('solid mode: the window was made see-through with glass off')
+
+def sheets():
+    return {id(x): x.styleSheet() for x in app.allWidgets()}
+
+def render():
+    img = QImage(w.size(), QImage.Format_ARGB32_Premultiplied); img.fill(0)
+    w.render(img, QPoint(0, 0))
+    return img
+
+def alpha(img, x, y):
+    return QColor.fromRgba(img.pixel(x, y)).alpha()
+
+m.glass_save(True)
+for theme in ('dark', 'light'):
+    app._justa_theme.set_mode(theme)
+    for _ in range(10): app.processEvents()
+    solid = sheets()
+    from PySide6.QtWidgets import QTabBar
+    def docks():
+        return ([(d.objectName(), d.isVisible(), d.size().toTuple())
+                 for d in w.findChildren(m._FQDock)],
+                sorted(t.count() for t in w.findChildren(QTabBar) if t.isVisible()))
+    before = docks()
+    m.glass_assume_frosted_for_tests(w)
+    for _ in range(10): app.processEvents()
+    if not m.glass_painting():
+        fail(f'{theme}: glass did not go on when the window was frosted')
+        break
+    img = render()
+    # a broader sheet on a QMainWindow has hidden tabbed panels before (see
+    # WEBcreator's style_separators): every panel is where it was, the same size
+    now = docks()
+    if now[1] != before[1] or [d[:2] for d in now[0]] != [d[:2] for d in before[0]] \
+            or any(abs(a - b) > 2 for d, e in zip(now[0], before[0])
+                   for a, b in zip(d[2], e[2])):
+        gone = [(d, e[2]) for d, e in zip(docks()[0], before[0]) if d != e][:4]
+        fail(f'{theme}: glass moved, hid or resized panels: {gone or "tab groups changed"}')
+    # the chrome is glass
+    bars = [('menu bar', w.menuBar())] + [(f'toolbar {t.windowTitle()!r}', t)
+            for t in w.findChildren(QToolBar) if t.isVisible() and t.parent() is w]
+    if w.statusBar().isVisible():
+        bars.append(('status bar', w.statusBar()))
+    for label, bar in bars:
+        r = QRect(bar.mapTo(w, QPoint(0, 0)), bar.size())
+        empty = [QPoint(x, r.center().y()) for x in range(r.left() + 2, r.right() - 2, 7)
+                 if bar.childAt(bar.mapFrom(w, QPoint(x, r.center().y()))) is None]
+        if empty and min(alpha(img, p.x(), p.y()) for p in empty) == 255:
+            fail(f'{theme}: the {label} is solid on glass')
+    for d in w.findChildren(m._FQDock):
+        if d.isVisible() and not d.isFloating() and 'border-radius:%dpx' % m.FLAT_GLASS_CARD_R not in d.styleSheet():
+            fail(f'{theme}: panel {d.windowTitle()!r} is not a glass card')
+    # the document is solid
+    rect = eval(doc, {'w': w, 'QRect': QRect, 'QPoint': QPoint})
+    if rect.isEmpty():
+        fail(f'{theme}: the document has no area to measure')
+    else:
+        pts = [(x, y) for x in range(rect.left() + 1, rect.right() - 1, max(1, rect.width() // 12))
+               for y in range(rect.top() + 1, rect.bottom() - 1, max(1, rect.height() // 12))]
+        thin = [(x, y) for x, y in pts if alpha(img, x, y) != 255]
+        if thin:
+            fail(f'{theme}: the document is see-through at {len(thin)} of {len(pts)} points, e.g. {thin[0]}')
+    # no line under the horizontal icon bar: the last row of every top toolbar
+    # is the sheet, the same as the middle of the bar, wherever it is empty
+    for t in w.findChildren(QToolBar):
+        if not t.isVisible() or t.parent() is not w or w.toolBarArea(t) != Qt.TopToolBarArea:
+            continue
+        r = QRect(t.mapTo(w, QPoint(0, 0)), t.size())
+        for x in range(r.left() + 4, r.right() - 4, 11):
+            if t.childAt(t.mapFrom(w, QPoint(x, r.bottom()))) is not None \
+                    or t.childAt(t.mapFrom(w, QPoint(x, r.center().y()))) is not None:
+                continue
+            if img.pixel(x, r.bottom()) != img.pixel(x, r.center().y()):
+                fail(f'{theme}: a line under the icon bar {t.windowTitle()!r} at x={x}')
+                break
+    # menus and dialogs stay solid
+    pop = QMenu(w); pop.addAction('A solid menu'); pop.resize(200, 60)
+    pimg = QImage(pop.size(), QImage.Format_ARGB32_Premultiplied); pimg.fill(0)
+    pop.render(pimg, QPoint(0, 0))
+    if alpha(pimg, 100, 30) != 255:
+        fail(f'{theme}: a menu is see-through')
+    dlg = QDialog(w); edit = QLineEdit(dlg)
+    if m.flat_glass(edit, 'field') is not None:
+        fail(f'{theme}: a dialog is treated as glass')
+    # readable: every text colour over every layer, over white and black
+    g = m.glass_layers()
+    (sr, sa) = g['_sheet']
+    t = m.GLASS_TOKENS[theme]
+    if sa + 1e-9 < t['sheet'][1]:
+        fail(f'{theme}: the sheet is less solid than Jan chose')
+    text = m._glass_rgb(m.glass_text(theme)[0])
+    lay = {k: (m._glass_rgb(v[0]), v[1]) for k, v in t.items() if v[0]}
+    for behind in ((255, 255, 255), (0, 0, 0)):
+        base = m.glass_over(sr, sa, behind)
+        for stack in ([], [lay['panel']], [lay['panel'], lay['tab']],
+                      [lay['panel'], lay['tab-selected']], [lay['panel'], lay['field']]):
+            under = base
+            for c, a in stack:
+                under = m.glass_over(c, a, under)
+            if m.glass_contrast(text, under) < 4.5:
+                fail(f'{theme}: text under 4.5 to 1 over {behind} on {len(stack)} layer(s)')
+    m.glass_set(False)
+    for _ in range(10): app.processEvents()
+    if m.glass_painting():
+        fail(f'{theme}: glass did not go off when switched off')
+    after = sheets()
+    drift = [k for k in solid if k in after and solid[k] != after[k]]
+    if drift:
+        who = next(x for x in app.allWidgets() if id(x) == drift[0])
+        fail(f'{theme}: glass left {len(drift)} widget sheet(s) changed after it went off, e.g. {type(who).__name__} {who.objectName()!r}: {solid[drift[0]][:80]!r} -> {after[drift[0]][:80]!r}')
+    m.glass_save(True)              # back on for the next theme's round
+print(json.dumps(bad))
+'''
+    src = ROOT / "apps" / app / f"{app}.py"
+    doc = GLASS_DOCUMENT.get(app)
+    if doc is None:
+        return [f"{app}: GLASS_DOCUMENT does not say where its document is"]
+    r = subprocess.run([sys.executable, "-c", probe, str(src), app, doc],
+                       capture_output=True, text=True, timeout=600)
+    if r.returncode != 0:
+        tail = (r.stderr or r.stdout).strip().splitlines()[-3:]
+        return [f"{app}: glass --live probe failed: {' | '.join(tail)}"]
+    try:
+        return [f"{app}: {x}" for x in json.loads(r.stdout.strip().splitlines()[-1])]
+    except (ValueError, IndexError):
+        return [f"{app}: glass --live probe said nothing readable"]
+
+
 def live_menubar(app: str) -> tuple[list[str], str]:
     """The menu bar, under the style that actually takes it off us (JAN-218).
 
@@ -4342,6 +4548,8 @@ def main() -> int:
             notes = []
             for app in APPS:
                 faults += live(app)
+                if app in GLASS_APPS:
+                    faults += live_glass(app)
                 bad, note = live_menubar(app)
                 faults += bad
                 if note:

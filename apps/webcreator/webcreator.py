@@ -432,9 +432,11 @@ THEME_SETTINGS = _TOs.path.expanduser('~/.local/share/justapps/theme.json')
 #: What another kit may add to this one, and the only two places it may: a
 #: 'palette' hook is handed (palette, 'dark'|'light') on every apply and returns
 #: the palette to wear, and a 'menu' hook is handed each Appearance menu once it
-#: has its three modes. Empty in an app that carries nothing else; the glass kit
-#: (JAN-1138) adds one of each, for its text colours and its Glass switch.
-THEME_HOOKS = {'palette': [], 'menu': []}
+#: has its three modes, and a 'repolish' hook is called at the end of every
+#: `theme_repolish`. Empty in an app that carries nothing else; the glass kit
+#: (JAN-1138) adds one of each: its text colours, its Glass switch, and its rules
+#: on the end of the main window's sheet.
+THEME_HOOKS = {'palette': [], 'menu': [], 'repolish': []}
 
 #: Where Window comes from, in order of preference. Named separately because
 #: `theme_palette_from_scheme` also asks it "is there a window colour at all?",
@@ -857,6 +859,8 @@ def theme_repolish():
             continue                        # deleted underneath us mid-walk
         if sheet and sheet == before and 'palette(' in sheet:
             w.setStyleSheet(sheet)
+    for hook in THEME_HOOKS['repolish']:
+        hook()
 
 
 def theme_env_mode():
@@ -3509,22 +3513,28 @@ def glass_window_rules(win):
         f'{sel("QPushButton:disabled")}{{color:{_faint};}}')
 
 
-def _glass_own_window_sheet(win):
-    """Hang `glass_window_rules` on the end of the main window's own sheet,
-    whichever builder that is (`flat_dock_separators` in three of the four)."""
-    state = getattr(win, '_flat_state', None)
-    if state is None:
-        flat_restyle(win, lambda _w: '')
-        state = win._flat_state
-    build = state['build']
-    if getattr(build, '_glass', False):
-        return
+#: Where the glass rules start in the main window's sheet. Everything before it
+#: belongs to whoever set the sheet (`flat_dock_separators`, in three of the four).
+GLASS_MARK = '/* glass (JAN-1138) */'
 
-    def with_glass(w, _build=build):
-        return (_build(w) or '') + glass_window_rules(w)
-    with_glass._glass = True
-    state['build'] = with_glass
-    state['colours'] = None
+
+def _glass_own_window_sheet():
+    """Put `glass_window_rules` on the end of the main window's sheet, or take
+    them off, leaving the rest of the sheet exactly as its owner set it. Run
+    after every repolish, because an owner that sets the sheet again does not
+    know the rules are there."""
+    win = _GLASS['window']
+    if win is None:
+        return
+    try:
+        cur = win.styleSheet()
+    except RuntimeError:
+        return
+    base = cur.split(GLASS_MARK, 1)[0]
+    rules = glass_window_rules(win)
+    new = base + (GLASS_MARK + rules if rules else '')
+    if new != cur:
+        win.setStyleSheet(new)
 
 
 def _glass_palette_hook(pal, polarity):
@@ -3599,8 +3609,6 @@ def _glass_update():
         return                              # a backdrop change repaints itself
     _FLAT_GLASS['window'] = win if want else None
     _FLAT_GLASS['layers'] = glass_layers if want else {}
-    if want:
-        _glass_own_window_sheet(win)
     _FLAT_GLASS['gen'] += 1
     _GLASS['gen'] += 1
     follower = theme_follow_desktop()
@@ -4013,6 +4021,7 @@ def glass_prepare(app, photographing=False):
     if _glass_menu not in THEME_HOOKS['menu']:
         THEME_HOOKS['menu'].append(_glass_menu)
         THEME_HOOKS['palette'].append(_glass_palette_hook)
+        THEME_HOOKS['repolish'].append(_glass_own_window_sheet)
 
 
 def glass_install(win):

@@ -161,9 +161,11 @@ THEME_SETTINGS = _TOs.path.expanduser('~/.local/share/justapps/theme.json')
 #: What another kit may add to this one, and the only two places it may: a
 #: 'palette' hook is handed (palette, 'dark'|'light') on every apply and returns
 #: the palette to wear, and a 'menu' hook is handed each Appearance menu once it
-#: has its three modes. Empty in an app that carries nothing else; the glass kit
-#: (JAN-1138) adds one of each, for its text colours and its Glass switch.
-THEME_HOOKS = {'palette': [], 'menu': []}
+#: has its three modes, and a 'repolish' hook is called at the end of every
+#: `theme_repolish`. Empty in an app that carries nothing else; the glass kit
+#: (JAN-1138) adds one of each: its text colours, its Glass switch, and its rules
+#: on the end of the main window's sheet.
+THEME_HOOKS = {'palette': [], 'menu': [], 'repolish': []}
 
 #: Where Window comes from, in order of preference. Named separately because
 #: `theme_palette_from_scheme` also asks it "is there a window colour at all?",
@@ -586,6 +588,8 @@ def theme_repolish():
             continue                        # deleted underneath us mid-walk
         if sheet and sheet == before and 'palette(' in sheet:
             w.setStyleSheet(sheet)
+    for hook in THEME_HOOKS['repolish']:
+        hook()
 
 
 def theme_env_mode():
