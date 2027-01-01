@@ -63,6 +63,13 @@ THEME_LABELS = {'auto': 'Follow desktop', 'light': 'Light', 'dark': 'Dark'}
 #: argument as ~/.local/share/justapps/recents.json being one recents list.
 THEME_SETTINGS = _TOs.path.expanduser('~/.local/share/justapps/theme.json')
 
+#: What another kit may add to this one, and the only two places it may: a
+#: 'palette' hook is handed (palette, 'dark'|'light') on every apply and returns
+#: the palette to wear, and a 'menu' hook is handed each Appearance menu once it
+#: has its three modes. Empty in an app that carries nothing else; the glass kit
+#: (JAN-1138) adds one of each, for its text colours and its Glass switch.
+THEME_HOOKS = {'palette': [], 'menu': []}
+
 #: Where Window comes from, in order of preference. Named separately because
 #: `theme_palette_from_scheme` also asks it "is there a window colour at all?",
 #: and the two must not be able to disagree about the answer.
@@ -683,6 +690,8 @@ class _ThemeFollower(_TObject):
             pass                            # a hint, and a no-op on some platforms
         if pal is None:
             return
+        for hook in THEME_HOOKS['palette']:
+            pal = hook(pal, polarity)
         # Setting the same palette again would still raise
         # ApplicationPaletteChange, and every flat_restyle() in the app would
         # rebuild its stylesheet for nothing.
@@ -703,6 +712,14 @@ class _ThemeFollower(_TObject):
         # Not on the first one: that runs before any window exists.
         if not first:
             theme_repolish()
+
+
+    def reapply(self):
+        """Wear the palette again although the desktop has not moved: for a
+        'palette' hook whose answer has (THEME_HOOKS)."""
+        if self._wearing is not None:
+            self._wearing = ()
+        self.apply()
 
 
 def theme_follow_desktop(app=None):
@@ -768,6 +785,8 @@ def theme_menu(parent=None, title='&Appearance'):
     refresh()
     menu.aboutToShow.connect(refresh)
     menu.setToolTipsVisible(True)
+    for hook in THEME_HOOKS['menu']:
+        hook(menu)
     return menu
 
 
