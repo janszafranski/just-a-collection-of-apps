@@ -59,7 +59,20 @@ _REAL_ARGS = sys.argv[1:]
 sys.argv = ["build-webmanual", "--no-startup"]   # the app reads this to skip its Startup Assistant
 
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox   # noqa: E402
-from PySide6.QtCore import Qt                                      # noqa: E402
+from PySide6.QtCore import Qt, QSettings                           # noqa: E402
+
+# The guide photographs the app as a new user first opens it, so the app must
+# not read the settings of whoever runs this. WEBcreator keeps its window
+# geometry, dock layout, rulers, grid and How-to topic in QSettings, and the
+# guards write those: on 1 Jan 2027 the same tree gave two different workspace
+# pictures, depending on whether test_parity/test_chrome had run first in
+# check-all (JAN-1138). An empty settings folder of its own, every run.
+import tempfile as _tempfile                                       # noqa: E402
+_SETTINGS = _tempfile.mkdtemp(prefix="webmanual_settings_")
+import atexit as _atexit, shutil as _shutil                        # noqa: E402
+_atexit.register(_shutil.rmtree, _SETTINGS, True)
+for _fmt in (QSettings.NativeFormat, QSettings.IniFormat):
+    QSettings.setPath(_fmt, QSettings.UserScope, _SETTINGS)
 
 app = QApplication.instance() or QApplication([])
 
