@@ -321,7 +321,8 @@ APPS_META = [
                 "greeting cards and home packs, each opened for real at its own page size",
                 "Vector PDF export with PDF/X-style profiles; eBook export; Export as Picture",
                 "Glass, light or dark: the bars and panels frost the desktop behind them while "
-                "the page stays solid paper — off until you tick View ▸ Appearance ▸ Glass"],
+                "the page stays solid paper, the menus join in where the desktop frosts pop-ups, "
+                "and the window opens already glass — off until you tick View ▸ Appearance ▸ Glass"],
          based="PagePlus",
          grid=dict(dir="page", heading="Start from a template",
                    note="Ready-made designs — posters, flyers, menus, newsletters, business cards, "
@@ -366,8 +367,8 @@ APPS_META = [
                    "over the desktop's wallpaper; the page stays solid paper, and there is no line "
                    "under the icon bar."),
                   ("shot-page-glass-light.png", "Glass, light: the same window with Appearance set to "
-                   "Light, where the bars carry near-black text. Menus and dialogs stay solid in "
-                   "both.")],
+                   "Light, where the bars carry near-black text. Menus, pulldowns and tooltips are "
+                   "glass too where the desktop frosts pop-ups; dialogs stay solid in both.")],
          # `replaces=True`, unlike the drawing app's: this rebuild has taken
          # the plain menu name over from the Python build and hidden its entry
          # (`./install.sh --replace`, JAN-210). The build lines are its own —
