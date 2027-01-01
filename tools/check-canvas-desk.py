@@ -72,6 +72,11 @@ DESKS = {
 #: is defined inside the flat chrome kit and calls `flat_desk_colour` there, so a
 #: search for leftover calls has to skip it or it finds the kit every time.
 KIT_MARKS = ('# --- flat chrome kit', '# --- end flat chrome kit')
+#: The glass kit (JAN-1138) is stamped the same way, and its `glass_tints` names
+#: `flat_desk_colour` as the tint of the *chrome* desk under glass. It never
+#: reaches a canvas desk: the picture desks here stay solid and #303030 with
+#: glass on, which the live glass check in check-flat.py measures.
+GLASS_MARKS = ('# --- glass kit', '# --- end glass kit')
 
 #: Desks that still follow the desktop on purpose, per app, with the reason.
 #:
@@ -106,9 +111,9 @@ def own_code(text):
     """`text` with the flat chrome kit cut out, as a list of (lineno, line)."""
     out, inside = [], False
     for n, line in enumerate(text.splitlines(), 1):
-        if line.startswith(KIT_MARKS[0]):
+        if line.startswith((KIT_MARKS[0], GLASS_MARKS[0])):
             inside = True
-        elif line.startswith(KIT_MARKS[1]):
+        elif line.startswith((KIT_MARKS[1], GLASS_MARKS[1])):
             inside = False
             continue
         if not inside:

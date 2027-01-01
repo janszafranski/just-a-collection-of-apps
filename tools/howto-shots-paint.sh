@@ -23,7 +23,7 @@ rm -f "$OUT"/*.png
 for theme in light dark; do
   HOME="$SANDBOX/$theme" XDG_CONFIG_HOME="$SANDBOX/$theme/.config" \
   XDG_DATA_HOME="$SANDBOX/$theme/.local/share" \
-  JUSTA_THEME="$theme" QT_QPA_PLATFORM=offscreen \
+  JUSTA_THEME="$theme" JUSTA_GLASS=0 QT_QPA_PLATFORM=offscreen \
     python3 "$ROOT/apps/paint/paint.py" --no-startup --howto-shots "$OUT"
 done
 # Smaller files, same pixels, where optipng is installed.

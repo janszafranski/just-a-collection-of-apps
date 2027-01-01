@@ -361,6 +361,11 @@ shoot() {  # shoot <app> <dest dir> <out.png> <doc key or -> <extra shoot-on-ses
         # next one to grow an update check should be mute here without anyone
         # having to remember this line. See "The update badge" in the header.
         echo 'export JUSTAPPS_NO_UPDATE_CHECK=1'
+        # Glass (JAN-1138) is a setting in ~/.local/share/justapps/glass.json,
+        # which the farm does not copy; this says so outright, so a JUSTA_GLASS
+        # left in the caller's environment cannot turn it on either. The glass
+        # photographs are a separate, deliberate run: SHOOT_GLASS=1.
+        echo "export JUSTA_GLASS=${SHOOT_GLASS:-0}"
         printf 'exec "%s"' "$XDGS_BIN_DIR/$app"
         [ -n "$docpath" ] && printf ' "%s"' "$docpath"
         echo ' "$@"'

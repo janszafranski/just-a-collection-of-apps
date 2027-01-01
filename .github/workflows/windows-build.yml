@@ -113,6 +113,36 @@ jobs:
           }
           if ($failed.Count -gt 0) { exit 1 }
 
+      # Glass (JAN-1138): the one part of the glass kit that differs on Windows
+      # asks DWM for Mica. Start the four glass apps from source, on Windows'
+      # own platform (not offscreen) and with Glass switched on, and print what
+      # Windows answered. What the runner's desktop answers is reported, not
+      # judged -- nothing documents that a hosted runner can show Mica, so this
+      # proves the Windows path runs, not that anyone saw the glass. It fails
+      # only if the glass code itself raised.
+      - name: Glass on Windows' own desktop (report)
+        shell: pwsh
+        run: |
+          Write-Host "Windows $([System.Environment]::OSVersion.Version)"
+          $env:JUSTA_GLASS = '1'
+          $env:JUSTAPPS_NO_UPDATE_CHECK = '1'
+          Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue
+          $failed = @()
+          foreach ($app in 'webcreator', 'digitalartist', 'paint', 'movie') {
+            $log = "glass-$app.log"
+            $p = Start-Process -FilePath python -ArgumentList "apps\$app\$app.py" `
+                   -RedirectStandardError $log -RedirectStandardOutput "glass-$app.out" -PassThru
+            Start-Sleep -Seconds 25
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            Start-Sleep -Seconds 1
+            $text = Get-Content $log -Raw -ErrorAction SilentlyContinue
+            Write-Host "---- $app"
+            Write-Host $text
+            if ($text -match 'Traceback') { $failed += $app }
+            elseif ($text -notmatch 'glass: ') { Write-Host "::warning::$app printed no glass line" }
+          }
+          if ($failed.Count -gt 0) { Write-Host "::error::glass code raised in: $failed"; exit 1 }
+
       - name: Upload the .exe files as workflow artifacts
         uses: actions/upload-artifact@v4
         with:

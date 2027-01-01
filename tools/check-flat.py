@@ -2682,8 +2682,8 @@ def _glass_windows_ask(win, dark):
 
     `DwmExtendFrameIntoClientArea` with -1 margins lets DWM use the window's own
     alpha, and `DWMWA_SYSTEMBACKDROP_TYPE` = `DWMSBT_MAINWINDOW` puts Mica
-    behind it (Windows 11 build 22621 on). Asked again on every show and
-    activation: since Qt 6.10 Qt resets the frame margins to 0 whenever it
+    behind it (Windows 11 build 22621 on). Asked again on every show and every
+    time it comes to the front: since Qt 6.10 Qt resets the frame margins to 0 whenever it
     re-applies the window's flags (qwindowswindow.cpp).
     """
     import ctypes
@@ -2721,7 +2721,7 @@ def _glass_windows_ask(win, dark):
 
 
 class _GlassFrost(_GObject):
-    """Asks the desktop whether it frosts the window: on show, on activation, and
+    """Asks the desktop whether it frosts the window: on show, when it comes to the front, and
     whenever Hyprland re-reads its settings. Starts solid; turns frosted only on
     a clear answer. Hyprland's questions run off the main thread, so a desktop
     that does not answer never holds the window up."""
@@ -3124,7 +3124,7 @@ RATCHET = {
 #: that left tab bar is flattened on its own, without the studio bar's arrows.
 APPLIED = {
     "collectionofapps": {"list": 2, "tabs": 0, "toolbar": 1, "header": 2, "hint": 0, "card": 0, "swatch": 0, "desk": 0, "scroll": 1, "menubar": 0, "dock": 0},
-    "digitalartist": {"list": 2, "tabs": 0, "toolbar": 1, "header": 2, "hint": 0, "card": 0, "swatch": 3, "desk": 1, "scroll": 1, "menubar": 1, "dock": 0},
+    "digitalartist": {"list": 2, "tabs": 0, "toolbar": 1, "header": 2, "hint": 0, "card": 0, "swatch": 3, "desk": 2, "scroll": 1, "menubar": 1, "dock": 0},
     "draw": {"list": 3, "tabs": 1, "toolbar": 4, "header": 3, "hint": 2, "card": 1, "swatch": 4, "desk": 3, "scroll": 1, "menubar": 1, "dock": 3},
     "movie": {"list": 2, "tabs": 1, "toolbar": 2, "header": 2, "hint": 1, "card": 2, "swatch": 0, "desk": 6, "scroll": 1, "menubar": 1, "dock": 4},
     "pagecreator": {"list": 2, "tabs": 1, "toolbar": 11, "header": 1, "hint": 1, "card": 2, "swatch": 2, "desk": 5, "scroll": 1, "menubar": 1, "dock": 4},
@@ -3963,9 +3963,8 @@ GLASS_DOCUMENT = {
                   " w.view.viewport().size()))",
     "digitalartist": "(lambda r: QRect(w.canvas.mapTo(w, r.topLeft()), r.size()))"
                      "(QRectF(w.canvas._img_rect()).toRect().adjusted(1, 1, -1, -1))",
-    "paint": "(lambda c: QRect(c.mapTo(w, QPoint(0, 0)), QSize(int(c.img.width() * c.zoom),"
-             " int(c.img.height() * c.zoom))).intersected(QRect(c.parentWidget().mapTo(w,"
-             " QPoint(0, 0)), c.parentWidget().size())))(w.canvas)",
+    # the whole viewport: the picture and its #303030 desk both stay solid (JAN-757)
+    "paint": "(lambda v: QRect(v.mapTo(w, QPoint(0, 0)), v.size()))(w.canvas.parentWidget())",
     "movie": "(lambda v: QRect(v.mapTo(w, QPoint(0, 0)), v.size()))"
              "(w.video if w.video.isVisible() else w.still)",
 }

@@ -3945,8 +3945,8 @@ def _glass_windows_ask(win, dark):
 
     `DwmExtendFrameIntoClientArea` with -1 margins lets DWM use the window's own
     alpha, and `DWMWA_SYSTEMBACKDROP_TYPE` = `DWMSBT_MAINWINDOW` puts Mica
-    behind it (Windows 11 build 22621 on). Asked again on every show and
-    activation: since Qt 6.10 Qt resets the frame margins to 0 whenever it
+    behind it (Windows 11 build 22621 on). Asked again on every show and every
+    time it comes to the front: since Qt 6.10 Qt resets the frame margins to 0 whenever it
     re-applies the window's flags (qwindowswindow.cpp).
     """
     import ctypes
@@ -3984,7 +3984,7 @@ def _glass_windows_ask(win, dark):
 
 
 class _GlassFrost(_GObject):
-    """Asks the desktop whether it frosts the window: on show, on activation, and
+    """Asks the desktop whether it frosts the window: on show, when it comes to the front, and
     whenever Hyprland re-reads its settings. Starts solid; turns frosted only on
     a clear answer. Hyprland's questions run off the main thread, so a desktop
     that does not answer never holds the window up."""
