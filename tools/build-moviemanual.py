@@ -406,7 +406,10 @@ the ◐ button at the right-hand end of the menu bar, overrides it with <b>Light
 <b>Dark</b>, or goes back to <b>Follow desktop</b>.</p>
 <p>Below those three is <b>Glass</b>. With it ticked, the menu bar, the toolbars, the panels
 and the status bar become see-through, and the desktop frosts the wallpaper behind them, in
-light or dark glass to match. The video preview and the clips on the timeline stay solid. Menus, dialogs and pop-ups stay solid. Glass is off
+light or dark glass to match. The video preview and the clips on the timeline stay solid. Dialogs stay solid. Menus, right-click menus, drop-down lists and tooltips are glass too when the desktop
+frosts pop-up menus as well (on Hyprland, <code>decoration:blur:popups</code>); where it does not, and on
+Windows, they keep the solid look. The window opens already glass: MOVIEeditor remembers what the
+desktop said last time, and still asks it every time it opens. Glass is off
 until you tick it.</p>
 <p>The frost comes from the desktop, not from the app, so glass needs a desktop that frosts
 windows: Hyprland with frost allowed for this app, or Windows 11 version 22H2 or later with
