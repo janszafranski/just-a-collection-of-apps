@@ -2403,6 +2403,7 @@ def glass_window_rules(win):
         'QMainWindow::separator{background:transparent;}'
         'QMainWindow::separator:hover{background:palette(highlight);}'
         'QMainWindow > QToolBar{background:transparent;border:none;}'
+        'QMainWindow > QStatusBar{background:transparent;border:none;}'
         f'{panel}{{background:{g["panel"]};border:1px solid {g["panel-rim"]};'
         f'border-radius:{FLAT_GLASS_CARD_R}px;}}'
         '*[glassPanel="true"] QWidget{background:transparent;}'
@@ -3960,6 +3961,13 @@ GLASS_DOCUMENT = {
                   ".boundingRect().topLeft()), w.view.mapFromScene(w.view.page_rect())"
                   ".boundingRect().size()).intersected(QRect(w.view.viewport().mapTo(w, QPoint(0, 0)),"
                   " w.view.viewport().size()))",
+    "digitalartist": "(lambda r: QRect(w.canvas.mapTo(w, r.topLeft()), r.size()))"
+                     "(QRectF(w.canvas._img_rect()).toRect().adjusted(1, 1, -1, -1))",
+    "paint": "(lambda c: QRect(c.mapTo(w, QPoint(0, 0)), QSize(int(c.img.width() * c.zoom),"
+             " int(c.img.height() * c.zoom))).intersected(QRect(c.parentWidget().mapTo(w,"
+             " QPoint(0, 0)), c.parentWidget().size())))(w.canvas)",
+    "movie": "(lambda v: QRect(v.mapTo(w, QPoint(0, 0)), v.size()))"
+             "(w.video if w.video.isVisible() else w.still)",
 }
 
 
@@ -3980,7 +3988,7 @@ home = tempfile.mkdtemp(prefix='glass-live-')
 os.environ['HOME'] = home
 os.environ['XDG_CONFIG_HOME'] = os.path.join(home, 'config')
 os.environ.pop('HYPRLAND_INSTANCE_SIGNATURE', None)
-from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication, QMenu, QToolBar, QDialog, QLineEdit, QWidget
 src, name, doc = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -4018,7 +4026,7 @@ if 'Glass' not in [a.text() for a in menu.actions()]:
 elif next(a for a in menu.actions() if a.text() == 'Glass').isEnabled():
     fail('the Glass switch is enabled on a platform that cannot frost')
 
-MW = m.MainWindow
+MW = getattr(m, 'MainWindow', None) or m.Main
 if hasattr(MW, 'after_show'):
     MW.after_show = lambda self: None
 w = m.glass_install(MW())
@@ -4029,7 +4037,8 @@ if w.testAttribute(Qt.WA_TranslucentBackground):
     fail('solid mode: the window was made see-through with glass off')
 
 def sheets():
-    return {id(x): x.styleSheet() for x in app.allWidgets()}
+    # keyed on the widgets themselves, held, so no key can be a recycled id
+    return {x: x.styleSheet() for x in app.allWidgets()}
 
 def render():
     img = QImage(QWidget.size(w), QImage.Format_ARGB32_Premultiplied); img.fill(0)
@@ -4060,7 +4069,7 @@ for theme in ('dark', 'light'):
     # WEBcreator's style_separators): every panel is where it was, the same size
     now = docks()
     if now[1] != before[1] or [d[:2] for d in now[0]] != [d[:2] for d in before[0]] \
-            or any(abs(a - b) > 2 for d, e in zip(now[0], before[0])
+            or any(abs(a - b) > 2 for d, e in zip(now[0], before[0]) if d[1]
                    for a, b in zip(d[2], e[2])):
         gone = [(d, e[2]) for d, e in zip(docks()[0], before[0]) if d != e][:4]
         fail(f'{theme}: glass moved, hid or resized panels: {gone or "tab groups changed"}')
@@ -4079,7 +4088,7 @@ for theme in ('dark', 'light'):
         if d.isVisible() and not d.isFloating() and 'border-radius:%dpx' % m.FLAT_GLASS_CARD_R not in d.styleSheet():
             fail(f'{theme}: panel {d.windowTitle()!r} is not a glass card')
     # the document is solid
-    rect = eval(doc, {'w': w, 'QRect': QRect, 'QPoint': QPoint})
+    rect = eval(doc, {'w': w, 'QRect': QRect, 'QPoint': QPoint, 'QRectF': QRectF, 'QSize': QSize})
     if rect.isEmpty():
         fail(f'{theme}: the document has no area to measure')
     else:
@@ -4134,7 +4143,7 @@ for theme in ('dark', 'light'):
     after = sheets()
     drift = [k for k in solid if k in after and solid[k] != after[k]]
     if drift:
-        who = next(x for x in app.allWidgets() if id(x) == drift[0])
+        who = drift[0]
         fail(f'{theme}: glass left {len(drift)} widget sheet(s) changed after it went off, e.g. {type(who).__name__} {who.objectName()!r}: {solid[drift[0]][:80]!r} -> {after[drift[0]][:80]!r}')
     m.glass_save(True)              # back on for the next theme's round
 print(json.dumps(bad))

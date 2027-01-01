@@ -3666,6 +3666,7 @@ def glass_window_rules(win):
         'QMainWindow::separator{background:transparent;}'
         'QMainWindow::separator:hover{background:palette(highlight);}'
         'QMainWindow > QToolBar{background:transparent;border:none;}'
+        'QMainWindow > QStatusBar{background:transparent;border:none;}'
         f'{panel}{{background:{g["panel"]};border:1px solid {g["panel-rim"]};'
         f'border-radius:{FLAT_GLASS_CARD_R}px;}}'
         '*[glassPanel="true"] QWidget{background:transparent;}'

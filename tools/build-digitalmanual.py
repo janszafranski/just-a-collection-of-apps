@@ -938,11 +938,21 @@ put the whole painting in the window. To pan: drag with the <b>right button</b>,
 <p>{K('H')} and {K('V')} flip the <i>view</i> horizontally and vertically — the painter's
 trick of looking at a picture in a mirror to see what is wrong with the drawing. The
 painting itself is not changed and the keys toggle, so press again to come back.</p>"""),
-      ("Light and dark", f"""
-<p>The app follows the desktop's own light or dark scheme. <b>View ▸ Appearance</b>, or
-the ◐ button at the right-hand end of the menu bar, overrides it. The <i>canvas</i> is
-deliberately left alone: a painting is painted on paper, and the paper is the colour the
-painting says it is.</p>""")]))
+      ("Light, dark and glass", f"""
+<p>DIGITALartist follows the desktop's own light or dark scheme. <b>View ▸ Appearance</b>, or
+the ◐ button at the right-hand end of the menu bar, overrides it with <b>Light</b> or
+<b>Dark</b>, or goes back to <b>Follow desktop</b>. The <i>canvas</i> is deliberately left
+alone: a painting is painted on paper, and the paper is the colour the painting says it is.</p>
+<p>Below those three is <b>Glass</b>. With it ticked, the menu bar, the floating panels and
+the desk around the canvas become see-through, and the desktop frosts the wallpaper behind
+them, in light or dark glass to match. The canvas stays solid, exactly as it is painted. Menus, dialogs and pop-ups stay solid. Glass is off
+until you tick it.</p>
+<p>The frost comes from the desktop, not from the app, so glass needs a desktop that frosts
+windows: Hyprland with frost allowed for this app, or Windows 11 version 22H2 or later with
+<b>Settings ▸ Personalisation ▸ Colours ▸ Transparency effects</b> on. Anywhere else
+<b>Glass</b> is greyed out, the reason is written under it, and the window stays solid. If the
+desktop stops frosting while the app is open, the window turns solid by itself.</p>
+{note('Text on glass is kept readable: the app looks at your wallpaper and makes the glass more solid where a light or busy wallpaper would make the text hard to read. Switching Glass on takes effect the next time the app is opened; switching it off takes effect at once.')}""")]))
 
     ch.append(("Saving, Exporting and Undo", "", [
       ("The project format", f"""

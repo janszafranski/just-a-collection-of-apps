@@ -925,6 +925,20 @@ are zoomed in.</p>
 <p>So does <b>dragging with the right mouse button</b>, in any tool, and so does the middle button. The
 right button only pans once you have actually moved the mouse: a right-<i>click</i> that stays still opens
 the object menu exactly as it always did.</p>"""),
+      ("Light, dark and glass", f"""
+<p>WEBcreator follows the desktop's own light or dark scheme. <b>View ▸ Appearance</b>, or
+the ◐ button at the right-hand end of the menu bar, overrides it with <b>Light</b> or
+<b>Dark</b>, or goes back to <b>Follow desktop</b>.</p>
+<p>Below those three is <b>Glass</b>. With it ticked, the menu bar, the toolbars, the panels
+and the status bar become see-through, and the desktop frosts the wallpaper behind them, in
+light or dark glass to match. The page you are designing stays solid white paper. Menus, dialogs and pop-ups stay solid. Glass is off
+until you tick it.</p>
+<p>The frost comes from the desktop, not from the app, so glass needs a desktop that frosts
+windows: Hyprland with frost allowed for this app, or Windows 11 version 22H2 or later with
+<b>Settings ▸ Personalisation ▸ Colours ▸ Transparency effects</b> on. Anywhere else
+<b>Glass</b> is greyed out, the reason is written under it, and the window stays solid. If the
+desktop stops frosting while the app is open, the window turns solid by itself.</p>
+{note('Text on glass is kept readable: the app looks at your wallpaper and makes the glass more solid where a light or busy wallpaper would make the text hard to read. Switching Glass on takes effect the next time the app is opened; switching it off takes effect at once.')}"""),
       ("Rulers, grid and snapping", f"""
 <p>The <b>rulers</b> along the top and left show position in pixels. From the <b>View</b> menu you can toggle
 the rulers, a background <b>grid</b>, <b>snap to grid</b> and a <b>crosshair</b> that follows the cursor.
