@@ -434,6 +434,15 @@ THEME_LABELS = {'auto': 'Follow desktop', 'light': 'Light', 'dark': 'Dark'}
 #: argument as ~/.local/share/justapps/recents.json being one recents list.
 THEME_SETTINGS = _TOs.path.expanduser('~/.local/share/justapps/theme.json')
 
+#: What another kit may add to this one, and the only two places it may: a
+#: 'palette' hook is handed (palette, 'dark'|'light') on every apply and returns
+#: the palette to wear, and a 'menu' hook is handed each Appearance menu once it
+#: has its three modes, and a 'repolish' hook is called at the end of every
+#: `theme_repolish`. Empty in an app that carries nothing else; the glass kit
+#: (JAN-1138) adds one of each: its text colours, its Glass switch, and its rules
+#: on the end of the main window's sheet.
+THEME_HOOKS = {'palette': [], 'menu': [], 'repolish': []}
+
 #: Where Window comes from, in order of preference. Named separately because
 #: `theme_palette_from_scheme` also asks it "is there a window colour at all?",
 #: and the two must not be able to disagree about the answer.
@@ -855,6 +864,8 @@ def theme_repolish():
             continue                        # deleted underneath us mid-walk
         if sheet and sheet == before and 'palette(' in sheet:
             w.setStyleSheet(sheet)
+    for hook in THEME_HOOKS['repolish']:
+        hook()
 
 
 def theme_env_mode():
@@ -1054,6 +1065,8 @@ class _ThemeFollower(_TObject):
             pass                            # a hint, and a no-op on some platforms
         if pal is None:
             return
+        for hook in THEME_HOOKS['palette']:
+            pal = hook(pal, polarity)
         # Setting the same palette again would still raise
         # ApplicationPaletteChange, and every flat_restyle() in the app would
         # rebuild its stylesheet for nothing.
@@ -1074,6 +1087,14 @@ class _ThemeFollower(_TObject):
         # Not on the first one: that runs before any window exists.
         if not first:
             theme_repolish()
+
+
+    def reapply(self):
+        """Wear the palette again although the desktop has not moved: for a
+        'palette' hook whose answer has (THEME_HOOKS)."""
+        if self._wearing is not None:
+            self._wearing = ()
+        self.apply()
 
 
 def theme_follow_desktop(app=None):
@@ -1139,6 +1160,8 @@ def theme_menu(parent=None, title='&Appearance'):
     refresh()
     menu.aboutToShow.connect(refresh)
     menu.setToolTipsVisible(True)
+    for hook in THEME_HOOKS['menu']:
+        hook(menu)
     return menu
 
 
@@ -1268,6 +1291,9 @@ from PySide6.QtWidgets import (QAbstractScrollArea as _FQScrollArea,
 FLAT_R_FLUSH = 0
 FLAT_R_CARD = 6
 FLAT_R_PILL = 999
+#: A glass panel's corner (JAN-1134, PAGEdesigner's `kCardRadius`). Glass only:
+#: in solid mode nothing is drawn with it.
+FLAT_GLASS_CARD_R = 10
 
 #: How wide a scroll bar is, measured off the screenshot's own (`flat_scroll`).
 #: This is the room reserved for it, and never what is painted at rest.
@@ -1857,6 +1883,53 @@ class _FlatRestyler(_FQObject):
         return False
 
 
+#: Glass (JAN-1138). Empty, and never touched by anything in this kit, in solid
+#: mode -- which is every app that does not carry the glass kit
+#: (`tools/check-flat.py`'s GLASS), and every one that does until its window is
+#: really being frosted. The glass kit fills it: `window` is the one main window
+#: wearing glass, `layers` the rgba() of each glass layer in the current theme,
+#: (or a function returning them), and `gen` moves on every change so
+#: `flat_restyle` builds every sheet again.
+_FLAT_GLASS = {'gen': 0, 'window': None, 'layers': {}}
+
+
+def flat_glass(w, layer):
+    """The glass layer `layer` as a stylesheet colour, or None for solid.
+
+    None unless `w` sits in the window wearing glass. Dialogs, menus, pop-ups and
+    floating panels are windows of their own, so they answer None and stay solid,
+    which is what the glass rules ask for. 'clear' is a surface that paints
+    nothing of its own over the glass sheet.
+    """
+    win = _FLAT_GLASS['window']
+    if win is None or w is None:
+        return None
+    try:
+        if w.window() is not win:
+            return None
+    except RuntimeError:
+        return None
+    layers = _FLAT_GLASS['layers']
+    if callable(layers):                    # worked out on demand, for the scheme in force
+        layers = layers()
+    return layers.get(layer, 'transparent')
+
+
+def flat_glass_colour(w, layer):
+    """`flat_glass` as a QColor, for a surface that paints itself; None for solid.
+
+    'desk-own' is the desk for a surface that paints it with
+    `CompositionMode_Source`, replacing the sheet under it, rather than over it.
+    """
+    v = flat_glass(w, layer)
+    if v is None:
+        return None
+    if not v.startswith('rgba('):
+        return _FQColor(0, 0, 0, 0)
+    r, g, b, a = (int(x) for x in v[5:-1].split(','))
+    return _FQColor(r, g, b, a)
+
+
 def flat_restyle(w, build, anchor=None):
     """Set `build(w)` as w's stylesheet now, and again after every scheme change.
 
@@ -1924,7 +1997,7 @@ def flat_restyle(w, build, anchor=None):
     def apply():
         pal = _FQApp.palette()
         colours = (pal.color(_FQPalette.Window).rgb(),
-                   pal.color(_FQPalette.WindowText).rgb())
+                   pal.color(_FQPalette.WindowText).rgb(), _FLAT_GLASS['gen'])
         if state['busy'] or colours == state['colours']:
             return
         state['busy'] = True
@@ -1980,7 +2053,7 @@ def flat_desk(w, extra='', paper=None):
     the one that is not a white page.
     """
     def sheet(v):
-        desk = flat_desk_colour(v, paper).name()
+        desk = flat_glass(v, 'desk') or flat_desk_colour(v, paper).name()
         if isinstance(v, _FQScrollArea):
             return (f'QAbstractScrollArea{{background:{desk};border:none;'
                     f'border-radius:{FLAT_R_FLUSH}px;}}' + extra)
@@ -2031,6 +2104,9 @@ def flat_list(w, level=1, extra=''):
         body = flat_tone(level - 1)
         hover = flat_tone(level)
         chosen = flat_tone(level + 1)
+        if flat_glass(view, 'field'):       # a list on glass is a field on its card
+            body, hover, chosen = (flat_glass(view, 'field'), flat_glass(view, 'tab'),
+                                   flat_glass(view, 'tab-selected'))
         return (
             f'QAbstractScrollArea{{background:{body};border:none;}}'
             f'QAbstractItemView{{background:{body};border:none;outline:none;'
@@ -2100,8 +2176,8 @@ def flat_toolbar(w, level=FLAT_BAR_LEVEL, labels=None, extra=''):
                              else _FQt.ToolButtonIconOnly)
 
     def sheet(bar):
-        body = flat_tone(level - 1)
-        hover = flat_tone(level)
+        body = flat_glass(bar, 'clear') or flat_tone(level - 1)
+        hover = flat_glass(bar, 'tab-selected') or flat_tone(level)
         plate = flat_plate_colour(bar)
         plate_ink = flat_plate_ink(plate, bar)
         return (
@@ -2146,8 +2222,8 @@ def flat_hint(w, extra=''):
     name = _flat_id(w, 'flathint')
 
     def sheet(bar):
-        body = flat_bar_tone()
-        hover = flat_tone(FLAT_BAR_LEVEL)
+        body = flat_glass(bar, 'clear') or flat_bar_tone()
+        hover = flat_glass(bar, 'tab-selected') or flat_tone(FLAT_BAR_LEVEL)
         return (
             f'#{name}{{background:{body};border:none;'
             f'border-radius:{FLAT_R_FLUSH}px;}}'
@@ -2313,13 +2389,17 @@ def flat_menubar(w, level=FLAT_BAR_LEVEL, extra=''):
         ink = pal.color(_FQPalette.WindowText).name()
         sel = pal.color(_FQPalette.Highlight).name()
         sel_ink = pal.color(_FQPalette.HighlightedText).name()
+        # On glass the bar paints nothing and its pulldowns stay solid, so the
+        # bar's own two colours are the only ones that change.
+        bar_body = flat_glass(bar, 'clear') or body
+        bar_hover = flat_glass(bar, 'tab-selected') or hover
         bar.setStyleSheet(
-            f'QMenuBar{{background:{body};color:{ink};border:none;'
+            f'QMenuBar{{background:{bar_body};color:{ink};border:none;'
             f'border-radius:{FLAT_R_FLUSH}px;}}'
             f'QMenuBar::item{{background:transparent;color:{ink};border:none;'
             f'border-radius:{FLAT_R_CARD}px;padding:4px 9px;}}'
             f'QMenuBar::item:selected,QMenuBar::item:pressed{{'
-            f'background:{hover};}}'
+            f'background:{bar_hover};}}'
             f'QMenu{{background:{body};color:{ink};border:none;'
             f'border-radius:{FLAT_R_CARD}px;padding:4px;}}'
             f'QMenu::item{{background:transparent;color:{ink};border:none;'
@@ -2357,6 +2437,9 @@ def flat_tabs(w, level=1, extra=''):
         body = flat_tone(level - 1)
         hover = flat_tone(level)
         chosen = flat_tone(level + 1)
+        if flat_glass(bar, 'clear'):
+            body, hover, chosen = ('transparent', flat_glass(bar, 'tab'),
+                                   flat_glass(bar, 'tab-selected'))
         return (
             f'QTabBar{{background:{body};border:none;}}'
             f'QTabBar::tab{{background:transparent;border:none;margin:1px;'
@@ -2391,8 +2474,8 @@ def flat_header(w, level=FLAT_BAR_LEVEL, extra=''):
     name = _flat_id(w, 'flathdr')
 
     def sheet(hdr):
-        body = flat_tone(level - 1)
-        hover = flat_tone(level)
+        body = flat_glass(hdr, 'clear') or flat_tone(level - 1)
+        hover = flat_glass(hdr, 'tab-selected') or flat_tone(level)
         return (
             f'#{name}{{background:{body};border:none;'
             f'border-radius:{FLAT_R_FLUSH}px;}}'
@@ -2456,7 +2539,8 @@ def flat_card(w, level=3, extra=''):
     name = _flat_id(w, 'flatcard')
 
     def sheet(card):
-        return (f'#{name}{{background:{flat_tone(level - 1)};border:none;'
+        body = flat_glass(card, 'field') or flat_tone(level - 1)
+        return (f'#{name}{{background:{body};border:none;'
                 f'border-radius:{FLAT_R_CARD}px;}}' + extra)
 
     flat_restyle(w, sheet)
@@ -2884,11 +2968,15 @@ def flat_dock_titlebar(dock, title, win=None, level=1, show_title=True):
         # rather than as a bar sitting on it; the buttons only appear under the
         # pointer, which is how this look does hover everywhere else.
         body = flat_dock_body_tone(level)
-        return (f'#{name}{{background:{body.name()};border:none;}}'
+        fill, hover, pressed = body.name(), flat_step(body, 2).name(), flat_step(body, 3).name()
+        if flat_glass(b, 'clear'):          # the strip is the top of the panel's card
+            fill, hover, pressed = ('transparent', flat_glass(b, 'tab'),
+                                    flat_glass(b, 'tab-selected'))
+        return (f'#{name}{{background:{fill};border:none;}}'
                 f'#{name} QToolButton{{background:transparent;border:none;'
                 f'border-radius:{FLAT_R_CARD}px;}}'
-                f'#{name} QToolButton:hover{{background:{flat_step(body, 2).name()};}}'
-                f'#{name} QToolButton:pressed{{background:{flat_step(body, 3).name()};}}'
+                f'#{name} QToolButton:hover{{background:{hover};}}'
+                f'#{name} QToolButton:pressed{{background:{pressed};}}'
                 f'#{name} QToolButton::menu-indicator{{image:none;width:0;}}')
 
     flat_restyle(bar, sheet, anchor=dock)
@@ -2908,6 +2996,14 @@ def flat_dock_titlebar(dock, title, win=None, level=1, show_title=True):
         # whole subtree, and the next application sheet `flat_scroll` set took
         # the process down (segfault on the first dark -> light switch, measured
         # on all four Studio apps; see `flat_restyle` for the same trap).
+        card = flat_glass(d, 'panel')
+        if card:                            # a glass panel is a card on the sheet
+            return (f'QDockWidget#{dock_name}{{background:{card};'
+                    f'border:1px solid {flat_glass(d, "panel-rim")};'
+                    f'border-radius:{FLAT_GLASS_CARD_R}px;}}'
+                    f'QDockWidget#{dock_name} QScrollArea,'
+                    f'QDockWidget#{dock_name} QScrollArea > QWidget > QWidget'
+                    f'{{background:transparent;}}')
         return (f'QDockWidget#{dock_name}{{background:{flat_dock_body_tone(level).name()};}}'
                 f'QDockWidget#{dock_name} QScrollArea,'
                 f'QDockWidget#{dock_name} QScrollArea > QWidget > QWidget'
@@ -3012,7 +3108,8 @@ def flat_dock_separators(win, rung=FLAT_DOCK_GRIP_RUNG, extra=''):
     --live` is that measurement, kept.
     """
     def sheet(w):
-        return (f'QMainWindow::separator{{background:{flat_tone(rung)};'
+        grip = flat_glass(w, 'clear') or flat_tone(rung)
+        return (f'QMainWindow::separator{{background:{grip};'
                 f'border:none;width:{FLAT_DOCK_GRIP}px;'
                 f'height:{FLAT_DOCK_GRIP}px;}}'
                 f'QMainWindow::separator:hover{{background:palette(highlight);}}'
@@ -3034,12 +3131,962 @@ def flat_splitter(sp, rung=FLAT_DOCK_GRIP_RUNG, extra=''):
     name = _flat_id(sp, 'flatsplit')
 
     def sheet(s):
-        return (f'#{name}::handle{{background:{flat_tone(rung)};border:none;}}'
+        grip = flat_glass(s, 'clear') or flat_tone(rung)
+        return (f'#{name}::handle{{background:{grip};border:none;}}'
                 f'#{name}::handle:hover{{background:palette(highlight);}}' + extra)
 
     flat_restyle(sp, sheet)
     return sp
 # --- end flat chrome kit ------------------------------------------------------
+
+# --- glass kit -- generated by tools/check-flat.py --write ---------------------
+# Glass (JAN-1138): PAGEdesigner's glass (JAN-1123 to JAN-1136) in the four apps
+# that tint themselves from the wallpaper. Jan chose the look by eye on
+# PAGEdesigner (JAN-1134): strong glass, no grain. Route A (JAN-1124): the main
+# window is see-through and the *desktop* frosts what is behind it. The app never
+# paints frost of its own, so a see-through window is only readable while the
+# desktop is frosting it, and the app asks rather than assumes. Anything other
+# than a clear "frosted" is solid: not Hyprland or Windows, no answer, an answer
+# that does not parse. The failure direction is always today's look.
+#
+# Off by default. The setting is one file for the suite, one entry per app
+# (GLASS_SETTINGS); JUSTA_GLASS=1 or 0 forces it for one launch.
+#
+# What stays solid: the document (the app's own `glass_solid` surfaces), menus,
+# pop-ups, dialogs, floating panels, and every picture the app takes of itself.
+# The chrome surfaces themselves go glass through the flat kit's `flat_glass`.
+import json as _GJson, os as _GOs, socket as _GSocket, sys as _GSys
+import threading as _GThread
+from PySide6.QtCore import (QEvent as _GEvent, QFileSystemWatcher as _GWatcher,
+                            QObject as _GObject, QRectF as _GRectF, QSize as _GSize,
+                            QTimer as _GTimer, Qt as _GQt, Signal as _GSignal)
+from PySide6.QtGui import (QBrush as _GBrush, QColor as _GColor,
+                           QGuiApplication as _GGuiApp, QImage as _GImage,
+                           QLinearGradient as _GGradient, QPainter as _GPainter,
+                           QPalette as _GPalette, QPen as _GPen)
+from PySide6.QtWidgets import QApplication as _GApp
+
+#: The glass table, spec/glass-tokens.json: PAGEdesigner's §3.11 value for value,
+#: (tint, solidity) per layer and theme. `tools/check-flat.py` fails if the two
+#: disagree. None is "the live scheme's": see `glass_tints`.
+GLASS_TOKENS = {
+    'light': {
+        'sheet': ('#f6f0fa', 0.45), 'desk': ('#9690a0', 0.72),
+        'panel': ('#ffffff', 0.28), 'panel-rim': ('#ffffff', 0.71),
+        'tab': ('#ffffff', 0.16), 'tab-selected': ('#ffffff', 0.43),
+        'tab-border': ('#000000', 0.16), 'field': ('#ffffff', 0.35),
+        'edge': ('#ffffff', 0.71), 'text': ('#000000', 1),
+        'text-muted': ('#000000', 1), 'text-faint': ('#565656', 1),
+    },
+    'dark': {
+        'sheet': ('#181320', 0.25), 'desk': ('#0f0c14', 0.56),
+        'panel': ('#ffffff', 0.06), 'panel-rim': ('#ffffff', 0.24),
+        'tab': ('#ffffff', 0.05), 'tab-selected': ('#ffffff', 0.13),
+        'tab-border': ('#ffffff', 0.11), 'field': ('#000000', 0.20),
+        'edge': ('#ffffff', 0.35), 'text': (None, 1),
+        'text-muted': (None, 1), 'text-faint': ('#6e6e6e', 1),
+    },
+}
+
+#: The window's rim (PAGEdesigner's `App::Glass`): 1.5px, corner 18, full
+#: strength at the top, 55% of it a quarter of the way down, 35% at the bottom.
+GLASS_RIM_W = 1.5
+GLASS_RIM_R = 18
+GLASS_RIM_FADE = (0.55, 0.35)
+
+#: §8's 4.5 to 1 for text, aimed at 4.6 so the desktop's rounding cannot take it
+#: under; and the wallpaper averaged in 32px cells, finer than the frost.
+GLASS_TEXT_TARGET = 4.6
+GLASS_CELL_PX = 32
+GLASS_MICA_BUILD = 22621
+
+GLASS_SETTINGS = _GOs.path.expanduser('~/.local/share/justapps/glass.json')
+
+_GLASS = {
+    'app': '', 'photographing': False, 'assume_desktop': False,
+    'window': None, 'see_through': False, 'frosted': False,
+    'why': 'not asked yet', 'watch': None, 'backdrop_watch': None,
+    'backdrop': [(255, 255, 255), (0, 0, 0)], 'backdrop_from': 'the worst case',
+    'gen': 0, 'cache': None,
+}
+
+
+def _glass_log(text):
+    if _GOs.environ.get('JUSTA_GLASS') is not None:
+        print(f'glass: {text}', file=_GSys.stderr)
+
+
+# ------------------------------------------------------------------ the switch
+
+def glass_saved(app=None):
+    """What the settings file says for `app`; False when it says nothing."""
+    try:
+        with open(GLASS_SETTINGS, encoding='utf-8') as fh:
+            return bool(_GJson.load(fh).get('apps', {}).get(app or _GLASS['app'], False))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def glass_wanted(app=None):
+    """Glass asked for: JUSTA_GLASS for one launch, else the settings file. Off by default."""
+    forced = (_GOs.environ.get('JUSTA_GLASS') or '').strip().lower()
+    if forced in ('1', 'on', 'true'):
+        return True
+    if forced in ('0', 'off', 'false'):
+        return False
+    return glass_saved(app)
+
+
+def glass_save(on, app=None):
+    """Remember the switch for `app`, leaving the other apps' entries alone."""
+    app = app or _GLASS['app']
+    try:
+        with open(GLASS_SETTINGS, encoding='utf-8') as fh:
+            data = _GJson.load(fh)
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    data.setdefault('apps', {})[app] = bool(on)
+    try:
+        _GOs.makedirs(_GOs.path.dirname(GLASS_SETTINGS), exist_ok=True)
+        tmp = GLASS_SETTINGS + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as fh:
+            _GJson.dump(data, fh, indent=1, sort_keys=True)
+        _GOs.replace(tmp, GLASS_SETTINGS)
+    except OSError:
+        pass
+
+
+def glass_why_unavailable():
+    """Why this run could not have glass even switched on; '' when it could."""
+    if _GLASS['photographing']:
+        return 'the window is being photographed'
+    platform = _GGuiApp.platformName()
+    if platform not in ('wayland', 'windows') and not _GLASS['assume_desktop']:
+        return f'the {platform} platform has no desktop to frost the window'
+    return ''
+
+
+def glass_painting():
+    """Whether the main window is wearing glass right now."""
+    return _FLAT_GLASS['window'] is not None
+
+
+def glass_switch_state():
+    """(enabled, ticked, note) for the Glass switch in every Appearance menu."""
+    why = glass_why_unavailable()
+    if why:
+        return False, False, f'Glass is not available: {why}'
+    on = glass_wanted()
+    if not on:
+        return True, False, ''
+    if not _GLASS['see_through']:
+        return True, True, 'Glass starts the next time the app is opened'
+    if not _GLASS['frosted']:
+        return True, True, f'Solid for now: {_GLASS["why"]}'
+    return True, True, ''
+
+
+def glass_set(on):
+    """The Glass switch: remember it, and wear it or drop it now where that can be done."""
+    glass_save(on)
+    _glass_update()
+
+
+def _glass_menu(menu):
+    menu.addSeparator()
+    act = menu.addAction('Glass')
+    act.setCheckable(True)
+    act.setToolTip('See-through bars and panels, frosted by the desktop; '
+                   'the document stays solid')
+    note = menu.addAction('')
+    note.setEnabled(False)
+
+    def refresh():
+        enabled, ticked, text = glass_switch_state()
+        act.blockSignals(True)
+        act.setEnabled(enabled)
+        act.setChecked(ticked)
+        act.blockSignals(False)
+        note.setText(text)
+        note.setVisible(bool(text))
+
+    act.toggled.connect(glass_set)
+    menu.aboutToShow.connect(refresh)
+    refresh()
+
+
+# ------------------------------------------------------------- readability
+
+def _glass_linear(c):
+    c /= 255.0
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def glass_luminance(rgb):
+    r, g, b = rgb[:3]
+    return 0.2126 * _glass_linear(r) + 0.7152 * _glass_linear(g) + 0.0722 * _glass_linear(b)
+
+
+def glass_contrast(a, b):
+    la, lb = glass_luminance(a), glass_luminance(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def glass_over(top, alpha, under):
+    """`top` at `alpha` painted over the opaque `under`, on the 0-255 values."""
+    return tuple(alpha * t + (1 - alpha) * u for t, u in zip(top[:3], under[:3]))
+
+
+def _glass_gain(x, k):
+    """Hyprland's blurprepare contrast, on one 0-1 channel."""
+    x = min(1.0, max(0.0, x))
+    upper = x >= 0.5
+    y = 1.0 - x if upper else x
+    a = 0.5 * (2.0 * y) ** k
+    return 1.0 - a if upper else a
+
+
+def glass_backdrop(cells, finish):
+    """Every colour the frost can put behind the window, from the wallpaper's cells.
+
+    PAGEdesigner's `backdrop()`: the lightest, darkest and most colourful cells,
+    each run through Hyprland's finish (`contrast`, `brightness`, `vibrancy`, in
+    the order its shaders apply them) with the saturation boost at none, half and
+    all of it. No cells or no finish: the worst there is, white and black.
+    """
+    if not cells or not finish:
+        return [(255, 255, 255), (0, 0, 0)]
+    contrast, brightness, vibrancy = finish
+    each = 12
+    by_lum = sorted(cells, key=glass_luminance)
+    picked = by_lum[:each] + by_lum[-each:]
+    picked += sorted(cells, key=lambda c: -_GColor(*c).hslSaturationF())[:each]
+    out = []
+    for cell in picked:
+        r, g, b = (_glass_gain(v / 255.0, contrast) * max(1.0, brightness) for v in cell)
+        prepared = _GColor.fromRgbF(min(1.0, r), min(1.0, g), min(1.0, b))
+        h, s, l, _a = prepared.getHslF()
+        k = min(1.0, brightness)
+        for boost in (0.0, 0.5, 1.0):
+            vivid = _GColor.fromHslF(max(0.0, h), min(1.0, s + boost * max(0.0, vibrancy)), l)
+            out.append((vivid.redF() * 255 * k, vivid.greenF() * 255 * k,
+                        vivid.blueF() * 255 * k))
+    return out
+
+
+def glass_sheet_floor(tint, chosen, layers, texts, behind):
+    """The least solidity, from `chosen` up in hundredths, at which every text
+    colour reads at GLASS_TEXT_TARGET on every layer stack, over every backdrop
+    colour. 1.0 if nothing short of solid does (PAGEdesigner's `sheetFloor`)."""
+    def passes(a):
+        for b in behind:
+            base = glass_over(tint, a, b)
+            for stack in layers:
+                under = base
+                for col, alpha in stack:
+                    under = glass_over(col, alpha, under)
+                if any(glass_contrast(t, under) < GLASS_TEXT_TARGET for t in texts):
+                    return False
+        return True
+    step = int(-(-(min(1.0, max(0.0, chosen)) * 100 - 1e-3) // 1))
+    for n in range(step, 100):
+        if passes(n / 100.0):
+            return n / 100.0
+    return 1.0
+
+
+def _glass_rgb(name):
+    c = _GColor(name)
+    return (c.red(), c.green(), c.blue())
+
+
+def glass_theme():
+    return 'dark' if flat_is_dark() else 'light'
+
+
+def glass_tints(pal=None):
+    """The sheet's and the desk's tints: the live scheme's window and desk tones.
+
+    The one place this differs from PAGEdesigner, decided on WEBcreator
+    (JAN-1138). PAGEdesigner's two tints are literals taken from Jan's
+    wallpaper; these apps already tint every surface from the desktop's scheme,
+    which is itself made from the wallpaper. So glass keeps that: the sheet is
+    the window's own tone and the desk the desk's, at the table's solidities. The
+    bars, panels and desk then follow a wallpaper change in glass exactly as they
+    do in solid mode.
+    """
+    return flat_ladder_base(), flat_desk_colour()
+
+
+def glass_text(theme=None):
+    """(text, faint) as '#rrggbb' for the glass window in `theme`."""
+    theme = theme or glass_theme()
+    t = GLASS_TOKENS[theme]
+    text = t['text'][0] or _FQApp.palette().color(_GPalette.WindowText).name()
+    return text, t['text-faint'][0]
+
+
+def glass_layers():
+    """{layer: 'rgba(...)'} in the current theme, for `flat_glass`; cached.
+
+    The sheet is the table's solidity or the readability floor for the
+    wallpaper behind the window, whichever is more solid; the desk is never
+    less solid than the sheet. The desk is painted *over* the sheet here (it
+    is a scroll area's viewport) but must look as if it replaced it, so its
+    colour is the one that, over the sheet, gives the desk.
+    """
+    theme = glass_theme()
+    sheet_tint, desk_tint = glass_tints()
+    text, _faint = glass_text(theme)
+    key = (theme, sheet_tint.rgb(), desk_tint.rgb(), text, _GLASS['gen'])
+    cache = _GLASS['cache']
+    if cache is not None and cache[0] == key:
+        return cache[1]
+    t = GLASS_TOKENS[theme]
+    lay = {k: (_glass_rgb(v[0]), v[1]) for k, v in t.items() if v[0]}
+    stacks = [[], [lay['panel']], [lay['panel'], lay['tab']],
+              [lay['panel'], lay['tab-selected']], [lay['panel'], lay['field']]]
+    s_rgb = (sheet_tint.red(), sheet_tint.green(), sheet_tint.blue())
+    s_a = glass_sheet_floor(s_rgb, t['sheet'][1], stacks, [_glass_rgb(text)],
+                            _GLASS['backdrop'])
+    d_a = max(t['desk'][1], s_a)
+    d_rgb = (desk_tint.red(), desk_tint.green(), desk_tint.blue())
+    # Over the sheet, a colour c at alpha o gives alpha 1-(1-o)(1-s); solve for
+    # the desk's alpha d and its colour (premultiplied), then clamp.
+    o = 1.0 if s_a >= 1 else 1 - (1 - d_a) / (1 - s_a)
+    if o <= 0:
+        over_desk = (d_rgb, 0.0)
+    else:
+        under = (1 - o) * s_a
+        over_desk = (tuple(min(255.0, max(0.0, (d_a * d - under * s) / o))
+                           for d, s in zip(d_rgb, s_rgb)), o)
+
+    def rgba(rgb, a):
+        return 'rgba(%d,%d,%d,%d)' % (round(rgb[0]), round(rgb[1]), round(rgb[2]),
+                                      round(a * 255))
+    out = {name: rgba(*v) for name, v in lay.items()
+           if name not in ('text', 'text-muted', 'text-faint')}
+    out['clear'] = 'transparent'
+    out['desk'] = rgba(*over_desk)
+    out['desk-own'] = rgba(d_rgb, d_a)
+    out['sheet'] = rgba(s_rgb, s_a)
+    out['_sheet'] = (s_rgb, s_a)
+    out['_desk'] = (d_rgb, d_a)
+    _GLASS['cache'] = (key, out)
+    return out
+
+
+def glass_panel(w):
+    """Mark `w`, a panel that is not a QDockWidget -- DIGITALartist's floating
+    pods -- as a glass card: `panel` with its rim, its contents on the card."""
+    w.setProperty('glassPanel', True)
+    return w
+
+
+def glass_window_rules(win):
+    """The glass window's own rules for what Qt's style, or an app's own sheet,
+    would otherwise fill solid: the window's own background, fields, buttons,
+    text panes, the plain toolbars, and the panels `glass_panel` marks.
+
+    In the main window's stylesheet, which is where a rule can reach every one
+    of them, and scoped to the window's own panels, toolbars, status bar and
+    central widget: a dialog is a child of the main window too, so a bare
+    `QLineEdit` rule would reach into every dialog it opens. A palette would
+    not do it -- Qt's stylesheet machinery puts a styled widget's palette back
+    on every polish, and the main window wears a sheet.
+    """
+    if flat_glass(win, 'clear') is None:
+        return ''
+    central = win.centralWidget()
+    if central is not None and not central.property('glassChrome'):
+        central.setProperty('glassChrome', True)
+    scopes = ['QMainWindow > QDockWidget', 'QMainWindow > QToolBar',
+              'QMainWindow > QStatusBar', '*[glassChrome="true"]',
+              '*[glassPanel="true"]']
+
+    def sel(what):
+        return ','.join(f'{sc} {what}' for sc in scopes)
+    # A marked panel's own id rule (DIGITALartist's `#pod`) outranks an
+    # attribute alone, so each one is named by its id as well.
+    panel = ','.join(['*[glassPanel="true"]'] + sorted(
+        {f'#{p.objectName()}[glassPanel="true"]' for p in win.findChildren(_FQWidget)
+         if p.property('glassPanel') and p.objectName()}))
+    g = glass_layers()
+    text, _faint = glass_text()
+    return (
+        'QMainWindow{background:transparent;}'
+        'QMainWindow::separator{background:transparent;}'
+        'QMainWindow::separator:hover{background:palette(highlight);}'
+        'QMainWindow > QToolBar{background:transparent;border:none;}'
+        'QMainWindow > QStatusBar{background:transparent;border:none;}'
+        f'{panel}{{background:{g["panel"]};border:1px solid {g["panel-rim"]};'
+        f'border-radius:{FLAT_GLASS_CARD_R}px;}}'
+        '*[glassPanel="true"] QWidget{background:transparent;}'
+        f'{sel("QLineEdit")},{sel("QComboBox")}'
+        f'{{background:{g["field"]};border:none;border-radius:{FLAT_R_CARD}px;'
+        f'padding:2px 4px;color:{text};}}'
+        # A spin box keeps its border: styling one takes Qt's arrows away.
+        f'{sel("QAbstractSpinBox")}{{background:{g["field"]};color:{text};}}'
+        f'{sel("QTextEdit")},{sel("QPlainTextEdit")}'
+        f'{{background:{g["field"]};border:none;color:{text};}}'
+        f'{sel("QPushButton")}{{background:{g["tab"]};border:1px solid {g["tab-border"]};'
+        f'border-radius:{FLAT_R_CARD}px;padding:3px 10px;color:{text};}}'
+        f'{sel("QPushButton:hover")},{sel("QPushButton:checked")},{sel("QPushButton:pressed")}'
+        f'{{background:{g["tab-selected"]};}}'
+        f'{sel("QPushButton:disabled")}{{color:{_faint};}}')
+
+
+#: Where the glass rules start in the main window's sheet. Everything before it
+#: belongs to whoever set the sheet (`flat_dock_separators`, in three of the four).
+GLASS_MARK = '/* glass (JAN-1138) */'
+
+
+def _glass_own_window_sheet():
+    """Put `glass_window_rules` on the end of the main window's sheet, or take
+    them off, leaving the rest of the sheet exactly as its owner set it. Run
+    after every repolish, because an owner that sets the sheet again does not
+    know the rules are there."""
+    win = _GLASS['window']
+    if win is None:
+        return
+    try:
+        cur = win.styleSheet()
+    except RuntimeError:
+        return
+    base = cur.split(GLASS_MARK, 1)[0]
+    rules = glass_window_rules(win)
+    new = base + (GLASS_MARK + rules if rules else '')
+    if new != cur:
+        win.setStyleSheet(new)
+
+
+def _glass_palette_hook(pal, polarity):
+    """Glass text colours, only while the window wears glass (§3.11's text rows)."""
+    if not glass_painting():
+        return pal
+    t = GLASS_TOKENS['dark' if polarity == 'dark' else 'light']
+    pal = _GPalette(pal)
+    if t['text'][0]:
+        ink = _GColor(t['text'][0])
+        for grp in (_GPalette.Active, _GPalette.Inactive):
+            for role in (_GPalette.WindowText, _GPalette.Text, _GPalette.ButtonText,
+                         _GPalette.PlaceholderText):
+                pal.setColor(grp, role, ink)
+    faint = _GColor(t['text-faint'][0])
+    for role in (_GPalette.WindowText, _GPalette.Text, _GPalette.ButtonText):
+        pal.setColor(_GPalette.Disabled, role, faint)
+    return pal
+
+
+# ---------------------------------------------------------------- painting
+
+class _GlassSheet(_GObject):
+    """Paints the main window's own surface: the one sheet over the whole of it,
+    replacing what was there, and the rim on top -- or, while the window is
+    see-through but not frosted, the window's own colour, solid."""
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == _GEvent.Paint and obj is _GLASS['window']:
+            p = _GPainter(obj)
+            p.setCompositionMode(_GPainter.CompositionMode_Source)
+            if glass_painting():
+                (r, g, b), a = glass_layers()['_sheet']
+                p.fillRect(obj.rect(), _GColor(int(r), int(g), int(b), round(a * 255)))
+                edge = _GColor(GLASS_TOKENS[glass_theme()]['edge'][0])
+                edge.setAlphaF(GLASS_TOKENS[glass_theme()]['edge'][1])
+                p.setCompositionMode(_GPainter.CompositionMode_SourceOver)
+                fade = _GGradient(0, 0, 0, obj.height())
+                for at, k in ((0.0, 1.0), (0.25, GLASS_RIM_FADE[0]), (1.0, GLASS_RIM_FADE[1])):
+                    c = _GColor(edge)
+                    c.setAlphaF(edge.alphaF() * k)
+                    fade.setColorAt(at, c)
+                p.setRenderHint(_GPainter.Antialiasing, True)
+                p.setPen(_GPen(_GBrush(fade), GLASS_RIM_W))
+                p.setBrush(_GQt.NoBrush)
+                p.drawRoundedRect(_GRectF(obj.rect()).adjusted(1, 1, -1, -1),
+                                  GLASS_RIM_R, GLASS_RIM_R)
+            else:
+                p.fillRect(obj.rect(), _FQApp.palette().color(_GPalette.Window))
+            p.end()
+        return False
+
+
+def glass_solid(w):
+    """Mark `w` as part of the document: it keeps painting itself solid on glass.
+
+    For the app's own document surfaces -- the web page, the canvas, the video
+    preview, the clips -- which paint themselves and so need nothing but to keep
+    `autoFillBackground` and their own paint. Recorded so the tests can find
+    every one and check it is still solid on glass.
+    """
+    w.setProperty('glassSolid', True)
+    return w
+
+
+def _glass_update():
+    """Wear glass or drop it, after anything it depends on has moved."""
+    win = _GLASS['window']
+    want = (win is not None and _GLASS['see_through'] and _GLASS['frosted']
+            and glass_wanted())
+    if want == glass_painting():
+        return                              # a backdrop change repaints itself
+    _FLAT_GLASS['window'] = win if want else None
+    _FLAT_GLASS['layers'] = glass_layers if want else {}
+    _FLAT_GLASS['gen'] += 1
+    _GLASS['gen'] += 1
+    follower = theme_follow_desktop()
+    if follower is not None:
+        follower.reapply()                  # the text colours; repolishes as well
+    theme_repolish()
+    if win is not None:
+        win.update()
+    _glass_log('painting glass' if want else 'solid')
+
+
+# ---------------------------------------------------- asking the desktop
+
+def glass_hypr_dir():
+    """Hyprland's socket directory for this session; '' when it is not Hyprland."""
+    run = _GOs.environ.get('XDG_RUNTIME_DIR', '')
+    sig = _GOs.environ.get('HYPRLAND_INSTANCE_SIGNATURE', '')
+    if not run or not sig or '/' in sig:
+        return ''
+    return _GOs.path.join(run, 'hypr', sig)
+
+
+def glass_hypr_ask(request, folder=None, timeout=0.5):
+    """One question on Hyprland's request socket; the answer, or None."""
+    folder = folder or glass_hypr_dir()
+    if not folder:
+        return None
+    try:
+        with _GSocket.socket(_GSocket.AF_UNIX, _GSocket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            s.connect(_GOs.path.join(folder, '.socket.sock'))
+            s.sendall(request.encode())
+            out = b''
+            while True:
+                part = s.recv(65536)
+                if not part:
+                    break
+                out += part
+            return out.decode('utf-8', 'replace') or None
+    except (OSError, ValueError):
+        return None
+
+
+def _glass_json(text):
+    try:
+        out = _GJson.loads(text)
+    except (TypeError, ValueError):
+        return None
+    return out
+
+
+def glass_find_window(clients, pid, title):
+    """This window's address in Hyprland's `j/clients`: this process and this
+    title, or failing that this process's largest window. '' if none."""
+    best, area = '', -1
+    for c in _glass_json(clients) or []:
+        if not isinstance(c, dict) or c.get('pid') != pid or not c.get('address'):
+            continue
+        if title and c.get('title') == title:
+            return c['address']
+        size = c.get('size') or [0, 0]
+        if size[0] * size[1] > area:
+            best, area = c['address'], size[0] * size[1]
+    return best
+
+
+def _glass_bool(text, key):
+    o = _glass_json(text)
+    if not isinstance(o, dict):
+        return None
+    v = o.get(key)
+    if isinstance(v, bool):
+        return v
+    v = o.get('value', v)
+    return v if isinstance(v, bool) else None
+
+
+def glass_judge(blur, no_blur, opaque):
+    """(frosted, why) from `getoption decoration:blur:enabled`, `getprop no_blur`
+    and `getprop opaque`: frosted only when all three say so."""
+    o = _glass_json(blur)
+    if isinstance(o, dict) and isinstance(o.get('bool'), bool):
+        on = o['bool']
+    elif isinstance(o, dict) and isinstance(o.get('int'), int):
+        on = o['int'] != 0
+    else:
+        return False, 'the desktop did not say whether frost is on'
+    if not on:
+        return False, 'the desktop has frost switched off'
+    nb = _glass_bool(no_blur, 'no_blur')
+    if nb is None:
+        return False, 'the desktop did not say whether it frosts this window'
+    if nb:
+        return False, 'the desktop does not frost this window'
+    op = _glass_bool(opaque, 'opaque')
+    if op is None:
+        return False, 'the desktop did not say whether this window is forced opaque'
+    if op:
+        return False, 'the desktop forces this window opaque'
+    return True, 'the desktop frosts this window'
+
+
+def glass_judge_windows(build, effects, asked=False, extend=0, backdrop=0):
+    """(frosted, why) from Windows' answers, PAGEdesigner's `judgeWindows`.
+    `effects` is Transparency effects: True, False or None for unknown."""
+    if not build:
+        return False, 'Windows did not say which version it is'
+    if build < GLASS_MICA_BUILD:
+        return False, (f'this Windows (build {build}) cannot frost a window; that needs '
+                       f'Windows 11 22H2, build {GLASS_MICA_BUILD}, or later')
+    if effects is None:
+        return False, 'Windows did not say whether transparency effects are on'
+    if not effects:
+        return False, 'transparency effects are off in Windows Settings'
+    if not asked:
+        return True, 'Windows can frost this window'
+    if extend != 0:
+        return False, ('Windows would not take the window\'s frame over its whole area '
+                       f'(0x{extend & 0xffffffff:08x})')
+    if backdrop != 0:
+        return False, f'Windows would not put Mica behind this window (0x{backdrop & 0xffffffff:08x})'
+    return True, 'Windows frosts this window'
+
+
+def _glass_finish(folder):
+    """Hyprland's (contrast, brightness, vibrancy), or None if any is not read."""
+    out = []
+    for name in ('contrast', 'brightness', 'vibrancy'):
+        o = _glass_json(glass_hypr_ask(f'j/getoption decoration:blur:{name}', folder))
+        if not isinstance(o, dict):
+            return None
+        v = o.get('float', o.get('int'))
+        if not isinstance(v, (int, float)) or isinstance(v, bool):
+            return None
+        out.append(float(v))
+    return tuple(out)
+
+
+# --- the only part that differs between Linux and Windows ---------------------
+
+def _glass_windows_transparency():
+    """Settings > Personalisation > Colours > Transparency effects: True, False or None.
+
+    Microsoft documents this setting only as WinRT's
+    `UISettings.AdvancedEffectsEnabled`, which a PyInstaller build cannot call
+    without a WinRT binding. This reads the value that setting writes,
+    HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize
+    \\EnableTransparency, which Microsoft does not document; anything but a clear
+    1 or 0 is "not known", and not known is solid.
+    """
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize') as k:
+            v, _t = winreg.QueryValueEx(k, 'EnableTransparency')
+        return {1: True, 0: False}.get(v)
+    except (ImportError, OSError):
+        return None
+
+
+def _glass_windows_ask(win, dark):
+    """Ask DWM for Mica behind the whole window; (frosted, why). Windows only.
+
+    `DwmExtendFrameIntoClientArea` with -1 margins lets DWM use the window's own
+    alpha, and `DWMWA_SYSTEMBACKDROP_TYPE` = `DWMSBT_MAINWINDOW` puts Mica
+    behind it (Windows 11 build 22621 on). Asked again on every show and every
+    time it comes to the front: since Qt 6.10 Qt resets the frame margins to 0 whenever it
+    re-applies the window's flags (qwindowswindow.cpp).
+    """
+    import ctypes
+    build = getattr(_GSys.getwindowsversion(), 'build', 0)
+    effects = _glass_windows_transparency()
+    asked, extend, backdrop = False, 0, 0
+    if win.testAttribute(_GQt.WA_TranslucentBackground) and build >= GLASS_MICA_BUILD \
+            and effects:
+        asked = True
+        try:
+            dwm = ctypes.windll.dwmapi
+            hwnd = ctypes.c_void_p(int(win.winId()))
+            on = ctypes.c_int(1 if dark else 0)
+            dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(on), ctypes.sizeof(on))
+
+            class _Margins(ctypes.Structure):
+                _fields_ = [('l', ctypes.c_int), ('r', ctypes.c_int),
+                            ('t', ctypes.c_int), ('b', ctypes.c_int)]
+            whole = _Margins(-1, -1, -1, -1)
+            extend = dwm.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(whole))
+            mica = ctypes.c_int(2)
+            backdrop = (dwm.DwmSetWindowAttribute(hwnd, 38, ctypes.byref(mica),
+                                                  ctypes.sizeof(mica))
+                        if extend == 0 else -1)
+            if extend == 0 and backdrop != 0:   # half done is undone
+                none = _Margins(0, 0, 0, 0)
+                dwm.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(none))
+        except (AttributeError, OSError, ValueError) as e:
+            return False, f'Windows did not take the request ({e})'
+    _glass_log(f'Windows build {build}, transparency effects {effects}, asked {asked}, '
+               f'extend 0x{extend & 0xffffffff:08x}, backdrop 0x{backdrop & 0xffffffff:08x}')
+    return glass_judge_windows(build, effects, asked, extend, backdrop)
+
+# --- end of the part that differs ---------------------------------------------
+
+
+class _GlassFrost(_GObject):
+    """Asks the desktop whether it frosts the window: on show, when it comes to the front, and
+    whenever Hyprland re-reads its settings. Starts solid; turns frosted only on
+    a clear answer. Hyprland's questions run off the main thread, so a desktop
+    that does not answer never holds the window up."""
+    answered = _GSignal(bool, str, object)
+    reloaded = _GSignal()
+
+    def __init__(self, win):
+        super().__init__(win)
+        self._win = win
+        self._dir = glass_hypr_dir()
+        self._title = ''
+        self._round = 0
+        self._busy = False
+        self._again = _GTimer(self)
+        self._again.setSingleShot(True)
+        self._again.setInterval(0)
+        self._again.timeout.connect(self._begin)
+        self.answered.connect(self._settle)
+        self.reloaded.connect(self.check)
+        win.installEventFilter(self)
+        if self._dir:
+            _GThread.Thread(target=self._listen, daemon=True).start()
+
+    def check(self):
+        self._again.start()
+
+    def eventFilter(self, obj, ev):
+        if obj is self._win and ev.type() in (_GEvent.Show, _GEvent.WindowActivate):
+            self.check()
+        return False
+
+    def _begin(self):
+        if _GGuiApp.platformName() == 'windows':
+            frosted, why = _glass_windows_ask(self._win, flat_is_dark())
+            self._settle(frosted, why, (self._round, None))
+            return
+        if not self._dir:
+            self._settle(False, 'the desktop is not Hyprland or Windows', (self._round, None))
+            return
+        self._round += 1
+        self._title = self._win.windowTitle()
+        _GThread.Thread(target=self._ask, args=(self._round,), daemon=True).start()
+
+    def _ask(self, rnd):
+        folder, pid = self._dir, _GOs.getpid()
+        address = ''
+        for _ in range(15):                 # a window is listed once it is mapped
+            clients = glass_hypr_ask('j/clients', folder)
+            if clients is None:
+                self.answered.emit(False, 'the desktop did not answer', (rnd, None))
+                return
+            address = glass_find_window(clients, pid, self._title)
+            if address:
+                break
+            _GThread.Event().wait(0.2)
+        if not address:
+            self.answered.emit(False, 'the desktop does not list this window', (rnd, None))
+            return
+        blur = glass_hypr_ask('j/getoption decoration:blur:enabled', folder)
+        nb = glass_hypr_ask(f'j/getprop address:{address} no_blur', folder)
+        op = glass_hypr_ask(f'j/getprop address:{address} opaque', folder)
+        if None in (blur, nb, op):
+            self.answered.emit(False, 'the desktop did not answer', (rnd, None))
+            return
+        frosted, why = glass_judge(blur, nb, op)
+        finish = _glass_finish(folder) if frosted else None
+        self.answered.emit(frosted, why, (rnd, finish))
+
+    def _settle(self, frosted, why, answer):
+        rnd, finish = answer
+        if rnd != self._round:
+            return                          # an older question, overtaken
+        changed = frosted != _GLASS['frosted'] or why != _GLASS['why']
+        _GLASS['frosted'], _GLASS['why'] = frosted, why
+        if changed:
+            _glass_log(('frosted' if frosted else 'solid') + f' -- {why}')
+        bw = _GLASS['backdrop_watch']
+        if bw is not None and frosted:
+            bw.set_finish(finish)
+        _glass_update()
+
+    def _listen(self):
+        """Hyprland's event socket: a settings re-read can take the frost away."""
+        try:
+            with _GSocket.socket(_GSocket.AF_UNIX, _GSocket.SOCK_STREAM) as s:
+                s.connect(_GOs.path.join(self._dir, '.socket2.sock'))
+                buf = b''
+                while True:
+                    part = s.recv(4096)
+                    if not part:
+                        return
+                    buf += part
+                    while b'\n' in buf:
+                        line, buf = buf.split(b'\n', 1)
+                        if line.startswith(b'configreloaded>>'):
+                            self.reloaded.emit()
+        except (OSError, RuntimeError):
+            return
+
+
+def glass_wallpaper_path(config_home=None):
+    """The desktop shell's wallpaper (illogical-impulse's `background.wallpaperPath`,
+    a video's thumbnail for a video); '' when the shell or the key is not there."""
+    home = config_home or _GOs.environ.get('XDG_CONFIG_HOME') or _GOs.path.expanduser('~/.config')
+    try:
+        with open(_GOs.path.join(home, 'illogical-impulse', 'config.json'), encoding='utf-8') as fh:
+            bg = _GJson.load(fh).get('background', {})
+    except (OSError, ValueError, AttributeError):
+        return ''
+    path = bg.get('wallpaperPath') or ''
+    if path.lower().endswith(('.mp4', '.webm', '.mkv', '.avi', '.mov')):
+        return bg.get('thumbnailPath') or ''
+    return path
+
+
+def glass_wallpaper_cells(path, screen):
+    """The wallpaper as the screen shows it -- cover and crop -- in GLASS_CELL_PX cells."""
+    img = _GImage(path)
+    if img.isNull() or screen.isEmpty():
+        return []
+    cells = _GSize(max(1, screen.width() // GLASS_CELL_PX), max(1, screen.height() // GLASS_CELL_PX))
+    cov = img.scaled(cells, _GQt.KeepAspectRatioByExpanding, _GQt.SmoothTransformation)
+    crop = cov.copy((cov.width() - cells.width()) // 2, (cov.height() - cells.height()) // 2,
+                    cells.width(), cells.height()).convertToFormat(_GImage.Format_RGB32)
+    out = []
+    for y in range(crop.height()):
+        for x in range(crop.width()):
+            c = _GColor(crop.pixel(x, y))
+            out.append((c.red(), c.green(), c.blue()))
+    return out
+
+
+class _GlassBackdrop(_GObject):
+    """Keeps the backdrop the readability floor is worked out against current:
+    the wallpaper from the shell's settings, measured off the main thread, again
+    when the settings file, the picture, or the frost's finish changes."""
+    measured = _GSignal(object, str)
+
+    def __init__(self, win):
+        super().__init__(win)
+        self._win = win
+        self._finish = None
+        self._cells, self._from = [], ''
+        self._watch = _GWatcher(self)
+        self._watch.fileChanged.connect(self._bump)
+        self._watch.directoryChanged.connect(self._bump)
+        self._settle = _GTimer(self)
+        self._settle.setSingleShot(True)
+        self._settle.setInterval(300)
+        self._settle.timeout.connect(self.reload)
+        self.measured.connect(self._apply)
+        self.reload()
+
+    def _bump(self, *_):
+        self._settle.start()
+
+    def set_finish(self, finish):
+        if finish != self._finish:
+            self._finish = finish
+            self._publish()
+
+    def reload(self):
+        home = _GOs.environ.get('XDG_CONFIG_HOME') or _GOs.path.expanduser('~/.config')
+        settings = _GOs.path.join(home, 'illogical-impulse', 'config.json')
+        path = glass_wallpaper_path(home)
+        want = {p for p in (settings, _GOs.path.dirname(settings), path) if p and _GOs.path.exists(p)}
+        have = set(self._watch.files()) | set(self._watch.directories())
+        for gone in have - want:
+            self._watch.removePath(gone)
+        for fresh in want - have:
+            self._watch.addPath(fresh)
+        screen = (self._win.screen() or _GGuiApp.primaryScreen())
+        size = screen.size() * screen.devicePixelRatio() if screen is not None else _GSize()
+        if not path:
+            self._apply([], 'no wallpaper in the shell\'s settings')
+            return
+        _GThread.Thread(target=lambda: self.measured.emit(
+            glass_wallpaper_cells(path, size), path), daemon=True).start()
+
+    def _apply(self, cells, source):
+        self._cells, self._from = cells, source
+        self._publish()
+
+    def _publish(self):
+        _GLASS['backdrop'] = glass_backdrop(self._cells, self._finish)
+        _GLASS['backdrop_from'] = (self._from if self._cells and self._finish
+                                   else f'the worst case ({self._from or "no wallpaper"}'
+                                        f'{"" if self._finish else ", frost finish not read"})')
+        _GLASS['gen'] += 1
+        _glass_log(f'backdrop from {_GLASS["backdrop_from"]}')
+        if glass_painting():
+            _FLAT_GLASS['gen'] += 1
+            theme_repolish()
+            self._win.update()
+
+
+# ------------------------------------------------------------------ set-up
+
+def glass_prepare(app, photographing=False):
+    """Call once, after the QApplication and before the main window: names the
+    app's entry in the settings file and puts the Glass switch beside Light /
+    Dark / Follow desktop in every Appearance menu."""
+    _GLASS['app'] = app
+    _GLASS['photographing'] = bool(photographing)
+    if _glass_menu not in THEME_HOOKS['menu']:
+        THEME_HOOKS['menu'].append(_glass_menu)
+        THEME_HOOKS['palette'].append(_glass_palette_hook)
+        THEME_HOOKS['repolish'].append(_glass_own_window_sheet)
+
+
+def glass_install(win):
+    """Make `win` see-through if glass is wanted and could work, before it is shown.
+
+    Decided once: a window can only be made see-through before its native window
+    exists. Otherwise it is left exactly as it is today, and switching Glass on
+    says it starts at the next launch.
+    """
+    _GLASS['window'] = win
+    if not glass_wanted():
+        _GLASS['why'] = 'glass is off'
+        return win
+    why = glass_why_unavailable()
+    if why or win.internalWinId():
+        _GLASS['why'] = why or 'the window already existed'
+        _glass_log(f'solid -- {_GLASS["why"]}')
+        return win
+    win.setAttribute(_GQt.WA_TranslucentBackground, True)
+    _GLASS['see_through'] = True
+    win._glass_sheet = _GlassSheet(win)
+    win.installEventFilter(win._glass_sheet)
+    _GLASS['backdrop_watch'] = _GlassBackdrop(win)
+    _GLASS['watch'] = _GlassFrost(win)
+    return win
+
+
+def glass_assume_frosted_for_tests(win, frosted=True):
+    """Tests only: an offscreen window that is see-through and 'frosted'."""
+    _GLASS['assume_desktop'] = True
+    if not _GLASS['see_through']:
+        win.setAttribute(_GQt.WA_TranslucentBackground, True)
+        _GLASS['see_through'] = True
+        _GLASS['window'] = win
+        win._glass_sheet = _GlassSheet(win)
+        win.installEventFilter(win._glass_sheet)
+    _GLASS['frosted'] = frosted
+    _GLASS['why'] = 'assumed by a test'
+    _glass_update()
+# --- end glass kit -------------------------------------------------------------
 
 # --- control hints kit -- generated by tools/check-hints.py --write -----------
 # Hover hints (JAN-724, JAN-727). Jan, 16 December: *"there are no (or very
@@ -4793,6 +5840,7 @@ class Pod(QFrame):
         super().__init__(parent)
         self.setObjectName('pod')
         self.setFrameShape(QFrame.NoFrame)
+        glass_panel(self)                   # a card on glass (JAN-1138)
         lay = QVBoxLayout(self); lay.setContentsMargins(8, 6, 8, 8); lay.setSpacing(5)
         hdr = QLabel(title); hdr.setObjectName('podhdr')
         flat_header(hdr)
@@ -4949,8 +5997,17 @@ class Canvas(QWidget):
         # The desk around the canvas: chrome, so the desktop's own grey
         # rather than a fixed #1a1c1f. The canvas itself is below and is
         # whatever colour the painting says it is.
-        p.fillRect(self.rect(), flat_desk_colour(self))
         r = self._img_rect()
+        desk = flat_glass_colour(self, 'desk-own')
+        if desk is not None:
+            # Glass (JAN-1138): the desk replaces the sheet, and the painting
+            # keeps a solid ground, so a see-through layer never shows the desktop.
+            p.setCompositionMode(QPainter.CompositionMode_Source)
+            p.fillRect(self.rect(), desk)
+            p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+            p.fillRect(r, flat_desk_colour(self))
+        else:
+            p.fillRect(self.rect(), flat_desk_colour(self))
         p.save()
         if self.flip_h or self.flip_v:
             p.translate(r.center())
@@ -5914,7 +6971,11 @@ def main():
     # keep it filled (JAN-206). Without this every palette() reference in the
     # app resolves to Fusion grey under Hyprland, whatever the session is wearing.
     theme_follow_desktop(app)
-    w = Main()
+    # Glass (JAN-1138): off unless switched on, and never in a picture the app
+    # takes of itself. Decided before the window is shown, because a window can
+    # only be made see-through before its native window exists.
+    glass_prepare('digitalartist', photographing='--howto-shots' in sys.argv)
+    w = glass_install(Main())
     args = [a for a in sys.argv[1:] if not a.startswith('-')]
     if args and os.path.isfile(args[0]) and args[0].endswith(NATIVE_EXT):
         w.load_path(args[0])

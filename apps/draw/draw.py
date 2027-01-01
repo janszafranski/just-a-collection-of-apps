@@ -580,6 +580,15 @@ THEME_LABELS = {'auto': 'Follow desktop', 'light': 'Light', 'dark': 'Dark'}
 #: argument as ~/.local/share/justapps/recents.json being one recents list.
 THEME_SETTINGS = _TOs.path.expanduser('~/.local/share/justapps/theme.json')
 
+#: What another kit may add to this one, and the only two places it may: a
+#: 'palette' hook is handed (palette, 'dark'|'light') on every apply and returns
+#: the palette to wear, and a 'menu' hook is handed each Appearance menu once it
+#: has its three modes, and a 'repolish' hook is called at the end of every
+#: `theme_repolish`. Empty in an app that carries nothing else; the glass kit
+#: (JAN-1138) adds one of each: its text colours, its Glass switch, and its rules
+#: on the end of the main window's sheet.
+THEME_HOOKS = {'palette': [], 'menu': [], 'repolish': []}
+
 #: Where Window comes from, in order of preference. Named separately because
 #: `theme_palette_from_scheme` also asks it "is there a window colour at all?",
 #: and the two must not be able to disagree about the answer.
@@ -1001,6 +1010,8 @@ def theme_repolish():
             continue                        # deleted underneath us mid-walk
         if sheet and sheet == before and 'palette(' in sheet:
             w.setStyleSheet(sheet)
+    for hook in THEME_HOOKS['repolish']:
+        hook()
 
 
 def theme_env_mode():
@@ -1200,6 +1211,8 @@ class _ThemeFollower(_TObject):
             pass                            # a hint, and a no-op on some platforms
         if pal is None:
             return
+        for hook in THEME_HOOKS['palette']:
+            pal = hook(pal, polarity)
         # Setting the same palette again would still raise
         # ApplicationPaletteChange, and every flat_restyle() in the app would
         # rebuild its stylesheet for nothing.
@@ -1220,6 +1233,14 @@ class _ThemeFollower(_TObject):
         # Not on the first one: that runs before any window exists.
         if not first:
             theme_repolish()
+
+
+    def reapply(self):
+        """Wear the palette again although the desktop has not moved: for a
+        'palette' hook whose answer has (THEME_HOOKS)."""
+        if self._wearing is not None:
+            self._wearing = ()
+        self.apply()
 
 
 def theme_follow_desktop(app=None):
@@ -1285,6 +1306,8 @@ def theme_menu(parent=None, title='&Appearance'):
     refresh()
     menu.aboutToShow.connect(refresh)
     menu.setToolTipsVisible(True)
+    for hook in THEME_HOOKS['menu']:
+        hook(menu)
     return menu
 
 
@@ -1414,6 +1437,9 @@ from PySide6.QtWidgets import (QAbstractScrollArea as _FQScrollArea,
 FLAT_R_FLUSH = 0
 FLAT_R_CARD = 6
 FLAT_R_PILL = 999
+#: A glass panel's corner (JAN-1134, PAGEdesigner's `kCardRadius`). Glass only:
+#: in solid mode nothing is drawn with it.
+FLAT_GLASS_CARD_R = 10
 
 #: How wide a scroll bar is, measured off the screenshot's own (`flat_scroll`).
 #: This is the room reserved for it, and never what is painted at rest.
@@ -2003,6 +2029,53 @@ class _FlatRestyler(_FQObject):
         return False
 
 
+#: Glass (JAN-1138). Empty, and never touched by anything in this kit, in solid
+#: mode -- which is every app that does not carry the glass kit
+#: (`tools/check-flat.py`'s GLASS), and every one that does until its window is
+#: really being frosted. The glass kit fills it: `window` is the one main window
+#: wearing glass, `layers` the rgba() of each glass layer in the current theme,
+#: (or a function returning them), and `gen` moves on every change so
+#: `flat_restyle` builds every sheet again.
+_FLAT_GLASS = {'gen': 0, 'window': None, 'layers': {}}
+
+
+def flat_glass(w, layer):
+    """The glass layer `layer` as a stylesheet colour, or None for solid.
+
+    None unless `w` sits in the window wearing glass. Dialogs, menus, pop-ups and
+    floating panels are windows of their own, so they answer None and stay solid,
+    which is what the glass rules ask for. 'clear' is a surface that paints
+    nothing of its own over the glass sheet.
+    """
+    win = _FLAT_GLASS['window']
+    if win is None or w is None:
+        return None
+    try:
+        if w.window() is not win:
+            return None
+    except RuntimeError:
+        return None
+    layers = _FLAT_GLASS['layers']
+    if callable(layers):                    # worked out on demand, for the scheme in force
+        layers = layers()
+    return layers.get(layer, 'transparent')
+
+
+def flat_glass_colour(w, layer):
+    """`flat_glass` as a QColor, for a surface that paints itself; None for solid.
+
+    'desk-own' is the desk for a surface that paints it with
+    `CompositionMode_Source`, replacing the sheet under it, rather than over it.
+    """
+    v = flat_glass(w, layer)
+    if v is None:
+        return None
+    if not v.startswith('rgba('):
+        return _FQColor(0, 0, 0, 0)
+    r, g, b, a = (int(x) for x in v[5:-1].split(','))
+    return _FQColor(r, g, b, a)
+
+
 def flat_restyle(w, build, anchor=None):
     """Set `build(w)` as w's stylesheet now, and again after every scheme change.
 
@@ -2070,7 +2143,7 @@ def flat_restyle(w, build, anchor=None):
     def apply():
         pal = _FQApp.palette()
         colours = (pal.color(_FQPalette.Window).rgb(),
-                   pal.color(_FQPalette.WindowText).rgb())
+                   pal.color(_FQPalette.WindowText).rgb(), _FLAT_GLASS['gen'])
         if state['busy'] or colours == state['colours']:
             return
         state['busy'] = True
@@ -2126,7 +2199,7 @@ def flat_desk(w, extra='', paper=None):
     the one that is not a white page.
     """
     def sheet(v):
-        desk = flat_desk_colour(v, paper).name()
+        desk = flat_glass(v, 'desk') or flat_desk_colour(v, paper).name()
         if isinstance(v, _FQScrollArea):
             return (f'QAbstractScrollArea{{background:{desk};border:none;'
                     f'border-radius:{FLAT_R_FLUSH}px;}}' + extra)
@@ -2177,6 +2250,9 @@ def flat_list(w, level=1, extra=''):
         body = flat_tone(level - 1)
         hover = flat_tone(level)
         chosen = flat_tone(level + 1)
+        if flat_glass(view, 'field'):       # a list on glass is a field on its card
+            body, hover, chosen = (flat_glass(view, 'field'), flat_glass(view, 'tab'),
+                                   flat_glass(view, 'tab-selected'))
         return (
             f'QAbstractScrollArea{{background:{body};border:none;}}'
             f'QAbstractItemView{{background:{body};border:none;outline:none;'
@@ -2246,8 +2322,8 @@ def flat_toolbar(w, level=FLAT_BAR_LEVEL, labels=None, extra=''):
                              else _FQt.ToolButtonIconOnly)
 
     def sheet(bar):
-        body = flat_tone(level - 1)
-        hover = flat_tone(level)
+        body = flat_glass(bar, 'clear') or flat_tone(level - 1)
+        hover = flat_glass(bar, 'tab-selected') or flat_tone(level)
         plate = flat_plate_colour(bar)
         plate_ink = flat_plate_ink(plate, bar)
         return (
@@ -2292,8 +2368,8 @@ def flat_hint(w, extra=''):
     name = _flat_id(w, 'flathint')
 
     def sheet(bar):
-        body = flat_bar_tone()
-        hover = flat_tone(FLAT_BAR_LEVEL)
+        body = flat_glass(bar, 'clear') or flat_bar_tone()
+        hover = flat_glass(bar, 'tab-selected') or flat_tone(FLAT_BAR_LEVEL)
         return (
             f'#{name}{{background:{body};border:none;'
             f'border-radius:{FLAT_R_FLUSH}px;}}'
@@ -2459,13 +2535,17 @@ def flat_menubar(w, level=FLAT_BAR_LEVEL, extra=''):
         ink = pal.color(_FQPalette.WindowText).name()
         sel = pal.color(_FQPalette.Highlight).name()
         sel_ink = pal.color(_FQPalette.HighlightedText).name()
+        # On glass the bar paints nothing and its pulldowns stay solid, so the
+        # bar's own two colours are the only ones that change.
+        bar_body = flat_glass(bar, 'clear') or body
+        bar_hover = flat_glass(bar, 'tab-selected') or hover
         bar.setStyleSheet(
-            f'QMenuBar{{background:{body};color:{ink};border:none;'
+            f'QMenuBar{{background:{bar_body};color:{ink};border:none;'
             f'border-radius:{FLAT_R_FLUSH}px;}}'
             f'QMenuBar::item{{background:transparent;color:{ink};border:none;'
             f'border-radius:{FLAT_R_CARD}px;padding:4px 9px;}}'
             f'QMenuBar::item:selected,QMenuBar::item:pressed{{'
-            f'background:{hover};}}'
+            f'background:{bar_hover};}}'
             f'QMenu{{background:{body};color:{ink};border:none;'
             f'border-radius:{FLAT_R_CARD}px;padding:4px;}}'
             f'QMenu::item{{background:transparent;color:{ink};border:none;'
@@ -2503,6 +2583,9 @@ def flat_tabs(w, level=1, extra=''):
         body = flat_tone(level - 1)
         hover = flat_tone(level)
         chosen = flat_tone(level + 1)
+        if flat_glass(bar, 'clear'):
+            body, hover, chosen = ('transparent', flat_glass(bar, 'tab'),
+                                   flat_glass(bar, 'tab-selected'))
         return (
             f'QTabBar{{background:{body};border:none;}}'
             f'QTabBar::tab{{background:transparent;border:none;margin:1px;'
@@ -2537,8 +2620,8 @@ def flat_header(w, level=FLAT_BAR_LEVEL, extra=''):
     name = _flat_id(w, 'flathdr')
 
     def sheet(hdr):
-        body = flat_tone(level - 1)
-        hover = flat_tone(level)
+        body = flat_glass(hdr, 'clear') or flat_tone(level - 1)
+        hover = flat_glass(hdr, 'tab-selected') or flat_tone(level)
         return (
             f'#{name}{{background:{body};border:none;'
             f'border-radius:{FLAT_R_FLUSH}px;}}'
@@ -2602,7 +2685,8 @@ def flat_card(w, level=3, extra=''):
     name = _flat_id(w, 'flatcard')
 
     def sheet(card):
-        return (f'#{name}{{background:{flat_tone(level - 1)};border:none;'
+        body = flat_glass(card, 'field') or flat_tone(level - 1)
+        return (f'#{name}{{background:{body};border:none;'
                 f'border-radius:{FLAT_R_CARD}px;}}' + extra)
 
     flat_restyle(w, sheet)
@@ -3030,11 +3114,15 @@ def flat_dock_titlebar(dock, title, win=None, level=1, show_title=True):
         # rather than as a bar sitting on it; the buttons only appear under the
         # pointer, which is how this look does hover everywhere else.
         body = flat_dock_body_tone(level)
-        return (f'#{name}{{background:{body.name()};border:none;}}'
+        fill, hover, pressed = body.name(), flat_step(body, 2).name(), flat_step(body, 3).name()
+        if flat_glass(b, 'clear'):          # the strip is the top of the panel's card
+            fill, hover, pressed = ('transparent', flat_glass(b, 'tab'),
+                                    flat_glass(b, 'tab-selected'))
+        return (f'#{name}{{background:{fill};border:none;}}'
                 f'#{name} QToolButton{{background:transparent;border:none;'
                 f'border-radius:{FLAT_R_CARD}px;}}'
-                f'#{name} QToolButton:hover{{background:{flat_step(body, 2).name()};}}'
-                f'#{name} QToolButton:pressed{{background:{flat_step(body, 3).name()};}}'
+                f'#{name} QToolButton:hover{{background:{hover};}}'
+                f'#{name} QToolButton:pressed{{background:{pressed};}}'
                 f'#{name} QToolButton::menu-indicator{{image:none;width:0;}}')
 
     flat_restyle(bar, sheet, anchor=dock)
@@ -3054,6 +3142,14 @@ def flat_dock_titlebar(dock, title, win=None, level=1, show_title=True):
         # whole subtree, and the next application sheet `flat_scroll` set took
         # the process down (segfault on the first dark -> light switch, measured
         # on all four Studio apps; see `flat_restyle` for the same trap).
+        card = flat_glass(d, 'panel')
+        if card:                            # a glass panel is a card on the sheet
+            return (f'QDockWidget#{dock_name}{{background:{card};'
+                    f'border:1px solid {flat_glass(d, "panel-rim")};'
+                    f'border-radius:{FLAT_GLASS_CARD_R}px;}}'
+                    f'QDockWidget#{dock_name} QScrollArea,'
+                    f'QDockWidget#{dock_name} QScrollArea > QWidget > QWidget'
+                    f'{{background:transparent;}}')
         return (f'QDockWidget#{dock_name}{{background:{flat_dock_body_tone(level).name()};}}'
                 f'QDockWidget#{dock_name} QScrollArea,'
                 f'QDockWidget#{dock_name} QScrollArea > QWidget > QWidget'
@@ -3158,7 +3254,8 @@ def flat_dock_separators(win, rung=FLAT_DOCK_GRIP_RUNG, extra=''):
     --live` is that measurement, kept.
     """
     def sheet(w):
-        return (f'QMainWindow::separator{{background:{flat_tone(rung)};'
+        grip = flat_glass(w, 'clear') or flat_tone(rung)
+        return (f'QMainWindow::separator{{background:{grip};'
                 f'border:none;width:{FLAT_DOCK_GRIP}px;'
                 f'height:{FLAT_DOCK_GRIP}px;}}'
                 f'QMainWindow::separator:hover{{background:palette(highlight);}}'
@@ -3180,7 +3277,8 @@ def flat_splitter(sp, rung=FLAT_DOCK_GRIP_RUNG, extra=''):
     name = _flat_id(sp, 'flatsplit')
 
     def sheet(s):
-        return (f'#{name}::handle{{background:{flat_tone(rung)};border:none;}}'
+        grip = flat_glass(s, 'clear') or flat_tone(rung)
+        return (f'#{name}::handle{{background:{grip};border:none;}}'
                 f'#{name}::handle:hover{{background:palette(highlight);}}' + extra)
 
     flat_restyle(sp, sheet)

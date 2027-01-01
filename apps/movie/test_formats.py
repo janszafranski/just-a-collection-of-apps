@@ -140,8 +140,14 @@ class NoGate(unittest.TestCase):
         self.assertEqual(hits, [], f'movie.py has a gate at {hits}')
 
     def test_nothing_phones_home(self):
-        net = [f'{n}: {ln.strip()}' for n, ln in enumerate(_code_lines(self.SOURCE), 1)
-               if re.search(r'\b(urllib|requests|QNetwork|socket)\b', ln)]
+        """No web library, and every socket is a Unix socket on this machine: the
+        glass kit (JAN-1138) asks Hyprland over its session socket whether it
+        frosts the window, which never leaves the computer."""
+        lines = list(enumerate(_code_lines(self.SOURCE), 1))
+        net = [f'{n}: {ln.strip()}' for n, ln in lines
+               if re.search(r'\b(urllib|requests|QNetwork|http\.client|AF_INET6?|'
+                            r'create_connection|getaddrinfo|gethostbyname)\b', ln)
+               or (re.search(r'\.socket\(', ln) and 'AF_UNIX' not in ln)]
         self.assertEqual(net, [], f'movie.py reaches the network at {net}')
 
 
