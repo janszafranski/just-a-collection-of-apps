@@ -443,7 +443,8 @@ APPS_META = [
                 "Export PNG / vector PDF (PDF/X-style) / Export as Picture; send to PAINTcanvas",
                 "Re-opens its own SVGs losslessly — infinitely scalable output",
                 "Optional glass look, off until you switch it on: a frosted window on Hyprland "
-                "and Windows 11 22H2 or later, with the page kept solid paper"],
+                "and Windows 11 22H2 or later that opens already glass, with the page kept solid "
+                "paper and the menus joining in where the desktop frosts pop-ups"],
          based="DrawPlus",
          grid=dict(dir="draw", heading="The QuickShapes",
                    note="Twenty ready-made shapes, each one drawn by the app itself. Drag a shape onto "
