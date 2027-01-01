@@ -2044,8 +2044,12 @@ class _FlatRestyler(_FQObject):
 #: really being frosted. The glass kit fills it: `window` is the one main window
 #: wearing glass, `layers` the rgba() of each glass layer in the current theme,
 #: (or a function returning them), and `gen` moves on every change so
-#: `flat_restyle` builds every sheet again.
-_FLAT_GLASS = {'gen': 0, 'window': None, 'layers': {}}
+#: `flat_restyle` builds every sheet again. `popups` is True while the desktop
+#: frosts the pop-ups too (JAN-1157), and only ever with `window` set. `tail`,
+#: when set, returns the glass window's own rules, which `flat_restyle` keeps on
+#: the end of whatever sheet it gives that window, so setting the window's sheet
+#: while it is being built does not drop them and cost a restyle later.
+_FLAT_GLASS = {'gen': 0, 'window': None, 'layers': {}, 'popups': False, 'tail': None}
 
 
 def flat_glass(w, layer):
@@ -2068,6 +2072,22 @@ def flat_glass(w, layer):
     if callable(layers):                    # worked out on demand, for the scheme in force
         layers = layers()
     return layers.get(layer, 'transparent')
+
+
+def flat_glass_popup(layer):
+    """A pop-up's glass layer as a stylesheet colour, or None for solid (JAN-1157).
+
+    'popup' is the fill, 'popup-text' and 'popup-faint' its ink. None unless the
+    main window wears glass *and* the desktop frosts pop-ups as well, which is
+    one switch for every pop-up of every app, so it asks for no widget: a menu
+    is frosted the same way whichever window it opens from.
+    """
+    if not _FLAT_GLASS['popups'] or _FLAT_GLASS['window'] is None:
+        return None
+    layers = _FLAT_GLASS['layers']
+    if callable(layers):
+        layers = layers()
+    return layers.get(layer)
 
 
 def flat_glass_colour(w, layer):
@@ -2160,6 +2180,8 @@ def flat_restyle(w, build, anchor=None):
             state['colours'] = colours
             sheet = state['build'](w)
             if sheet is not None:
+                if _FLAT_GLASS['tail'] is not None and w is _FLAT_GLASS['window']:
+                    sheet += _FLAT_GLASS['tail']()
                 w.setStyleSheet(sheet)
         finally:
             state['busy'] = False
@@ -2544,10 +2566,15 @@ def flat_menubar(w, level=FLAT_BAR_LEVEL, extra=''):
         ink = pal.color(_FQPalette.WindowText).name()
         sel = pal.color(_FQPalette.Highlight).name()
         sel_ink = pal.color(_FQPalette.HighlightedText).name()
-        # On glass the bar paints nothing and its pulldowns stay solid, so the
-        # bar's own two colours are the only ones that change.
+        # On glass the bar paints nothing. Its pulldowns wear glass only where
+        # the desktop frosts pop-ups too (JAN-1157); the chosen row stays the
+        # scheme's highlight with its own ink either way.
         bar_body = flat_glass(bar, 'clear') or body
         bar_hover = flat_glass(bar, 'tab-selected') or hover
+        menu_body = flat_glass_popup('popup') or body
+        menu_ink = flat_glass_popup('popup-text') or ink
+        menu_faint = (flat_glass_popup('popup-faint')
+                      or pal.color(_FQPalette.Disabled, _FQPalette.WindowText).name())
         bar.setStyleSheet(
             f'QMenuBar{{background:{bar_body};color:{ink};border:none;'
             f'border-radius:{FLAT_R_FLUSH}px;}}'
@@ -2555,13 +2582,12 @@ def flat_menubar(w, level=FLAT_BAR_LEVEL, extra=''):
             f'border-radius:{FLAT_R_CARD}px;padding:4px 9px;}}'
             f'QMenuBar::item:selected,QMenuBar::item:pressed{{'
             f'background:{bar_hover};}}'
-            f'QMenu{{background:{body};color:{ink};border:none;'
+            f'QMenu{{background:{menu_body};color:{menu_ink};border:none;'
             f'border-radius:{FLAT_R_CARD}px;padding:4px;}}'
-            f'QMenu::item{{background:transparent;color:{ink};border:none;'
+            f'QMenu::item{{background:transparent;color:{menu_ink};border:none;'
             f'border-radius:{FLAT_R_CARD}px;padding:4px 9px;}}'
             f'QMenu::item:selected{{background:{sel};color:{sel_ink};}}'
-            f'QMenu::item:disabled{{color:'
-            f'{pal.color(_FQPalette.Disabled, _FQPalette.WindowText).name()};}}'
+            f'QMenu::item:disabled{{color:{menu_faint};}}'
             f'QMenu::separator{{background:transparent;height:6px;}}'
             + extra)
         bar.setPalette(pal)
