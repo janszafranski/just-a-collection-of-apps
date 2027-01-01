@@ -3624,14 +3624,21 @@ def glass_layers():
     return out
 
 
-def glass_window_rules(win):
-    """The glass window's own rules for what Qt's style would otherwise fill
-    from the palette: fields, buttons, text panes and the plain toolbars, on
-    glass layers instead of the scheme's solid colours.
+def glass_panel(w):
+    """Mark `w`, a panel that is not a QDockWidget -- DIGITALartist's floating
+    pods -- as a glass card: `panel` with its rim, its contents on the card."""
+    w.setProperty('glassPanel', True)
+    return w
 
-    In the main window's stylesheet, which is where a rule can reach every
-    one of them, and scoped to the window's own panels, toolbars, status bar
-    and central widget: a dialog is a child of the main window too, so a bare
+
+def glass_window_rules(win):
+    """The glass window's own rules for what Qt's style, or an app's own sheet,
+    would otherwise fill solid: the window's own background, fields, buttons,
+    text panes, the plain toolbars, and the panels `glass_panel` marks.
+
+    In the main window's stylesheet, which is where a rule can reach every one
+    of them, and scoped to the window's own panels, toolbars, status bar and
+    central widget: a dialog is a child of the main window too, so a bare
     `QLineEdit` rule would reach into every dialog it opens. A palette would
     not do it -- Qt's stylesheet machinery puts a styled widget's palette back
     on every polish, and the main window wears a sheet.
@@ -3639,17 +3646,29 @@ def glass_window_rules(win):
     if flat_glass(win, 'clear') is None:
         return ''
     central = win.centralWidget()
+    if central is not None and not central.property('glassChrome'):
+        central.setProperty('glassChrome', True)
     scopes = ['QMainWindow > QDockWidget', 'QMainWindow > QToolBar',
-              'QMainWindow > QStatusBar']
-    if central is not None:
-        scopes.append('#' + _flat_id(central, 'glasscentral'))
+              'QMainWindow > QStatusBar', '*[glassChrome="true"]',
+              '*[glassPanel="true"]']
 
     def sel(what):
         return ','.join(f'{sc} {what}' for sc in scopes)
+    # A marked panel's own id rule (DIGITALartist's `#pod`) outranks an
+    # attribute alone, so each one is named by its id as well.
+    panel = ','.join(['*[glassPanel="true"]'] + sorted(
+        {f'#{p.objectName()}[glassPanel="true"]' for p in win.findChildren(_FQWidget)
+         if p.property('glassPanel') and p.objectName()}))
     g = glass_layers()
     text, _faint = glass_text()
     return (
+        'QMainWindow{background:transparent;}'
+        'QMainWindow::separator{background:transparent;}'
+        'QMainWindow::separator:hover{background:palette(highlight);}'
         'QMainWindow > QToolBar{background:transparent;border:none;}'
+        f'{panel}{{background:{g["panel"]};border:1px solid {g["panel-rim"]};'
+        f'border-radius:{FLAT_GLASS_CARD_R}px;}}'
+        '*[glassPanel="true"] QWidget{background:transparent;}'
         f'{sel("QLineEdit")},{sel("QComboBox")}'
         f'{{background:{g["field"]};border:none;border-radius:{FLAT_R_CARD}px;'
         f'padding:2px 4px;color:{text};}}'
@@ -23942,7 +23961,11 @@ def main():
     # keep it filled (JAN-206). Without this every palette() reference in the
     # app resolves to Fusion grey under Hyprland, whatever the session is wearing.
     theme_follow_desktop(app)
-    w = Main()
+    # Glass (JAN-1138): off unless switched on, and never in a picture the app
+    # takes of itself. Decided before the window is shown, because a window can
+    # only be made see-through before its native window exists.
+    glass_prepare('paint', photographing='--howto-shots' in sys.argv)
+    w = glass_install(Main())
     args = [a for a in sys.argv[1:] if not a.startswith('-')]
     if '--howto-shots' in sys.argv[:-1]:         # its folder is not a file to open
         args.remove(sys.argv[sys.argv.index('--howto-shots') + 1])
