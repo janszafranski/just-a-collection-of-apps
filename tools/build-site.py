@@ -436,7 +436,9 @@ APPS_META = [
                 "Multi-stop & transparency gradients; filter effects (reflection/feather/bevel)",
                 "Insert Picture + Cutout Studio + PhotoLab; character spacing; pinnable panels",
                 "Export PNG / vector PDF (PDF/X-style) / Export as Picture; send to PAINTcanvas",
-                "Re-opens its own SVGs losslessly — infinitely scalable output"],
+                "Re-opens its own SVGs losslessly — infinitely scalable output",
+                "Optional glass look, off until you switch it on: a frosted window on Hyprland "
+                "and Windows 11 22H2 or later, with the page kept solid paper"],
          based="DrawPlus",
          grid=dict(dir="draw", heading="The QuickShapes",
                    note="Twenty ready-made shapes, each one drawn by the app itself. Drag a shape onto "
@@ -483,11 +485,13 @@ APPS_META = [
                      replaces=True,
                      # JAN-976 step 9: the repository's Release v2.612-01. Pinned
                      # to the tag so the size and version printed stay true.
+                     # Rebuilt 31 Dec 2026 from graphicartist bd15ad5, the glass
+                     # merge, the same commit as the Linux install (JAN-1137).
                      linux_only=False,
                      windows=dict(
                          url="https://github.com/janszafranski/graphicartist/releases/download/"
                              "v2.612-01/graphicartist-windows-x64-setup.exe",
-                         version="2.612-01", date="22 Dec 2026", size="21.9 MB"),
+                         version="2.612-01", date="31 Dec 2026", size="24.9 MB"),
                      deps="sudo pacman -S --needed cmake ninja nodejs qt6-base qt6-svg"),
          deps="sudo pacman -S --needed pyside6"),
     dict(key="movie", slug="movieeditor.html", title="MOVIEeditor",
